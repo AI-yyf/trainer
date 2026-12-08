@@ -15,7 +15,7 @@
 [![Release](https://img.shields.io/badge/source-v1.6.7-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#安装)
-[![Tests](https://img.shields.io/badge/tests-5%2C044%20cases-F59E0B)](#质量门禁)
+[![Tests](https://img.shields.io/badge/tests-5%2C095%20cases-F59E0B)](#质量门禁)
 [![Providers](https://img.shields.io/badge/providers-48%20presets%20%C2%B7%204%20protocols-06B6D4)](#三步上手没有第四步)
 [![i18n](https://img.shields.io/badge/i18n-8%20languages-A78BFA)](#i18n--八种语言)
 
@@ -24,7 +24,7 @@
 [安装](#安装) ·
 [三步上手](#三步上手没有第四步) ·
 [核心机制](#核心机制) ·
-[浏览器扩展](#浏览器侧边栏与一键桌面-zip-安装) ·
+[浏览器扩展](#浏览器侧边栏与自动更新扩展) ·
 [两入口一对话](#两入口一对话--唯一输入框) ·
 [Remote-SSH](#remote-ssh-远端协同) ·
 [对比](#横向对比) ·
@@ -75,9 +75,9 @@
 | 核心支柱 | `v1.6.7` 实际交付能力 |
 |---|---|
 | **非对称双空间权限** | `<ProjectRoot>`（你的代码仓）**绝对只读**、零文件/缓存污染；`<LibraryRoot>`（学习资料沙盒）赋予教练完整读写编辑与 OS 内核级沙盒执行（`sandbox-exec` / `bwrap`），删除进回收站可恢复 |
-| **7 语言只读代码验证** | `CodeToolchainPlanner` 支持 **Python、TypeScript、JavaScript、Go、Rust、C、C++** 真实检查，所有编译与构建缓存全部强制隔离在 `<LibraryRoot>` 内，外加数学/精读确定性钩子与 VS Code Testing API 实证回传 |
-| **48 个服务商模板 · 4 原生协议** | 原生支持 `OpenAI Chat`、`OpenAI Responses`、`Anthropic Messages`（自动协商 `thinking.type="adaptive"` + `output_config.effort`）与 `Gemini`；内置 **OpenCode Go**、**OpenRouter**、**DeepSeek**、**Ollama** 等 48 个模板，支持中转站 JSON 粘贴自动填充、直连绕过本机代理、以及对话模型智能过滤与视觉能力标识 |
-| **一键桌面 `.zip` 浏览器扩展** | 约 40ms 将含预置自动配对凭据的 `trainer-browser-capture.zip` 直接生成到桌面并在访达/资源管理器中高亮选中，打开扩展页开启开发者模式直接拖入即装即连；支持 **1-Click 当前网站登录态 Cookie 同步** 与脱离 VS Code 的独立浏览器侧边栏模式 |
+| **7 语言只读代码验证** | `CodeToolchainPlanner` 支持 **Python**（自动发现项目自有 `.venv`/`venv`）、**TypeScript**（Windows 优先 `tsc.cmd`）、**JavaScript、Go、Rust、C、C++** 真实检查，所有编译与构建缓存全部强制隔离在 `<LibraryRoot>` 内，外加数学/精读确定性钩子与 VS Code Testing API 实证回传 |
+| **48 个服务商模板 · 4 原生协议** | 原生支持 `OpenAI Chat`、`OpenAI Responses`、`Anthropic Messages`（自动协商 `thinking.type="adaptive"` + `output_config.effort`）与 `Gemini`；内置 **OpenCode Go**、**OpenRouter**、**DeepSeek**、**Ollama** 等 48 个模板，支持中转站 JSON 粘贴自动填充、直连绕过本机代理、手动 `tools`/`vision` 能力覆盖（切模型自动重置）以及对话模型智能过滤与视觉能力标识 |
+| **装一次永久自动更新的浏览器扩展** | 点击「准备自动更新目录」并用「加载已解压的扩展程序」选中固定目录 `~/.trainer/browser-capture` 一次，此后每次升级 Trainer 均由 VS Code 静默原子同步（含 SHA-256 `contentHash`）并触发扩展安全自重载（`chrome.runtime.reload()`，免额外 MV3 权限、防死循环、侧边栏打开时暂缓并在弹窗提供「立即热重载更新」）；亦保留一键桌面 `.zip` 拖入与 **1-Click 当前网站登录态 Cookie 同步** |
 | **单根 `<LibraryRoot>` + `SOUL.md` 记忆** | 一个你自主选定、人类可读的目录统一承载 `Identity/SOUL.md` 单一真相源（`0o444` 只读投影）、`Trainer Library/`（内置 PDF 研读器、DOCX、Markdown 讲稿与网页摘录）及 `.trainer/runtime/`（SQLite FTS5、Qdrant、`py-fsrs`、`EventLedger`） |
 | **Remote-SSH 本机大脑 / 远端双手** | API Key、Python sidecar 与 `<LibraryRoot>` 永留本机；远端仅运行轻量 `remote-extension/` 执行只读代码巡检与测试验证 |
 
@@ -95,14 +95,14 @@ code --install-extension trainer-extension-1.6.7-<platform>-<arch>.vsix --force
 
 或在 VS Code 扩展面板点击 `···` → **从 VSIX 安装** → 重载窗口即可。详细安装、打包与排障规范见 [`extension/README.install.md`](extension/README.install.md)。
 
-### 方式 B：一键自动化桌面 `.zip` 安装浏览器扩展与侧边栏
+### 方式 B：装一次永久自动更新浏览器扩展与侧边栏（推荐）
 
 在 VS Code 中打开 Trainer 后：
 
-1. 进入 **设置 → 浏览器扩展与侧边栏**（或首次引导卡片），点击 **一键生成桌面 .zip 并打开扩展页** —— Trainer 会将含重启不失效单次自动配对种子的 `~/Desktop/trainer-browser-capture.zip` 直接生成到桌面并在访达/资源管理器中高亮选中，同时**自动为你打开 Chromium 浏览器的 `chrome://extensions`（或 `edge://extensions`）页面**
-2. 确认右上角 **「开发者模式」** 已开启，**直接把桌面高亮选中的 `trainer-browser-capture.zip` 拖进浏览器扩展页** —— 浏览器自动解压持久化安装，免配对码自动连接，VS Code 向导顶部状态灯同步变绿为 **「已自动连接」**
+1. 进入 **设置 → 浏览器扩展与侧边栏**，点击 **准备自动更新目录（推荐：装一次永久自动更新）** —— Trainer 会同步 `~/.trainer/browser-capture`（内置单次免密握手与 SHA-256 `contentHash`）、打开该目录并复制路径，同时**自动为你打开 Chromium 浏览器的 `chrome://extensions`（或 `edge://extensions`）页面**
+2. 确认右上角 **「开发者模式」** 已开启，点 **「加载已解压的扩展程序」** 选中 `~/.trainer/browser-capture` —— 扩展自动免密连接；**以后每次升级 Trainer，VS Code 启动时都会自动静默同步该目录，浏览器扩展在后台自动安全热重载**（若侧边栏正开着对话则暂缓不打断，并在弹窗提供「立即热重载更新」按钮）
 
-*（支持 Chrome、Edge、Arc、Brave、Opera、Vivaldi；如受企业策略限制不能拖入 `.zip`，向导内亦保留折叠的「手动加载已解压目录」备选项。）*
+*（支持 Chrome、Edge、Arc、Brave、Opera、Vivaldi；旁边亦保留「一键生成桌面 `.zip` 拖入安装」备选方式。）*
 
 ### 方式 C：从源码运行与打包
 
@@ -202,11 +202,11 @@ Trainer 的状态流讲法深受技术教育者 **[RethinkFun](https://rethink.f
 
 ---
 
-## 浏览器侧边栏与一键桌面 `.zip` 安装
+## 浏览器侧边栏与自动更新扩展
 
 Trainer 内置完整的 Chromium MV3 浏览器扩展（`browser-extension/`，随 VS Code VSIX 一并打包），覆盖 **Chrome、Edge、Arc、Brave、Opera、Vivaldi** 并支持全部 8 种语言：
 
-- **一键自动化桌面 `.zip` 安装**：在设置页或引导卡片点击 **一键生成桌面 .zip 并打开扩展页**，纯 Node PKZIP `STORE` + 静态基础包内存缓存（热点击 ~40ms）直接生成含重启不失效单次握手的 `~/Desktop/trainer-browser-capture.zip` 并在访达/资源管理器高亮选中，同时**自动打开浏览器扩展页**——只需把桌面 `.zip` 拖入页面即装即连，设置卡片顶部状态灯自动变绿，**无需翻找隐藏目录、无需手动输入配对码**
+- **装一次永久自动更新（`~/.trainer/browser-capture` 固定目录）**：在设置页点 **准备自动更新目录** 并用「加载已解压的扩展程序」选中 `~/.trainer/browser-capture` 一次；此后每次升级 VS Code Trainer，宿主启动时会自动静默增量同步新版文件（最后写入 `manifest.json` 与含 SHA-256 `contentHash` 的 `trainer-browser-capture.json` 保证落盘原子性），Sidecar 上报 `staged_extension_version` / `staged_extension_hash`，扩展在未打包模式（`chrome.management.getSelf()` 免额外 MV3 权限）下通过 `chrome.runtime.reload()` 安全自重载（带持久化防死循环守卫、侧边栏开启时不打断对话、弹窗提供一键 **「立即热重载更新」**）。亦保留一键桌面 `.zip` 拖入安装。
 - **网页 / PDF / GitHub 采集 + 完整浏览器侧边栏**：一键把网页、arXiv/PDF、GitHub/Gitee/GitLab 仓库或划词内容收入 `<LibraryRoot>/Trainer Library/` 或预填到 VS Code 对话框；自带离线 FIFO 投递队列与完整对话侧边栏（含实时思考流、真实 Token 用量、内联记忆更新、会话管理与进程内直连 ASGI 对话转发）
 - **免导出网站登录态同步（类 ChatGPT 体验）**：读取需登录的课程、论文或内部文档时，在 VS Code 点击 **「打开网站直接登录（推荐）」** 即可在持久化窗口中正常登录（支持密码/扫码/SSO，零文件导出），或在日常浏览器已登录页面点击工具栏 Trainer 图标，在弹窗主卡片直接点 **「导入本站登录 Cookie」** 1 秒同步——全部凭据严格以 `0o600` 权限存放在 `~/.trainer/runtime/`，绝不写入项目仓
 - **脱离 VS Code 的独立个人侧栏模式（`npm run standalone`）**：关闭 VS Code 后仍可在浏览器侧边栏继续学习对话，重新打开 VS Code 时自动平滑切换焦点
@@ -225,10 +225,10 @@ Trainer 内置完整的 Chromium MV3 浏览器扩展（`browser-extension/`，�
 
 | 界面 | 定位 | 核心内容 |
 |---|---|---|
-| **对话**（`coach`） | 主工作区 | 流式 RethinkFun 教学回复、可折叠实时 **Thinking** 区块、多步 **工具时间线**、静默内联 **已更新记忆** 胶囊、真实 `ProviderUsage` **上下文环**、智能模型切换器（过滤非对话模型 + 视觉徽标 + 6 档思考）、会话 **重命名 / 删除 / Markdown 导出**、可折叠内联 **FocusedPractice** 练习卡（零第二输入框）、`$` 技能面板 |
+| **对话**（`coach`） | 主工作区 | 流式 RethinkFun 教学回复、可折叠实时 **Thinking** 区块（支持 Markdown/KaTeX）、多步 **工具时间线**、截断/手动停止半截回复持久化与即时 **继续生成** 动作条、重试自动分叉与历史抽屉分支缩进归组（支持 **重命名 / 删除 / Markdown 与 PDF 导出**）、静默内联 **已更新记忆** 胶囊、真实 `ProviderUsage` **上下文环**、代码块软换行、图片缩略图灯箱、全站中文输入法 IME 防误触、可折叠内联 **FocusedPractice** 练习卡（零第二输入框）、`$` 技能面板 |
 | **资料**（`resources`） | 资料库与研读器 | 统一 `<LibraryRoot>` 树状目录（`Trainer Library/`、自定义文件夹与项目链接）、内置 **PDF 研读器（`trainer.pdfViewer`）**、带图片/KaTeX/Mermaid 的 Markdown 渲染预览、规范 Markdown 布局与 PDF Markdown 回退预览、DOCX/URL 导入、可恢复回收站 |
 | **学习抽屉**（`plan` / `training` / `progress` 路由别名） | 只读成长面板 | 浮于对话之上的模态抽屉（底部输入框始终在线），三张克制卡片：**当前目标**、**到期复习**、**掌握度**（唯一 **4 段能力条**，零百分比噪音） |
-| **设置**（`settings`） | 配置中心 | 48 服务商模板 + 5 协议连接 + **忽略系统代理（直连）** + **端点测速** + **6 档思考**、教练风格 + `SOUL.md` 身份 + 个人记忆 + `$` 技能、**一键桌面 `.zip` 浏览器扩展向导** + **一键登录态 Cookie 同步**、**工作区 `<LibraryRoot>`** + Remote 伴侣扩展、语言与匿名遥测开关 |
+| **设置**（`settings`） | 配置中心 | 48 服务商模板 + 5 协议连接 + **忽略系统代理（直连）** + **端点测速** + **6 档思考** + 手动 `tools`/`vision` 能力覆盖、教练风格 + `SOUL.md` 身份 + 个人记忆 + `$` 技能、**自动更新浏览器扩展向导**（固定目录 + 桌面 `.zip`）+ **一键登录态 Cookie 同步**、**工作区 `<LibraryRoot>`** + Remote 伴侣扩展、语言与匿名遥测开关 |
 
 *（所有 6 个内部兼容路由——`coach`、`plan`、`resources`、`training`、`progress`、`settings`——均保持兼容深链、命令与会话恢复。）*
 
@@ -279,9 +279,9 @@ Trainer 采用 **本机大脑 / 远端双手** 分离架构，将完整教学与
 | 跨会话跨项目持久记忆 | ⚠️ 窗口上下文 | ⚠️ 摘要 | ✅ | ✅ SQLite FTS5 + Qdrant + `SOUL.md` 单根存储 |
 | 保持 Git 仓库零污染 | ⚠️ 混写产物 | ⚠️ | n/a | ✅ 单一 `<LibraryRoot>`，零仓内写入 |
 | FSRS 科学间隔复习 | ❌ | ❌ | ✅ | ✅ 支持编码心流防打断 |
-| 浏览器侧边栏与一键采集 | ❌ | ❌ | ⚠️ 剪藏 | ✅ 一键桌面 `.zip` + 侧边栏 + 登录态 Cookie 同步 |
+| 浏览器侧边栏与一键采集 | ❌ | ❌ | ⚠️ 剪藏 | ✅ 固定目录自动更新 / `.zip` + 侧边栏 + Cookie 同步 |
 | 权限边界与内核级沙盒 | ❌ | ⚠️ 基础信任 | ❌ | ✅ 6 级权限阶梯 + `sandbox-exec`/`bwrap` + 远端写锁 |
-| 开源自动化测试规模 | 闭源 | 闭源 | 闭源 | ✅ **5,044 项**（`3,039` pytest + `1,870` 宿主 + `135` E2E） |
+| 开源自动化测试规模 | 闭源 | 闭源 | 闭源 | ✅ **5,095 项**（`3,077` pytest + `1,883` 宿主 + `135` E2E） |
 | 多语言本地化 | ⚠️ | ⚠️ | ⚠️ | ✅ **8 种语言**，CI 完整性门禁守卫 |
 
 > 别的工具帮你更快产出代码；**Trainer 确保你真正掌握自己写下的每一行。**
@@ -292,7 +292,7 @@ Trainer 采用 **本机大脑 / 远端双手** 分离架构，将完整教学与
 
 1. **T+0:00 — 打开 Trainer**：点击左侧活动栏 Trainer 图标，零前置弹窗直达 **对话**。
 2. **T+0:30 — 接入大模型**：打开 **设置 → 连接**，选 48 个内置模板之一（或粘贴中转站 JSON），如需绕过本机代理开启 **忽略系统代理（直连）**，点击 **测试连接**（或 **端点测速**）。
-3. **T+1:15 — 一键装浏览器扩展（可选）**：点 **生成桌面 .zip 并打开扩展页**，Trainer 自动生成 `~/Desktop/trainer-browser-capture.zip` 并在访达/资源管理器高亮，同时打开 `chrome://extensions` / `edge://extensions`；直接把 `.zip` 拖进去即可在浏览器侧边栏随读随问并一键采集论文。
+3. **T+1:15 — 装一次自动更新浏览器扩展（可选）**：点 **准备自动更新目录**，Trainer 自动同步 `~/.trainer/browser-capture` 并打开 `chrome://extensions` / `edge://extensions`；用「加载已解压的扩展程序」选中一次（或拖入备选桌面 `.zip`）即可在浏览器侧边栏随读随问，以后每次升级 Trainer 自动热更新。
 4. **T+2:00 — 深入原理并落盘讲稿**：提问 *“用状态流一步步推导 Scaled Dot-Product Attention 为什么要除以 sqrt(d_k)，并帮我存成 Markdown 讲稿。”* Trainer 会完整推演并直接把讲稿保存到 `<LibraryRoot>/Trainer Library/`。
 5. **T+3:30 — 内联练习与实证核验**：围绕当前代码或概念展开内联 **FocusedPractice** 卡片，在真实文件中亲手修改后点击 **验证当前文件**（或通过 VS Code Testing / Remote-SSH 跑测试），真实通过即推进 **理解 / 实现 / 调试 / 迁移** 能力并安排下次 FSRS 复习。
 6. **T+5:00 — 查看学习抽屉**：点击右上角书本图标，一屏总览 **当前目标**、**到期复习** 与 **4 段掌握度能力条**。
@@ -361,13 +361,13 @@ Trainer 采用 **本机大脑 / 远端双手** 分离架构，将完整教学与
 |---|---|---|
 | `extension/src/` | VS Code 扩展宿主：命令注册、SecretStorage 服务商管理、WorkspaceGateway、Sidecar 进程管理、一键桌面 `.zip` 打包器 | `99` 个 TS 文件（`59,845` 行） |
 | `extension/webview/src/` | React 工作台：两入口一对话、学习抽屉、唯一输入框、思考与工具时间线、Shiki/KaTeX/Mermaid、8 语言文案 | `247` 个 TS/TSX/CSS 文件（`128,728` 行） |
-| `extension/tests/` | Node 测试套件（`node:test`）：宿主、Webview 治理、i18n、桌面 `.zip` 安装与浏览器采集、安全边界 | `211` 个测试文件 · **`1,870` 项测试** |
+| `extension/tests/` | Node 测试套件（`node:test`）：宿主、Webview 治理、i18n、浏览器自动更新与 `.zip` 采集、安全边界 | `212` 个测试文件 · **`1,883` 项测试** |
 | `server/app/` | FastAPI Sidecar：Pi Harness 与 8 工具循环、IdentityService（`SOUL.md`）、5 类个人记忆、FSRS、7 语言验证器、OS 内核沙盒 | `260` 个 Python 文件（`178,627` 行） |
-| `server/tests/` | 后端 `pytest` 套件：API 路由、Pi Harness、身份记忆、教学法、4 协议探测、验证器、权限沙盒 | `147` 个测试文件（`155` `.py`）· **`3,039` 项测试** |
+| `server/tests/` | 后端 `pytest` 套件：API 路由、Pi Harness、身份记忆、教学法、4 协议探测、验证器、权限沙盒 | `148` 个测试文件（`156` `.py`）· **`3,077` 项测试** |
 | `shared/src/` | 跨宿主/前端/测试复用的 TypeScript 协议契约与 48 服务商模板目录 | `52` 个 TS 文件（`23,248` 行） |
 | `remote-extension/src/` | Remote-SSH 伴侣扩展（`extensionKind: ["workspace"]`） | `2` 个 TS 文件（`1,450` 行） |
-| `browser-extension/` | Chromium MV3 采集弹窗、离线队列、右键菜单、一键 Cookie 同步与同步构建的侧边栏客户端 | `8` 个源码文件（`7,536` 行） |
-| `extension/bundled/` | 冻结 PyInstaller sidecar 运行时与内置 `trainer-workspace-companion.vsix` | 打包 VSIX 约 `93 MB`（`darwin-arm64`） |
+| `browser-extension/` | Chromium MV3 采集弹窗、安全自重载更新器、离线队列、右键菜单、一键 Cookie 同步与侧边栏客户端 | `8` 个源码文件（`7,900+` 行） |
+| `extension/bundled/` | 瘦身版冻结 PyInstaller sidecar 运行时与内置 `trainer-workspace-companion.vsix` | 打包 VSIX 约 `86 MB`（`darwin-arm64`） |
 
 ### 规范快照契约（`WorkbenchSnapshot`）
 
@@ -393,13 +393,13 @@ Trainer 采用 **本机大脑 / 远端双手** 分离架构，将完整教学与
 
 | 门禁项 | 覆盖范围与实测结果 | 执行命令 |
 |---|---|---|
-| **后端测试（`pytest`）** | **147 个测试文件（`155` `.py`）· 3,039 项测试**（`0` 失败） | `npm run test:server` |
-| **扩展与共享测试（`node:test`）** | **211 个测试文件 · 1,870 项测试**（`1,870` 通过，`0` 失败） | `npm run test:extension` |
-| **Playwright E2E 端到端** | **14 个用例文件 · 135 项 E2E 测试**（覆盖双入口壳层、模型选择器、断点恢复、资料库与浏览器伴侣） | `npm run test:e2e` |
+| **后端测试（`pytest`）** | **148 个测试文件（`156` `.py`）· 3,077 项测试**（`0` 失败） | `npm run test:server` |
+| **扩展与共享测试（`node:test`）** | **212 个测试文件 · 1,883 项测试**（`1,883` 通过，`0` 失败） | `npm run test:extension` |
+| **Playwright 与真实浏览器 E2E** | **14 个用例文件 · 135 项 E2E** + **29/29** 真实 Chromium 扩展校验 + **361/361** UI 几何断言 | `npm run test:e2e && npm run test:browser-capture-e2e` |
 | **静态分析与严格类型** | `ruff check`（`0` 错误）· `pyright`（覆盖 `server/app` **与** `server/tests` 共 `0` 错误，零 `type: ignore`）· CSS / 过期产物 / 源码规模棘轮 / `tsc`（`0` 错误） | `npm run check && npm run verify:server-pyright` |
 | **i18n 完整性门禁** | **181** 处 `appUiCopy`（235 词条）+ **196** 处 `settingsText`（229 词条）+ **306** 处 `hostCommandCopy`（350 词条 + 24 张本地化表）+ **675** 个多语言宿主块，覆盖 **8 种语言**（`0` 缺漏 / `0` 串语 / `0` 裸字面量） | `npm run verify:i18n` |
-| **文案术语与明文凭证守卫** | **363** 个源码文件（`0` 禁用内部术语）· **6,089** 个仓库文件（`0` 明文凭证泄漏） | `npm run verify:copy-vocabulary && npm run verify:credentials` |
-| **浏览器扩展产物一致性** | 源码与打包产物双向校验（`5` 脚本语法解析、`9` 清单资产、`8` 语言 `_locales`、staged 一致性通过） | `npm run verify:browser-extension:artifacts` |
+| **文案术语与明文凭证守卫** | **369** 个源码文件（`0` 禁用内部术语）· **6,089** 个仓库文件（`0` 明文凭证泄漏） | `npm run verify:copy-vocabulary && npm run verify:credentials` |
+| **浏览器扩展产物一致性** | 源码与打包产物双向校验（`5` 脚本语法解析、`9` 清单资产、`8` 语言 `_locales`、staged 一致性与 `contentHash` 通过） | `npm run verify:browser-extension:artifacts` |
 | **CI 发布目标平台** | **3 大原生桌面目标**：`darwin-arm64`、`linux-x64`、`win32-x64` | `.github/workflows/release.yml` |
 
 *（注：人工教学体验签收项 `T-0028` 作为人工把关项记录于 [`docs/TRIAL-1.5.0-RC.md`](docs/TRIAL-1.5.0-RC.md) 与 `.trainer-convergence/acceptance-matrix.json`。）*
@@ -451,6 +451,6 @@ Trainer 采用 **本机大脑 / 远端双手** 分离架构，将完整教学与
 
 **// 训练你的 AI · 与 AI 共同成长**
 
-`v1.6.7` · 以咖啡、FSRS、RethinkFun 状态流教学法、5,044 项自动化测试，以及一位绝不越权改写你代码的教练构建。
+`v1.6.7` · 以咖啡、FSRS、RethinkFun 状态流教学法、5,095 项自动化测试，以及一位绝不越权改写你代码的教练构建。
 
 </div>

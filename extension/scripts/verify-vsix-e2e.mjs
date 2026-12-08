@@ -541,6 +541,21 @@ writeProgress();
     return port;
   };
 
+  const formatStepError = (error) => {
+    const base = error && error.stack ? error.stack : String(error);
+    const extras = [];
+    if (error && typeof error.statusCode === "number") {
+      extras.push(`statusCode=${error.statusCode}`);
+    }
+    if (error && typeof error.code === "string" && error.code.trim()) {
+      extras.push(`code=${error.code.trim()}`);
+    }
+    if (error && typeof error.detail === "string" && error.detail.trim()) {
+      extras.push(`detail=${error.detail.trim()}`);
+    }
+    return extras.length ? `${base}\n[${extras.join(" | ")}]` : base;
+  };
+
   const record = async (name, fn, options = {}) => {
     const step = {
       name, ok: false, startedAt: new Date().toISOString(),
@@ -557,7 +572,7 @@ writeProgress();
       }
       return data;
     } catch (error) {
-      step.error = error && error.stack ? error.stack : String(error);
+      step.error = formatStepError(error);
       throw error;
     } finally {
       step.finishedAt = new Date().toISOString();
@@ -2183,7 +2198,8 @@ writeProgress();
             // A real model can return a card rejected by the domain validator.
             // Retry the same public request; retain the real accepted card and
             // report the attempt count. Never substitute a fixture card.
-            if (attempt === 3 || !String(error).includes("model-authored card was not accepted")) throw error;
+            const errorSignal = `${String(error)} ${error && typeof error.detail === "string" ? error.detail : ""}`;
+            if (attempt === 3 || !errorSignal.includes("model-authored card was not accepted")) throw error;
             await sleep(500);
           }
         }
@@ -2351,7 +2367,7 @@ writeProgress();
       durationMs: Date.now() - startedAt,
       steps,
       evidenceSummary: summarizeNativeEvidence(steps),
-      error: error && error.stack ? error.stack : String(error),
+      error: formatStepError(error),
     };
   } finally {
     windowsSidecarCapture && windowsSidecarCapture.restore();

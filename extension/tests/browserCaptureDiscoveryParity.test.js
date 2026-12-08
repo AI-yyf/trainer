@@ -819,7 +819,8 @@ test('unpacked extension auto-reloads on staged update, defers while Side Panel 
     return undefined;
   };
 
-  // 1. While Side Panel is open, alarm poll defers reload instead of interrupting chat.
+  // 1. While Side Panel is open, alarm poll defers reload instead of interrupting chat,
+  // and buildState surfaces autoUpdatePending so the popup can offer instant manual reload.
   const worker1 = loadVersionedWorker({
     storage: sharedStorage,
     manifestVersion: '1.6.7',
@@ -831,13 +832,34 @@ test('unpacked extension auto-reloads on staged update, defers while Side Panel 
   worker1.triggerAlarm('trainer-capture-flush');
   await worker1.settle();
   assert.equal(worker1.reloadCalls.length, 0, 'must not reload while Side Panel is open');
+  const pendingState = await worker1.send({ type: 'trainer:state' });
+  assert.equal(pendingState.autoUpdatePending, true);
+  assert.equal(pendingState.autoUpdateVersion, '1.6.8');
 
-  // 2. Once Side Panel closes, next flush alarm reloads silently and records loop guard.
-  worker1.setOpenContexts([]);
-  worker1.triggerAlarm('trainer-capture-flush');
-  await worker1.settle();
-  assert.equal(worker1.reloadCalls.length, 1, 'must auto-reload once UI is closed');
+  // Explicit click on popup's "Reload now" button reloads immediately even while UI is open.
+  const manualReload = await worker1.send({ type: 'trainer:reload-extension' });
+  assert.equal(manualReload.ok, true);
+  assert.equal(worker1.reloadCalls.length, 1, 'explicit reload must proceed even while UI is open');
   assert.equal(sharedStorage['trainerCapture.autoReloadAttempt'].targetVersion, '1.6.8');
+
+  // 2. Also verify background idle auto-reload once UI closes (on a fresh storage state).
+  const idleStorage = {
+    [AUTH_KEYS.baseUrl]: 'http://127.0.0.1:8765',
+    [AUTH_KEYS.credential]: 'tok-idle',
+    [AUTH_KEYS.workspaceId]: 'ws-auto',
+  };
+  const idleWorker = loadVersionedWorker({
+    storage: idleStorage,
+    manifestVersion: '1.6.7',
+    installType: 'development',
+    ownBundleMarker: { version: '1.6.7', contentHash: 'hash-old' },
+    openContexts: [],
+    respond: respondWithStaged('1.6.8', 'hash-new'),
+  });
+  idleWorker.triggerAlarm('trainer-capture-flush');
+  await idleWorker.settle();
+  assert.equal(idleWorker.reloadCalls.length, 1, 'must auto-reload once UI is closed');
+  assert.equal(idleStorage['trainerCapture.autoReloadAttempt'].targetVersion, '1.6.8');
 
   // 3. If the reload came back at the same 1.6.7 version/hash (e.g. copied ZIP install),
   // a fresh worker must NOT reload again for the same target.

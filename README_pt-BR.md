@@ -15,7 +15,7 @@
 [![Versão](https://img.shields.io/badge/source-v1.6.7-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![Licença](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![Plataformas](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#instalação)
-[![Tests](https://img.shields.io/badge/tests-5%2C044%20cases-F59E0B)](#portões-de-qualidade)
+[![Tests](https://img.shields.io/badge/tests-5%2C095%20cases-F59E0B)](#portões-de-qualidade)
 [![Provedores](https://img.shields.io/badge/providers-48%20presets%20%C2%B7%204%20protocols-06B6D4)](#três-passos-não-quatro)
 [![i18n](https://img.shields.io/badge/i18n-8%20languages-A78BFA)](#i18n--oito-idiomas)
 
@@ -82,10 +82,10 @@ code --install-extension trainer-extension-1.6.7-<platform>-<arch>.vsix --force
 
 Ou no painel de Extensões do VS Code → `···` → *Instalar do VSIX…* → recarregue a janela. Veja mais detalhes em [`extension/README.install.md`](extension/README.install.md).
 
-**Extensão de navegador e Side Panel (`.zip` na área de trabalho em 1 clique):**
+**Extensão de navegador e Side Panel (instale uma vez, atualiza automaticamente):**
 
-1. No VS Code, abra **Configurações → Extensão de navegador e Side Panel** e clique em **Salvar .zip na área de trabalho e abrir página de extensões** — o Trainer gera `~/Desktop/trainer-browser-capture.zip` (~40 ms em cache, com handshake único resiliente a reinícios), destaca o arquivo no Finder/Explorer **e abre automaticamente `chrome://extensions` (ou `edge://extensions`)**
-2. Ative o **Modo do desenvolvedor** no canto superior direito e **arraste o `.zip` diretamente sobre a página de extensões** — sem pastas ocultas nem códigos manuais; o selo no VS Code fica verde (**Conectado**)
+1. No VS Code, abra **Configurações → Extensão de navegador e Side Panel** e clique em **Preparar pasta com atualização automática (Recomendado)** — o Trainer sincroniza `~/.trainer/browser-capture` (com handshake único e `contentHash` SHA-256), abre a pasta **e abre automaticamente `chrome://extensions` (ou `edge://extensions`)**
+2. Ative o **Modo do desenvolvedor** no canto superior direito, clique em **Carregar sem compactação** e selecione `~/.trainer/browser-capture` uma única vez — conecta automaticamente sem código e futuras atualizações do Trainer sincronizam e recarregam sozinhas (com botão **Recarregar agora** no popup se o painel lateral estiver aberto; o `.zip` da Área de Trabalho continua disponível)
 
 **A partir do código-fonte:**
 
@@ -245,7 +245,7 @@ Para projetos em Linux/SSH remotos, o Trainer divide **cérebro local e mãos re
 | Repetição espaçada FSRS | ❌ | ❌ | ✅ | ✅ com supressão em fluxo ativo |
 | Painel do navegador e captura | ❌ | ❌ | ⚠️ clippers | ✅ `.zip` 1 clique + Side Panel + sincronização de Cookies |
 | Permissões e sandbox de SO | ❌ | ⚠️ Trust básico | ❌ | ✅ 6 níveis + `sandbox-exec`/`bwrap` + trava remota |
-| Suíte de testes aberta | fechada | fechada | fechada | ✅ **5.044 casos** (`3.039` pytest + `1.870` host + `135` E2E) |
+| Suíte de testes aberta | fechada | fechada | fechada | ✅ **5.095 casos** (`3.077` pytest + `1.883` host + `135` E2E) |
 | Internacionalização | ⚠️ | ⚠️ | ⚠️ | ✅ **8 idiomas** com gate automático em CI |
 
 > Outras ferramentas fazem você gerar código mais rápido; **o Trainer garante que você domine o que constrói.**
@@ -332,13 +332,13 @@ Para projetos em Linux/SSH remotos, o Trainer divide **cérebro local e mãos re
 |---|---|---|
 | `extension/src/` | Host VS Code: comandos, SecretStorage, WorkspaceGateway, SidecarProcessManager, empacotador `.zip` | `99` arquivos TS (`59.845` linhas) |
 | `extension/webview/src/` | Workbench React: 2 destinos, gaveta, compositor único, Thinking e Tool Timeline, Shiki/KaTeX/Mermaid, 8 idiomas | `247` arquivos TS/TSX/CSS (`128.728` linhas) |
-| `extension/tests/` | Suíte `node:test`: host, governança compartilhada, i18n, captura web `.zip`, segurança | `211` arquivos de teste · **`1.870` testes** |
+| `extension/tests/` | Suíte `node:test`: host, governança compartilhada, i18n, auto-atualização e `.zip` de captura web, segurança | `212` arquivos de teste · **`1.883` testes** |
 | `server/app/` | Sidecar FastAPI: loop unificado `_execute_turn_events` + harness Pi, `IdentityService` (`SOUL.md`), `PersonalMemoryService` (5 categorias/FTS5), FSRS, verificadores 7 linguagens, sandbox SO | `260` arquivos Python (`178.627` linhas) |
-| `server/tests/` | Suíte backend `pytest` de rotas API, harness Pi, identidade/memória, pedagogia, protocolos e autoridade | `147` arquivos de teste (`155` `.py`) · **`3.039` testes** |
+| `server/tests/` | Suíte backend `pytest` de rotas API, harness Pi, identidade/memória, pedagogia, protocolos e autoridade | `148` arquivos de teste (`156` `.py`) · **`3.077` testes** |
 | `shared/src/` | Módulos TypeScript puros determinísticos e catálogo de 48 provedores compartilhados entre Host, Webview e Testes | `52` arquivos TS (`23.248` linhas) |
 | `remote-extension/src/` | Companion Remote-SSH (`extensionKind: ["workspace"]`) | `2` arquivos TS (`1.450` linhas) |
 | `browser-extension/` | Extensão Chromium MV3: popup, filas offline, Cookies 1 clique, menus de contexto e Side Panel | `8` arquivos fonte (`7.536` linhas) |
-| `extension/bundled/` | Binário PyInstaller congelado + `trainer-workspace-companion.vsix` | VSIX empacotado ~`93 MB` (`darwin-arm64`) |
+| `extension/bundled/` | Binário PyInstaller enxuto + `trainer-workspace-companion.vsix` | VSIX empacotado ~`86 MB` (`darwin-arm64`) |
 
 ### Contrato canônico (`WorkbenchSnapshot`)
 
@@ -363,8 +363,8 @@ Todas as rotas HTTP principais de estado retornam o objeto único **`WorkbenchSn
 
 | Portão | Escopo e resultado verificado | Comando |
 |---|---|---|
-| **Testes do servidor (`pytest`)** | **147 arquivos de teste (`155` `.py`) · 3.039 testes** (`0` falhas) | `npm run test:server` |
-| **Testes da extensão (`node:test`)** | **211 arquivos de teste · 1.870 testes** (`1.870` aprovados, `0` falhas) | `npm run test:extension` |
+| **Testes do servidor (`pytest`)** | **148 arquivos de teste (`156` `.py`) · 3.077 testes** (`0` falhas) | `npm run test:server` |
+| **Testes da extensão (`node:test`)** | **212 arquivos de teste · 1.883 testes** (`1.883` aprovados, `0` falhas) | `npm run test:extension` |
 | **Suíte Playwright E2E** | **14 specs Playwright · 135 casos E2E** (`135` aprovados) | `npm run test:e2e` |
 | **Análise estática e tipos** | `ruff check` (`0`) · `pyright` (`0`, em `server/app` & `server/tests`, zero `type: ignore`) · CSS + `tsc` (`0`) | `npm run check && npm run verify:server-pyright` |
 | **Completude i18n** | **181** `appUiCopy` + **196** `settingsText` + **306** `hostCommandCopy` + **675** blocos host em **8 idiomas** (`0` faltas) | `npm run verify:i18n` |

@@ -1117,6 +1117,37 @@ async function hasOpenExtensionUi() {
   }
 }
 
+async function inspectPendingUnpackedUpdate(status) {
+  if (!status) {
+    return { pending: false, targetVersion: '', reason: 'no_status' };
+  }
+  const stagedVersion = String(status.stagedExtensionVersion || '').trim();
+  const stagedHash = String(status.stagedExtensionHash || '').trim();
+  if (!stagedVersion) {
+    return { pending: false, targetVersion: '', reason: 'missing_staged' };
+  }
+  const currentVersion = TrainerCapture.extensionVersion();
+  const [installType, ownMarker, lastAttempt] = await Promise.all([
+    TrainerCapture.getExtensionInstallType(),
+    TrainerCapture.readOwnBundleMarker(),
+    TrainerCapture.loadAutoReloadAttempt()
+  ]);
+  const currentHash = String((ownMarker && ownMarker.contentHash) || '').trim();
+  const decision = TrainerCapture.evaluateUnpackedAutoReload({
+    installType,
+    currentVersion,
+    currentHash,
+    stagedVersion,
+    stagedHash,
+    lastAttempt
+  });
+  return {
+    pending: Boolean(decision.shouldReload),
+    targetVersion: decision.targetVersion || stagedVersion,
+    reason: decision.reason
+  };
+}
+
 async function maybeAutoReloadUnpackedExtension(status, options) {
   if (!status || autoReloadInFlight) {
     return { reloaded: false, reason: autoReloadInFlight ? 'in_flight' : 'no_status' };
@@ -1735,6 +1766,10 @@ async function buildState() {
   const runtimeMode = effectiveRuntimeMode(auth, cached);
   const versionCheck = paired && hasObservedStatus(cached) ? versionComparisonForStatus(cached) : null;
   const versionMismatch = Boolean(versionCheck && !versionCheck.compatible);
+  const pendingUpdate =
+    paired && hasObservedStatus(cached)
+      ? await inspectPendingUnpackedUpdate(cached)
+      : { pending: false, targetVersion: '' };
   const effectiveNotice =
     notice || (versionMismatch ? TrainerCapture.formatVersionMismatchNotice(versionCheck, dict()) : '');
   const unscopedCount =
@@ -1759,6 +1794,8 @@ async function buildState() {
     extensionVersion: TrainerCapture.extensionVersion(),
     versionMismatch,
     versionStatus: versionCheck ? versionCheck.state : 'unknown',
+    autoUpdatePending: Boolean(pendingUpdate.pending),
+    autoUpdateVersion: pendingUpdate.pending ? pendingUpdate.targetVersion || '' : '',
     workspaceName:
       auth.workspaceName ||
       (cached && cached.workspaceName) ||
@@ -2544,6 +2581,26 @@ const MESSAGE_HANDLERS = {
     };
   },
   'trainer:refresh': async () => ({ ok: true, state: await refreshState() }),
+  'trainer:reload-extension': async () => {
+    let status = await TrainerCapture.loadStatusCache();
+    const auth = await TrainerCapture.loadAuth();
+    if (auth.credential && auth.baseUrl) {
+      const fresh = await TrainerCapture.fetchStatus(auth.baseUrl, auth.credential);
+      if (fresh.ok && fresh.status) {
+        status = TrainerCapture.normalizeStatusPayload({
+          ...fresh.status,
+          runtimeMode: effectiveRuntimeMode(auth, fresh.status)
+        });
+        await TrainerCapture.saveStatusCache(status);
+      }
+    }
+    const result = await maybeAutoReloadUnpackedExtension(status, { deferIfUiOpen: false });
+    return {
+      ok: Boolean(result && result.reloaded),
+      reason: (result && result.reason) || '',
+      targetVersion: (result && result.targetVersion) || ''
+    };
+  },
   // Explicit user action: bind & deliver items queued while unpaired to the
   // currently active paired project so they never stay permanently trapped.
   'trainer:deliver-unscoped': async () => {

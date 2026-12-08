@@ -24,21 +24,19 @@
 
 安装失败时不会留下半成品：运行前的 plist 会被原样写回，旧定义在仍然可用时会重新注册回去。错误信息会说明服务当前是已注册、未注册，还是 launchd 仍在运行旧定义。这里的「半成品」只指 job 定义：`~/.trainer` 下的 sidecar 与侧栏文件在写 plist 之前就已被本次构建替换，失败时不会回滚，错误信息会如实说明这一点。安装器只在 launchd 接受新定义后才打印成功；它不会等待或检查 sidecar 进程是否真的启动。
 
-## VS Code 项目模式（推荐：一键桌面 `.zip` 拖拽安装）
+## VS Code 项目模式（推荐：固定目录装一次永久自动更新）
 
-在 VS Code 中打开 Trainer → 进入 **设置 → 浏览器扩展与侧边栏**，点击 **「一键生成桌面 .zip 并打开扩展页」**：
+在 VS Code 中打开 Trainer → 进入 **设置 → 浏览器扩展与侧边栏**，点击 **「准备自动更新目录（推荐：装一次永久自动更新）」**：
 
-1. Trainer 会自动将包含单次免密握手（`bootstrap-pair.json`）的 `trainer-browser-capture.zip` 生成到桌面（`~/Desktop/trainer-browser-capture.zip`），在访达/资源管理器中高亮选中，并自动打开你的 Chromium 浏览器扩展页（`chrome://extensions` / `edge://extensions` 等）。
-2. 开启浏览器右上角 **「开发者模式」**，把桌面上高亮选中的 `trainer-browser-capture.zip` **直接拖入浏览器扩展页**即可自动解压、持久化安装并完成免配对码连接。
-3. 弹窗主卡片现已直接提供 **「导入本站登录 Cookie」** 按钮（无需展开右上角 `⋯`），在任意已登录网站点击即可 1 秒同步当前站点登录态到 Trainer（`~/.trainer/runtime/browser-cookies.json`，`0o600` 权限）。
+1. Trainer 会将最新浏览器扩展与单次免密握手（`bootstrap-pair.json`）以及含 SHA-256 `contentHash` 的版本标记同步到固定目录 `~/.trainer/browser-capture/`，自动打开该目录并打开你的 Chromium 浏览器扩展页（`chrome://extensions` / `edge://extensions` 等）。
+2. 开启浏览器右上角 **「开发者模式」**，点击 **「加载已解压的扩展程序」** 选中 `~/.trainer/browser-capture/` 即可完成安装并免密连接。
+3. **后续全自动更新**：此后每次升级 VS Code 中的 Trainer，VS Code 启动 1.5s 后会自动静默将新版增量写入 `~/.trainer/browser-capture/`（最后原子写入 `manifest.json` 与 `trainer-browser-capture.json`）；Sidecar 在 `/browser/status` 上报 `staged_extension_version` 与 `staged_extension_hash`，扩展在未打包模式（`chrome.management.getSelf()`，零新增 MV3 权限）下自动执行 `chrome.runtime.reload()` 完成静默热更新（带 `chrome.storage.local` 防死循环守卫；侧边栏打开时自动暂缓不打断对话，同时在弹窗提供一键 **「立即热重载更新」** 按钮）。
+4. 弹窗主卡片现已直接提供 **「导入本站登录 Cookie」** 按钮（无需展开右上角 `⋯`），在任意已登录网站点击即可 1 秒同步当前站点登录态到 Trainer（`~/.trainer/runtime/browser-cookies.json`，`0o600` 权限）。
 
-### 开发者手动加载（备选）
+### 备选：一键桌面 `.zip` 拖拽或开发者手动加载
 
-1. 打开 `chrome://extensions`（Edge 为 `edge://extensions`），开启右上角「开发者模式」。
-2. 点击「加载已解压的扩展程序」，选择本目录（`browser-extension/`）或 `~/.trainer/browser-capture/`。
-3. 保持 Trainer 的 sidecar 在运行（VS Code 中打开 Trainer 即可）。
-
-也可以在仓库根目录执行 `npm run package:browser-extension` 生成 `dist/trainer-capture-extension.zip` 直接拖入扩展页安装。
+1. 在设置页旁边点击 **「一键生成桌面 .zip 并打开扩展页」**，将桌面高亮选中的 `~/Desktop/trainer-browser-capture.zip` 直接拖入浏览器扩展页安装（注：拖 `.zip` 会被浏览器复制为静态快照，升级时需重新拖入）。
+2. 开发者也可在 `chrome://extensions` 点「加载已解压的扩展程序」直接加载仓库的 `browser-extension/` 目录，或执行 `npm run package:browser-extension` 生成 `dist/trainer-capture-extension.zip`。
 
 ## 项目模式的连接
 

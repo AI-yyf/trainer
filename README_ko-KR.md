@@ -15,7 +15,7 @@
 [![릴리스](https://img.shields.io/badge/source-v1.6.7-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![라이선스](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![플랫폼](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#설치)
-[![테스트](https://img.shields.io/badge/tests-5%2C044%20cases-F59E0B)](#품질-게이트)
+[![테스트](https://img.shields.io/badge/tests-5%2C095%20cases-F59E0B)](#품질-게이트)
 [![공급자](https://img.shields.io/badge/providers-48%20presets%20%C2%B7%204%20protocols-06B6D4)](#세-단계뿐-네-번째는-없습니다)
 [![i18n](https://img.shields.io/badge/i18n-8%20languages-A78BFA)](#i18n--8개-언어)
 
@@ -82,10 +82,10 @@ code --install-extension trainer-extension-1.6.7-<platform>-<arch>.vsix --force
 
 또는 VS Code 확장 패널 → `···` → *VSIX에서 설치…* → 창 다시 로드를 실행합니다. 자세한 내용은 [`extension/README.install.md`](extension/README.install.md)를 참고하세요.
 
-**브라우저 확장 프로그램 & Side Panel (원클릭 자동화 바탕화면 `.zip`):**
+**브라우저 확장 프로그램 & Side Panel (1회 설치 후 자동 업데이트):**
 
-1. VS Code에서 **설정 → 브라우저 확장 및 Side Panel**을 열고 **바탕화면에 .zip 저장 및 확장 페이지 열기** 클릭 — Trainer가 재시작에도 유지되는 일회용 페어링 토큰이 내장된 `~/Desktop/trainer-browser-capture.zip`을 생성해 Finder/Explorer에서 강조 표시하고 **자동으로 `chrome://extensions`(또는 `edge://extensions`)를 엽니다**
-2. 우측 상단 **개발자 모드**를 켠 뒤 **`.zip` 파일을 확장 페이지로 드래그 앤 드롭**하세요 — 숨김 폴더 탐색이나 수동 페어링 코드 없이 VS Code 상태 배지가 초록색(**연결됨**)으로 전환됩니다
+1. VS Code에서 **설정 → 브라우저 확장 및 Side Panel**을 열고 **자동 업데이트 폴더 준비 (권장: 1회 설치 후 자동 갱신)** 클릭 — Trainer가 `~/.trainer/browser-capture`(일회용 핸드셰이크 + SHA-256 `contentHash` 포함)를 동기화해 폴더를 열고 **자동으로 `chrome://extensions`(또는 `edge://extensions`)를 엽니다**
+2. 우측 상단 **개발자 모드**를 켠 뒤 **압축해제된 확장 프로그램을 로드합니다**로 `~/.trainer/browser-capture`를 한 번만 선택하세요 — 코드 없이 자동 연결되며 이후 Trainer 업그레이드마다 자동으로 동기화·재로드됩니다(사이드 패널 사용 중에는 대화를 끊지 않고 팝업에 **지금 다시 로드** 버튼 표시; 바탕화면 `.zip` 방식도 함께 제공)
 
 **소스에서 빌드:**
 
@@ -245,7 +245,7 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 | FSRS 간격 반복 | ❌ | ❌ | ✅ | ✅ 코딩 흐름 방해 방지 포함 |
 | 브라우저 Side Panel & 수집 | ❌ | ❌ | ⚠️ 클리퍼 | ✅ 원클릭 바탕화면 `.zip` + Side Panel + Cookie 동기화 |
 | 권한 계층 & OS 샌드박스 | ❌ | ⚠️ 기본 신뢰 창 | ❌ | ✅ 6단계 + `sandbox-exec`/`bwrap` + 원격 쓰기 차단 |
-| 공개 테스트 스위트 | 비공개 | 비공개 | 비공개 | ✅ **5,044 케이스** (`3,039` pytest + `1,870` 호스트 + `135` E2E) |
+| 공개 테스트 스위트 | 비공개 | 비공개 | 비공개 | ✅ **5,095 케이스** (`3,077` pytest + `1,883` 호스트 + `135` E2E) |
 | 다국어 완성도 | ⚠️ | ⚠️ | ⚠️ | ✅ **8개 언어** CI 완결성 게이트 |
 
 > 다른 도구는 코드를 더 빨리 뽑아내는 데 집중합니다; **Trainer는 당신이 만든 것을 진짜 자기 실력으로 만들게 합니다.**
@@ -332,13 +332,13 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 |---|---|---|
 | `extension/src/` | VS Code 호스트: 명령 등록, SecretStorage, WorkspaceGateway, Sidecar 관리, 바탕화면 `.zip` 패키저 | `99` TS 파일 (`59,845` 줄) |
 | `extension/webview/src/` | React 워크벤치: 2진입점, 서랍, 단일 입력창, Thinking & 도구 타임라인, Shiki/KaTeX/Mermaid, 8언어 | `247` TS/TSX/CSS 파일 (`128,728` 줄) |
-| `extension/tests/` | `node:test` 스위트: 호스트, 공유 거버넌스, i18n, 브라우저 `.zip` 수집, 보안 | `211` 테스트 파일 · **`1,870` 테스트** |
+| `extension/tests/` | `node:test` 스위트: 호스트, 공유 거버넌스, i18n, 브라우저 자동 업데이트·`.zip` 수집, 보안 | `212` 테스트 파일 · **`1,883` 테스트** |
 | `server/app/` | FastAPI sidecar: 통합 `_execute_turn_events` + Pi 하네스, `IdentityService` (`SOUL.md`), `PersonalMemoryService` (5종/FTS5), FSRS, 7개 언어 검증기, OS 샌드박스 | `260` Python 파일 (`178,627` 줄) |
-| `server/tests/` | `pytest` 백엔드 스위트(API, Pi 하네스, 아이덴티티/기억, 교육, 프로토콜, 권한) | `147` 테스트 파일 (`155` `.py`) · **`3,039` 테스트** |
+| `server/tests/` | `pytest` 백엔드 스위트(API, Pi 하네스, 아이덴티티/기억, 교육, 프로토콜, 권한) | `148` 테스트 파일 (`156` `.py`) · **`3,077` 테스트** |
 | `shared/src/` | Host·Webview·테스트가 공유하는 결정론적 거버넌스 & 48개 공급자 카탈로그 | `52` TS 파일 (`23,248` 줄) |
 | `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) | `2` TS 파일 (`1,450` 줄) |
 | `browser-extension/` | Chromium MV3 팝업, 오프라인 큐, 원클릭 Cookie 동기화, 컨텍스트 메뉴, Side Panel | `8` 소스 파일 (`7,536` 줄) |
-| `extension/bundled/` | 동결된 PyInstaller sidecar & `trainer-workspace-companion.vsix` | 패키징된 VSIX 약 `93 MB` (`darwin-arm64`) |
+| `extension/bundled/` | 경량화 PyInstaller sidecar & `trainer-workspace-companion.vsix` | 패키징된 VSIX 약 `86 MB` (`darwin-arm64`) |
 
 ### 정규 스냅샷 계약 (`WorkbenchSnapshot`)
 
@@ -363,8 +363,8 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 
 | 게이트 | 범위 및 검증 결과 | 명령어 |
 |---|---|---|
-| **서버 테스트 (`pytest`)** | **147 테스트 파일 (`155` `.py`) · 3,039 테스트** (`0` 실패) | `npm run test:server` |
-| **확장 테스트 (`node:test`)** | **211 테스트 파일 · 1,870 테스트** (`1,870` 통과, `0` 실패) | `npm run test:extension` |
+| **서버 테스트 (`pytest`)** | **148 테스트 파일 (`156` `.py`) · 3,077 테스트** (`0` 실패) | `npm run test:server` |
+| **확장 테스트 (`node:test`)** | **212 테스트 파일 · 1,883 테스트** (`1,883` 통과, `0` 실패) | `npm run test:extension` |
 | **Playwright E2E 스위트** | **14 Playwright spec · 135 E2E 케이스** (`135` 통과) | `npm run test:e2e` |
 | **정적 분석 & 타입** | `ruff check` (`0`) · `pyright` (`0`, `server/app` & `server/tests`, `type: ignore` 0) · CSS + `tsc` (`0`) | `npm run check && npm run verify:server-pyright` |
 | **i18n 완결성 게이트** | **181** `appUiCopy` + **196** `settingsText` + **306** `hostCommandCopy` + **675** 호스트 블록 × **8언어** (누락 0) | `npm run verify:i18n` |

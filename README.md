@@ -15,7 +15,7 @@ English · [简体中文](README_zh-CN.md) · [Español](README_es-ES.md) · [Fr
 [![Release](https://img.shields.io/badge/source-v1.6.7-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#installation)
-[![Tests](https://img.shields.io/badge/tests-5%2C044%20cases-F59E0B)](#quality-gates)
+[![Tests](https://img.shields.io/badge/tests-5%2C095%20cases-F59E0B)](#quality-gates)
 [![Providers](https://img.shields.io/badge/providers-48%20presets%20%C2%B7%204%20protocols-06B6D4)](#three-steps-no-fourth)
 [![i18n](https://img.shields.io/badge/i18n-8%20languages-A78BFA)](#i18n--eight-languages)
 
@@ -24,7 +24,7 @@ English · [简体中文](README_zh-CN.md) · [Español](README_es-ES.md) · [Fr
 [Installation](#installation) ·
 [Three Steps](#three-steps-no-fourth) ·
 [Mechanics](#core-mechanics) ·
-[Browser Companion](#browser-companion--1-click-desktop-zip) ·
+[Browser Companion](#browser-companion--auto-updating-extension) ·
 [Two Destinations](#two-destinations--one-conversation) ·
 [Remote-SSH](#remote-ssh-companion) ·
 [Comparison](#comparison) ·
@@ -77,9 +77,9 @@ It is not a chat wrapper — it is a coach with long-term memory, a staged curri
 | Pillar | What Ships in `v1.6.7` |
 |---|---|
 | **Asymmetric Dual-Space Authority** | `<ProjectRoot>` stays **strictly read-only** (zero repo writes or caches); `<LibraryRoot>` gives the coach autonomous read/write/edit + OS kernel-sandboxed exec (`sandbox-exec` / `bwrap`) with recoverable trash |
-| **7-Language Read-Only Verification** | `CodeToolchainPlanner` runs real checks for **Python, TypeScript, JavaScript, Go, Rust, C, and C++** with all compiler/build caches forced inside `<LibraryRoot>`, plus multi-subject math/reading hooks and VS Code Testing API attestation |
-| **48 Provider Presets · 4 Native Protocols** | `OpenAI Chat`, `OpenAI Responses`, `Anthropic Messages` (auto `thinking.type="adaptive"` + `output_config.effort`), and `Gemini` — including **OpenCode Go**, **OpenRouter**, **DeepSeek**, **Ollama**, paste-to-autofill relay JSON, Direct Proxy Bypass, and smart vision/chat model filtering |
-| **1-Click Desktop `.zip` Browser Extension** | Generates `~/Desktop/trainer-browser-capture.zip` in ~40ms with a pre-seeded handshake, highlights it in Finder/Explorer, and installs via direct drag-and-drop onto `chrome://extensions` / `edge://extensions` — plus **1-click site login cookie sync** & standalone browser side panel mode |
+| **7-Language Read-Only Verification** | `CodeToolchainPlanner` runs real checks for **Python** (auto-discovering project `.venv`/`venv`), **TypeScript** (Windows `tsc.cmd` aware), **JavaScript, Go, Rust, C, and C++** with all compiler/build caches forced inside `<LibraryRoot>`, plus multi-subject math/reading hooks and VS Code Testing API attestation |
+| **48 Provider Presets · 4 Native Protocols** | `OpenAI Chat`, `OpenAI Responses`, `Anthropic Messages` (auto `thinking.type="adaptive"` + `output_config.effort`), and `Gemini` — including **OpenCode Go**, **OpenRouter**, **DeepSeek**, **Ollama**, paste-to-autofill relay JSON, Direct Proxy Bypass, manual `tools`/`vision` overrides (auto-reset on model switch), and smart vision/chat model filtering |
+| **Auto-Updating Browser Extension & Side Panel** | Load the fixed `~/.trainer/browser-capture` folder **once** via *Load unpacked* — every future Trainer upgrade silently syncs files with a SHA-256 `contentHash` and safely self-reloads (`chrome.runtime.reload()`, loop-guarded, zero extra permissions, defers while Side Panel is open with a 1-click **Reload now** button); 1-click Desktop `.zip` drag-and-drop & **1-click site login cookie sync** also included |
 | **Unified `<LibraryRoot>` + `SOUL.md` Memory** | Single human-browsable folder holding `Identity/SOUL.md` SSOT (`0o444` projections), `Trainer Library/` (built-in PDF Study Reader, DOCX, Markdown notes, web clips), and `.trainer/runtime/` (SQLite FTS5, Qdrant, `py-fsrs`, `EventLedger`) |
 | **Remote-SSH Local Brain / Remote Hands** | Keeps API keys, Python sidecar, and `<LibraryRoot>` on your laptop while `remote-extension/` runs read-only inspection and test verification on remote Linux/SSH workspaces |
 
@@ -98,14 +98,14 @@ code --install-extension trainer-extension-1.6.7-<platform>-<arch>.vsix --force
 Or inside VS Code: Extensions view → `···` → *Install from VSIX...* → reload window.  
 Full packaging, data-directory, and troubleshooting notes live in [`extension/README.install.md`](extension/README.install.md).
 
-### 2. Browser Extension & Side Panel (1-Click Automated Desktop `.zip`)
+### 2. Browser Extension & Side Panel (Install Once, Auto-Updates Forever)
 
 After opening Trainer in VS Code:
 
-1. Open **Settings → Browser Extension & Side Panel** (or the Onboarding companion card) and click **Save .zip to Desktop & Open Extensions Page** — Trainer creates `~/Desktop/trainer-browser-capture.zip` (with a restart-safe single-use pairing handshake embedded), highlights it in Finder/Explorer, **and automatically opens your Chromium browser straight to `chrome://extensions` (or `edge://extensions`)**
-2. Make sure **Developer Mode** (top-right) is enabled, then **drag the highlighted `trainer-browser-capture.zip` directly onto the browser extensions page** — Chromium installs and persists it automatically, and the VS Code wizard status pill turns green (**Connected**) with zero pairing code
+1. Open **Settings → Browser Extension & Side Panel** and click **Prepare Auto-Update Folder (Recommended: install once)** — Trainer syncs `~/.trainer/browser-capture` (with a single-use zero-code handshake + SHA-256 `contentHash`), opens that folder, copies its path, **and opens `chrome://extensions` (or `edge://extensions`) automatically**
+2. Turn on **Developer Mode** (top-right), click **Load unpacked**, and select `~/.trainer/browser-capture` — the extension connects automatically with zero pairing code, and **every future Trainer upgrade silently syncs and hot-reloads the extension automatically** (deferring while the Side Panel is open, with a 1-click **Reload now** button in the popup)
 
-*(Works in Chrome, Edge, Arc, Brave, Opera, and Vivaldi. A collapsible "Load unpacked" fallback path is also included for policy-restricted browsers.)*
+*(Works in Chrome, Edge, Arc, Brave, Opera, and Vivaldi. One-click Desktop `.zip` drag-and-drop is also available right next to it in Settings.)*
 
 ### 3. From Source
 
@@ -205,11 +205,11 @@ Long sessions stay truthful, fast, and transparent:
 
 ---
 
-## Browser Companion & 1-Click Desktop `.zip`
+## Browser Companion & Auto-Updating Extension
 
 Trainer ships a complete Chromium MV3 browser extension (`browser-extension/`, bundled directly inside the VS Code VSIX) covering **Chrome, Edge, Arc, Brave, Opera, and Vivaldi** across all 8 languages:
 
-- **1-Click Automated Desktop `.zip` Setup**: click **Save .zip to Desktop & Open Extensions Page** inside Trainer Settings or Onboarding → generates `~/Desktop/trainer-browser-capture.zip` (~40ms warm, pure-Node PKZIP `STORE` + cached static base + restart-safe hashed bootstrap handshake), highlights it in Finder/Explorer, **and opens `chrome://extensions` / `edge://extensions` automatically** — just drag the `.zip` onto the page and watch the wizard badge flip green (**Connected**) with **zero hidden folder hunting and zero manual pairing codes**
+- **Install Once, Auto-Update Forever (`~/.trainer/browser-capture`)**: click **Prepare Auto-Update Folder** in Trainer Settings and select `~/.trainer/browser-capture` once via *Load unpacked*. On every subsequent VS Code Trainer upgrade, the host silently syncs changed files (writing `manifest.json` and `trainer-browser-capture.json` `contentHash` last for atomicity), the sidecar advertises `staged_extension_version` / `staged_extension_hash`, and the unpacked extension safely self-reloads via `chrome.runtime.reload()` (using `chrome.management.getSelf()` with zero extra MV3 permissions, a storage loop guard, automatic deferral while the Side Panel is open, and a 1-click **Reload now** button in the popup). One-click Desktop `.zip` drag-and-drop remains available alongside it.
 - **Web / PDF / GitHub Capture + Full Browser Side Panel**: clip web pages, arXiv/PDFs, GitHub/Gitee/GitLab repos, or selected text straight into `<LibraryRoot>/Trainer Library/` or your VS Code Composer draft, backed by offline FIFO queues and a full-conversation Browser Side Panel (live reasoning streaming, real token usage, inline memory updates, session management, and direct in-process ASGI chat dispatch)
 - **Effortless Website Sign-In & Top-Level 1-Click Cookie Sync**: read gated papers, courses, or internal docs with zero cookie file exports — click **Sign In Directly on Site (Recommended)** in VS Code to sign in normally inside Trainer's persistent browser (password, QR code, or SSO), **or** click the top-level **Import site login cookies** button directly on Trainer's browser extension popup on any signed-in tab; stored strictly in `~/.trainer/runtime/` (`0o600`), never written to your project repo
 - **Standalone Personal Mode (`npm run standalone`)**: keep chatting and studying in the Browser Side Panel even when VS Code is closed, with automatic live focus handoff when VS Code opens
@@ -228,10 +228,10 @@ See [`browser-extension/README.md`](browser-extension/README.md) for architectur
 
 | Surface | Role | What Lives Here |
 |---|---|---|
-| **Chat** (`coach`) | Primary workspace | Streaming RethinkFun replies, live collapsible **Thinking** block, multi-step **Tool Timeline**, subtle inline **Memory Updated** pill, real `ProviderUsage` **Context Ring**, smart model switcher (non-chat filtering + vision badges + 6-level thinking), Session History **rename, delete & Markdown export**, collapsible **FocusedPractice** cards (zero second textarea), `$` skill palette |
+| **Chat** (`coach`) | Primary workspace | Streaming RethinkFun replies, live collapsible **Thinking** block (with Markdown & KaTeX), multi-step **Tool Timeline**, truncated/stopped partial-reply persistence with instant **Continue** CTA, clean regenerate branching with nested branch hierarchy in Session History (**rename, delete & Markdown/PDF export**), subtle inline **Memory Updated** pill, real `ProviderUsage` **Context Ring**, code soft-wrap, image preview lightbox, full IME guards across every input, collapsible **FocusedPractice** cards (zero second textarea), `$` skill palette |
 | **Resources** (`resources`) | Library & reader | Unified `<LibraryRoot>` folder tree (`Trainer Library/` + custom folders & project links), built-in **PDF Study Reader (`trainer.pdfViewer`)**, rendered Markdown preview with images/KaTeX/Mermaid, canonical Markdown + PDF markdown fallback preview, DOCX/URL ingest, recoverable Trash |
 | **Learning Drawer** (`plan` / `training` / `progress` aliases) | Read-only memory sheet | Modal drawer floating above Chat (Composer stays mounted underneath) with three calm cards: **Current goal**, **Due practice**, and **Mastery** (one **4-segment capability bar**, zero percentages) |
-| **Settings** (`settings`) | Configuration hub | 48 provider templates + 5-protocol Connection + **Direct Proxy Bypass** + **Endpoint Speed Test** + **6-level thinking**, Coach style + `SOUL.md` Identity + Personal Memory + `$` Skills, **1-Click Desktop `.zip` Browser Extension Wizard** + **1-Click Login Cookie Sync**, **Workspace `<LibraryRoot>`** + Remote Companion, Language & Telemetry opt-in |
+| **Settings** (`settings`) | Configuration hub | 48 provider templates + 5-protocol Connection + **Direct Proxy Bypass** + **Endpoint Speed Test** + **6-level thinking** + manual `tools`/`vision` overrides, Coach style + `SOUL.md` Identity + Personal Memory + `$` Skills, **Auto-Updating Browser Extension Wizard** (fixed folder + Desktop `.zip`) + **1-Click Login Cookie Sync**, **Workspace `<LibraryRoot>`** + Remote Companion, Language & Telemetry opt-in |
 
 *(All six internal compatibility routes — `coach`, `plan`, `resources`, `training`, `progress`, `settings` — remain valid for deep links, commands, and session restore.)*
 
@@ -282,9 +282,9 @@ Trainer brings its full coaching and verification loop to remote Linux/SSH works
 | Persists across sessions & restarts | ⚠️ window context | ⚠️ summaries | ✅ | ✅ SQLite FTS5 + Qdrant + `SOUL.md` under `<LibraryRoot>` |
 | Keeps your git repo untouched | ⚠️ mixes artifacts | ⚠️ | n/a | ✅ single `<LibraryRoot>`, zero repo writes |
 | Spaced repetition on FSRS | ❌ | ❌ | ✅ | ✅ with live-flow review suppression |
-| Browser side panel & capture | ❌ | ❌ | ⚠️ clippers | ✅ 1-click Desktop `.zip` + Side Panel + Cookie Sync |
+| Browser side panel & capture | ❌ | ❌ | ⚠️ clippers | ✅ Auto-updating fixed folder / `.zip` + Side Panel + Cookie Sync |
 | Workspace permission & OS sandbox | ❌ | ⚠️ basic trust | ❌ | ✅ 6-tier ladder + `sandbox-exec`/`bwrap` + Remote-SSH lock |
-| Open automated test suite | closed | closed | closed | ✅ **5,044 cases** (`3,039` pytest + `1,870` host + `135` E2E) |
+| Open automated test suite | closed | closed | closed | ✅ **5,095 cases** (`3,077` pytest + `1,883` host + `135` E2E) |
 | Localization | ⚠️ | ⚠️ | ⚠️ | ✅ **8 languages** verified by CI completeness gate |
 
 > Other tools help you produce code faster; **Trainer makes sure you actually own what you build.**
@@ -295,7 +295,7 @@ Trainer brings its full coaching and verification loop to remote Linux/SSH works
 
 1. **T+0:00 — Open Trainer**: Click the Trainer icon in the Activity Bar. You land straight in **Chat** — no forced configuration maze.
 2. **T+0:30 — Connect Your Model**: Open **Settings → Connection**, pick one of 48 presets (or paste a relay JSON blob), toggle **Ignore system proxy (Direct)** if behind local proxy vars, and run **Test Connection** (or **Endpoint Speed Test**).
-3. **T+1:15 — Drag-and-Drop Browser Extension (Optional)**: Click **Save .zip to Desktop & Open Extensions Page** — Trainer generates `~/Desktop/trainer-browser-capture.zip` and opens `chrome://extensions` / `edge://extensions` automatically; just drag the highlighted `.zip` onto the page to clip papers or chat from your browser Side Panel.
+3. **T+1:15 — Auto-Updating Browser Extension (Optional)**: Click **Prepare Auto-Update Folder** — Trainer syncs `~/.trainer/browser-capture` and opens `chrome://extensions` / `edge://extensions` automatically; pick it once via *Load unpacked* (or drag the optional Desktop `.zip`) to clip papers or chat from your browser Side Panel with automatic updates on every future Trainer upgrade.
 4. **T+2:00 — Ask for Deep Principle or Code Help**: Ask *"Derive why Scaled Dot-Product Attention divides by sqrt(d_k) using state flow and save a Markdown note."* Trainer walks through every state transition and writes the note directly into `<LibraryRoot>/Trainer Library/`.
 5. **T+3:30 — Open Inline Practice & Verify**: Turn a concept or file gap into an inline **FocusedPractice** card inside Chat. Iterate directly in your real code and click **Verify current file** (or run tests via VS Code Testing / Remote-SSH) to advance mastery across **Comprehension / Implementation / Debugging / Transfer** and schedule the next FSRS review.
 6. **T+5:00 — Open Learning Drawer**: Click the top-right book icon to see your **Current goal**, **Due practice**, and unified **4-segment Mastery bar** in one glance.
@@ -364,13 +364,13 @@ Trainer brings its full coaching and verification loop to remote Linux/SSH works
 |---|---|---|
 | `extension/src/` | VS Code Extension Host: commands, SecretStorage providers, WorkspaceGateway, SidecarProcessManager, Desktop `.zip` packager | `99` TS files (`59,845` lines) |
 | `extension/webview/src/` | React workbench: Two Destinations, Learning Drawer, Single Composer, Thinking & Tool Timeline, Shiki/KaTeX/Mermaid, 8 locales | `247` TS/TSX/CSS files (`128,728` lines) |
-| `extension/tests/` | Node test suite (`node:test`): host, webview governance, i18n, browser-capture `.zip`, security | `211` test files · **`1,870` tests** |
+| `extension/tests/` | Node test suite (`node:test`): host, webview governance, i18n, browser-capture auto-update & `.zip`, security | `212` test files · **`1,883` tests** |
 | `server/app/` | FastAPI sidecar: Pi harness & 8-tool loop, IdentityService (`SOUL.md`), 5-kind PersonalMemory, FSRS, 7-lang verifiers, OS kernel sandbox | `260` Python files (`178,627` lines) |
-| `server/tests/` | Backend `pytest` suite covering API routes, Pi harness, identity/memory, pedagogy, 4-protocol probes, verifiers, authority | `147` test files (`155` `.py`) · **`3,039` tests** |
+| `server/tests/` | Backend `pytest` suite covering API routes, Pi harness, identity/memory, pedagogy, 4-protocol probes, verifiers, authority | `148` test files (`156` `.py`) · **`3,077` tests** |
 | `shared/src/` | Shared deterministic TypeScript governance, 48-template provider catalog & protocol contracts reused across Host, Webview & Tests | `52` TS files (`23,248` lines) |
 | `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) for remote file & verification ops | `2` TS files (`1,450` lines) |
-| `browser-extension/` | Chromium MV3 Capture popup, offline queues, context menus, 1-click Cookie sync & synced Side Panel client | `8` source files (`7,536` lines) |
-| `extension/bundled/` | Frozen PyInstaller sidecar runtime & bundled `trainer-workspace-companion.vsix` | Packaged VSIX ~`93 MB` (`darwin-arm64`) |
+| `browser-extension/` | Chromium MV3 Capture popup, auto-reload updater, offline queues, context menus, 1-click Cookie sync & synced Side Panel client | `8` source files (`7,900+` lines) |
+| `extension/bundled/` | Slimmed frozen PyInstaller sidecar runtime & bundled `trainer-workspace-companion.vsix` | Packaged VSIX ~`86 MB` (`darwin-arm64`) |
 
 ### Canonical Snapshot Contract (`WorkbenchSnapshot`)
 
@@ -396,13 +396,13 @@ All primary state-carrying HTTP routes return the canonical **`WorkbenchSnapshot
 
 | Gate | Scope & Verified Result | Command |
 |---|---|---|
-| **Server Tests (`pytest`)** | **147 test files (`155` `.py`) · 3,039 tests** (`0` failures) | `npm run test:server` |
-| **Extension & Shared (`node:test`)** | **211 test files · 1,870 tests** (`1,870` passed, `0` failed) | `npm run test:extension` |
-| **Playwright E2E Suite** | **14 spec files · 135 E2E test cases** (`135` passed across shell, model picker, recovery, resources, and browser companion) | `npm run test:e2e` |
+| **Server Tests (`pytest`)** | **148 test files (`156` `.py`) · 3,077 tests** (`0` failures) | `npm run test:server` |
+| **Extension & Shared (`node:test`)** | **212 test files · 1,883 tests** (`1,883` passed, `0` failed) | `npm run test:extension` |
+| **Playwright & Browser E2E** | **14 spec files · 135 E2E cases** + **29/29** real Chromium extension checks + **361/361** UI geometry assertions | `npm run test:e2e && npm run test:browser-capture-e2e` |
 | **Static Analysis & Types** | `ruff check` (`0` errors) · `pyright` (`0` errors over `server/app` **and** `server/tests`, zero `type: ignore`) · CSS + stale-artifact + source-size ratchet + `tsc` (`0` errors) | `npm run check && npm run verify:server-pyright` |
 | **i18n Completeness Gate** | **181** `appUiCopy` (235 entries) + **196** `settingsText` (229 entries) + **306** `hostCommandCopy` (350 entries + 24 localized tables) + **675** locale-keyed host blocks across **8 languages** (`0` missing / `0` leaks / `0` stray literals) | `npm run verify:i18n` |
-| **Copy Vocabulary & Secrets** | **363** source files clean (`0` banned-term violations) · **6,089** repo files clean (`0` plaintext credentials) | `npm run verify:copy-vocabulary && npm run verify:credentials` |
-| **Browser Extension Parity** | Source + staged artifact verification (`5` scripts parsed, `9` manifest assets, `8` locales, staged parity OK) | `npm run verify:browser-extension:artifacts` |
+| **Copy Vocabulary & Secrets** | **369** source files clean (`0` banned-term violations) · **6,089** repo files clean (`0` plaintext credentials) | `npm run verify:copy-vocabulary && npm run verify:credentials` |
+| **Browser Extension Parity** | Source + staged artifact verification (`5` scripts parsed, `9` manifest assets, `8` locales, staged parity & `contentHash` OK) | `npm run verify:browser-extension:artifacts` |
 | **CI Release Targets** | **3 native desktop targets**: `darwin-arm64`, `linux-x64`, `win32-x64` | `.github/workflows/release.yml` |
 
 *(Note: Manual human pedagogy sign-off `T-0028` remains tracked in [`docs/TRIAL-1.5.0-RC.md`](docs/TRIAL-1.5.0-RC.md) and `.trainer-convergence/acceptance-matrix.json` as human-gated.)*
@@ -454,6 +454,6 @@ Verified automatically by `npm run verify:i18n` with cross-script leak, missing-
 
 **// Train Your AI · Grow With Your AI**
 
-`v1.6.7` · Made with coffee, FSRS, RethinkFun state-flow pedagogy, 5,044 automated tests, and a coach that teaches freely without ever modifying your repository.
+`v1.6.7` · Made with coffee, FSRS, RethinkFun state-flow pedagogy, 5,095 automated tests, and a coach that teaches freely without ever modifying your repository.
 
 </div>

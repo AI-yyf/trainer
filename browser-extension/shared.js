@@ -275,6 +275,8 @@
       importSiteCookiesNoUrl: '请切换到已打开的 http/https 网页再导入 Cookie',
       importSiteCookiesFailed: '同步登录 Cookie 失败：{message}',
       sidecarVersionMismatch: '已连接的本地 Trainer 版本（{sidecar}）与扩展（{extension}）不一致。请打开 VS Code 中的 Trainer 或更新独立服务。',
+      updateReadySummary: '新版本 {version} 已就绪，可立即热更新。',
+      reloadExtensionNow: '立即热重载更新',
       sidecarVersionUnknown: '当前连接的本地 Trainer 版本过旧，缺少版本握手（扩展版本 {extension}）。请打开 VS Code 中的 Trainer 或更新独立服务。'
     },
     en: {
@@ -378,6 +380,8 @@
       importSiteCookiesNoUrl: 'Switch to an open http/https page to import cookies',
       importSiteCookiesFailed: 'Failed importing login cookies: {message}',
       sidecarVersionMismatch: 'Connected Trainer service ({sidecar}) does not match this extension ({extension}). Open Trainer in VS Code or update the standalone service.',
+      updateReadySummary: 'Update {version} is ready — reload to apply.',
+      reloadExtensionNow: 'Reload now',
       sidecarVersionUnknown: 'The connected local Trainer service is outdated and does not report its version (extension {extension}). Open Trainer in VS Code or update the standalone service.'
     },
     es: {
@@ -481,6 +485,8 @@
       importSiteCookiesNoUrl: 'Cambia a una página http/https abierta para importar cookies',
       importSiteCookiesFailed: 'Error al importar cookies de sesión: {message}',
       sidecarVersionMismatch: 'El servicio local de Trainer ({sidecar}) no coincide con esta extensión ({extension}). Abre Trainer en VS Code o actualiza el servicio independiente.',
+      updateReadySummary: 'Actualización {version} lista — recarga para aplicar.',
+      reloadExtensionNow: 'Recargar ahora',
       sidecarVersionUnknown: 'El servicio local de Trainer está desactualizado y no informa su versión (extensión {extension}). Abre Trainer en VS Code o actualiza el servicio independiente.'
     },
     fr: {
@@ -584,6 +590,8 @@
       importSiteCookiesNoUrl: 'Ouvrez une page http/https pour importer les cookies',
       importSiteCookiesFailed: 'Échec de l’import des cookies : {message}',
       sidecarVersionMismatch: 'Le service local Trainer ({sidecar}) ne correspond pas à cette extension ({extension}). Ouvrez Trainer dans VS Code ou mettez à jour le service autonome.',
+      updateReadySummary: 'Mise à jour {version} prête — rechargez pour appliquer.',
+      reloadExtensionNow: 'Recharger maintenant',
       sidecarVersionUnknown: 'Le service local Trainer est obsolète et n’indique pas sa version (extension {extension}). Ouvrez Trainer dans VS Code ou mettez à jour le service autonome.'
     },
     de: {
@@ -687,6 +695,8 @@
       importSiteCookiesNoUrl: 'Wechsle zu einer offenen http/https-Seite, um Cookies zu importieren',
       importSiteCookiesFailed: 'Cookie-Import fehlgeschlagen: {message}',
       sidecarVersionMismatch: 'Der lokale Trainer-Dienst ({sidecar}) stimmt nicht mit dieser Erweiterung ({extension}) überein. Öffne Trainer in VS Code oder aktualisiere den eigenständigen Dienst.',
+      updateReadySummary: 'Update {version} ist bereit — jetzt neu laden.',
+      reloadExtensionNow: 'Jetzt neu laden',
       sidecarVersionUnknown: 'Der verbundene lokale Trainer-Dienst ist veraltet und meldet seine Version nicht (Erweiterung {extension}). Öffne Trainer in VS Code oder aktualisiere den eigenständigen Dienst.'
     },
     ja: {
@@ -790,6 +800,8 @@
       importSiteCookiesNoUrl: 'Cookie を取り込むには http/https ページを開いてください',
       importSiteCookiesFailed: 'ログイン Cookie の同期に失敗しました：{message}',
       sidecarVersionMismatch: '接続中の Trainer サービス（{sidecar}）がこの拡張機能（{extension}）と一致しません。VS Code で Trainer を開くか、スタンドアロンサービスを更新してください。',
+      updateReadySummary: '新しいバージョン {version} の準備ができました。',
+      reloadExtensionNow: '今すぐ再読み込み',
       sidecarVersionUnknown: '接続中のローカル Trainer サービスが古く、バージョンを報告していません（拡張機能 {extension}）。VS Code で Trainer を開くか、スタンドアロンサービスを更新してください。'
     },
     ko: {
@@ -893,6 +905,8 @@
       importSiteCookiesNoUrl: '쿠키를 가져오려면 열린 http/https 페이지로 이동하세요',
       importSiteCookiesFailed: '로그인 쿠키 동기화 실패: {message}',
       sidecarVersionMismatch: '연결된 Trainer 서비스({sidecar})가 이 확장 프로그램({extension})과 일치하지 않습니다. VS Code에서 Trainer를 열거나 독립 서비스를 업데이트하세요.',
+      updateReadySummary: '새 버전 {version}이 준비되었습니다.',
+      reloadExtensionNow: '지금 다시 로드',
       sidecarVersionUnknown: '연결된 로컬 Trainer 서비스가 오래되어 버전을 보고하지 않습니다(확장 프로그램 {extension}). VS Code에서 Trainer를 열거나 독립 서비스를 업데이트하세요.'
     },
     pt: {
@@ -996,6 +1010,8 @@
       importSiteCookiesNoUrl: 'Mude para uma página http/https aberta para importar cookies',
       importSiteCookiesFailed: 'Falha ao importar cookies de login: {message}',
       sidecarVersionMismatch: 'O serviço local do Trainer ({sidecar}) não corresponde a esta extensão ({extension}). Abra o Trainer no VS Code ou atualize o serviço independente.',
+      updateReadySummary: 'Atualização {version} pronta — recarregue para aplicar.',
+      reloadExtensionNow: 'Recarregar agora',
       sidecarVersionUnknown: 'O serviço local do Trainer está desatualizado e não informa a versão (extensão {extension}). Abra o Trainer no VS Code ou atualize o serviço independente.'
     }
   };

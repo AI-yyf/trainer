@@ -4,7 +4,7 @@
 
 Trainer 扩展可打包为 `.vsix`，并在扩展内部自带三件套：
 - 独立冻结的 Python `trainer-sidecar` 二进制（无需用户本机预装 Python 环境）；
-- 完整的 Chromium MV3 浏览器扩展包（`browser-capture/`，可在设置中**一键生成到桌面 `trainer-browser-capture.zip` 并自动打开浏览器扩展页**）；
+- 完整的 Chromium MV3 浏览器扩展包（`browser-capture/`，支持固定目录 `~/.trainer/browser-capture` **装一次永久自动热更新**，亦保留一键生成桌面 `trainer-browser-capture.zip` 备选）；
 - Remote-SSH 远端伴侣扩展（`extension/bundled/remote/trainer-workspace-companion.vsix`）。
 
 - 每个 `.vsix` 均绑定特定系统与架构；请安装与当前 VS Code Extension Host 匹配的版本，例如 `trainer-extension-1.6.7-darwin-arm64.vsix`、`trainer-extension-1.6.7-win32-x64.vsix` 或 `trainer-extension-1.6.7-linux-x64.vsix`。
@@ -39,14 +39,14 @@ npm run package:vsix --prefix extension
 2. 执行 `Developer: Reload Window` 重载窗口。
 3. 如需在 **Remote-SSH** 远端编码工作区中使用：连接远端后执行命令面板 `Trainer: Install Remote Workspace Support` 安装内置 Remote Companion 扩展——**核心 AI 大脑、API Key 与 `<LibraryRoot>` 始终留在本机，远端只运行受权限门控的只读巡检与测试验证代理**。
 
-## 一键安装浏览器扩展与网站登录态
+## 装一次永久自动更新浏览器扩展与网站登录态
 
 在 VS Code 中打开 Trainer 后：
 
-1. 打开 **设置 → 浏览器扩展与侧边栏**（或首次引导中的浏览器伴侣卡片），点击 **一键生成桌面 .zip 并打开扩展页**：
-   - 自动将含加密单次自动配对种子的 `trainer-browser-capture.zip` 生成到桌面（`~/Desktop/trainer-browser-capture.zip`），并在访达/资源管理器中高亮选中；
-   - 自动打开本机 Chromium 浏览器（Chrome / Edge / Arc / Brave / Opera / Vivaldi）的扩展管理页。
-2. 确认浏览器右上角 **「开发者模式」** 已开启，直接把桌面高亮选中的 `trainer-browser-capture.zip` **拖入浏览器扩展页**即可完成安装并免配对码自动连接（设置卡片顶部状态灯自动变绿为「已自动连接」）。
+1. **推荐（装一次永久自动更新）**：打开 **设置 → 浏览器扩展与侧边栏**，点击 **「准备自动更新目录（推荐：装一次永久自动更新）」**：
+   - 自动将新版扩展与单次免密握手同步到 `~/.trainer/browser-capture/`，打开该目录并自动拉起浏览器扩展管理页；
+   - 开启右上角 **「开发者模式」**，点 **「加载已解压的扩展程序」** 选中 `~/.trainer/browser-capture/` 一次即可完成安装并免密连接；以后每次升级 Trainer，VS Code 启动时会自动静默同步目录，扩展自动安全热重载（侧边栏开启时不打断对话，并在弹窗提供「立即热重载更新」）。
+2. **备选（桌面 `.zip` 拖入）**：也可点击旁边的 **「一键生成桌面 .zip 并打开扩展页」**，将桌面高亮的 `trainer-browser-capture.zip` 拖入浏览器扩展页安装。
 3. **网站登录态同步（免导出 Cookie 文件）**：
    - **推荐方式一**：点击设置中的 **「打开网站直接登录（推荐）」**，输入网址（或留空回车）直接登录一次，Trainer 即自动复用该登录态；
    - **推荐方式二**：在你日常浏览器打开已登录的网站，点击工具栏 Trainer 图标，在弹窗主卡片直接点击 **「导入本站登录 Cookie」** 1 秒同步（所有凭据以 `0o600` 权限仅存 `~/.trainer/runtime/`，绝不写入项目仓）。
@@ -71,7 +71,7 @@ npm run package:vsix --prefix extension
 
 - 侧边栏能开但发送失败：检查 `设置 → 连接` 中的协议、模型与 API Key，必要时开启 **忽略系统代理（直连）**。
 - Sidecar 启动异常：打开 VS Code `Output` 面板切到 `Trainer` 查看实时日志。
-- 浏览器扩展提示未配对或连到旧版独立服务：在 VS Code 中点击一次 **「一键生成桌面 .zip 并打开扩展页」**，把新生成的桌面 `trainer-browser-capture.zip` 拖进浏览器覆盖安装即可（桌面包已隔离旧版独立服务配置并内置持久化单次握手）。
+- 浏览器扩展提示未配对或版本不一致：如使用固定目录模式，重载 VS Code 后扩展会自动热更新（或点击弹窗「立即热重载更新」）；如曾拖入 `.zip` 快照，改用「准备自动更新目录」通过「加载已解压的扩展程序」选中 `~/.trainer/browser-capture` 即可一劳永逸。
 
 ## 数据目录（统一 `<LibraryRoot>` 单根存储）
 

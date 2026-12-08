@@ -28,6 +28,9 @@ const elements = {
   queueDeliver: document.getElementById('queue-deliver'),
   queueClear: document.getElementById('queue-clear'),
   queueFeedback: document.getElementById('queue-feedback'),
+  updateBanner: document.getElementById('update-banner'),
+  updateSummary: document.getElementById('update-summary'),
+  reloadExtension: document.getElementById('reload-extension'),
   notice: document.getElementById('notice'),
   moreToggle: document.getElementById('more-toggle'),
   moreOptions: document.getElementById('more-options'),
@@ -179,6 +182,20 @@ function renderState(state) {
             : t('queueDeliverCurrent');
         }
       }
+    }
+  }
+
+  if (elements.updateBanner) {
+    const updateReady = Boolean(state && state.autoUpdatePending);
+    elements.updateBanner.hidden = !updateReady;
+    if (updateReady && elements.updateSummary) {
+      const nextVersion = String(state.autoUpdateVersion || state.sidecarVersion || '').trim();
+      elements.updateSummary.textContent = t('updateReadySummary', {
+        version: nextVersion ? `v${nextVersion}` : ''
+      });
+    }
+    if (elements.reloadExtension) {
+      elements.reloadExtension.disabled = !updateReady;
     }
   }
 
@@ -535,6 +552,18 @@ if (elements.queueDeliver) {
 if (elements.queueClear) {
   elements.queueClear.addEventListener('click', () => {
     void clearPendingQueue();
+  });
+}
+
+if (elements.reloadExtension) {
+  elements.reloadExtension.addEventListener('click', async () => {
+    elements.reloadExtension.disabled = true;
+    const result = await send({ type: 'trainer:reload-extension' });
+    if (result && result.ok) {
+      window.close();
+    } else {
+      elements.reloadExtension.disabled = false;
+    }
   });
 }
 
