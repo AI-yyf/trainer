@@ -331,8 +331,12 @@ def _find_upward_in_sandbox(start: Path, sandbox_root: Path, filename: str) -> P
         current = current.parent
 
 
+def _is_windows_platform() -> bool:
+    return os.name == "nt"
+
+
 def _tsc_bin_rel_candidates() -> tuple[str, ...]:
-    if os.name == "nt":
+    if _is_windows_platform():
         return (
             "node_modules/.bin/tsc.cmd",
             "node_modules/.bin/tsc.exe",
@@ -373,7 +377,7 @@ def _resolve_project_venv_python(
     resolved_project = project_root.resolve()
     rel_candidates = (
         (".venv/Scripts/python.exe", "venv/Scripts/python.exe")
-        if os.name == "nt"
+        if _is_windows_platform()
         else (".venv/bin/python", ".venv/bin/python3", "venv/bin/python", "venv/bin/python3")
     )
     if target_path is not None:

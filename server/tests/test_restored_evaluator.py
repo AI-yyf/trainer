@@ -1273,7 +1273,7 @@ def test_code_toolchain_planner_discovers_project_venv_and_windows_tsc_cmd(
     target_py.parent.mkdir(parents=True)
     target_py.write_text("x = 1\n", encoding="utf-8")
 
-    monkeypatch.setattr("app.evaluator.verifiers.os.name", "posix")
+    monkeypatch.setattr("app.evaluator.verifiers._is_windows_platform", lambda: False)
     monkeypatch.setattr("app.evaluator.verifiers.sys.frozen", True, raising=False)
     commands = CodeToolchainPlanner().plan(
         EvaluationRequest(
@@ -1288,7 +1288,10 @@ def test_code_toolchain_planner_discovers_project_venv_and_windows_tsc_cmd(
     assert commands[2].argv[0] == str(venv_python.resolve())
     assert commands[2].argv[1:3] == ["-m", "pytest"]
 
-    # 2. On Windows, local node_modules/.bin/tsc.cmd is preferred over the POSIX shell shim.
+    # 2. On Windows, .venv/Scripts/python.exe and local node_modules/.bin/tsc.cmd are preferred.
+    win_venv_python = project_root / ".venv" / "Scripts" / "python.exe"
+    win_venv_python.parent.mkdir(parents=True)
+    win_venv_python.write_text("", encoding="utf-8")
     tsc_shim = project_root / "node_modules" / ".bin" / "tsc"
     tsc_cmd = project_root / "node_modules" / ".bin" / "tsc.cmd"
     tsc_shim.parent.mkdir(parents=True)
@@ -1297,6 +1300,15 @@ def test_code_toolchain_planner_discovers_project_venv_and_windows_tsc_cmd(
     target_ts = project_root / "src" / "index.ts"
     target_ts.write_text("export const x: number = 1;\n", encoding="utf-8")
 
-    monkeypatch.setattr("app.evaluator.verifiers.os.name", "nt")
+    monkeypatch.setattr("app.evaluator.verifiers._is_windows_platform", lambda: True)
+    win_commands = CodeToolchainPlanner().plan(
+        EvaluationRequest(
+            spec=TaskSpec(id="t-venv-win", title="Verify win venv", objective="Verify"),
+            workspace=str(sandbox_root),
+            project_root=str(project_root),
+            target_path=str(target_py),
+        )
+    )
+    assert win_commands[0].argv[0] == str(win_venv_python.resolve())
     resolved_tsc = _resolve_tsc_bin(target_ts, sandbox_root, project_root)
     assert resolved_tsc == str(tsc_cmd.resolve())

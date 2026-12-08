@@ -382,7 +382,7 @@ async function resolveVerificationPython(context: CommandContext, resource: vsco
     ...(root ? ['.venv', 'venv', 'server/.venv'].flatMap(folder => [
       path.join(root, folder, 'bin', 'python'), path.join(root, folder, 'Scripts', 'python.exe'),
     ]) : []),
-    configured && root ? configured.replace(/\$\{workspaceFolder\}/g, root) : configured];
+    configured && root ? configured.replace(/\$\{workspaceFolder\}/g, () => root) : configured];
   const selected = candidates.find(candidate => candidate && fs.existsSync(candidate) && fs.statSync(candidate).isFile());
   context.outputChannel?.appendLine(`[verification-python] ${selected ?? 'No workspace interpreter found'}`);
   return selected;

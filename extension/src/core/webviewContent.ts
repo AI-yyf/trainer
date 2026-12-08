@@ -9,6 +9,15 @@ import { toBootstrapPayload } from './workbenchData';
 
 type WorkbenchWebviewSurface = 'sidebar' | 'editor';
 
+function serializeScriptJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 export async function buildWorkbenchHtml(
   extensionContext: vscode.ExtensionContext,
   webview: vscode.Webview,
@@ -18,7 +27,7 @@ export async function buildWorkbenchHtml(
   const distDir = path.join(extensionContext.extensionPath, 'webview', 'dist');
   const htmlPath = path.join(distDir, 'index.html');
   const nonce = createNonce();
-  const bootstrap = JSON.stringify(toBootstrapPayload(state)).replace(/</g, '\\u003c');
+  const bootstrap = serializeScriptJson(toBootstrapPayload(state));
   // The webview adapts surface controls (expand vs. collapse) from this flag;
   // it is not state, so it stays out of the ACK-governed bootstrap payload.
   const surface: WorkbenchWebviewSurface = options?.surface ?? 'sidebar';
@@ -33,7 +42,7 @@ export async function buildWorkbenchHtml(
 
     html = html.replace(
       /<head>/i,
-      `<head>
+      () => `<head>
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; img-src ${webview.cspSource} https: http://127.0.0.1:* http://localhost:* data: blob:; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource} data:; script-src ${webview.cspSource} 'nonce-${nonce}'; worker-src blob:; form-action 'none'; connect-src https: http://127.0.0.1:* http://localhost:*;"
@@ -41,7 +50,7 @@ export async function buildWorkbenchHtml(
     );
     html = html.replace(
       /<\/head>/i,
-      `    <style nonce="${nonce}">
+      () => `    <style nonce="${nonce}">
       html, body, #root {
         min-height: 100%;
         height: 100%;
@@ -107,10 +116,17 @@ export async function buildWorkbenchHtml(
     );
     // Vite emits external module scripts without a nonce. VS Code webviews
     // enforce the CSP above on external scripts as well as inline scripts.
-    html = html.replace(/<script(?![^>]*\bnonce=)([^>]*)>/gi, `<script nonce="${nonce}"$1>`);
+    // Always pass replacer functions to String.prototype.replace when splicing
+    // dynamic data (especially serialized JSON): string replacements interpret
+    // $&, $`, $', $$, and $1..$99, which turns LaTeX like "`$... $`" into a
+    // premature </script> breakout and corrupts "$$" display math.
+    html = html.replace(
+      /<script(?![^>]*\bnonce=)([^>]*)>/gi,
+      (_match, attrs: string) => `<script nonce="${nonce}"${attrs}>`,
+    );
     html = html.replace(
       /<body([^>]*)>/i,
-      `<body$1>
+      (_match, attrs: string) => `<body${attrs}>
     <script nonce="${nonce}">
       window.__TRAINER_BOOTSTRAP__ = ${bootstrap};
       window.__TRAINER_SURFACE__ = "${surface}";
@@ -119,7 +135,7 @@ export async function buildWorkbenchHtml(
     );
     html = html.replace(
       /<div id="root"><\/div>/i,
-      `<div id="root"><div class="trainer-webview-fallback" aria-hidden="true"></div></div>`,
+      () => `<div id="root"><div class="trainer-webview-fallback" aria-hidden="true"></div></div>`,
     );
     return html;
   }
