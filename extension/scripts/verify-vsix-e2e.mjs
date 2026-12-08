@@ -545,15 +545,15 @@ writeProgress();
     const base = error && error.stack ? error.stack : String(error);
     const extras = [];
     if (error && typeof error.statusCode === "number") {
-      extras.push(`statusCode=${error.statusCode}`);
+      extras.push("statusCode=" + String(error.statusCode));
     }
     if (error && typeof error.code === "string" && error.code.trim()) {
-      extras.push(`code=${error.code.trim()}`);
+      extras.push("code=" + error.code.trim());
     }
     if (error && typeof error.detail === "string" && error.detail.trim()) {
-      extras.push(`detail=${error.detail.trim()}`);
+      extras.push("detail=" + error.detail.trim());
     }
-    return extras.length ? `${base}\n[${extras.join(" | ")}]` : base;
+    return extras.length ? base + "\\n[" + extras.join(" | ") + "]" : base;
   };
 
   const record = async (name, fn, options = {}) => {
@@ -2198,7 +2198,8 @@ writeProgress();
             // A real model can return a card rejected by the domain validator.
             // Retry the same public request; retain the real accepted card and
             // report the attempt count. Never substitute a fixture card.
-            const errorSignal = `${String(error)} ${error && typeof error.detail === "string" ? error.detail : ""}`;
+            const errorSignal =
+              String(error) + " " + (error && typeof error.detail === "string" ? error.detail : "");
             if (attempt === 3 || !errorSignal.includes("model-authored card was not accepted")) throw error;
             await sleep(500);
           }
