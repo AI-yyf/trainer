@@ -771,3 +771,70 @@ test('installBrowserCaptureCommand deduplicates concurrent clicks and respects b
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('syncInstalledCaptureBundleOnStartup silently updates staged unpacked folder without touching clean machines', () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-capture-autosync-'));
+  const prevInstallDir = process.env.TRAINER_BROWSER_CAPTURE_INSTALL_DIR;
+  try {
+    const extRoot = path.join(tempRoot, 'ext');
+    const bundleDir = path.join(extRoot, 'browser-capture');
+    const installDir = path.join(tempRoot, 'managed-capture');
+    fs.mkdirSync(bundleDir, { recursive: true });
+    fs.writeFileSync(path.join(bundleDir, 'manifest.json'), JSON.stringify({ manifest_version: 3, version: '1.6.8' }));
+    fs.writeFileSync(path.join(bundleDir, 'background.js'), 'console.log("v1.6.8");\n');
+    fs.writeFileSync(
+      path.join(bundleDir, 'trainer-browser-capture.json'),
+      JSON.stringify({ schemaVersion: 1, name: 'trainer-capture', version: '1.6.8', fileCount: 2, contentHash: 'hash-168' }),
+    );
+    process.env.TRAINER_BROWSER_CAPTURE_INSTALL_DIR = installDir;
+
+    const commandsMod = loadWithVscodeMock(commandsPath, {
+      Uri: { joinPath: (base, ...segs) => ({ fsPath: path.join(base.fsPath, ...segs) }) },
+    });
+    const logs = [];
+    const ctx = {
+      extensionContext: { extensionUri: { fsPath: extRoot } },
+      outputChannel: { appendLine: (line) => logs.push(line) },
+    };
+
+    // 1. Clean machine (no existing manifest.json in installDir): must NOT create directory.
+    const skipped = commandsMod.syncInstalledCaptureBundleOnStartup(ctx);
+    assert.equal(skipped.synced, false);
+    assert.equal(skipped.updated, false);
+    assert.equal(fs.existsSync(installDir), false);
+
+    // 2. Existing unpacked install (older version + browser-home.json): must silently update and preserve browser-home.json.
+    fs.mkdirSync(installDir, { recursive: true });
+    fs.writeFileSync(path.join(installDir, 'manifest.json'), JSON.stringify({ manifest_version: 3, version: '1.6.7' }));
+    fs.writeFileSync(path.join(installDir, 'background.js'), 'console.log("v1.6.7");\n');
+    fs.writeFileSync(path.join(installDir, 'obsolete.js'), 'old\n');
+    fs.writeFileSync(path.join(installDir, 'browser-home.json'), '{"baseUrl":"http://127.0.0.1:34880"}');
+    fs.writeFileSync(
+      path.join(installDir, 'trainer-browser-capture.json'),
+      JSON.stringify({ schemaVersion: 1, name: 'trainer-capture', version: '1.6.7', fileCount: 2, contentHash: 'hash-167' }),
+    );
+
+    const synced = commandsMod.syncInstalledCaptureBundleOnStartup(ctx);
+    assert.equal(synced.synced, true);
+    assert.equal(synced.updated, true);
+    assert.equal(synced.previousVersion, '1.6.7');
+    assert.equal(synced.version, '1.6.8');
+    assert.equal(synced.contentHash, 'hash-168');
+    assert.equal(fs.existsSync(path.join(installDir, 'obsolete.js')), false);
+    assert.equal(fs.existsSync(path.join(installDir, 'browser-home.json')), true);
+    assert.match(fs.readFileSync(path.join(installDir, 'background.js'), 'utf8'), /v1\.6\.8/);
+    assert.ok(logs.some((line) => line.includes('auto-synced unpacked extension')));
+
+    // 3. Second run with identical bytes reports updated=false and does not rewrite.
+    const second = commandsMod.syncInstalledCaptureBundleOnStartup(ctx);
+    assert.equal(second.synced, true);
+    assert.equal(second.updated, false);
+  } finally {
+    if (prevInstallDir === undefined) {
+      delete process.env.TRAINER_BROWSER_CAPTURE_INSTALL_DIR;
+    } else {
+      process.env.TRAINER_BROWSER_CAPTURE_INSTALL_DIR = prevInstallDir;
+    }
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});

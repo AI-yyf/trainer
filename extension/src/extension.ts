@@ -3,7 +3,10 @@ import * as vscode from 'vscode';
 import { registerCommands } from './commands';
 import { hostCommandCopy, resolveHostCommandLanguage } from './commands/hostCommandCopy';
 import { sidecarStatusMessage } from './core/sidecarStatusCopy';
-import { maybePromptCaptureOnboarding } from './commands/browserCaptureCommands';
+import {
+  maybePromptCaptureOnboarding,
+  syncInstalledCaptureBundleOnStartup,
+} from './commands/browserCaptureCommands';
 import { createBrowserCaptureRuntime } from './browserCapture/runtime';
 import { evaluatePublishedFileCommand } from './commands/evaluationCommands';
 import { invalidateActiveTrainerStreams } from './commands/sessionCommands';
@@ -664,6 +667,16 @@ export async function activate(
   );
 
   outputChannel.appendLine('[activation] Trainer extension host activated');
+  // Keep an already-staged `~/.trainer/browser-capture` directory synced with
+  // the running VSIX in the background so unpacked Chromium installs auto-update
+  // without re-dragging a ZIP on every Trainer upgrade.
+  const captureAutoSyncTimer = setTimeout(() => {
+    try {
+      syncInstalledCaptureBundleOnStartup(commandContext);
+    } catch (error: unknown) {
+      outputChannel.appendLine(`[browser-capture] startup auto-sync failed: ${String(error)}`);
+    }
+  }, 1_500);
   // First-run browser-capture onboarding (owner direction, T-0050): deferred
   // so first paint never waits on it, exactly-once via the global-state flag
   // written inside maybePromptCaptureOnboarding before the prompt renders.
@@ -673,7 +686,10 @@ export async function activate(
     });
   }, 4_000);
   extensionContext.subscriptions.push({
-    dispose: () => clearTimeout(captureOnboardingTimer),
+    dispose: () => {
+      clearTimeout(captureAutoSyncTimer);
+      clearTimeout(captureOnboardingTimer);
+    },
   });
   const restoredSessionId = getPersistedWorkspaceSessionId(
     extensionContext,

@@ -36,12 +36,17 @@ function loadVersionedWorker({
   storage = {},
   manifestVersion = '1.6.7',
   browserHome = null,
+  installType = '',
+  ownBundleMarker = null,
+  openContexts = [],
   respond = () => undefined,
 } = {}) {
   const sharedSource = fs.readFileSync(path.join(EXTENSION_ROOT, 'shared.js'), 'utf8');
   const backgroundSource = fs.readFileSync(path.join(EXTENSION_ROOT, 'background.js'), 'utf8');
   const listeners = {};
   const requests = [];
+  const reloadCalls = [];
+  let activeOpenContexts = openContexts;
 
   const chrome = {
     contextMenus: {
@@ -72,10 +77,19 @@ function loadVersionedWorker({
     runtime: {
       getURL: (rel) => `chrome-extension://trainer/${rel}`,
       getManifest: () => ({ version: manifestVersion }),
+      getContexts: async () => activeOpenContexts,
+      reload: () => { reloadCalls.push({ at: Date.now() }); },
       onMessage: { addListener: (fn) => { listeners.message = fn; } },
       onInstalled: { addListener: (fn) => { listeners.installed = fn; } },
       onStartup: { addListener: (fn) => { listeners.startup = fn; } },
     },
+    ...(installType
+      ? {
+          management: {
+            getSelf: async () => ({ installType, version: manifestVersion }),
+          },
+        }
+      : {}),
     commands: { onCommand: { addListener: () => undefined } },
     sidePanel: {
       open: async () => undefined,
@@ -88,7 +102,11 @@ function loadVersionedWorker({
     },
     scripting: { executeScript: async () => [{ result: { selection: '', anchor: '' } }] },
     notifications: { create: async () => 'n', onClicked: { addListener: () => undefined } },
-    alarms: { get: async () => undefined, create: () => undefined, onAlarm: { addListener: () => undefined } },
+    alarms: {
+      get: async () => undefined,
+      create: () => undefined,
+      onAlarm: { addListener: (fn) => { listeners.alarm = fn; } },
+    },
     action: { setBadgeText: async () => undefined, setBadgeBackgroundColor: async () => undefined },
     i18n: { getUILanguage: () => 'en-US' },
   };
@@ -125,6 +143,17 @@ function loadVersionedWorker({
       if (target === 'chrome-extension://trainer/bootstrap-pair.json') {
         return { ok: false, status: 404, json: async () => null, text: async () => '' };
       }
+      if (target === 'chrome-extension://trainer/trainer-browser-capture.json') {
+        if (!ownBundleMarker) {
+          return { ok: false, status: 404, json: async () => null, text: async () => '' };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ownBundleMarker,
+          text: async () => JSON.stringify(ownBundleMarker),
+        };
+      }
       const req = {
         url: target,
         method: (init && init.method) || 'GET',
@@ -159,7 +188,15 @@ function loadVersionedWorker({
     });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
-  return { send, settle, storage, requests };
+  return {
+    send,
+    settle,
+    storage,
+    requests,
+    reloadCalls,
+    setOpenContexts: (next) => { activeOpenContexts = next; },
+    triggerAlarm: (name) => { listeners.alarm?.({ name }); },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -710,4 +747,125 @@ test('popup.js surfaces an honest localized version-mismatch notice when state.v
   assert.equal(noticeEl.hidden, false);
   assert.match(noticeEl.textContent, /1\.6\.4/);
   assert.match(noticeEl.textContent, /1\.6\.7/);
+});
+
+test('evaluateUnpackedAutoReload gates reloads by installType, version/hash advance, and loop guard', () => {
+  assert.equal(
+    TrainerCapture.evaluateUnpackedAutoReload({
+      installType: 'normal',
+      currentVersion: '1.6.7',
+      stagedVersion: '1.6.8',
+    }).shouldReload,
+    false,
+  );
+  assert.deepEqual(
+    TrainerCapture.evaluateUnpackedAutoReload({
+      installType: 'development',
+      currentVersion: '1.6.7',
+      stagedVersion: '1.6.8',
+      stagedHash: 'hash-new',
+    }),
+    { shouldReload: true, reason: 'newer_version', targetVersion: '1.6.8', targetHash: 'hash-new' },
+  );
+  assert.deepEqual(
+    TrainerCapture.evaluateUnpackedAutoReload({
+      installType: 'development',
+      currentVersion: '1.6.7',
+      currentHash: 'hash-old',
+      stagedVersion: '1.6.7',
+      stagedHash: 'hash-new',
+    }),
+    { shouldReload: true, reason: 'updated_bundle_hash', targetVersion: '1.6.7', targetHash: 'hash-new' },
+  );
+  assert.equal(
+    TrainerCapture.evaluateUnpackedAutoReload({
+      installType: 'development',
+      currentVersion: '1.6.7',
+      currentHash: 'hash-old',
+      stagedVersion: '1.6.8',
+      stagedHash: 'hash-new',
+      lastAttempt: {
+        fromVersion: '1.6.7',
+        fromHash: 'hash-old',
+        targetVersion: '1.6.8',
+        targetHash: 'hash-new',
+      },
+    }).reason,
+    'already_attempted',
+  );
+});
+
+test('unpacked extension auto-reloads on staged update, defers while Side Panel is open, and never loops', async () => {
+  const sharedStorage = {
+    [AUTH_KEYS.baseUrl]: 'http://127.0.0.1:8765',
+    [AUTH_KEYS.credential]: 'tok-live',
+    [AUTH_KEYS.workspaceId]: 'ws-auto',
+  };
+  const respondWithStaged = (stagedVersion, stagedHash) => (req) => {
+    if (req.url === 'http://127.0.0.1:8765/browser/status') {
+      return {
+        status: 200,
+        body: {
+          workspace_id: 'ws-auto',
+          workspace_name: 'Trainer',
+          library_count: 2,
+          sidecar_version: stagedVersion,
+          staged_extension_version: stagedVersion,
+          staged_extension_hash: stagedHash,
+          runtime_mode: 'vscode',
+        },
+      };
+    }
+    return undefined;
+  };
+
+  // 1. While Side Panel is open, alarm poll defers reload instead of interrupting chat.
+  const worker1 = loadVersionedWorker({
+    storage: sharedStorage,
+    manifestVersion: '1.6.7',
+    installType: 'development',
+    ownBundleMarker: { version: '1.6.7', contentHash: 'hash-old' },
+    openContexts: [{ contextType: 'SIDE_PANEL' }],
+    respond: respondWithStaged('1.6.8', 'hash-new'),
+  });
+  worker1.triggerAlarm('trainer-capture-flush');
+  await worker1.settle();
+  assert.equal(worker1.reloadCalls.length, 0, 'must not reload while Side Panel is open');
+
+  // 2. Once Side Panel closes, next flush alarm reloads silently and records loop guard.
+  worker1.setOpenContexts([]);
+  worker1.triggerAlarm('trainer-capture-flush');
+  await worker1.settle();
+  assert.equal(worker1.reloadCalls.length, 1, 'must auto-reload once UI is closed');
+  assert.equal(sharedStorage['trainerCapture.autoReloadAttempt'].targetVersion, '1.6.8');
+
+  // 3. If the reload came back at the same 1.6.7 version/hash (e.g. copied ZIP install),
+  // a fresh worker must NOT reload again for the same target.
+  const worker2 = loadVersionedWorker({
+    storage: sharedStorage,
+    manifestVersion: '1.6.7',
+    installType: 'development',
+    ownBundleMarker: { version: '1.6.7', contentHash: 'hash-old' },
+    openContexts: [],
+    respond: respondWithStaged('1.6.8', 'hash-new'),
+  });
+  worker2.triggerAlarm('trainer-capture-flush');
+  await worker2.settle();
+  assert.equal(worker2.reloadCalls.length, 0, 'loop guard must stop repeated reload attempts');
+
+  // 4. Store installs (`normal`) never self-reload.
+  const storeWorker = loadVersionedWorker({
+    storage: {
+      [AUTH_KEYS.baseUrl]: 'http://127.0.0.1:8765',
+      [AUTH_KEYS.credential]: 'tok-store',
+      [AUTH_KEYS.workspaceId]: 'ws-auto',
+    },
+    manifestVersion: '1.6.7',
+    installType: 'normal',
+    openContexts: [],
+    respond: respondWithStaged('1.6.8', 'hash-new'),
+  });
+  storeWorker.triggerAlarm('trainer-capture-flush');
+  await storeWorker.settle();
+  assert.equal(storeWorker.reloadCalls.length, 0);
 });

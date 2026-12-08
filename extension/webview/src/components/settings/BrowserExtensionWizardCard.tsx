@@ -16,6 +16,8 @@ interface BrowserWizardCopy {
   step1Title: string;
   step1Generating: string;
   step1Regenerate: string;
+  step1PrepareUnpacked: string;
+  step1DoneUnpacked: string;
   step1Done: string;
   step1DoneWithBrowser: string;
   step1ErrorFallback: string;
@@ -45,6 +47,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step1Title: "① 一键准备（自动生成桌面 .zip 并打开浏览器扩展页）",
     step1Generating: "正在准备桌面 .zip 并打开扩展页...",
     step1Regenerate: "重新生成桌面 .zip 并打开扩展页",
+    step1PrepareUnpacked: "准备自动更新目录（推荐：装一次永久自动更新）",
+    step1DoneUnpacked: "已同步固定目录并打开扩展页：点「加载已解压的扩展程序」选中下方目录，以后升级 Trainer 会自动热更新",
     step1Done: "已将 trainer-browser-capture.zip 生成到桌面并选中，请拖入浏览器扩展页",
     step1DoneWithBrowser: "已生成桌面 .zip 并自动为你打开浏览器扩展页，直接拖入即可！",
     step1ErrorFallback: "生成扩展安装包失败，请重试",
@@ -57,8 +61,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step2AutoNote: "拖入后扩展自动凭内置握手连接（无需配对码），上方状态将自动变绿；点工具栏 Trainer 图标即可打开侧边栏或一键同步本站登录态。",
     openExtensionsPage: "打开浏览器扩展页",
     manualPairCode: "手动获取 6 位配对码",
-    fallbackSummary: "备选：手动加载已解压目录",
-    fallbackDetail: "如果浏览器策略限制拖入 .zip，可点「加载已解压的扩展程序」并选择：",
+    fallbackSummary: "推荐：加载固定目录（装一次，以后自动更新）",
+    fallbackDetail: "在浏览器扩展页开启开发者模式，点「加载已解压的扩展程序」选择下方固定目录；以后每次升级 Trainer 都会自动同步并热更新，无需重装：",
     copyDone: "已复制",
     cookiesSummary: "网站登录态（直接登录 · 免导 Cookie 文件）",
   },
@@ -72,6 +76,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step1Title: "1. One-click prep (saves .zip to Desktop & opens extensions page)",
     step1Generating: "Preparing Desktop .zip & opening browser...",
     step1Regenerate: "Refresh Desktop .zip & Open Extensions Page",
+    step1PrepareUnpacked: "Prepare Auto-Update Folder (Recommended: install once)",
+    step1DoneUnpacked: "Synced fixed folder & opened extensions page — click Load unpacked and pick the folder below for automatic updates",
     step1Done: "Saved trainer-browser-capture.zip to Desktop and highlighted it — drop it into your browser",
     step1DoneWithBrowser: "Saved Desktop .zip and opened your browser's extensions page — just drag & drop!",
     step1ErrorFallback: "Could not create extension package. Try again.",
@@ -84,8 +90,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step2AutoNote: "Once dropped, the extension connects automatically via its built-in handshake and the badge above turns green. Click the Trainer toolbar icon for Side Panel or 1-click site login sync.",
     openExtensionsPage: "Open Extensions Page",
     manualPairCode: "Show 6-Digit Pairing Code",
-    fallbackSummary: "Fallback: load unpacked folder manually",
-    fallbackDetail: "If browser policy blocks .zip drag-and-drop, click Load unpacked and pick:",
+    fallbackSummary: "Recommended: load fixed folder (auto-updates after 1 install)",
+    fallbackDetail: "Turn on Developer Mode, click Load unpacked, and select this fixed folder once; future Trainer upgrades sync and hot-reload automatically:",
     copyDone: "Copied",
     cookiesSummary: "Website Sign-In (Direct login · no cookie exports)",
   },
@@ -99,6 +105,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step1Title: "1. Preparación en 1 clic (guarda .zip en Escritorio y abre extensiones)",
     step1Generating: "Preparando .zip en el Escritorio...",
     step1Regenerate: "Regenerar .zip y abrir extensiones",
+    step1PrepareUnpacked: "Preparar carpeta autoactualizable (Recomendado)",
+    step1DoneUnpacked: "Carpeta sincronizada y página abierta: pulsa «Cargar descomprimida» y elige la ruta inferior para actualizaciones automáticas",
     step1Done: "trainer-browser-capture.zip guardado en el Escritorio — arrástralo al navegador",
     step1DoneWithBrowser: ".zip guardado en Escritorio y página de extensiones abierta — ¡solo arrástralo!",
     step1ErrorFallback: "No se pudo generar el paquete. Inténtalo de nuevo.",
@@ -111,8 +119,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step2AutoNote: "Al soltarlo se instala y conecta automáticamente sin código. Pulsa el icono de Trainer para abrir el panel lateral o sincronizar tu sesión web.",
     openExtensionsPage: "Abrir página de extensiones",
     manualPairCode: "Ver código de 6 dígitos",
-    fallbackSummary: "Alternativa: cargar carpeta descomprimida",
-    fallbackDetail: "Si tu navegador bloquea arrastrar .zip, pulsa «Cargar descomprimida» y elige:",
+    fallbackSummary: "Recomendado: cargar carpeta fija (actualización automática)",
+    fallbackDetail: "Pulsa «Cargar descomprimida» y elige esta carpeta fija una vez; las futuras versiones de Trainer se sincronizarán y recargarán solas:",
     copyDone: "Copiado",
     cookiesSummary: "Inicio de sesión web (acceso directo sin exportar cookies)",
   },
@@ -126,6 +134,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step1Title: "1. Préparation en 1 clic (crée le .zip sur le Bureau et ouvre les extensions)",
     step1Generating: "Création du .zip sur le Bureau...",
     step1Regenerate: "Régénérer le .zip et ouvrir les extensions",
+    step1PrepareUnpacked: "Préparer le dossier auto-mis à jour (Recommandé)",
+    step1DoneUnpacked: "Dossier synchronisé et page ouverte : cliquez sur « Charger l’extension non empaquetée » sur ce dossier pour les mises à jour automatiques",
     step1Done: "trainer-browser-capture.zip prêt sur le Bureau — glissez-le dans le navigateur",
     step1DoneWithBrowser: ".zip prêt sur le Bureau et page d’extensions ouverte — glissez-déposez simplement !",
     step1ErrorFallback: "Impossible de générer le paquet. Réessayez.",
@@ -138,8 +148,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step2AutoNote: "Dès le dépôt, l’extension s’installe et se connecte automatiquement. Cliquez sur l’icône Trainer pour le panneau latéral ou la synchro de session.",
     openExtensionsPage: "Ouvrir la page des extensions",
     manualPairCode: "Afficher le code à 6 chiffres",
-    fallbackSummary: "Alternative : charger le dossier non empaqueté",
-    fallbackDetail: "Si le glisser-déposer .zip est bloqué, cliquez sur « Charger l’extension non empaquetée » :",
+    fallbackSummary: "Recommandé : dossier fixe (mise à jour automatique)",
+    fallbackDetail: "Cliquez sur « Charger l’extension non empaquetée » sur ce dossier fixe une fois ; les futures versions se synchronisent et rechargent seules :",
     copyDone: "Copié",
     cookiesSummary: "Connexion aux sites (connexion directe sans export)",
   },
@@ -153,6 +163,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step1Title: "1. 1-Klick-Start (speichert .zip auf Desktop & öffnet Erweiterungsseite)",
     step1Generating: "Erstelle Desktop-.zip & öffne Browser...",
     step1Regenerate: "Desktop-.zip neu erstellen & Seite öffnen",
+    step1PrepareUnpacked: "Auto-Update-Ordner vorbereiten (Empfohlen: 1× laden)",
+    step1DoneUnpacked: "Ordner synchronisiert & Seite geöffnet: „Entpackte Erweiterung laden“ wählen, danach aktualisiert sie sich automatisch",
     step1Done: "trainer-browser-capture.zip auf dem Desktop gespeichert — einfach in den Browser ziehen",
     step1DoneWithBrowser: "Desktop-.zip bereit & Erweiterungsseite geöffnet — einfach hineinziehen!",
     step1ErrorFallback: "Erweiterungspaket konnte nicht erstellt werden. Bitte erneut versuchen.",
@@ -165,8 +177,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step2AutoNote: "Nach dem Ziehen verbindet sich die Erweiterung automatisch und der Status oben wird grün. Über das Trainer-Symbol öffnest du Seitenleiste und 1-Klick-Login-Sync.",
     openExtensionsPage: "Erweiterungsseite öffnen",
     manualPairCode: "6-stelligen Kopplungscode zeigen",
-    fallbackSummary: "Alternative: entpackten Ordner manuell laden",
-    fallbackDetail: "Falls .zip-Drag-and-Drop gesperrt ist, „Entpackte Erweiterung laden“ wählen:",
+    fallbackSummary: "Empfohlen: festen Ordner laden (automatische Updates)",
+    fallbackDetail: "Einmalig „Entpackte Erweiterung laden“ für diesen Ordner wählen; künftige Trainer-Updates synchronisieren und laden automatisch neu:",
     copyDone: "Kopiert",
     cookiesSummary: "Website-Anmeldung (Direkt-Login ohne Cookie-Export)",
   },
@@ -180,6 +192,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step1Title: "① 1 クリック準備（デスクトップに .zip 生成＋拡張ページを自動起動）",
     step1Generating: "デスクトップに .zip を準備中...",
     step1Regenerate: "デスクトップ .zip を再生成して拡張ページを開く",
+    step1PrepareUnpacked: "自動更新フォルダーを準備（推奨：1 回読み込みで自動更新）",
+    step1DoneUnpacked: "固定フォルダーを同期し拡張ページを開きました。「パッケージ化されていない拡張機能を読み込む」で下のパスを選ぶと次回から自動更新されます",
     step1Done: "デスクトップに trainer-browser-capture.zip を生成しました。拡張ページへドラッグしてください",
     step1DoneWithBrowser: "デスクトップに .zip を生成し拡張ページを開きました — そのままドラッグするだけです！",
     step1ErrorFallback: "拡張パッケージの生成に失敗しました。もう一度お試しください。",
@@ -192,8 +206,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step2AutoNote: "ドロップ後すぐに自動接続され、上のバッジが緑になります。ツールバーの Trainer アイコンからサイドパネルや 1 クリックログイン同期が使えます。",
     openExtensionsPage: "拡張機能ページを開く",
     manualPairCode: "6 桁ペアリングコードを表示",
-    fallbackSummary: "代替手順: 展開済みフォルダーを手動で読み込む",
-    fallbackDetail: ".zip のドラッグが制限されている場合は次を選択:",
+    fallbackSummary: "推奨：固定フォルダーを読み込む（以後は自動更新）",
+    fallbackDetail: "「パッケージ化されていない拡張機能を読み込む」で下の固定パスを 1 回選ぶと、今後の Trainer 更新時に自動で同期・再読み込みされます：",
     copyDone: "コピー済",
     cookiesSummary: "サイトログイン連携（直接ログイン・書き出し不要）",
   },
@@ -207,6 +221,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step1Title: "① 원클릭 준비 (바탕화면 .zip 생성 + 브라우저 확장 페이지 자동 열기)",
     step1Generating: "바탕화면 .zip 준비 및 브라우저 열기 중...",
     step1Regenerate: "바탕화면 .zip 다시 생성하고 확장 페이지 열기",
+    step1PrepareUnpacked: "자동 업데이트 폴더 준비 (권장: 1회 설치 후 자동 갱신)",
+    step1DoneUnpacked: "고정 폴더 동기화 및 확장 페이지 열기 완료: ‘압축해제된 확장 프로그램을 로드합니다’로 아래 경로를 한 번만 선택하면 이후 자동 업데이트됩니다",
     step1Done: "바탕화면에 trainer-browser-capture.zip을 생성했습니다 — 확장 페이지로 끌어다 놓으세요",
     step1DoneWithBrowser: "바탕화면 .zip 생성 및 확장 페이지 열기 완료 — 바로 끌어다 놓기만 하면 됩니다!",
     step1ErrorFallback: "확장 패키지를 생성하지 못했습니다. 다시 시도해 주세요.",
@@ -219,8 +235,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step2AutoNote: "끌어다 놓으면 자동으로 연결되어 상단 상태가 녹색으로 바뀝니다. 툴바의 Trainer 아이콘으로 사이드 패널과 원클릭 로그인 동기화를 실행하세요.",
     openExtensionsPage: "확장 프로그램 페이지 열기",
     manualPairCode: "6자리 페어링 코드 보기",
-    fallbackSummary: "대안: 압축 해제된 폴더 수동 로드",
-    fallbackDetail: ".zip 드래그가 제한된 경우 아래 폴더를 선택하세요:",
+    fallbackSummary: "권장: 고정 폴더 로드 (1회 설치 후 자동 업데이트)",
+    fallbackDetail: "‘압축해제된 확장 프로그램을 로드합니다’로 아래 고정 폴더를 한 번만 선택하면 이후 Trainer 업그레이드마다 자동으로 동기화·재로드됩니다:",
     copyDone: "복사됨",
     cookiesSummary: "웹사이트 로그인 연동 (직접 로그인 · 내보내기 불필요)",
   },
@@ -234,6 +250,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step1Title: "1. Preparar em 1 clique (salva .zip na Área de Trabalho e abre extensões)",
     step1Generating: "Preparando .zip e abrindo o navegador...",
     step1Regenerate: "Gerar .zip novamente e abrir extensões",
+    step1PrepareUnpacked: "Preparar pasta com atualização automática (Recomendado)",
+    step1DoneUnpacked: "Pasta fixa sincronizada e página aberta: clique em «Carregar sem compactação» na pasta abaixo para atualizações automáticas",
     step1Done: "trainer-browser-capture.zip salvo na Área de Trabalho — arraste para o navegador",
     step1DoneWithBrowser: ".zip salvo na Área de Trabalho e página de extensões aberta — é só arrastar!",
     step1ErrorFallback: "Não foi possível gerar o pacote. Tente novamente.",
@@ -246,8 +264,8 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     step2AutoNote: "Ao soltar, a extensão instala e conecta automaticamente e o selo acima fica verde. Clique no ícone do Trainer para abrir o painel lateral ou sincronizar logins.",
     openExtensionsPage: "Abrir página de extensões",
     manualPairCode: "Ver código de 6 dígitos",
-    fallbackSummary: "Alternativa: carregar pasta descompactada",
-    fallbackDetail: "Se o navegador bloquear arrastar .zip, clique em «Carregar sem compactação»:",
+    fallbackSummary: "Recomendado: carregar pasta fixa (atualização automática)",
+    fallbackDetail: "Clique em «Carregar sem compactação» nesta pasta fixa uma vez; próximas versões do Trainer sincronizam e recarregam sozinhas:",
     copyDone: "Copiado",
     cookiesSummary: "Login de sites (acesso direto sem exportar cookies)",
   },
@@ -400,6 +418,23 @@ export function BrowserExtensionWizardCard({
     onInstallBrowserCapture();
   };
 
+  const handleTriggerUnpackedInstall = () => {
+    if (step1State === "generating") {
+      return;
+    }
+    setStep1State("generating");
+    setInstallReceipt((current) => (current ? { ...current, errorMessage: undefined } : null));
+    clearPendingTimer();
+    pendingTimerRef.current = window.setTimeout(() => {
+      pendingTimerRef.current = null;
+      setStep1State((current) => (current === "generating" ? "idle" : current));
+    }, 22_000);
+    postWebviewMessage({
+      type: "command/execute",
+      payload: { commandId: trainerCommands.installBrowserCapture, payload: { mode: "unpacked" } },
+    });
+  };
+
   const handleOpenExtensionsPage = () => {
     if (onOpenBrowserExtensionsPage) {
       onOpenBrowserExtensionsPage();
@@ -466,6 +501,17 @@ export function BrowserExtensionWizardCard({
             <button
               type="button"
               className="button button--accent"
+              data-browser-capture-action="prepare-unpacked"
+              data-testid="settings-browser-prepare-unpacked"
+              disabled={step1Busy}
+              aria-busy={step1Busy}
+              onClick={handleTriggerUnpackedInstall}
+            >
+              {step1Busy ? copy.step1Generating : copy.step1PrepareUnpacked}
+            </button>
+            <button
+              type="button"
+              className="button button--ghost button--compact"
               data-browser-capture-action="install"
               data-testid="settings-browser-install-extension"
               disabled={step1Busy}
@@ -477,7 +523,11 @@ export function BrowserExtensionWizardCard({
           </div>
           {step1Done ? (
             <p className="browser-wizard__step-done">
-              {installReceipt?.openedBrowser ? copy.step1DoneWithBrowser : copy.step1Done}
+              {!installReceipt?.zipPath
+                ? copy.step1DoneUnpacked
+                : installReceipt?.openedBrowser
+                  ? copy.step1DoneWithBrowser
+                  : copy.step1Done}
             </p>
           ) : null}
           {step1State === "error" ? (
@@ -548,6 +598,7 @@ export function BrowserExtensionWizardCard({
           <details
             className="browser-wizard__fallback"
             data-testid="settings-browser-unpacked-fallback"
+            open
           >
             <summary>{copy.fallbackSummary}</summary>
             <p className="browser-wizard__step-detail">{copy.fallbackDetail}</p>

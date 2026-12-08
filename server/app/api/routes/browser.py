@@ -73,14 +73,53 @@ from ..runtime import TrainerRuntime
 logger = logging.getLogger(__name__)
 
 
+def _staged_extension_dir() -> Path:
+    override = str(os.environ.get("TRAINER_BROWSER_CAPTURE_INSTALL_DIR") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".trainer" / "browser-capture"
+
+
+def _staged_extension_metadata() -> dict[str, str]:
+    """Read the version & content hash of the staged unpacked extension directory."""
+    capture_dir = _staged_extension_dir()
+    version = ""
+    content_hash = ""
+    marker_path = capture_dir / "trainer-browser-capture.json"
+    if marker_path.is_file():
+        try:
+            parsed = json.loads(marker_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            parsed = None
+        if isinstance(parsed, dict):
+            version = str(parsed.get("version") or "").strip()
+            content_hash = str(parsed.get("contentHash") or "").strip()
+    if not version:
+        manifest_path = capture_dir / "manifest.json"
+        if manifest_path.is_file():
+            try:
+                parsed_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                parsed_manifest = None
+            if isinstance(parsed_manifest, dict):
+                version = str(parsed_manifest.get("version") or "").strip()
+    result: dict[str, str] = {}
+    if version:
+        result["staged_extension_version"] = version
+    if content_hash:
+        result["staged_extension_hash"] = content_hash
+    return result
+
+
 def sidecar_runtime_metadata(app: Any) -> dict[str, str]:
-    """Return sidecar version and host runtime mode ('vscode' vs 'standalone')."""
+    """Return sidecar version, runtime mode, and staged unpacked bundle metadata."""
     version = str(getattr(app, "version", "") or "").strip()
     standalone_state = getattr(getattr(app, "state", None), "standalone", None)
     runtime_mode = "standalone" if isinstance(standalone_state, dict) else "vscode"
     return {
         "sidecar_version": version,
         "runtime_mode": runtime_mode,
+        **_staged_extension_metadata(),
     }
 
 

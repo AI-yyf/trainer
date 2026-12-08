@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -77,12 +78,24 @@ function readCaptureManifestVersion(sourceDir) {
   }
 }
 
-function buildVersionMarker(sourceDir, fileCount) {
+function computeBundleContentHash(sourceDir, files) {
+  const hash = createHash("sha256");
+  for (const relative of files) {
+    hash.update(relative);
+    hash.update("\0");
+    hash.update(fs.readFileSync(path.join(sourceDir, relative)));
+    hash.update("\0");
+  }
+  return hash.digest("hex").slice(0, 24);
+}
+
+function buildVersionMarker(sourceDir, files) {
   return {
     schemaVersion: 1,
     name: "trainer-capture",
     version: readCaptureManifestVersion(sourceDir),
-    fileCount,
+    fileCount: files.length,
+    contentHash: computeBundleContentHash(sourceDir, files),
     generatedFrom: "browser-extension",
   };
 }
@@ -112,7 +125,7 @@ export function syncBrowserCaptureExtension({
   }
 
   const files = collectBrowserCaptureFiles(sourceDir);
-  const marker = buildVersionMarker(sourceDir, files.length);
+  const marker = buildVersionMarker(sourceDir, files);
   fs.rmSync(targetDir, { recursive: true, force: true });
   fs.mkdirSync(targetDir, { recursive: true });
   for (const relative of files) {
@@ -247,6 +260,10 @@ export function verifyBrowserCaptureBundle({
       }
       if (!manifestVersion || version !== manifestVersion) {
         errors.push("Staged browser capture version marker does not match browser-extension/manifest.json.");
+      }
+      const expectedHash = computeBundleContentHash(sourceDir, sourceFiles);
+      if (typeof marker?.contentHash === "string" && marker.contentHash !== expectedHash) {
+        errors.push("Staged browser capture contentHash does not match browser-extension/ source files.");
       }
     } catch (error) {
       errors.push(

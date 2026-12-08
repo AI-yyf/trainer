@@ -476,7 +476,7 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
     // Browser capture lane: VSIX-bundled extension install, pairing code
     // issuance, and revocation of the browser-side credential.
     { commandId: COMMAND_IDS.browserCaptureLaunch, register: (ctx, payload) => launchBrowserCaptureCommand(ctx, payload) },
-    { commandId: COMMAND_IDS.browserCaptureInstall, register: (ctx) => installBrowserCaptureCommand(ctx) },
+    { commandId: COMMAND_IDS.browserCaptureInstall, register: (ctx, payload) => installBrowserCaptureCommand(ctx, payload) },
     { commandId: COMMAND_IDS.browserCaptureInstallForBrowser, register: (ctx) => installBrowserCaptureForBrowserCommand(ctx) },
     {
       commandId: COMMAND_IDS.browserCaptureOpenExtensionsPage,

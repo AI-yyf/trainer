@@ -24,6 +24,7 @@ import {
   CaptureBundleSourceError,
   captureInstallGuide,
   installCaptureBundle,
+  openCaptureFolder,
   packageCaptureBundleZip,
   readCaptureBundleMarker,
   resolveCaptureInstallDir,
@@ -87,6 +88,8 @@ interface PreparedCaptureBundle {
   targetDir: string;
   fileCount: number;
   version?: string;
+  contentHash?: string;
+  updated?: boolean;
 }
 
 function prepareCaptureBundle(context: CommandContext): PreparedCaptureBundle {
@@ -99,6 +102,43 @@ function prepareCaptureBundle(context: CommandContext): PreparedCaptureBundle {
   }
   const targetDir = resolveCaptureInstallDir({ homeDir: os.homedir() });
   return installCaptureBundle({ sourceDir: bundleDir, targetDir });
+}
+
+/**
+ * Quietly keep `~/.trainer/browser-capture` synced with the VSIX-bundled
+ * extension on VS Code startup whenever the learner has already staged it
+ * once. Never creates `~/.trainer/browser-capture` unprompted so onboarding
+ * detection and clean machines remain untouched.
+ */
+export function syncInstalledCaptureBundleOnStartup(
+  context: CommandContext,
+): { synced: boolean; updated: boolean; targetDir?: string; previousVersion?: string; version?: string; contentHash?: string } {
+  const bundleDir = vscode.Uri.joinPath(
+    context.extensionContext.extensionUri,
+    BROWSER_CAPTURE.bundleDirName,
+  ).fsPath;
+  if (!fs.existsSync(path.join(bundleDir, 'manifest.json'))) {
+    return { synced: false, updated: false };
+  }
+  const targetDir = resolveCaptureInstallDir({ homeDir: os.homedir() });
+  if (!fs.existsSync(path.join(targetDir, 'manifest.json'))) {
+    return { synced: false, updated: false, targetDir };
+  }
+  const previous = readCaptureBundleMarker(targetDir);
+  const result = installCaptureBundle({ sourceDir: bundleDir, targetDir });
+  if (result.updated) {
+    context.outputChannel?.appendLine(
+      `[browser-capture] auto-synced unpacked extension in ${targetDir} (${previous?.version ?? 'unknown'} -> ${result.version ?? 'unknown'}, files: ${result.fileCount})`,
+    );
+  }
+  return {
+    synced: true,
+    updated: result.updated,
+    targetDir: result.targetDir,
+    previousVersion: previous?.version,
+    version: result.version,
+    contentHash: result.contentHash,
+  };
 }
 
 const DEFAULT_BOOTSTRAP_SIDECAR_WAIT_MS = 20_000;
@@ -471,13 +511,116 @@ async function runInstallBrowserCaptureCommand(
   };
 }
 
+async function runPrepareUnpackedCaptureCommand(
+  context: CommandContext,
+): Promise<CommandExecutionResult> {
+  const language = resolveHostLanguage();
+  const copy = hostCopy(language);
+  const startedAt = Date.now();
+  let installed: PreparedCaptureBundle;
+  try {
+    installed = prepareCaptureBundle(context);
+  } catch (error) {
+    const reason =
+      error instanceof CaptureBundleSourceError
+        ? copy('installBundleMissing')
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    const message = copy('installFailed', { reason });
+    context.outputChannel.appendLine(`[browser-capture] unpacked install failed: ${reason}`);
+    await postInstallResultToWorkbench(context, { ok: false, message });
+    return { ok: false, message };
+  }
+
+  const seed = await seedBootstrapHandshake(context, installed.targetDir);
+
+  let openedBrowser: ChromiumBrowser | undefined;
+  let browserOpened = false;
+  if (process.env.TRAINER_BROWSER_CAPTURE_SKIP_BROWSER_OPEN !== '1') {
+    const detected = detectChromiumBrowsers();
+    if (detected.length > 0) {
+      const primary = detected[0];
+      const launch = openBrowserExtensionsPage(primary);
+      if (launch.spawned) {
+        openedBrowser = primary;
+        browserOpened = true;
+      }
+    }
+  }
+
+  const openedFolder = openCaptureFolder(installed.targetDir);
+  await vscode.env.clipboard.writeText(installed.targetDir).then(() => undefined, () => undefined);
+  const elapsedMs = Date.now() - startedAt;
+  context.outputChannel.appendLine(
+    `[browser-capture] prepared unpacked auto-update folder ${installed.targetDir} (${installed.fileCount} files) in ${elapsedMs}ms (browser: ${openedBrowser?.label ?? 'none'}, browserSpawned: ${browserOpened}, folderOpened: ${openedFolder.spawned}, handshakeSeeded: ${Boolean(seed)})`,
+  );
+
+  const label = installed.version ? `Trainer Capture ${installed.version}` : 'Trainer Capture';
+  const resultMessage = copy('installSucceeded', { label, dir: installed.targetDir });
+  await postInstallResultToWorkbench(context, {
+    ok: true,
+    targetDir: installed.targetDir,
+    version: installed.version,
+    revealed: openedFolder.spawned,
+    openedBrowser: openedBrowser?.label,
+    extensionsUrl: openedBrowser?.extensionsUrl,
+    handshakeSeeded: Boolean(seed),
+    message: resultMessage,
+  });
+
+  let guide = captureInstallGuide({
+    targetDir: installed.targetDir,
+    version: installed.version,
+    language,
+  });
+  if (!openedFolder.spawned) {
+    guide = `${guide}\n${copy('installFolderFallback', { dir: installed.targetDir })}`;
+  }
+  const openPageLabel = copy('openExtensionsPage');
+  const copyFolderLabel = copy('copyFolderPath');
+  void vscode.window
+    .showInformationMessage(guide, openPageLabel, copyFolderLabel)
+    .then((choice) => {
+      if (choice === openPageLabel) {
+        void openBrowserExtensionsPageCommand(context);
+      } else if (choice === copyFolderLabel) {
+        void vscode.env.clipboard.writeText(installed.targetDir);
+      }
+    });
+
+  return {
+    ok: true,
+    message: resultMessage,
+    data: {
+      targetDir: installed.targetDir,
+      version: installed.version,
+      fileCount: installed.fileCount,
+      revealed: openedFolder.spawned,
+      openedBrowser: openedBrowser?.label,
+      extensionsUrl: openedBrowser?.extensionsUrl,
+      handshakeSeeded: Boolean(seed),
+      mode: 'unpacked',
+    },
+  };
+}
+
 export async function installBrowserCaptureCommand(
   context: CommandContext,
+  payload?: unknown,
 ): Promise<CommandExecutionResult> {
   if (activeInstallTask) {
     return activeInstallTask;
   }
-  const task = runInstallBrowserCaptureCommand(context);
+  const record =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : {};
+  const mode = record.mode === 'unpacked' ? 'unpacked' : 'zip';
+  const task =
+    mode === 'unpacked'
+      ? runPrepareUnpackedCaptureCommand(context)
+      : runInstallBrowserCaptureCommand(context);
   activeInstallTask = task;
   try {
     return await task;

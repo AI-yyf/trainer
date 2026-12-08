@@ -89,7 +89,8 @@
     statusCache: 'trainerCapture.statusCache',
     notice: 'trainerCapture.notice',
     consumedBootstrapCode: 'trainerCapture.consumedBootstrapCode',
-    openPanelOnActionClick: 'trainerCapture.openPanelOnActionClick'
+    openPanelOnActionClick: 'trainerCapture.openPanelOnActionClick',
+    autoReloadAttempt: 'trainerCapture.autoReloadAttempt'
   };
 
   /**
@@ -104,6 +105,7 @@
   }
 
   const BOOTSTRAP_PAIR_FILE = 'bootstrap-pair.json';
+  const BUNDLE_VERSION_FILE = 'trainer-browser-capture.json';
 
   const CAPTURE_KINDS = ['web', 'pdf', 'github_repo', 'gitee_repo', 'gitlab_repo'];
 
@@ -1668,6 +1670,76 @@
     });
   }
 
+  /**
+   * Decide whether an unpacked (`installType === 'development'`) extension
+   * should self-reload to pick up files freshly synced into
+   * `~/.trainer/browser-capture` by the VS Code host.
+   *
+   * Guarded against infinite reload loops: if the extension already attempted
+   * a reload for the exact same (fromVersion, fromHash) -> (targetVersion, targetHash)
+   * transition and came back unchanged (e.g. it was loaded from a different
+   * folder or a copied ZIP snapshot), it refuses to reload again.
+   */
+  function evaluateUnpackedAutoReload(input) {
+    const source = input && typeof input === 'object' ? input : {};
+    const installType = String(source.installType || '').trim();
+    const currentVersion = String(source.currentVersion || '').trim();
+    const currentHash = String(source.currentHash || '').trim();
+    const stagedVersion = String(source.stagedVersion || '').trim();
+    const stagedHash = String(source.stagedHash || '').trim();
+    const lastAttempt =
+      source.lastAttempt && typeof source.lastAttempt === 'object' ? source.lastAttempt : null;
+    if (installType !== 'development') {
+      return {
+        shouldReload: false,
+        reason: 'not_unpacked',
+        targetVersion: stagedVersion,
+        targetHash: stagedHash
+      };
+    }
+    if (!currentVersion || !stagedVersion) {
+      return {
+        shouldReload: false,
+        reason: 'missing_version',
+        targetVersion: stagedVersion,
+        targetHash: stagedHash
+      };
+    }
+    const comparison = compareSidecarVersion(stagedVersion, currentVersion);
+    const versionNewer = comparison.state === 'newer';
+    const hashUpdated =
+      comparison.state === 'match' &&
+      Boolean(currentHash && stagedHash && currentHash !== stagedHash);
+    if (!versionNewer && !hashUpdated) {
+      return {
+        shouldReload: false,
+        reason: 'up_to_date',
+        targetVersion: stagedVersion,
+        targetHash: stagedHash
+      };
+    }
+    if (
+      lastAttempt &&
+      String(lastAttempt.fromVersion || '').trim() === currentVersion &&
+      String(lastAttempt.targetVersion || '').trim() === stagedVersion &&
+      String(lastAttempt.fromHash || '').trim() === currentHash &&
+      String(lastAttempt.targetHash || '').trim() === stagedHash
+    ) {
+      return {
+        shouldReload: false,
+        reason: 'already_attempted',
+        targetVersion: stagedVersion,
+        targetHash: stagedHash
+      };
+    }
+    return {
+      shouldReload: true,
+      reason: versionNewer ? 'newer_version' : 'updated_bundle_hash',
+      targetVersion: stagedVersion,
+      targetHash: stagedHash
+    };
+  }
+
   // ----------------------------------------------------------------- probes --
 
   /**
@@ -2094,6 +2166,12 @@
     const count = Number(rawCount);
     const workspaceId = String(source.workspace_id || source.workspaceId || '').trim();
     const sidecarVersion = String(source.sidecar_version || source.sidecarVersion || '').trim();
+    const stagedExtensionVersion = String(
+      source.staged_extension_version || source.stagedExtensionVersion || ''
+    ).trim();
+    const stagedExtensionHash = String(
+      source.staged_extension_hash || source.stagedExtensionHash || ''
+    ).trim();
     const runtimeMode = normalizeRuntimeMode(source.runtime_mode || source.runtimeMode, { workspaceId });
     return {
       workspaceId,
@@ -2101,6 +2179,8 @@
       downloadTarget: String(source.download_target || source.downloadTarget || '').trim(),
       libraryCount: Number.isFinite(count) ? count : 0,
       ...(sidecarVersion ? { sidecarVersion } : {}),
+      ...(stagedExtensionVersion ? { stagedExtensionVersion } : {}),
+      ...(stagedExtensionHash ? { stagedExtensionHash } : {}),
       ...(runtimeMode ? { runtimeMode } : {})
     };
   }
@@ -2369,6 +2449,12 @@
     }
     const workspaceId = String((result.body && result.body.workspace_id) || '').trim();
     const sidecarVersion = String((result.body && (result.body.sidecar_version || result.body.sidecarVersion)) || '').trim();
+    const stagedExtensionVersion = String(
+      (result.body && (result.body.staged_extension_version || result.body.stagedExtensionVersion)) || ''
+    ).trim();
+    const stagedExtensionHash = String(
+      (result.body && (result.body.staged_extension_hash || result.body.stagedExtensionHash)) || ''
+    ).trim();
     const runtimeMode = normalizeRuntimeMode(
       result.body && (result.body.runtime_mode || result.body.runtimeMode),
       { baseUrl: base, workspaceId }
@@ -2380,6 +2466,8 @@
       workspaceId,
       workspaceName: String((result.body && result.body.workspace_name) || '').trim(),
       ...(sidecarVersion ? { sidecarVersion } : {}),
+      ...(stagedExtensionVersion ? { stagedExtensionVersion } : {}),
+      ...(stagedExtensionHash ? { stagedExtensionHash } : {}),
       ...(runtimeMode ? { runtimeMode } : {})
     };
   }
@@ -2502,6 +2590,12 @@
     }
     const workspaceId = String((result.body && result.body.workspace_id) || '').trim();
     const sidecarVersion = String((result.body && (result.body.sidecar_version || result.body.sidecarVersion)) || '').trim();
+    const stagedExtensionVersion = String(
+      (result.body && (result.body.staged_extension_version || result.body.stagedExtensionVersion)) || ''
+    ).trim();
+    const stagedExtensionHash = String(
+      (result.body && (result.body.staged_extension_hash || result.body.stagedExtensionHash)) || ''
+    ).trim();
     const runtimeMode = normalizeRuntimeMode(
       result.body && (result.body.runtime_mode || result.body.runtimeMode),
       { baseUrl: base, workspaceId }
@@ -2513,6 +2607,8 @@
       workspaceId,
       workspaceName: String((result.body && result.body.workspace_name) || '').trim(),
       ...(sidecarVersion ? { sidecarVersion } : {}),
+      ...(stagedExtensionVersion ? { stagedExtensionVersion } : {}),
+      ...(stagedExtensionHash ? { stagedExtensionHash } : {}),
       ...(runtimeMode ? { runtimeMode } : {})
     };
   }
@@ -2965,6 +3061,101 @@
     });
   }
 
+  let ownBundleMarkerCache = null;
+
+  async function readOwnBundleMarker() {
+    if (ownBundleMarkerCache) {
+      return ownBundleMarkerCache;
+    }
+    const fallback = { version: extensionVersion(), contentHash: '' };
+    try {
+      if (
+        typeof chrome === 'undefined' ||
+        !chrome.runtime ||
+        typeof chrome.runtime.getURL !== 'function' ||
+        typeof fetch !== 'function'
+      ) {
+        return fallback;
+      }
+      const response = await fetch(chrome.runtime.getURL(BUNDLE_VERSION_FILE), {
+        cache: 'no-store'
+      });
+      if (!response || !response.ok) {
+        return fallback;
+      }
+      const parsed = await response.json();
+      if (!parsed || typeof parsed !== 'object') {
+        return fallback;
+      }
+      ownBundleMarkerCache = {
+        version: String(parsed.version || fallback.version || '').trim(),
+        contentHash: String(parsed.contentHash || '').trim()
+      };
+      return ownBundleMarkerCache;
+    } catch (_error) {
+      return fallback;
+    }
+  }
+
+  async function getExtensionInstallType() {
+    try {
+      if (
+        typeof chrome === 'undefined' ||
+        !chrome.management ||
+        typeof chrome.management.getSelf !== 'function'
+      ) {
+        return '';
+      }
+      const info = await new Promise((resolve) => {
+        try {
+          let settled = false;
+          const finish = (value) => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            resolve(value || null);
+          };
+          const maybePromise = chrome.management.getSelf(finish);
+          if (maybePromise && typeof maybePromise.then === 'function') {
+            maybePromise.then(finish, () => finish(null));
+          }
+        } catch (_err) {
+          resolve(null);
+        }
+      });
+      return String((info && info.installType) || '').trim();
+    } catch (_error) {
+      return '';
+    }
+  }
+
+  async function loadAutoReloadAttempt() {
+    try {
+      const stored = await chrome.storage.local.get({ [STORAGE_KEYS.autoReloadAttempt]: null });
+      const value = stored[STORAGE_KEYS.autoReloadAttempt];
+      return value && typeof value === 'object' ? value : null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  async function saveAutoReloadAttempt(attempt) {
+    try {
+      await chrome.storage.local.set({ [STORAGE_KEYS.autoReloadAttempt]: attempt || null });
+    } catch (_error) {
+      /* ignore */
+    }
+  }
+
+  async function clearAutoReloadAttempt() {
+    try {
+      await chrome.storage.local.remove(STORAGE_KEYS.autoReloadAttempt);
+    } catch (_error) {
+      /* ignore */
+    }
+  }
+
 
   global.TrainerCapture = {
     // pure
@@ -2998,6 +3189,7 @@
     isStandaloneCandidate,
     compareSidecarVersion,
     formatVersionMismatchNotice,
+    evaluateUnpackedAutoReload,
     buildProbeCandidates,
     createClientCaptureId,
     createCoachDraftId,
@@ -3078,7 +3270,12 @@
     clearNotice,
     readBootstrapPairSeed,
     readBrowserHome,
-    markBootstrapSeedConsumed
+    markBootstrapSeedConsumed,
+    readOwnBundleMarker,
+    getExtensionInstallType,
+    loadAutoReloadAttempt,
+    saveAutoReloadAttempt,
+    clearAutoReloadAttempt
   };
 })(typeof self !== 'undefined' ? self : globalThis);
 

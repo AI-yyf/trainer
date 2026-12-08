@@ -21,6 +21,7 @@ interface CaptureBundleMarker {
   name?: string;
   version?: string;
   fileCount?: number;
+  contentHash?: string;
 }
 
 export interface BootstrapPairSeed {
@@ -180,6 +181,7 @@ export function readCaptureBundleMarker(bundleDir: string): CaptureBundleMarker 
       name: typeof record.name === 'string' ? record.name : undefined,
       version: typeof record.version === 'string' ? record.version : undefined,
       fileCount: typeof record.fileCount === 'number' ? record.fileCount : undefined,
+      ...(typeof record.contentHash === 'string' ? { contentHash: record.contentHash } : {}),
     };
   } catch {
     return undefined;
@@ -218,7 +220,7 @@ export function installCaptureBundle({
 }: {
   sourceDir: string;
   targetDir: string;
-}): { targetDir: string; fileCount: number; version?: string } {
+}): { targetDir: string; fileCount: number; version?: string; contentHash?: string; updated: boolean } {
   const manifestRelative = 'manifest.json';
   if (!fs.existsSync(path.join(sourceDir, manifestRelative))) {
     throw new CaptureBundleSourceError(
@@ -229,20 +231,41 @@ export function installCaptureBundle({
   const bundleFiles = collectCaptureBundleFiles(sourceDir);
   fs.mkdirSync(targetDir, { recursive: true });
 
-  const copied = new Set<string>();
-  for (const relative of bundleFiles) {
+  // Write payload files and prune stale assets BEFORE updating manifest.json
+  // and trainer-browser-capture.json, so any observer watching the marker or
+  // reloading the unpacked extension never sees a half-synced tree.
+  const deferredOrder = [manifestRelative, BROWSER_CAPTURE.versionFileName];
+  const deferredSet = new Set(deferredOrder);
+  const payloadFiles = bundleFiles.filter((relative) => !deferredSet.has(relative));
+  const deferredFiles = deferredOrder.filter((relative) => bundleFiles.includes(relative));
+
+  const copied = new Set<string>(bundleFiles);
+  let updated = false;
+
+  for (const relative of payloadFiles) {
     const from = path.join(sourceDir, relative);
     const to = path.join(targetDir, relative);
     if (!filesHaveIdenticalBytes(from, to)) {
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.copyFileSync(from, to);
+      updated = true;
     }
-    copied.add(relative);
   }
 
   for (const relative of collectCaptureBundleFiles(targetDir)) {
     if (!copied.has(relative) && relative !== 'browser-home.json') {
       fs.rmSync(path.join(targetDir, relative), { force: true });
+      updated = true;
+    }
+  }
+
+  for (const relative of deferredFiles) {
+    const from = path.join(sourceDir, relative);
+    const to = path.join(targetDir, relative);
+    if (!filesHaveIdenticalBytes(from, to)) {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.copyFileSync(from, to);
+      updated = true;
     }
   }
 
@@ -251,6 +274,8 @@ export function installCaptureBundle({
     targetDir,
     fileCount: copied.size,
     version: marker?.version,
+    contentHash: marker?.contentHash,
+    updated,
   };
 }
 

@@ -1097,11 +1097,119 @@ async function listProjects() {
   return { existing, projects };
 }
 
+let autoReloadInFlight = false;
+
+async function hasOpenExtensionUi() {
+  try {
+    if (
+      typeof chrome === 'undefined' ||
+      !chrome.runtime ||
+      typeof chrome.runtime.getContexts !== 'function'
+    ) {
+      return false;
+    }
+    const contexts = await chrome.runtime.getContexts({
+      contextTypes: ['SIDE_PANEL', 'POPUP']
+    });
+    return Array.isArray(contexts) && contexts.length > 0;
+  } catch (_error) {
+    return false;
+  }
+}
+
+async function maybeAutoReloadUnpackedExtension(status, options) {
+  if (!status || autoReloadInFlight) {
+    return { reloaded: false, reason: autoReloadInFlight ? 'in_flight' : 'no_status' };
+  }
+  const stagedVersion = String(status.stagedExtensionVersion || '').trim();
+  const stagedHash = String(status.stagedExtensionHash || '').trim();
+  if (!stagedVersion) {
+    return { reloaded: false, reason: 'missing_staged' };
+  }
+  const currentVersion = TrainerCapture.extensionVersion();
+  const [installType, ownMarker, lastAttempt] = await Promise.all([
+    TrainerCapture.getExtensionInstallType(),
+    TrainerCapture.readOwnBundleMarker(),
+    TrainerCapture.loadAutoReloadAttempt()
+  ]);
+  const currentHash = String((ownMarker && ownMarker.contentHash) || '').trim();
+  const decision = TrainerCapture.evaluateUnpackedAutoReload({
+    installType,
+    currentVersion,
+    currentHash,
+    stagedVersion,
+    stagedHash,
+    lastAttempt
+  });
+  if (decision.reason === 'up_to_date' && lastAttempt) {
+    await TrainerCapture.clearAutoReloadAttempt();
+  }
+  if (!decision.shouldReload) {
+    return { reloaded: false, reason: decision.reason };
+  }
+  if (options && options.deferIfUiOpen && (await hasOpenExtensionUi())) {
+    return {
+      reloaded: false,
+      reason: 'deferred_ui_open',
+      targetVersion: decision.targetVersion
+    };
+  }
+  if (
+    typeof chrome === 'undefined' ||
+    !chrome.runtime ||
+    typeof chrome.runtime.reload !== 'function'
+  ) {
+    return { reloaded: false, reason: 'reload_unavailable' };
+  }
+  autoReloadInFlight = true;
+  try {
+    await TrainerCapture.saveAutoReloadAttempt({
+      fromVersion: currentVersion,
+      fromHash: currentHash,
+      targetVersion: decision.targetVersion,
+      targetHash: decision.targetHash,
+      attemptedAt: Date.now()
+    });
+    chrome.runtime.reload();
+    return {
+      reloaded: true,
+      reason: decision.reason,
+      targetVersion: decision.targetVersion
+    };
+  } catch (_error) {
+    autoReloadInFlight = false;
+    return { reloaded: false, reason: 'reload_failed' };
+  }
+}
+
+async function pollStagedExtensionUpdate() {
+  try {
+    const auth = await TrainerCapture.loadAuth();
+    if (!auth.credential || !auth.baseUrl) {
+      return { reloaded: false, reason: 'unpaired' };
+    }
+    const result = await TrainerCapture.fetchStatus(auth.baseUrl, auth.credential);
+    if (!result.ok || !result.status) {
+      return { reloaded: false, reason: 'unreachable' };
+    }
+    const liveStatus = TrainerCapture.normalizeStatusPayload({
+      ...result.status,
+      runtimeMode: effectiveRuntimeMode(auth, result.status)
+    });
+    await TrainerCapture.saveStatusCache(liveStatus);
+    return await maybeAutoReloadUnpackedExtension(liveStatus, { deferIfUiOpen: true });
+  } catch (_error) {
+    return { reloaded: false, reason: 'poll_error' };
+  }
+}
+
 async function persistPairedSidecarStatus(paired, fallbackWorkspaceId, fallbackWorkspaceName, fallbackRuntimeMode) {
   const seeded = TrainerCapture.normalizeStatusPayload({
     workspaceId: paired.workspaceId || fallbackWorkspaceId || '',
     workspaceName: paired.workspaceName || fallbackWorkspaceName || '',
     sidecarVersion: paired.sidecarVersion || '',
+    stagedExtensionVersion: paired.stagedExtensionVersion || '',
+    stagedExtensionHash: paired.stagedExtensionHash || '',
     runtimeMode: paired.runtimeMode || fallbackRuntimeMode || ''
   });
   await TrainerCapture.saveStatusCache(seeded);
@@ -1111,6 +1219,7 @@ async function persistPairedSidecarStatus(paired, fallbackWorkspaceId, fallbackW
   } else {
     await TrainerCapture.clearNotice();
   }
+  await maybeAutoReloadUnpackedExtension(seeded, { deferIfUiOpen: true });
   return seeded;
 }
 
@@ -1781,6 +1890,7 @@ async function refreshState() {
       await TrainerCapture.clearNotice();
     }
     await recordConnection('ok');
+    await maybeAutoReloadUnpackedExtension(finalStatus, { deferIfUiOpen: true });
   } else if (result.unauthorized) {
     // Trainer answered, the credential did not: running, just not usable.
     await TrainerCapture.saveNotice(result.message);
@@ -3041,6 +3151,7 @@ async function ensureAlarm() {
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm && alarm.name === FLUSH_ALARM) {
     void flushQueue({ notify: true });
+    void pollStagedExtensionUpdate();
     void startRelayLoop();
   } else if (alarm && alarm.name === RELAY_ALARM) {
     void startRelayLoop();
