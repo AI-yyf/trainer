@@ -35,9 +35,9 @@ const DEFAULT_PORT = 4175;
 const PREVIEW_HOST = "127.0.0.1";
 const PREVIEW_PATH = "/vscode-preview.html";
 const FIXED_CLOCK_ISO = "2026-11-22T08:00:00.000Z";
-const VIEWPORT = { width: 420, height: 900 };
-const NARROW_VIEWPORT = { width: 340, height: 900 };
-const BROWSER_CAPTURE_VIEWPORT = { width: 312, height: 340 };
+const VIEWPORT = { width: 420, height: 820 };
+const NARROW_VIEWPORT = { width: 340, height: 820 };
+const BROWSER_CAPTURE_VIEWPORT = { width: 312, height: 380 };
 const DEVICE_SCALE_FACTOR = 2;
 const MIN_PNG_BYTES = 8192;
 
@@ -193,12 +193,10 @@ async function applyLocalizedPatch(page, locale, shotName) {
   }
   const patched = buildLocalizedShowcaseBootstrap(base, locale, { shotName });
   await page.evaluate((payload) => {
-    window.__TRAINER_PREVIEW_APPLY_HOST_MESSAGE__?.({
-      type: "bootstrap",
-      payload,
-    });
+    window.__TRAINER_BOOTSTRAP__ = payload;
+    window.postMessage({ type: "bootstrap", payload }, "*");
   }, patched);
-  await page.waitForTimeout(220);
+  await page.waitForTimeout(260);
 }
 
 async function collapseInlinePracticeIfOpen(page) {
@@ -261,8 +259,16 @@ const WEBVIEW_SHOTS = [
     title: "Resources library unified under <LibraryRoot>",
     urlParams: { view: "resources", scenario: "resource-preview-loaded" },
     async interact(page) {
+      const shelfToggle = page.locator('[data-resources-shelf-toggle="true"]');
+      if (await shelfToggle.count()) {
+        const expanded = await shelfToggle.getAttribute("aria-expanded");
+        if (expanded !== "true") {
+          await shelfToggle.click();
+          await page.waitForTimeout(180);
+        }
+      }
       for (let round = 0; round < 6; round++) {
-        const collapsed = page.locator('[data-template="Library"] button.collapse-section__header[aria-expanded="false"]');
+        const collapsed = page.locator('[data-template="Library"] button.collapse-section__header[aria-expanded="false"]:visible');
         const count = await collapsed.count();
         if (count === 0) break;
         await collapsed.first().click();
@@ -327,6 +333,23 @@ const WEBVIEW_SHOTS = [
     },
   },
   {
+    name: "settings-browser",
+    file: "settings-browser.png",
+    title: "Settings Browser Companion (install once, auto-update)",
+    urlParams: { view: "settings", scenario: "ready" },
+    async interact(page) {
+      const toggle = page.locator('[data-testid="settings-index-browser-wizard-toggle"]');
+      if (await toggle.count()) {
+        await toggle.click();
+        await page.waitForTimeout(220);
+        await page.evaluate(() => {
+          const companion = document.querySelector('[data-testid="settings-index-browser-companion"]');
+          companion?.scrollIntoView({ block: "start", behavior: "instant" });
+        });
+      }
+    },
+  },
+  {
     name: "skill-deck",
     file: "skill-deck.png",
     title: "$ skill palette in Coach composer",
@@ -347,6 +370,12 @@ const WEBVIEW_SHOTS = [
       await page.locator(".template-command-palette").waitFor({ state: "visible" });
       await page.locator(".template-command-palette__footer button").click();
       await page.locator('[data-settings-detail="teaching"]').waitFor({ state: "visible" });
+      await page.evaluate(() => {
+        document.querySelector('[data-settings-section="skills"]')?.scrollIntoView({
+          block: "start",
+          behavior: "instant",
+        });
+      });
     },
   },
   {
@@ -422,7 +451,23 @@ async function captureBrowserCapturePopup(browser, staticBaseUrl, locale, outFil
             lastError: null,
             sendMessage: (msg, cb) => {
               if (msg?.type === "trainer:state" || msg?.type === "trainer:refresh") {
-                cb({ paired: true, downloadTarget: "Trainer Library/" });
+                cb({
+                  paired: true,
+                  connected: true,
+                  offline: false,
+                  workspaceName: "pytorch-attention-lab",
+                  libraryCount: 12,
+                  downloadTarget: "Trainer Library/",
+                  runtimeMode: "vscode",
+                  sidecarVersion: "1.6.7",
+                  extensionVersion: "1.6.7",
+                  versionMismatch: false,
+                  versionStatus: "match",
+                  autoUpdatePending: false,
+                  autoUpdateVersion: "",
+                  queueCount: 0,
+                  unscopedCount: 0,
+                });
                 return;
               }
               cb({ ok: true });

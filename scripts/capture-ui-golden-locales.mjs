@@ -44,16 +44,19 @@ const LOCALE_CONTENT = {
     userQuestion:
       "Walk me through why Scaled Dot-Product Attention divides by sqrt(d_k) using state flow, write the minimal PyTorch code, and save a Markdown note to my library.",
     coachReply: [
-      "When `q` and `k` have zero-mean unit-variance entries, each dot product sums `d_k` independent products — so its variance grows to `d_k`.",
+      "When $q$ and $k$ have zero-mean unit-variance entries, each dot product sums $d_k$ independent products — so its variance grows to $d_k$ and pushes `softmax` into saturated flat tails:",
       "",
-      "Large logits push `softmax` into flat tails where gradients nearly vanish. Dividing by `math.sqrt(d_k)` restores unit variance before normalization:",
+      "$$\\text{Attention}(Q, K, V) = \\text{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$$",
+      "",
+      "Dividing by $\\sqrt{d_k}$ restores unit variance before normalization:",
       "",
       "```python",
-      "scores = (q @ k.transpose(-2, -1)) / math.sqrt(d_k)",
+      "scale = math.sqrt(q.size(-1))",
+      "scores = (q @ k.transpose(-2, -1)) / scale",
       "weights = torch.softmax(scores, dim=-1)",
       "```",
       "",
-      "Note saved to `Trainer Library / Lecture Notes / scaled-dot-product-attention.md`.",
+      "Saved lecture note to `Trainer Library/Lecture Notes/scaled-dot-product-attention.md`.",
     ].join("\n"),
     coachArtifactTitle: "Implement 1/sqrt(d_k) scaling in attention.py",
     coachArtifactSummary: "Add the scale factor and verify output + gradient norms match.",
@@ -144,16 +147,19 @@ const LOCALE_CONTENT = {
     userQuestion:
       "请用状态流讲透 Scaled Dot-Product Attention 为什么一定要除以 sqrt(d_k)，给出最小 PyTorch 代码，并存一份 Markdown 讲稿到资料库。",
     coachReply: [
-      "若 `q` 与 `k` 各分量均值 0、方差 1，点积是对 `d_k` 个独立乘积求和——因此点积结果本身的方差直接放大到 `d_k`。",
+      "若 $q$ 与 $k$ 各分量均值 $0$、方差 $1$，点积是对 $d_k$ 个独立乘积求和——方差会线性放大到 $d_k$，把 `softmax` 推入梯度近乎消失的饱和区：",
       "",
-      "logits 过大时，`softmax` 会落入平坦尾部，反向梯度趋近 0。除以 `math.sqrt(d_k)` 可在归一化前把方差拉回 1：",
+      "$$\\text{Attention}(Q, K, V) = \\text{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$$",
+      "",
+      "在归一化前除以 $\\sqrt{d_k}$，即可把方差拉回 $1$：",
       "",
       "```python",
-      "scores = (q @ k.transpose(-2, -1)) / math.sqrt(d_k)",
+      "scale = math.sqrt(q.size(-1))",
+      "scores = (q @ k.transpose(-2, -1)) / scale",
       "weights = torch.softmax(scores, dim=-1)",
       "```",
       "",
-      "已保存至 `Trainer Library / 学习讲稿 / scaled-dot-product-attention.md`。",
+      "已保存至 `Trainer Library/学习讲稿/scaled-dot-product-attention.md`。",
     ].join("\n"),
     coachArtifactTitle: "在 attention.py 中实现 1/sqrt(d_k) 缩放",
     coachArtifactSummary: "补全温度缩放与掩码，并运行当前文件测试完成核验。",
@@ -244,16 +250,19 @@ const LOCALE_CONTENT = {
     userQuestion:
       "Erkläre mir schrittweise, warum Scaled Dot-Product Attention durch sqrt(d_k) teilt, zeig minimalen PyTorch-Code und speichere eine Markdown-Notiz.",
     coachReply: [
-      "Haben `q` und `k` Mittelwert 0 und Varianz 1, summiert jedes Punktprodukt `d_k` Terme — die Varianz wächst also auf `d_k`.",
+      "Haben $q$ und $k$ Mittelwert $0$ und Varianz $1$, summiert jedes Punktprodukt $d_k$ Terme — die Varianz wächst auf $d_k$ und treibt `softmax` in die Sättigung:",
       "",
-      "Große Logits drücken `softmax` in flache Sättigungsbereiche. Das Teilen durch `math.sqrt(d_k)` stellt vorab Varianz 1 wieder her:",
+      "$$\\text{Attention}(Q, K, V) = \\text{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$$",
+      "",
+      "Das Teilen durch $\\sqrt{d_k}$ stellt vorab Varianz $1$ wieder her:",
       "",
       "```python",
-      "scores = (q @ k.transpose(-2, -1)) / math.sqrt(d_k)",
+      "scale = math.sqrt(q.size(-1))",
+      "scores = (q @ k.transpose(-2, -1)) / scale",
       "weights = torch.softmax(scores, dim=-1)",
       "```",
       "",
-      "Gespeichert unter `Trainer Library / Vorlesungsnotizen / scaled-dot-product-attention.md`.",
+      "Gespeichert unter `Trainer Library/Vorlesungsnotizen/scaled-dot-product-attention.md`.",
     ].join("\n"),
     coachArtifactTitle: "1/sqrt(d_k) in attention.py implementieren",
     coachArtifactSummary: "Skalierungsfaktor ergänzen und Werte sowie Gradienten prüfen.",
@@ -344,16 +353,19 @@ const LOCALE_CONTENT = {
     userQuestion:
       "Explícame paso a paso por qué Scaled Dot-Product Attention divide entre sqrt(d_k), dame código mínimo en PyTorch y guarda una nota Markdown.",
     coachReply: [
-      "Si `q` y `k` tienen media 0 y varianza 1, cada producto escalar suma `d_k` términos independientes, elevando la varianza a `d_k`.",
+      "Si $q$ y $k$ tienen media $0$ y varianza $1$, cada producto escalar suma $d_k$ términos — la varianza crece a $d_k$ y satura `softmax`:",
       "",
-      "Logits grandes empujan a `softmax` a zonas planas donde el gradiente casi se anula. Dividir por `math.sqrt(d_k)` devuelve la varianza a 1:",
+      "$$\\text{Attention}(Q, K, V) = \\text{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$$",
+      "",
+      "Dividir por $\\sqrt{d_k}$ devuelve la varianza a $1$ antes de normalizar:",
       "",
       "```python",
-      "scores = (q @ k.transpose(-2, -1)) / math.sqrt(d_k)",
+      "scale = math.sqrt(q.size(-1))",
+      "scores = (q @ k.transpose(-2, -1)) / scale",
       "weights = torch.softmax(scores, dim=-1)",
       "```",
       "",
-      "Nota guardada en `Trainer Library / Apuntes / scaled-dot-product-attention.md`.",
+      "Nota guardada en `Trainer Library/Apuntes/scaled-dot-product-attention.md`.",
     ].join("\n"),
     coachArtifactTitle: "Implementar 1/sqrt(d_k) en attention.py",
     coachArtifactSummary: "Añade el factor de escala y comprueba salidas y gradientes.",
@@ -444,16 +456,19 @@ const LOCALE_CONTENT = {
     userQuestion:
       "Explique-moi pourquoi Scaled Dot-Product Attention divise par sqrt(d_k), écris le code PyTorch minimal et sauvegarde une note Markdown.",
     coachReply: [
-      "Si `q` et `k` ont moyenne 0 et variance 1, chaque produit scalaire somme `d_k` termes indépendants : sa variance atteint `d_k`.",
+      "Si $q$ et $k$ ont moyenne $0$ et variance $1$, chaque produit scalaire somme $d_k$ termes — sa variance atteint $d_k$ et sature `softmax` :",
       "",
-      "Des logits élevés poussent `softmax` dans des zones plates où le gradient disparaît. Diviser par `math.sqrt(d_k)` ramène la variance à 1 :",
+      "$$\\text{Attention}(Q, K, V) = \\text{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$$",
+      "",
+      "Diviser par $\\sqrt{d_k}$ ramène la variance à $1$ avant la normalisation :",
       "",
       "```python",
-      "scores = (q @ k.transpose(-2, -1)) / math.sqrt(d_k)",
+      "scale = math.sqrt(q.size(-1))",
+      "scores = (q @ k.transpose(-2, -1)) / scale",
       "weights = torch.softmax(scores, dim=-1)",
       "```",
       "",
-      "Note enregistrée dans `Trainer Library / Notes de cours / scaled-dot-product-attention.md`.",
+      "Note enregistrée dans `Trainer Library/Notes de cours/scaled-dot-product-attention.md`.",
     ].join("\n"),
     coachArtifactTitle: "Implémenter 1/sqrt(d_k) dans attention.py",
     coachArtifactSummary: "Ajoutez le facteur d'échelle puis validez sorties et gradients.",
@@ -544,16 +559,19 @@ const LOCALE_CONTENT = {
     userQuestion:
       "Scaled Dot-Product Attention が sqrt(d_k) で割る理由を状態フローで徹底解説し、最小の PyTorch コードと Markdown 講義ノートを保存してください。",
     coachReply: [
-      "`q` と `k` の各要素が平均 0・分散 1 なら、内積は `d_k` 個の積の和になるため分散が `d_k` 倍に膨らみます。",
+      "$q$ と $k$ の各要素が平均 $0$・分散 $1$ なら、内積は $d_k$ 個の積の和となり分散が $d_k$ 倍に膨らみ、`softmax` が飽和します：",
       "",
-      "値が大きいままでは `softmax` が平坦な端に張り付き勾配が消えます。`math.sqrt(d_k)` で割ることで正規化前に分散を 1 へ戻せます：",
+      "$$\\text{Attention}(Q, K, V) = \\text{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$$",
+      "",
+      "正規化前に $\\sqrt{d_k}$ で割ることで分散を $1$ へ戻せます：",
       "",
       "```python",
-      "scores = (q @ k.transpose(-2, -1)) / math.sqrt(d_k)",
+      "scale = math.sqrt(q.size(-1))",
+      "scores = (q @ k.transpose(-2, -1)) / scale",
       "weights = torch.softmax(scores, dim=-1)",
       "```",
       "",
-      "`Trainer Library / 講義ノート / scaled-dot-product-attention.md` に保存しました。",
+      "`Trainer Library/講義ノート/scaled-dot-product-attention.md` に保存しました。",
     ].join("\n"),
     coachArtifactTitle: "attention.py に 1/sqrt(d_k) を実装する",
     coachArtifactSummary: "スケーリング係数を実装し、出力値と勾配ノルムをテスト検証します。",
@@ -644,16 +662,19 @@ const LOCALE_CONTENT = {
     userQuestion:
       "Scaled Dot-Product Attention 에서 왜 sqrt(d_k) 로 나누는지 상태 흐름으로 설명하고, 최소 PyTorch 코드와 Markdown 강의 노트를 라이브러리에 저장해 주세요.",
     coachReply: [
-      "`q` 와 `k` 원소가 평균 0, 분산 1 이면 내적은 `d_k` 개의 항을 더해 분산이 `d_k` 로 커집니다.",
+      "$q$ 와 $k$ 원소가 평균 $0$, 분산 $1$ 이면 내적은 $d_k$ 개 항의 합이 되어 분산이 $d_k$ 로 커지고 `softmax` 가 포화됩니다:",
       "",
-      "로짓이 커지면 `softmax` 가 평평한 꼬리로 밀려 기울기가 거의 0 이 됩니다. `math.sqrt(d_k)` 로 나누면 정규화 전 분산이 1 로 돌아옵니다:",
+      "$$\\text{Attention}(Q, K, V) = \\text{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$$",
+      "",
+      "정규화 전에 $\\sqrt{d_k}$ 로 나누면 분산이 $1$ 로 돌아옵니다:",
       "",
       "```python",
-      "scores = (q @ k.transpose(-2, -1)) / math.sqrt(d_k)",
+      "scale = math.sqrt(q.size(-1))",
+      "scores = (q @ k.transpose(-2, -1)) / scale",
       "weights = torch.softmax(scores, dim=-1)",
       "```",
       "",
-      "`Trainer Library / 강의 노트 / scaled-dot-product-attention.md` 에 저장했습니다.",
+      "`Trainer Library/강의 노트/scaled-dot-product-attention.md` 에 저장했습니다.",
     ].join("\n"),
     coachArtifactTitle: "attention.py 에 1/sqrt(d_k) 구현하기",
     coachArtifactSummary: "스케일 계수를 추가하고 출력값과 기울기 노름을 검증하세요.",
@@ -744,16 +765,19 @@ const LOCALE_CONTENT = {
     userQuestion:
       "Explique passo a passo por que Scaled Dot-Product Attention divide por sqrt(d_k), escreva o código PyTorch mínimo e salve uma nota Markdown na biblioteca.",
     coachReply: [
-      "Quando `q` e `k` têm média 0 e variância 1, cada produto escalar soma `d_k` termos independentes, levando a variância a `d_k`.",
+      "Quando $q$ e $k$ têm média $0$ e variância $1$, cada produto escalar soma $d_k$ termos — levando a variância a $d_k$ e saturando a `softmax`:",
       "",
-      "Logits altos empurram `softmax` para regiões planas onde o gradiente quase zera. Dividir por `math.sqrt(d_k)` restaura variância 1:",
+      "$$\\text{Attention}(Q, K, V) = \\text{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$$",
+      "",
+      "Dividir por $\\sqrt{d_k}$ restaura variância $1$ antes da normalização:",
       "",
       "```python",
-      "scores = (q @ k.transpose(-2, -1)) / math.sqrt(d_k)",
+      "scale = math.sqrt(q.size(-1))",
+      "scores = (q @ k.transpose(-2, -1)) / scale",
       "weights = torch.softmax(scores, dim=-1)",
       "```",
       "",
-      "Nota salva em `Trainer Library / Notas de aula / scaled-dot-product-attention.md`.",
+      "Nota salva em `Trainer Library/Notas de aula/scaled-dot-product-attention.md`.",
     ].join("\n"),
     coachArtifactTitle: "Implementar 1/sqrt(d_k) em attention.py",
     coachArtifactSummary: "Adicione o fator de escala e confira saídas e gradientes.",
@@ -828,11 +852,31 @@ export function buildLocalizedShowcaseBootstrap(baseBootstrap, locale, { shotNam
   cloned.sessionLabel = c.sessionLabel;
 
   const existingProfileId = cloned.providerConfig?.profileId || "minimax-core";
-  const existingWorkspaceId = cloned.memory?.workspace?.workspaceId;
+  const existingWorkspaceId =
+    cloned.memory?.workspace?.workspaceId ||
+    cloned.workspaceTrainingState?.workspaceId ||
+    cloned.providerConfig?.lastTestResult?.workspaceId ||
+    "workspace-attention-demo";
   const checkedAtIso = "2026-11-22T07:58:00.000Z";
+  const verifiedEvidence = [
+    { name: "streaming", declared: true, observed: true, state: "verified" },
+    { name: "tools", declared: true, observed: true, state: "verified" },
+    { name: "thinking", declared: true, observed: true, state: "verified" },
+    { name: "vision", declared: true, observed: true, state: "verified" },
+  ];
+
+  cloned.latestTokenUsage = {
+    promptTokens: 18420,
+    completionTokens: 1240,
+    cachedTokens: 14100,
+    totalTokens: 19660,
+    contextWindowTokens: 128000,
+  };
 
   if (cloned.connection?.provider) {
     cloned.connection.provider.name = c.providerName;
+    cloned.connection.provider.baseUrl = "https://api.example.com/v1";
+    cloned.connection.provider.protocol = "openai_chat_completions_compatible";
     cloned.connection.provider.model = "MiniMax-M2.7";
     cloned.connection.provider.lastTestResult = {
       ...(existingWorkspaceId ? { workspaceId: existingWorkspaceId } : {}),
@@ -851,6 +895,7 @@ export function buildLocalizedShowcaseBootstrap(baseBootstrap, locale, { shotNam
       streamingReady: true,
       thinkingReady: true,
       visionReady: true,
+      capabilityEvidence: verifiedEvidence,
     };
     cloned.connection.provider.capabilities = {
       chat: true,
@@ -864,35 +909,65 @@ export function buildLocalizedShowcaseBootstrap(baseBootstrap, locale, { shotNam
     };
   }
 
+  const activeProfile = {
+    id: existingProfileId,
+    label: c.providerName,
+    protocol: "openai_chat_completions_compatible",
+    mode: "direct",
+    credentialMode: "ui_proxy",
+    baseUrl: "https://api.example.com/v1",
+    apiKeyRef: "minimax.default",
+    model: "MiniMax-M2.7",
+    availableModels: ["MiniMax-M2.7", "MiniMax-M2.7-highspeed", "gpt-5.1-mini"],
+  };
+
+  cloned.liveContext = {
+    activeFile: `${c.projectPath}/attention.py`,
+    activeLanguageId: "python",
+    selectionRange: undefined,
+    selectionPreview: undefined,
+    diagnosticsSummary: undefined,
+    diagnosticErrors: 0,
+    diagnosticWarnings: 0,
+    documentVersion: 12,
+    recentFiles: [`${c.projectPath}/attention.py`, `${c.projectPath}/tests/test_attention.py`],
+    recentEditedFiles: [`${c.projectPath}/attention.py`],
+    relatedFiles: [],
+  };
+
+  cloned.profile = {
+    ...(cloned.profile ?? {}),
+    learnerName: c.userAuthor,
+    goals: [c.planSummary],
+    weeklyHours: 8,
+  };
+
   cloned.providerConfig = {
     ...(cloned.providerConfig ?? {}),
     configured: true,
     profileId: existingProfileId,
+    profileLabel: c.providerName,
+    profileMode: "direct",
+    profileCount: 1,
     name: c.providerName,
     baseUrl: "https://api.example.com/v1",
     model: "MiniMax-M2.7",
     apiKeyConfigured: true,
     protocol: "openai_chat_completions_compatible",
+    protocolFamily: "openai",
     credentialMode: "ui_proxy",
     ignoreSystemProxy: true,
     availableModels: ["MiniMax-M2.7", "MiniMax-M2.7-highspeed", "gpt-5.1-mini"],
     resolvedModel: "MiniMax-M2.7",
     modelListStatus: "ready",
-    providerProfiles: [
-      {
-        id: existingProfileId,
-        label: c.providerName,
-        protocol: "openai_chat_completions_compatible",
-        mode: "direct",
-        credentialMode: "ui_proxy",
-        baseUrl: "https://api.example.com/v1",
-        apiKeyRef: "minimax.default",
-        model: "MiniMax-M2.7",
-        availableModels: ["MiniMax-M2.7", "MiniMax-M2.7-highspeed", "gpt-5.1-mini"],
-      },
-    ],
+    providerProfiles: [activeProfile],
+    providerDashboard: {
+      ...(cloned.providerConfig?.providerDashboard ?? {}),
+      currentProfile: activeProfile,
+      diagnostics: [c.lastTestDetail],
+    },
     lastTestResult: {
-      ...(existingWorkspaceId ? { workspaceId: existingWorkspaceId } : {}),
+      workspaceId: existingWorkspaceId,
       profileId: existingProfileId,
       providerProfileId: existingProfileId,
       ok: true,
@@ -904,11 +979,17 @@ export function buildLocalizedShowcaseBootstrap(baseBootstrap, locale, { shotNam
       baseUrl: "https://api.example.com/v1",
       model: "MiniMax-M2.7",
       protocol: "openai_chat_completions_compatible",
+      protocolFamily: "openai",
+      responseLanguage: locale,
       latencyMs: 312,
       toolsReady: true,
+      toolProbeStatus: "verified",
       streamingReady: true,
+      streamProbeStatus: "verified",
       thinkingReady: true,
       visionReady: true,
+      visionProbeStatus: "verified",
+      capabilityEvidence: verifiedEvidence,
       capabilities: {
         chat: true,
         responses: true,
@@ -1018,6 +1099,13 @@ export function buildLocalizedShowcaseBootstrap(baseBootstrap, locale, { shotNam
       nextAfterCurrent: c.nextAfter,
       verifyMethod: [c.verifyMethod],
     },
+    reviewPoints: c.dueConcepts.map((item, idx) => ({
+      concept: item.concept,
+      reason: item.reason,
+      severity: idx === 0 ? "high" : "medium",
+      dueAt: "2026-11-22T09:00:00Z",
+      source: idx === 0 ? "weakness" : "plan",
+    })),
     coachJudgment: {
       ...(cloned.planRuntimeStatus?.coachJudgment ?? {}),
       summary: c.planSummary,
@@ -1036,6 +1124,16 @@ export function buildLocalizedShowcaseBootstrap(baseBootstrap, locale, { shotNam
   cloned.memory = {
     ...(cloned.memory ?? {}),
     currentFocus: c.currentFocus,
+    weakSpots: [c.whyNow],
+    recentWins: [c.stageTitles[0]],
+    dueReviews: c.dueConcepts.map((item, idx) => ({
+      concept: item.concept,
+      reason: item.reason,
+      dueAt: "2026-11-22T09:00:00Z",
+      source: idx === 0 ? "weakness" : "plan",
+      severity: idx === 0 ? "high" : "medium",
+    })),
+    lowestMasteryConcepts: [],
     reviewSummary: c.verifyMethod,
     reviewRhythm: c.verifyMethod,
     activeThread: {
@@ -1049,6 +1147,7 @@ export function buildLocalizedShowcaseBootstrap(baseBootstrap, locale, { shotNam
     memoryEvidence: [c.planSummary, c.verifyMethod],
     workspace: {
       ...(cloned.memory?.workspace ?? {}),
+      workspaceId: existingWorkspaceId,
       workspaceName: c.projectName,
       workspacePath: c.projectPath,
       windowTrusted: true,
@@ -1112,6 +1211,19 @@ export function buildLocalizedShowcaseBootstrap(baseBootstrap, locale, { shotNam
 
   cloned.workspaceTrainingState = {
     ...(cloned.workspaceTrainingState ?? {}),
+    workspaceId: existingWorkspaceId,
+    skillProjection: {
+      workspaceId: existingWorkspaceId || "workspace-attention-demo",
+      attemptId: "attempt-attention-1",
+      cardId: "card-attention-scale",
+      updatedAt: "2026-11-22T07:55:00.000Z",
+      dimensions: {
+        comprehension: { state: "repeat_verified", verifiedCount: 9 },
+        implementation: { state: "independent", verifiedCount: 5 },
+        debugging: { state: "independent", verifiedCount: 4 },
+        transfer: { state: "assisted", verifiedCount: 2 },
+      },
+    },
     capabilitySummary: {
       updatedAt: "2026-11-22T07:55:00.000Z",
       capabilities: {
@@ -1204,6 +1316,36 @@ export function buildLocalizedShowcaseBootstrap(baseBootstrap, locale, { shotNam
         author: "Trainer",
         body: c.coachReply,
         timestamp: "15:19",
+        durationMs: 6400,
+        parts: [
+          {
+            type: "reasoning",
+            text: c.whyNow,
+            summary: c.whyNow,
+            durationMs: 4200,
+            segments: [{ step: 0, text: c.whyNow, durationMs: 4200 }],
+          },
+          {
+            type: "tool_call",
+            id: "tc-read-attn",
+            name: "project_read",
+            status: "ok",
+            step: 0,
+            durationMs: 42,
+            args: { action: "read", path: "attention.py" },
+            result: { ok: true, path: "attention.py" },
+          },
+          {
+            type: "tool_call",
+            id: "tc-write-note",
+            name: "library_write",
+            status: "ok",
+            step: 1,
+            durationMs: 18,
+            args: { action: "write", path: c.resources[0].collectionPath },
+            result: { ok: true, path: c.resources[0].collectionPath },
+          },
+        ],
         artifacts: [
           {
             kind: "next_step",
