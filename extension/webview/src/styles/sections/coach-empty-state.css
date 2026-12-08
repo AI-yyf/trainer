@@ -156,8 +156,8 @@
   gap: 2px;
   padding: 8px 10px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
-  background: color-mix(in srgb, var(--bg-2) 48%, transparent);
+  border: 0;
+  background: color-mix(in srgb, var(--bg-2) 42%, transparent);
 }
 
 .workspace-admission__reconciliation-state {
@@ -181,9 +181,9 @@
   min-width: 0;
   margin: 0;
   padding: 7px 10px;
-  border: 1px solid color-mix(in srgb, var(--line) 38%, transparent);
+  border: 0;
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-0) 56%, var(--bg-1));
+  background: color-mix(in srgb, var(--bg-2) 34%, transparent);
 }
 
 .workspace-admission__project-row {
@@ -527,9 +527,9 @@
 
 .onboarding-setup__row {
   padding: 7px 10px;
-  border: 1px solid color-mix(in srgb, var(--line) 36%, transparent);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-0) 64%, var(--bg-1));
+  background: color-mix(in srgb, var(--bg-2) 36%, transparent);
   transition:
     border-color 140ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
     background-color 140ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));

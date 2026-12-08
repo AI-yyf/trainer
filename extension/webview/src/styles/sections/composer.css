@@ -272,7 +272,7 @@
   min-height: 22px;
   padding: 1px 8px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
+  border: 1px solid transparent;
   background: color-mix(in srgb, var(--bg-2) 66%, transparent);
   color: var(--fg-1);
   font: inherit;
@@ -347,9 +347,9 @@ button.composer__context-pill:hover,
   align-items: center;
   max-width: 100%;
   padding: 1px 8px;
-  border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: none;
+  background: color-mix(in srgb, var(--bg-2) 56%, transparent);
   color: var(--fg-muted);
   font: inherit;
   overflow: hidden;

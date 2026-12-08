@@ -166,12 +166,13 @@
       'bottom: 18px',
       'z-index: 2147483647',
       'display: inline-flex',
-      'align-items: center',
-      'gap: 2px',
-      'padding: 3px',
+      'align-items: stretch',
+      'gap: 0',
+      'padding: 0',
+      'overflow: hidden',
       'border: 1px solid rgba(15, 23, 42, 0.22)',
       'border-radius: 999px',
-      'background: rgba(15, 23, 42, 0.88)',
+      'background: rgba(15, 23, 42, 0.90)',
       'backdrop-filter: blur(8px)',
       'box-shadow: 0 8px 22px rgba(15, 23, 42, 0.32)',
       'font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif',
@@ -183,9 +184,9 @@
     saveBtn.title = labels.title;
     saveBtn.setAttribute('aria-label', labels.title);
     saveBtn.style.cssText = [
-      'padding: 6px 12px',
+      'padding: 7px 13px',
       'border: none',
-      'border-radius: 999px',
+      'border-radius: 0',
       'background: #2563eb',
       'color: #ffffff',
       'font: inherit',
@@ -198,9 +199,10 @@
     askBtn.title = labels.askTitle;
     askBtn.setAttribute('aria-label', labels.askTitle);
     askBtn.style.cssText = [
-      'padding: 6px 11px',
+      'padding: 7px 12px',
       'border: none',
-      'border-radius: 999px',
+      'border-left: 1px solid rgba(255, 255, 255, 0.16)',
+      'border-radius: 0',
       'background: transparent',
       'color: #e2e8f0',
       'font: inherit',

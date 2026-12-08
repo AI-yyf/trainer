@@ -19,6 +19,21 @@
   background: color-mix(in srgb, var(--surface-0) 64%, var(--surface-1));
 }
 
+/* Flatten nested folding containers inside already-framed surfaces so panels
+   never stack boxes inside boxes. */
+:is(
+  .collapse-section,
+  .learning-drawer,
+  .resources-file-manager,
+  .training-pane,
+  .coach-plan-view__now-card,
+  .workspace-admission
+) .collapse-section {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 .collapse-section__header-row {
   display: flex;
   align-items: stretch;
