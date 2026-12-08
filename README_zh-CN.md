@@ -154,7 +154,7 @@ Trainer 为你整理好的 Markdown 学习讲稿、你拖进来的论文 PDF、�
 - **内置 47 家主流模型服务商**：OpenAI、Anthropic、Gemini、DeepSeek、Kimi、MiniMax、通义千问 Qwen、OpenRouter、Ollama、LM Studio、Azure AI Foundry、AWS Bedrock，以及任意自定义 OpenAI 兼容接口。
 - **网络与体验一步到位**：支持一键直连绕过系统代理、多端点测速、思考强度按档位调节，以及实时上下文用量环形指示器。
 - **`$` 快捷技能面板**：在输入框敲一个 `$`，即可一键触发「解释原理」「讲透主题」「审阅当前文件」「生成教学配图」「刷新计划」等内置技能，也可以自己编写和分享专属教学技能。
-- **窄侧栏与 Remote-SSH 全适配**：哪怕把侧栏缩到 340px 依然清爽好读，并完整支持 **VS Code Remote-SSH** 远程开发工作区。
+- **窄侧栏、浏览器侧栏与 Remote-SSH 全适配**：采用无“框中框”的轻量单层界面与贴边全高学习抽屉，哪怕在 340px 极窄侧栏与浏览器侧边栏下依然清爽通透，并完整支持 **VS Code Remote-SSH** 远程开发工作区。
 
 <div align="center">
 <table>
@@ -210,9 +210,9 @@ Trainer 为你整理好的 Markdown 学习讲稿、你拖进来的论文 PDF、�
 
 ## 隐私与安全承诺
 
-- **绝不擅动你的项目代码**：Trainer 读取你的代码和诊断信息用于教学与只读核验，绝不修改项目源码，也不会在项目里留下一堆隐藏配置目录。
+- **绝不擅动你的项目代码**：Trainer 读取你的代码和诊断信息用于教学，并在临时只读沙箱与操作系统内核只读限制（macOS `sandbox-exec` / Linux `bwrap`）下完成核验，绝不修改项目源码，也不会在项目里留下一堆隐藏配置目录。
 - **密钥锁在操作系统钥匙串中**：所有 API Key 均通过 VS Code 原生安全存储保存，绝不写入项目文件夹、笔记或日志。
-- **学习沙箱受系统级隔离保护**：Trainer 在你的学习资料库中运行演示代码或工具时，全程运行在操作系统内核沙箱（macOS `sandbox-exec` / Linux `bwrap`）之下；缺少系统沙箱环境时会直接拒绝执行。
+- **学习沙箱与扩展边界受系统级隔离保护**：Trainer 在学习资料库中执行脚本全程处于操作系统内核沙箱保护之下（缺少内核沙箱环境直接拒绝执行）；网页抓取强制 SSRF / DNS-Rebinding / Fake-IP 防护，Chromium MV3 扩展严格校验同源 `sender.id` 与深链协议白名单。
 - **默认零遥测**：遥测默认彻底关闭，仅在你主动开启时记录极简计数，绝不上传任何源码、路径或对话内容。
 - **数据完全归你所有**：所有笔记、记忆和资料都以标准本地文件存放在 `~/TrainerLibrary` 中，随时可备份、可查看、零平台锁定。
 
@@ -265,9 +265,9 @@ npm run verify
 
 ### 质量门禁实测摘要（`v1.6.7`）
 
-- **后端测试（`pytest`）**：3,080 条自动化测试全部通过 · `ruff` 与 `pyright` 零报错
-- **扩展与共享层（`node:test`）**：1,883 条自动化测试全部通过 · TypeScript 与用词规范门禁零报错
-- **端到端验证（`Playwright`）**：135 条 Webview 端到端用例 + 29 项真实 Chromium 扩展验证 + 361 项 UI 几何断言全部通过
+- **后端测试（`pytest`）**：3,087 条自动化测试通过（仅 1 条 Linux 专属 `bwrap` 沙箱用例在 macOS 上跳过） · `ruff` 与 `pyright` 零报错
+- **扩展与共享层（`node:test`）**：1,889 条自动化测试全部通过 · TypeScript、源码行数棘轮与用词规范门禁零报错
+- **端到端与视觉无障碍（`Playwright`）**：135 条 Webview 端到端用例 + 29 项真实 Chromium 扩展验证 + 361 项 UI 几何断言 + 96/96 页面无障碍检查全部通过
 - **多语言与安全扫描**：8 语言完整性门禁零缺漏/零串语 + 全仓库凭据扫描零泄露
 
 </details>
@@ -277,7 +277,7 @@ npm run verify
 ## 致谢
 
 - **教学法灵感**：状态流直觉先行教学法深受 **[RethinkFun](https://rethink.fun)** 启发，科学复习引擎基于 **[py-fsrs](https://github.com/open-spaced-repetition/py-fsrs)** / **[fsrs4anki](https://github.com/open-spaced-repetition/fsrs4anki)**。
-- **开源生态基石**：FastAPI、React、Vite、Zustand、Zod、KaTeX、Shiki、Mermaid、PDF.js、PyMuPDF、Trafilatura、MarkItDown、Qdrant、Playwright、PyInstaller。
+- **开源生态基石**：FastAPI、React、Vite、Zustand、Zod、KaTeX、Shiki、Mermaid、SQLite FTS5、PDF.js、PyMuPDF、Trafilatura、MarkItDown、Playwright、PyInstaller。
 - **视觉插画**：项目专属视觉素材见 [`assets/`](assets)。
 
 ## 开源协议与引用

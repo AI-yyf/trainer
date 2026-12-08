@@ -166,7 +166,7 @@ browser-extension/
 ├── content-selection.js    # 划词监听（不注入任何元素或样式），把选中文本送进草稿队列
 ├── pdf-float.js            # PDF 页面角落浮出按钮（manifest 里声明的 content script，非 PDF 页面立即返回）
 ├── background.js          # 四个平级右键菜单、自动配对、采集管线、双队列投递、告警、角标、通知
-├── popup/                 # 200px 工具栏弹窗：侧边栏、采集与按需展开的选项
+├── popup/                 # 268px 工具栏弹窗：无多余内嵌边框的极简操作面（侧边栏、采集与扩展选项）
 ├── sidepanel/             # 完整 Trainer 对话客户端：会话/流式/历史/学习条/练习卡/进度
 └── icons/                 # 手绘 SVG 源 + 由 PyMuPDF 渲染的 16/32/48/128 PNG
 ```

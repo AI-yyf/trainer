@@ -154,7 +154,7 @@ No subscription lock-in. Connect your own API key or local model in seconds:
 - **47 Built-In AI Providers**: OpenAI, Anthropic, Gemini, DeepSeek, Kimi, MiniMax, Qwen, OpenRouter, Ollama, LM Studio, Azure AI Foundry, AWS Bedrock, or any custom OpenAI-compatible gateway.
 - **Hassle-Free Networking**: Built-in system proxy bypass toggle, endpoint speed test, thinking-effort slider, and real token/context meter.
 - **Customizable `$` Skills**: Type `$` in the composer to invoke specialized coaching modes — explain principles, deep-dive a topic, review the active file or selection, generate diagrams, refresh your plan, or author and share your own custom skills.
-- **Fits Narrow Sidebars & Remote-SSH**: Crisp layout even in a compact 340px sidebar, with full support for **VS Code Remote-SSH** workspaces.
+- **Flat, Box-Free Sidebars & Remote-SSH**: Clean single-surface layout without nested card clutter — crisp in a compact 340px VS Code sidebar or Chromium Side Panel, with full support for **VS Code Remote-SSH** workspaces.
 
 <div align="center">
 <table>
@@ -210,9 +210,9 @@ No subscription lock-in. Connect your own API key or local model in seconds:
 
 ## Built for Privacy & Peace of Mind
 
-- **Your coding repository is strictly read-only**: Trainer reads your files and diagnostics to teach and verify your work, but never modifies your project files or drops hidden config folders into your repo.
+- **Your coding repository is strictly read-only**: Trainer reads your files to teach and verifies solutions inside an isolated temporary directory under OS kernel read-only protection (`sandbox-exec` on macOS, `bwrap` on Linux) — never modifying project files or dropping hidden config folders into your repo.
 - **API keys stay in your OS Keychain**: Credentials are stored via VS Code's native `SecretStorage` — never written into workspaces, study notes, or logs.
-- **OS-sandboxed study space**: Code or scripts Trainer runs inside your personal study library execute under OS-level kernel sandboxing (`sandbox-exec` on macOS, `bwrap` on Linux) and fail closed if unavailable.
+- **OS-sandboxed study space & strict transport boundaries**: Scripts run inside your study library execute under OS-level kernel sandboxing (failing closed if unavailable); web fetching enforces SSRF / DNS-rebinding / Fake-IP protection, and the Chromium MV3 companion validates sender identity and allowed deep-link schemes.
 - **Zero telemetry by default**: Telemetry is completely off unless you explicitly opt in, and never collects source code, file paths, or prompts.
 - **Plain files you truly own**: Your notes, memory, and saved materials live as standard local files inside `~/TrainerLibrary` — easy to back up, inspect, or take anywhere.
 
@@ -265,9 +265,9 @@ npm run verify
 
 ### Verification Snapshot (`v1.6.7`)
 
-- **Backend (`pytest`)**: 3,080 automated tests (`0` failures) · `ruff` & `pyright` clean (`0` errors)
-- **Extension & Shared (`node:test`)**: 1,883 automated tests (`0` failures) · full TypeScript & copy-vocabulary checks clean
-- **End-to-End (`Playwright`)**: 135 webview E2E cases + 29 real Chromium extension checks + 361 UI geometry assertions
+- **Backend (`pytest`)**: 3,087 automated tests passed (`1` Linux-only `bwrap` test skipped on macOS) · `ruff` & `pyright` clean (`0` errors)
+- **Extension & Shared (`node:test`)**: 1,889 automated tests (`0` failures) · full TypeScript, source-size ratchet, and copy-vocabulary checks clean
+- **End-to-End & Accessibility (`Playwright`)**: 135 webview E2E cases + 29 real Chromium extension checks + 361 UI geometry assertions + 96/96 `ui-a11y` pages passing
 - **Localization & Security**: 8-locale completeness gate (`0` missing keys / `0` leaks) + full repository credential scan clean
 
 </details>
@@ -277,7 +277,7 @@ npm run verify
 ## Acknowledgements
 
 - **Pedagogical Inspiration**: State-flow intuition-first teaching inspired by **[RethinkFun](https://rethink.fun)** and spaced-repetition science via **[py-fsrs](https://github.com/open-spaced-repetition/py-fsrs)** / **[fsrs4anki](https://github.com/open-spaced-repetition/fsrs4anki)**.
-- **Open-Source Foundations**: FastAPI, React, Vite, Zustand, Zod, KaTeX, Shiki, Mermaid, PDF.js, PyMuPDF, Trafilatura, MarkItDown, Qdrant, Playwright, and PyInstaller.
+- **Open-Source Foundations**: FastAPI, React, Vite, Zustand, Zod, KaTeX, Shiki, Mermaid, SQLite FTS5, PDF.js, PyMuPDF, Trafilatura, MarkItDown, Playwright, and PyInstaller.
 - **Visual Artwork**: Custom illustrations in [`assets/`](assets).
 
 ## License & Citation
