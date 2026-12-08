@@ -531,6 +531,8 @@ def build_assistant_metadata(runtime: TrainerRuntime,
         and reasoning_duration_ms >= 0
     ):
         metadata["reasoning_duration_ms"] = reasoning_duration_ms
+    if isinstance(agent_meta, dict) and agent_meta.get("truncated") is True:
+        metadata["truncated"] = True
     if coach_turn:
         coach_context = coach_turn.get("coach_context")
         if isinstance(coach_context, dict):
@@ -914,6 +916,7 @@ def finalize_stream_persistence(runtime: TrainerRuntime,
     committed: bool,
     assistant_message_ids: set[str],
     stream_state: str,
+    stopped_partial_reply: str | None = None,
 ) -> None:
     """Persist stream lifecycle state without promoting an unfinished reply."""
 
@@ -925,6 +928,8 @@ def finalize_stream_persistence(runtime: TrainerRuntime,
         ]
     if user_message is not None:
         user_message.metadata["stream_state"] = stream_state
+        if not committed and isinstance(stopped_partial_reply, str) and stopped_partial_reply.strip():
+            user_message.metadata["stopped_partial_reply"] = stopped_partial_reply.strip()[:24_000]
     checkpoint_error: Exception | None = None
     try:
         runtime.memory_service.persist_streaming_checkpoint(

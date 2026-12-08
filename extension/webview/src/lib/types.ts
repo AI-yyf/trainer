@@ -213,6 +213,7 @@ export interface StreamCompleteEvent {
   latestTokenUsage?: LatestTokenUsage;
   memoryUpdates?: TurnMemoryUpdate[];
   reasoningDurationMs?: number;
+  truncated?: boolean;
 }
 
 export interface StreamErrorEvent {

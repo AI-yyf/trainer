@@ -1009,6 +1009,10 @@ export function extractStreamAgentCompletion(response: unknown): StreamAgentComp
   const agentFlag =
     agent?.next_step_requires_confirmation === true ||
     agent?.nextStepRequiresConfirmation === true;
+  const truncated =
+    responseRecord.truncated === true ||
+    replyMetadata?.truncated === true ||
+    agent?.truncated === true;
   if (!agent) {
     return {
       agentic: false,
@@ -1016,6 +1020,7 @@ export function extractStreamAgentCompletion(response: unknown): StreamAgentComp
       ...(latestTokenUsage ? { latestTokenUsage } : {}),
       ...(memoryUpdates ? { memoryUpdates } : {}),
       ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}),
+      ...(truncated ? { truncated: true } : {}),
     };
   }
 
@@ -1054,5 +1059,6 @@ export function extractStreamAgentCompletion(response: unknown): StreamAgentComp
     ...(latestTokenUsage ? { latestTokenUsage } : {}),
     ...(memoryUpdates ? { memoryUpdates } : {}),
     ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}),
+    ...(truncated ? { truncated: true } : {}),
   };
 }

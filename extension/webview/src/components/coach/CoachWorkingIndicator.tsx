@@ -9,21 +9,13 @@ import type { ComposerLanguage } from "../../lib/types";
  * lives inside this leaf component so the rest of the thread does not re-render
  * every second.
  */
-function elapsedLabel(seconds: number, language: ComposerLanguage): string {
+function elapsedLabel(seconds: number, _language: ComposerLanguage): string {
   if (seconds >= 60) {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
   }
-  switch (language) {
-    case "zh-CN":
-    case "ja-JP":
-      return `${seconds} 秒`;
-    case "ko-KR":
-      return `${seconds}초`;
-    default:
-      return `${seconds}s`;
-  }
+  return `${seconds}s`;
 }
 
 interface CoachWorkingIndicatorProps {

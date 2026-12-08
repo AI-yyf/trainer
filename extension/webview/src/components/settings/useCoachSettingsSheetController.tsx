@@ -10,7 +10,6 @@ import {
   isNewApiConnectionType,
   parseProviderConnectionPaste,
 } from "../../../../../shared/src/providerGateway";
-import { inferProviderModelAdaptation } from "../../../../../shared/src/providerModelAdaptation";
 import {
   evaluateProviderModelPolicy,
   filterProviderModelOptions,
@@ -89,6 +88,7 @@ import {
   asString,
   asStringArray,
   browserCaptureSettingsCopy,
+  buildModelAdaptationDraftPatch,
   buildSettingsThinkingConfigForPreset,
   compactSummaryValue,
   comparableThinkingConfig,
@@ -1156,31 +1156,19 @@ function useCoachSettingsCoreState({
   // learner declared, and an undeclared profile sends no thinking field.
   const applyModelAdaptation = useCallback(
     (modelName: string) => {
-      const nextAdaptation = inferProviderModelAdaptation({
-        model: modelName,
-        protocol: draftProtocol,
-        baseUrl: normalizedDraftBaseUrl,
-        providerName: providerDraft.name,
-      });
-      if (nextAdaptation.confidence === "unknown") {
-        onProviderDraftChange({ model: modelName });
-        return;
-      }
-      const currentCapabilities = providerDraft.capabilities ?? provider.capabilities;
-      const nextCapabilities = {
-        ...currentCapabilities,
-        chat: true,
-        streaming: true,
-        tools: nextAdaptation.supportsTools,
-        vision: nextAdaptation.supportsVision,
-        jsonSchema: nextAdaptation.supportsTools ? currentCapabilities.jsonSchema : false,
-        structuredOutput: nextAdaptation.supportsTools
-          ? currentCapabilities.structuredOutput
-          : false,
-      };
-      onProviderDraftChange({ model: modelName, capabilities: nextCapabilities });
+      onProviderDraftChange(
+        buildModelAdaptationDraftPatch({
+          modelName,
+          currentDraftModel,
+          protocol: draftProtocol,
+          baseUrl: normalizedDraftBaseUrl,
+          providerName: providerDraft.name,
+          currentCapabilities: providerDraft.capabilities ?? provider.capabilities,
+        }),
+      );
     },
     [
+      currentDraftModel,
       draftProtocol,
       normalizedDraftBaseUrl,
       onProviderDraftChange,

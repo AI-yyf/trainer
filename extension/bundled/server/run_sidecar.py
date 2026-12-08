@@ -220,11 +220,13 @@ def main(argv: list[str] | None = None) -> None:
         from app.standalone import main as standalone_main
 
         raise SystemExit(standalone_main(argv[argv.index("--standalone") + 1 :]))
+    # Parse CLI flags before importing uvicorn/FastAPI/app.main so --help and
+    # argument errors exit immediately without loading hundreds of modules.
+    args = parse_args(argv)
     import uvicorn
 
     from app.main import create_app
 
-    args = parse_args(argv)
     watchdog_stop = start_parent_watchdog()
     server_root = Path(__file__).resolve().parent
     try:
@@ -240,11 +242,16 @@ def main(argv: list[str] | None = None) -> None:
                 reload_dirs=[str(server_root)],
             )
             return
+        # Pin pure-asyncio + h11 + ws=none in production so uvicorn skips dynamic
+        # probing of optional native extensions (uvloop/httptools/websockets/watchfiles).
         uvicorn.run(
             create_app(),
             host=args.host,
             port=args.port,
             log_level="info",
+            loop="asyncio",
+            http="h11",
+            ws="none",
             timeout_graceful_shutdown=1,
         )
     finally:

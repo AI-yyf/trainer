@@ -140,10 +140,6 @@
     "title": "Resources workbench (W1): CollapseSection collections, row"
   },
   {
-    "file": "styles/sections/coach-conversation-polish-w2-additive-coach-classes.css",
-    "title": "Coach conversation polish (W2). Additive `.coach-*` classes"
-  },
-  {
     "file": "styles/sections/plan-view-staging-w3-w1-stage-collapsesections-with-the.css",
     "title": "Plan view staging (W3+W1): stage CollapseSections with the"
   },

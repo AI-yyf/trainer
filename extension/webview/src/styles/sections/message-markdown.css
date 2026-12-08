@@ -42,46 +42,46 @@
 }
 
 .trainer-shell .message-markdown h1 {
-  font-size: 1.22rem !important;
-  font-weight: 700 !important;
-  line-height: 1.3 !important;
-  letter-spacing: 0 !important;
-  text-transform: none !important;
-  color: var(--fg-0) !important;
+  font-size: 1.22rem;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--fg-0);
 }
 
 .trainer-shell .message-markdown h2 {
-  font-size: 1.08rem !important;
-  font-weight: 650 !important;
-  line-height: 1.32 !important;
-  letter-spacing: 0 !important;
-  text-transform: none !important;
-  color: var(--fg-0) !important;
+  font-size: 1.08rem;
+  font-weight: 650;
+  line-height: 1.32;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--fg-0);
 }
 
 .trainer-shell .message-markdown h3 {
-  font-size: 1rem !important;
-  font-weight: 600 !important;
-  line-height: 1.35 !important;
-  letter-spacing: 0 !important;
-  text-transform: none !important;
-  color: var(--fg-0) !important;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--fg-0);
 }
 
 .trainer-shell .message-markdown h4 {
-  font-size: 0.94rem !important;
-  font-weight: 550 !important;
-  line-height: 1.35 !important;
-  letter-spacing: 0 !important;
-  text-transform: none !important;
-  color: var(--fg-0) !important;
+  font-size: 0.94rem;
+  font-weight: 550;
+  line-height: 1.35;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--fg-0);
 }
 
 .trainer-shell .message-markdown h5,
 .trainer-shell .message-markdown h6 {
-  font-size: var(--trainer-font-xs) !important;
-  font-weight: 550 !important;
-  color: var(--fg-0) !important;
+  font-size: var(--trainer-font-xs);
+  font-weight: 550;
+  color: var(--fg-0);
 }
 
 .message-markdown ul,
@@ -206,6 +206,10 @@
   border-radius: var(--radius-sm);
   color: var(--fg-0);
   white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 /* A file the coach named reads as text until hovered: one dotted underline
@@ -241,6 +245,10 @@
   padding: 0 5px;
   border-radius: var(--radius-sm);
   white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .message-markdown__code-block {

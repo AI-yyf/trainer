@@ -7,6 +7,7 @@ import {
   isNewApiConnectionType,
   parseProviderConnectionPaste,
 } from "../../../../../shared/src/providerGateway";
+import { inferProviderModelAdaptation } from "../../../../../shared/src/providerModelAdaptation";
 import {
   looksLikeSchemelessProviderUrl,
   normalizeProviderBaseUrl,
@@ -1496,6 +1497,8 @@ export function providerCapabilitiesKey(value: Partial<CapabilityFlags> | undefi
     Boolean(value?.streaming),
     Boolean(value?.structuredOutput),
     Boolean(value?.thinking),
+    value?.toolsOverride ?? null,
+    value?.visionOverride ?? null,
   ]);
 }
 
@@ -1981,4 +1984,67 @@ export function settingsThinkingPresetLabel(
     case "xhigh":
       return settingsText(language, "极高", "XHigh");
   }
+}
+
+export function buildModelAdaptationDraftPatch<
+  T extends {
+    chat: boolean;
+    streaming: boolean;
+    tools: boolean;
+    vision: boolean;
+    toolsOverride?: boolean;
+    visionOverride?: boolean;
+    jsonSchema: boolean;
+    structuredOutput: boolean;
+  },
+>(params: {
+  modelName: string;
+  currentDraftModel: string;
+  protocol?: string;
+  baseUrl?: string;
+  providerName?: string;
+  currentCapabilities: T;
+}): { model: string; capabilities?: T } {
+  const nextAdaptation = inferProviderModelAdaptation({
+    model: params.modelName,
+    protocol: params.protocol,
+    baseUrl: params.baseUrl,
+    providerName: params.providerName,
+  });
+  const modelChanged =
+    params.modelName.trim().toLowerCase() !== params.currentDraftModel.toLowerCase();
+  if (nextAdaptation.confidence === "unknown") {
+    if (
+      modelChanged &&
+      (params.currentCapabilities.toolsOverride !== undefined ||
+        params.currentCapabilities.visionOverride !== undefined)
+    ) {
+      return {
+        model: params.modelName,
+        capabilities: {
+          ...params.currentCapabilities,
+          toolsOverride: undefined,
+          visionOverride: undefined,
+        },
+      };
+    }
+    return { model: params.modelName };
+  }
+  return {
+    model: params.modelName,
+    capabilities: {
+      ...params.currentCapabilities,
+      chat: true,
+      streaming: true,
+      tools: nextAdaptation.supportsTools,
+      vision: nextAdaptation.supportsVision,
+      ...(modelChanged
+        ? { toolsOverride: undefined, visionOverride: undefined }
+        : {}),
+      jsonSchema: nextAdaptation.supportsTools ? params.currentCapabilities.jsonSchema : false,
+      structuredOutput: nextAdaptation.supportsTools
+        ? params.currentCapabilities.structuredOutput
+        : false,
+    },
+  };
 }

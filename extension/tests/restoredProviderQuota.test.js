@@ -29,3 +29,31 @@ for (const language of ['zh-CN', 'en-US', 'es-ES', 'fr-FR', 'de-DE', 'ja-JP', 'k
     }
   });
 }
+
+test('streaming error formatter surfaces actionable causes instead of black-box fallback', () => {
+  assert.match(
+    buildTrainerStreamingErrorMessage('zh-CN', 'maximum context length exceeded (131072 tokens)'),
+    /上下文上限/,
+  );
+  assert.match(
+    buildTrainerStreamingErrorMessage('zh-CN', 'HTTP 502 Bad Gateway'),
+    /HTTP 502/,
+  );
+  assert.match(
+    buildTrainerStreamingErrorMessage('zh-CN', '流式回复中途中断'),
+    /流式中途中断|未返回可见内容/,
+  );
+  assert.match(
+    buildTrainerStreamingErrorMessage('zh-CN', 'Browser pairing token expired'),
+    /本地服务未连接|配对已失效/,
+  );
+  assert.equal(
+    buildTrainerStreamingErrorMessage('zh-CN', '上游代理拒绝了本次图片输入'),
+    '上游代理拒绝了本次图片输入',
+  );
+  // Raw JSON or stack traces still stay hidden behind the safe localized fallback.
+  assert.equal(
+    buildTrainerStreamingErrorMessage('zh-CN', '{"error": {"code": 999}}'),
+    'Trainer 这次没有完成回复。等一会儿再试一次。',
+  );
+});

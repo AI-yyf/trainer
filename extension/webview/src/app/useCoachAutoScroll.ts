@@ -82,7 +82,10 @@ export function useCoachAutoScroll({
     const handleScroll = () => {
       if (restoringSavedPosition.current) return;
       const currentScrollTop = container.scrollTop;
-      const scrolledUp = currentScrollTop < lastScrollTop - 4;
+      const bottomEdgeDistance = distanceFromBottom();
+      // Ignore tiny macOS trackpad rubber-band rebounds near the bottom edge
+      // so elastic overscroll never detaches live streaming auto-follow.
+      const scrolledUp = currentScrollTop < lastScrollTop - 18 && bottomEdgeDistance > 48;
       lastScrollTop = currentScrollTop;
       if (scrolledUp) {
         coachAutoScrollPinnedRef.current = false;

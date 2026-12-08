@@ -54,7 +54,7 @@ _PSEUDO_TOOL_CALL_OPEN_PATTERN = re.compile(r"<tool_call\b[^>]*>", re.IGNORECASE
 _PSEUDO_TOOL_CALL_CLOSE_PATTERN = re.compile(r"</tool_call\s*>", re.IGNORECASE | re.DOTALL)
 # DeepSeek V3/V4 DSML markup leaked as content when a relay omits OpenAI tool_call parsing:
 # ``<｜DSML｜ calls><｜DSML｜ invoke name="project_read"><｜DSML｜ parameter name="path" string="true">...</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>``
-_DSML_BAR = r"[|\uff5c]"
+_DSML_BAR = r"[|\uff5c\u2502]"
 _DSML_OPEN_CALLS_PATTERN = re.compile(
     rf"<\s*{_DSML_BAR}\s*DSML\s*{_DSML_BAR}\s*(?:function_)?calls\b[^>]*>",
     re.IGNORECASE,
@@ -116,7 +116,13 @@ _THINK_CLOSE_TAIL = len("</mm:think>") - 1
 _TOOL_CALL_CLOSE_TAIL = len("</tool_call>") - 1
 _DSML_CLOSE_TAIL = 36
 _UNCLOSED_PROTOCOL_OPEN_TAG_PATTERN = re.compile(
-    r"</?(?:(?:mm:)?think|tool_call|\s*[|\uff5c]\s*dsml\b)[^>]*$",
+    r"</?(?:(?:mm:)?think|tool_call|\s*[|\uff5c\u2502]\s*dsml\b)[^>]*$",
+    re.IGNORECASE,
+)
+# Hold back any trailing partial DSML opener/closer regardless of arbitrary whitespace
+# around the vertical bar (e.g. "<| ", "<  |", "< | DS", "</ | D") across SSE chunk splits.
+_DSML_TRAILING_PARTIAL_PATTERN = re.compile(
+    r"</?\s*(?:[|\uff5c\u2502]\s*(?:d(?:s(?:m(?:l(?:\s*[|\uff5c\u2502]?)?)?)?)?)?)?$",
     re.IGNORECASE,
 )
 _VISIBLE_MODEL_PUNCTUATION_MAP = str.maketrans({"…": "...", "\u2013": "-", "\u2014": "-"})
@@ -276,6 +282,11 @@ def _protocol_prefix_start(text: str) -> int | None:
     unclosed = _UNCLOSED_PROTOCOL_OPEN_TAG_PATTERN.search(text)
     if unclosed is not None:
         best = unclosed.start()
+    dsml_partial = _DSML_TRAILING_PARTIAL_PATTERN.search(text)
+    if dsml_partial is not None and dsml_partial.group(0):
+        start = dsml_partial.start()
+        if best is None or start < best:
+            best = start
     for token in _PROTOCOL_TOKEN_PREFIXES:
         for length in range(len(token), 0, -1):
             if lowered.endswith(token[:length].lower()):

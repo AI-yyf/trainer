@@ -2259,7 +2259,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
                         submitFolderPrompt();
                       }}
                       onKeyDown={(event) => {
-                        if (event.key === "Escape") {
+                        if (!event.nativeEvent.isComposing && event.keyCode !== 229 && event.key === "Escape") {
                           event.preventDefault();
                           setFolderPrompt(undefined);
                           setFolderPromptState(undefined);
@@ -2388,7 +2388,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
           aria-modal="false"
           aria-labelledby="resources-folder-prompt-title"
           onKeyDown={(event) => {
-            if (event.key === "Escape") {
+            if (!event.nativeEvent.isComposing && event.keyCode !== 229 && event.key === "Escape") {
               event.preventDefault();
               setFolderPrompt(undefined);
               setFolderPromptState(undefined);

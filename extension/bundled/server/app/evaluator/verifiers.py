@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import logging
+import os
 import re
 import shutil
 import sys
@@ -330,22 +331,61 @@ def _find_upward_in_sandbox(start: Path, sandbox_root: Path, filename: str) -> P
         current = current.parent
 
 
+def _tsc_bin_rel_candidates() -> tuple[str, ...]:
+    if os.name == "nt":
+        return (
+            "node_modules/.bin/tsc.cmd",
+            "node_modules/.bin/tsc.exe",
+            "node_modules/.bin/tsc",
+        )
+    return ("node_modules/.bin/tsc",)
+
+
 def _resolve_tsc_bin(
     target_path: Path,
     sandbox_root: Path,
     project_root: Path | None = None,
 ) -> str:
-    local_bin = _find_upward_in_sandbox(target_path, sandbox_root, "node_modules/.bin/tsc")
-    if local_bin is not None:
-        return str(local_bin)
+    candidates = _tsc_bin_rel_candidates()
+    for rel in candidates:
+        local_bin = _find_upward_in_sandbox(target_path, sandbox_root, rel)
+        if local_bin is not None:
+            return str(local_bin)
     if project_root is not None:
-        project_bin = _find_upward_in_sandbox(target_path, project_root, "node_modules/.bin/tsc")
-        if project_bin is not None:
-            return str(project_bin)
-        direct_project_bin = project_root.resolve() / "node_modules" / ".bin" / "tsc"
-        if direct_project_bin.is_file():
-            return str(direct_project_bin)
+        resolved_project = project_root.resolve()
+        for rel in candidates:
+            project_bin = _find_upward_in_sandbox(target_path, project_root, rel)
+            if project_bin is not None:
+                return str(project_bin)
+            direct_project_bin = resolved_project / Path(rel)
+            if direct_project_bin.is_file():
+                return str(direct_project_bin)
     return shutil.which("tsc") or "tsc"
+
+
+def _resolve_project_venv_python(
+    target_path: Path | None,
+    project_root: Path | None,
+) -> str | None:
+    """Locate a learner project's local virtualenv Python without leaving project_root."""
+    if project_root is None:
+        return None
+    resolved_project = project_root.resolve()
+    rel_candidates = (
+        (".venv/Scripts/python.exe", "venv/Scripts/python.exe")
+        if os.name == "nt"
+        else (".venv/bin/python", ".venv/bin/python3", "venv/bin/python", "venv/bin/python3")
+    )
+    if target_path is not None:
+        for rel in rel_candidates:
+            found = _find_upward_in_sandbox(target_path, resolved_project, rel)
+            if found is not None:
+                return str(found)
+    for rel in rel_candidates:
+        direct = resolved_project / Path(rel)
+        if direct.is_file():
+            return str(direct)
+    return None
 
 
 def _is_js_ts_test_file(path: Path) -> bool:
@@ -402,12 +442,24 @@ class CodeToolchainPlanner:
         if "-p" not in pytest_args:
             pytest_args = [*pytest_args, "-p", "no:cacheprovider"]
         # PyInstaller's sys.executable is the sidecar launcher, not a Python CLI.
-        python = request.verification_python or (
+        # Prefer the learner's own project virtualenv (.venv / venv) over a bare system python.
+        target_path = Path(request.target_path).resolve() if request.target_path else None
+        project_root = Path(request.project_root).resolve() if request.project_root else None
+        project_venv_python = (
+            _resolve_project_venv_python(target_path, project_root)
+            if not request.verification_python
+            else None
+        )
+        python = request.verification_python or project_venv_python or (
             (shutil.which("python3") or shutil.which("python") or "python3")
             if getattr(sys, "frozen", False)
             else sys.executable
         )
-        modules = bool(request.verification_python or getattr(sys, "frozen", False))
+        modules = bool(
+            request.verification_python
+            or project_venv_python
+            or getattr(sys, "frozen", False)
+        )
         commands = [
             CheckCommand(
                 name="ruff",

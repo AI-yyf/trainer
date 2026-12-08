@@ -270,15 +270,6 @@ def build_plan_router(runtime: TrainerRuntime, domain: DomainState) -> APIRouter
                 detail="The referenced project plan belongs to another workspace.",
             )
 
-
-    @router.get("/plan/context", response_model=None)
-    def get_plan_context(
-        session_id: str | None = None,
-        workspace_id: str | None = None,
-    ) -> dict[str, object]:
-        snapshot = plan_context_snapshot(session_id=session_id, workspace_id=workspace_id)
-        return global_plan_context_payload(snapshot)
-
     @router.post("/plan/global", response_model=None)
     def create_global_plan(request: GlobalPlanUpdateRequest) -> dict[str, object]:
         existing = runtime.repository.get_default_global_plan()

@@ -639,6 +639,8 @@ export function mapConversation(
     const metadata = asRecord(record?.metadata);
     const imagePreviews = mapMessageImagePreviews(metadata?.image_previews);
     const durationMs = asNumber(metadata?.duration_ms);
+    const truncated = metadata?.truncated === true ? true : undefined;
+    const stoppedPartialReply = asString(metadata?.stopped_partial_reply);
     const artifacts = mapMessageArtifacts(metadata?.artifacts, asString, {
       maxBullets: 3,
       maxVerification: 3,
@@ -653,6 +655,8 @@ export function mapConversation(
       sourceView: normalizeConversationSourceView(asString(metadata?.active_view)),
       sourceResourceIds: asStringArray(metadata?.resource_ids),
       ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(truncated ? { truncated } : {}),
+      ...(stoppedPartialReply ? { stoppedPartialReply } : {}),
       researchPreparation: mapResearchPreparation(metadata?.research_preparation),
       parts: metadata ? normalizeTrainerMessageParts(metadata.parts) : undefined,
       ...(imagePreviews ? { imagePreviews } : {}),

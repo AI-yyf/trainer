@@ -87,6 +87,7 @@ import {
   requestCollapseToSidebar
 } from "../lib/vscode";
 import { AppShell, UtilityOverlay } from "./AppShell";
+import { buildContinueTurnPrompt, buildRetryTurnPlan } from "./coachRetryHelpers";
 import { templateCopy } from "../lib/i18n/appUiCopy";
 import { WorkbenchSurfaces } from "./WorkbenchSurfaces";
 import { useCoachConversationController } from "./useCoachConversationController";
@@ -707,33 +708,19 @@ function useAppFoundation() {
         requestCoachComposerFocus();
         return;
       }
-      if (action === "retry") {
-        if (streaming.isStreaming) {
+      if (action === "continue" || action === "retry") {
+        if (streaming.isStreaming) return;
+        if (action === "continue") {
+          sendTurnRef.current({ text: buildContinueTurnPrompt(layout.composerLanguage), intent: "coach", activeView: message.sourceView ?? "coach", stream: true });
           return;
         }
-        // Regenerate: re-send the user prompt that produced this reply through
-        // sendTurn so browser preview, provider guards, and user context
-        // preferences (current file, selection, diagnostics, coach defaults)
-        // all stay consistent with normal turns.
-        const conversation = useWorkbenchState.getState().data.conversation;
-        const index = conversation.findIndex((item) => item.id === message.id);
-        let prompt: string | undefined;
-        for (let i = index - 1; index > 0 && i >= 0; i--) {
-          const candidate = conversation[i];
-          if (candidate.role === "user" && candidate.body.trim()) {
-            prompt = candidate.body;
-            break;
-          }
-        }
-        if (!prompt) {
-          return;
-        }
-        sendTurnRef.current({
-          text: prompt,
-          intent: "coach",
-          activeView: "coach",
-          stream: true,
-        });
+        const storeState = useWorkbenchState.getState();
+        const plan = buildRetryTurnPlan(storeState.data.conversation, message.id);
+        if (!plan) return;
+        if (plan.branchAnchor) storeState.startBranchFrom(plan.branchAnchor);
+        const att = plan.attachments.length > 0 ? { attachments: plan.attachments } : {};
+        if (handleSubmitRef.current) { void handleSubmitRef.current(undefined, { text: plan.prompt, ...att }, { steer: false }); return; }
+        sendTurnRef.current({ text: plan.prompt, intent: "coach", activeView: plan.activeView, stream: true, ...att });
         return;
       }
       const replyDoc = coachReplyMarkdown(message, layout.composerLanguage);

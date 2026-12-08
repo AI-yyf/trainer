@@ -123,6 +123,13 @@
     overflow-wrap: anywhere;
   }
 
+  .resource-citation-chip__popover {
+    max-width: min(280px, calc(100vw - 24px));
+    left: 0;
+    right: auto;
+    transform: none;
+  }
+
 }
 
 /* Resources owns the available work canvas; list and preview scroll internally. */

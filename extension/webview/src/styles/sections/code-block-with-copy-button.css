@@ -47,7 +47,8 @@
 }
 
 .code-block-copy-btn,
-.code-block-expand-btn {
+.code-block-expand-btn,
+.code-block-wrap-btn {
   min-height: 21px;
   padding: 0 7px;
   border-radius: 5px;
@@ -70,15 +71,24 @@
 }
 
 .code-block-copy-btn:hover,
-.code-block-expand-btn:hover {
+.code-block-expand-btn:hover,
+.code-block-wrap-btn:hover {
   background: color-mix(in srgb, var(--bg-2) 78%, var(--bg-1));
   border-color: color-mix(in srgb, var(--line) 74%, transparent);
   color: var(--fg-0);
 }
 
+.code-block-wrap-btn.is-active {
+  color: var(--fg-0);
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-1));
+}
+
 .code-block-copy-btn:focus-visible,
-.code-block-expand-btn:focus-visible {
-  outline: 1px solid transparent;
+.code-block-copy-btn:focus-visible,
+.code-block-expand-btn:focus-visible,
+.code-block-wrap-btn:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 72%, transparent);
   outline-offset: 1px;
 }
 
@@ -102,6 +112,13 @@
 
 .code-block-wrapper.is-expanded .message-markdown__code-block {
   max-height: none;
+}
+
+.code-block-wrapper.is-wrapped .message-markdown__code-block,
+.code-block-wrapper.is-wrapped .message-markdown__code-block code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .code-block-footer {
@@ -137,6 +154,7 @@
 @media (prefers-reduced-motion: reduce) {
   .code-block-copy-btn,
   .code-block-expand-btn,
+  .code-block-wrap-btn,
   .code-block-footer__btn {
     transition: none;
     animation: none;

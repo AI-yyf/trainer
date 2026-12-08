@@ -3,6 +3,14 @@ import { memo, useEffect, useId, useRef, useState } from "react";
 import { formatTrailDuration } from "../../../../../shared/src/fileReference";
 import { THINKING_BLOCK_COPY } from "../../lib/i18n/segments/coachMessageBubbleCopy";
 import type { ComposerLanguage } from "../../lib/types";
+import {
+  areMarkdownPluginsReady,
+  loadMarkdownPlugins,
+  MessageRichContent,
+} from "./MessageRichContent";
+
+const THINKING_RICH_MARKUP_RE =
+  /\$\$|\$[^$\n]+\$|\\\(|\\\[|\\begin\{|\*\*[^*\n]+\*\*|`[^`\n]+`|^\s*(?:[-*]|\d+\.)\s/m;
 
 export interface CoachThinkingBlockProps {
   text: string;
@@ -48,6 +56,7 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const viewportPinnedRef = useRef(true);
   const thinkingRegionId = useId();
+  const [richReady, setRichReady] = useState<boolean>(() => areMarkdownPluginsReady());
 
   // Reset manual override whenever live thinking starts a new step (false -> true)
   // or settles (true -> false), so multi-step turns never trap Step 2+ reasoning
@@ -103,6 +112,27 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
   }, [text, liveThinking, isOpen]);
 
   const trimmed = text.trim();
+  const wantsRichThinking = isOpen && Boolean(trimmed) && THINKING_RICH_MARKUP_RE.test(trimmed);
+
+  useEffect(() => {
+    if (!wantsRichThinking || richReady) {
+      return;
+    }
+    let cancelled = false;
+    void loadMarkdownPlugins()
+      .then(() => {
+        if (!cancelled) {
+          setRichReady(true);
+        }
+      })
+      .catch(() => {
+        // Keep clean plain-text fallback when chunks fail to load.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [wantsRichThinking, richReady]);
+
   if (!trimmed && !liveThinking) {
     return null;
   }
@@ -177,7 +207,13 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
               viewportPinnedRef.current = el.scrollHeight - el.clientHeight - el.scrollTop < 24;
             }}
           >
-            <div className="coach-thinking-block__content">{trimmed}</div>
+            {wantsRichThinking && richReady ? (
+              <div className="coach-thinking-block__content coach-thinking-block__content--rich">
+                <MessageRichContent body={trimmed} language={language} streaming={liveThinking} />
+              </div>
+            ) : (
+              <div className="coach-thinking-block__content">{trimmed}</div>
+            )}
           </div>
         </div>
       </div>

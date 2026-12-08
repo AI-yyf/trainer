@@ -687,10 +687,13 @@ def _resolve_agent_loop_enabled(
     # Images use the independently verified vision/image transport gate; file
     # attachments require the executable tools binding for grounded reads.
     if request.attachments:
-        return bool(
-            coaching_service.has_usable_credential()
-            and all(getattr(attachment, "kind", "image") == "image" for attachment in request.attachments)
+        has_non_image = any(
+            getattr(attachment, "kind", "image") != "image"
+            for attachment in request.attachments
         )
+        if has_non_image:
+            return can_attempt_tools
+        return bool(coaching_service.has_usable_credential())
     if request.use_agent_loop is not None:
         # Explicit Agent requests must have a verified tools capability in both
         # buffered and streaming paths. The previous non-streaming branch
@@ -767,6 +770,8 @@ def _provider_can_attempt_autonomous_tools(coaching_service: ProviderService) ->
 
     config = getattr(coaching_service, "_config", None)
     if config is None:
+        return False
+    if getattr(getattr(config, "capabilities", None), "tools_override", None) is False:
         return False
     haystack = " ".join(
         str(part or "")

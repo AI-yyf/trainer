@@ -83,6 +83,33 @@ const COACH_MESSAGE_BUBBLE_TEXT: Record<string, Record<string, string>> = {
     "ko-KR": "이 답변의 빠른 작업",
     "pt-BR": "Ações rápidas para esta resposta",
   },
+  "回复已手动停止": {
+    "en-US": "Reply stopped",
+    "es-ES": "Respuesta detenida",
+    "fr-FR": "Réponse arrêtée",
+    "de-DE": "Antwort gestoppt",
+    "ja-JP": "返信を停止しました",
+    "ko-KR": "답변이 중지되었습니다",
+    "pt-BR": "Resposta interrompida",
+  },
+  "已达到单次输出上限，内容尚未写完": {
+    "en-US": "Output limit reached before the reply finished",
+    "es-ES": "Se alcanzó el límite de salida antes de terminar",
+    "fr-FR": "Limite de sortie atteinte avant la fin de la réponse",
+    "de-DE": "Ausgabelimit erreicht, bevor die Antwort fertig war",
+    "ja-JP": "出力上限に達したため途中で終了しました",
+    "ko-KR": "출력 한도에 도달해 답변이 중간에 멈췄습니다",
+    "pt-BR": "Limite de saída atingido antes de concluir a resposta",
+  },
+  "继续生成": {
+    "en-US": "Continue",
+    "es-ES": "Continuar",
+    "fr-FR": "Continuer",
+    "de-DE": "Fortsetzen",
+    "ja-JP": "続けて生成",
+    "ko-KR": "계속 생성",
+    "pt-BR": "Continuar",
+  },
 };
 
 export function coachMessageBubbleCopy(language: ComposerLanguage, key: string): string {
@@ -171,14 +198,14 @@ export const COACH_MESSAGE_ACTION_LABELS: Record<
   ComposerLanguage,
   Record<Exclude<CoachMessageAction, "open-research-brief">, string>
 > = {
-  "zh-CN": { copy: "复制", share: "分享", "export-markdown": "导出 Markdown", "export-pdf": "导出 PDF", "save-resource": "加入资料库", "save-research-brief": "保存备课简报", "flash-card": "生成闪记卡", "training-card": "生成训练卡候选", "set-goal": "设为目标", retry: "重新生成" },
-  "en-US": { copy: "Copy", share: "Share", "export-markdown": "Export Markdown", "export-pdf": "Export PDF", "save-resource": "Save to Resources", "save-research-brief": "Save prep brief", "flash-card": "Draft a flash card", "training-card": "Draft a training card", "set-goal": "Set as goal", retry: "Regenerate" },
-  "es-ES": { copy: "Copiar", share: "Compartir", "export-markdown": "Exportar Markdown", "export-pdf": "Exportar PDF", "save-resource": "Guardar en Recursos", "save-research-brief": "Guardar preparación", "flash-card": "Proponer una tarjeta flash", "training-card": "Proponer una tarjeta", "set-goal": "Establecer como objetivo", retry: "Regenerar" },
-  "fr-FR": { copy: "Copier", share: "Partager", "export-markdown": "Exporter en Markdown", "export-pdf": "Exporter en PDF", "save-resource": "Ajouter aux Ressources", "save-research-brief": "Enregistrer la préparation", "flash-card": "Proposer une carte flash", "training-card": "Proponer une carte".replace("Proponer", "Proposer"), "set-goal": "Définir comme objectif", retry: "Régénérer" },
-  "de-DE": { copy: "Kopieren", share: "Teilen", "export-markdown": "Als Markdown exportieren", "export-pdf": "Als PDF exportieren", "save-resource": "In Bibliothek speichern", "save-research-brief": "Vorbereitung speichern", "flash-card": "Lernkarte entwerfen", "training-card": "Kartenentwurf erstellen", "set-goal": "Als Ziel setzen", retry: "Neu generieren" },
-  "ja-JP": { copy: "コピー", share: "共有", "export-markdown": "Markdown で書き出す", "export-pdf": "PDF で書き出す", "save-resource": "ライブラリに保存", "save-research-brief": "研究ブリーフを保存", "flash-card": "フラッシュカードを作成", "training-card": "カード案を作成", "set-goal": "目標にする", retry: "再生成" },
-  "ko-KR": { copy: "복사", share: "공유", "export-markdown": "Markdown 내보내기", "export-pdf": "PDF 내보내기", "save-resource": "라이브러리에 저장", "save-research-brief": "준비 브리프 저장", "flash-card": "플래시 카드 초안 만들기", "training-card": "카드 초안 만들기", "set-goal": "목표로 설정", retry: "다시 생성" },
-  "pt-BR": { copy: "Copiar", share: "Compartilhar", "export-markdown": "Exportar Markdown", "export-pdf": "Exportar PDF", "save-resource": "Salvar na Biblioteca", "save-research-brief": "Salvar preparação", "flash-card": "Propor um cartão flash", "training-card": "Propor um cartão", "set-goal": "Definir como meta", retry: "Regenerar" },
+  "zh-CN": { copy: "复制", share: "分享", "export-markdown": "导出 Markdown", "export-pdf": "导出 PDF", "save-resource": "加入资料库", "save-research-brief": "保存备课简报", "flash-card": "生成闪记卡", "training-card": "生成训练卡候选", "set-goal": "设为目标", retry: "重新生成", continue: "继续生成" },
+  "en-US": { copy: "Copy", share: "Share", "export-markdown": "Export Markdown", "export-pdf": "Export PDF", "save-resource": "Save to Resources", "save-research-brief": "Save prep brief", "flash-card": "Draft a flash card", "training-card": "Draft a training card", "set-goal": "Set as goal", retry: "Regenerate", continue: "Continue" },
+  "es-ES": { copy: "Copiar", share: "Compartir", "export-markdown": "Exportar Markdown", "export-pdf": "Exportar PDF", "save-resource": "Guardar en Recursos", "save-research-brief": "Guardar preparación", "flash-card": "Proponer una tarjeta flash", "training-card": "Proponer una tarjeta", "set-goal": "Establecer como objetivo", retry: "Regenerar", continue: "Continuar" },
+  "fr-FR": { copy: "Copier", share: "Partager", "export-markdown": "Exporter en Markdown", "export-pdf": "Exporter en PDF", "save-resource": "Ajouter aux Ressources", "save-research-brief": "Enregistrer la préparation", "flash-card": "Proposer une carte flash", "training-card": "Proposer une carte", "set-goal": "Définir comme objectif", retry: "Régénérer", continue: "Continuer" },
+  "de-DE": { copy: "Kopieren", share: "Teilen", "export-markdown": "Als Markdown exportieren", "export-pdf": "Als PDF exportieren", "save-resource": "In Bibliothek speichern", "save-research-brief": "Vorbereitung speichern", "flash-card": "Lernkarte entwerfen", "training-card": "Kartenentwurf erstellen", "set-goal": "Als Ziel setzen", retry: "Neu generieren", continue: "Fortsetzen" },
+  "ja-JP": { copy: "コピー", share: "共有", "export-markdown": "Markdown で書き出す", "export-pdf": "PDF で書き出す", "save-resource": "ライブラリに保存", "save-research-brief": "研究ブリーフを保存", "flash-card": "フラッシュカードを作成", "training-card": "カード案を作成", "set-goal": "目標にする", retry: "再生成", continue: "続けて生成" },
+  "ko-KR": { copy: "복사", share: "공유", "export-markdown": "Markdown 내보내기", "export-pdf": "PDF 내보내기", "save-resource": "라이브러리에 저장", "save-research-brief": "준비 브리프 저장", "flash-card": "플래시 카드 초안 만들기", "training-card": "카드 초안 만들기", "set-goal": "목표로 설정", retry: "다시 생성", continue: "계속 생성" },
+  "pt-BR": { copy: "Copiar", share: "Compartilhar", "export-markdown": "Exportar Markdown", "export-pdf": "Exportar PDF", "save-resource": "Salvar na Biblioteca", "save-research-brief": "Salvar preparação", "flash-card": "Propor um cartão flash", "training-card": "Propor um cartão", "set-goal": "Definir como meta", retry: "Regenerar", continue: "Continuar" },
 };
 
 export const THINKING_BLOCK_COPY: Record<

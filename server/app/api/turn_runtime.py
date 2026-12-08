@@ -69,6 +69,7 @@ class StreamExecutionState:
     agent_summary: str | None = None
     agent_next_step: str | None = None
     agent_stop_reason: str | None = None
+    agent_truncated: bool = False
     agent_decision: str | None = None
     agent_blocker: str | None = None
     agent_teaching_note: str | None = None

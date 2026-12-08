@@ -1188,10 +1188,102 @@ export function buildTrainerStreamingErrorMessage(
   }
 
   if (
+    normalizedCategory === "context_length" ||
+    /context[_\s-]?(?:length|window)|maximum context|too many tokens|prompt is too long|token limit/i.test(
+      normalizedError,
+    )
+  ) {
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": "当前对话内容超过模型上下文上限。请新建对话或精简附件后再试。",
+      "en-US": "This conversation exceeded the model context limit. Start a new thread or trim attachments, then try again.",
+      "es-ES": "Esta conversación superó el límite de contexto del modelo. Inicia un nuevo hilo o reduce los adjuntos e inténtalo de nuevo.",
+      "fr-FR": "Cette conversation dépasse la limite de contexte du modèle. Ouvrez un nouveau fil ou réduisez les pièces jointes, puis réessayez.",
+      "de-DE": "Diese Unterhaltung überschreitet das Kontextlimit des Modells. Starte einen neuen Verlauf oder kürze Anhänge und versuche es erneut.",
+      "ja-JP": "会話がモデルのコンテキスト上限を超えました。新しいスレッドを開くか添付を減らして再試行してください。",
+      "ko-KR": "대화가 모델의 컨텍스트 한도를 초과했습니다. 새 대화를 시작하거나 첨부를 줄인 뒤 다시 시도하세요.",
+      "pt-BR": "Esta conversa excedeu o limite de contexto do modelo. Inicie uma nova conversa ou reduza os anexos e tente de novo.",
+    });
+  }
+
+  if (
+    normalizedCategory === "pairing" ||
+    /pairing|paired|browser[_\s-]?chat|not running|local service|sidecar|token expired|unpaired/i.test(
+      normalizedError,
+    )
+  ) {
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": "本地服务未连接或配对已失效。请确认 VS Code 中的 Trainer 正在运行并重新配对。",
+      "en-US": "The local service is disconnected or pairing expired. Make sure Trainer is running in VS Code and reconnect.",
+      "es-ES": "El servicio local está desconectado o el emparejamiento expiró. Asegúrate de que Trainer esté activo en VS Code y vuelve a conectar.",
+      "fr-FR": "Le service local est déconnecté ou l'appairage a expiré. Vérifiez que Trainer fonctionne dans VS Code puis reconnectez-vous.",
+      "de-DE": "Der lokale Dienst ist getrennt oder die Kopplung ist abgelaufen. Prüfe, ob Trainer in VS Code läuft, und verbinde neu.",
+      "ja-JP": "ローカルサービスが切断されたかペアリングが期限切れです。VS Code で Trainer が起動しているか確認して再接続してください。",
+      "ko-KR": "로컬 서비스 연결이 끊겼거나 페어링이 만료되었습니다. VS Code에서 Trainer가 실행 중인지 확인한 뒤 다시 연결하세요.",
+      "pt-BR": "O serviço local foi desconectado ou o pareamento expirou. Verifique se o Trainer está em execução no VS Code e reconecte.",
+    });
+  }
+
+  const upstreamStatusMatch = normalizedError.match(/\b(?:HTTP\s*)?(500|502|503|504)\b/i);
+  if (
+    normalizedCategory === "upstream_error" ||
+    normalizedCategory === "server_error" ||
+    Boolean(upstreamStatusMatch) ||
+    /bad gateway|service unavailable|overloaded|upstream.*(?:error|failed|unavailable)/i.test(
+      normalizedError,
+    )
+  ) {
+    const codeSuffix = upstreamStatusMatch ? ` (HTTP ${upstreamStatusMatch[1]})` : "";
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": `上游模型服务暂时异常${codeSuffix}。请稍后重试或切换可用模型。`,
+      "en-US": `The upstream model service returned an error${codeSuffix}. Try again shortly or switch models.`,
+      "es-ES": `El servicio del modelo devolvió un error temporal${codeSuffix}. Vuelve a intentarlo pronto o cambia de modelo.`,
+      "fr-FR": `Le service du modèle a renvoyé une erreur temporaire${codeSuffix}. Réessayez bientôt ou changez de modèle.`,
+      "de-DE": `Der Modelldienst meldete einen vorübergehenden Fehler${codeSuffix}. Versuche es gleich erneut oder wechsle das Modell.`,
+      "ja-JP": `モデルサービス側で一時的なエラーが発生しました${codeSuffix}。しばらくしてから再試行するかモデルを切り替えてください。`,
+      "ko-KR": `상위 모델 서비스에서 일시적인 오류가 발생했습니다${codeSuffix}. 잠시 후 다시 시도하거나 모델을 전환하세요.`,
+      "pt-BR": `O serviço do modelo retornou um erro temporário${codeSuffix}. Tente de novo em breve ou troque de modelo.`,
+    });
+  }
+
+  if (
+    normalizedCategory === "empty_response" ||
+    normalizedCategory === "malformed_response" ||
+    normalizedCategory === "stream_stalled" ||
+    /empty[_\s-]?(?:response|reply)|stream[_\s-]?(?:stalled|interrupted|ended)|unexpected end|流式.*中断|流式.*断开|未返回.*内容/i.test(
+      normalizedError,
+    )
+  ) {
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": "模型流式中途中断或未返回可见内容。请重试一次，或切换更稳定的模型。",
+      "en-US": "The model stream broke mid-reply or returned no visible output. Try again or switch to a steadier model.",
+      "es-ES": "El flujo del modelo se interrumpió o no devolvió contenido visible. Vuelve a intentarlo o cambia a un modelo más estable.",
+      "fr-FR": "Le flux du modèle s'est interrompu ou n'a renvoyé aucun contenu visible. Réessayez ou changez de modèle.",
+      "de-DE": "Der Modell-Stream brach ab oder lieferte keine sichtbare Ausgabe. Versuche es erneut oder wechsle das Modell.",
+      "ja-JP": "モデルのストリームが途中で切断されたか、表示可能な応答がありませんでした。再試行するか別のモデルに切り替えてください。",
+      "ko-KR": "모델 스트림이 중간에 끊겼거나 표시할 응답이 없었습니다. 다시 시도하거나 더 안정적인 모델로 전환하세요.",
+      "pt-BR": "O fluxo do modelo foi interrompido ou não retornou conteúdo visível. Tente de novo ou troque para um modelo mais estável.",
+    });
+  }
+
+  if (
     normalizedCategory === "conflict" &&
     normalizedError &&
     !/^\s*[\[{]/.test(normalizedError) &&
     !/\bHTTP\s+\d{3}\b/i.test(normalizedError)
+  ) {
+    return normalizedError;
+  }
+
+  // Surface a concise, safe, human-readable error message directly when available
+  // instead of hiding every unexpected failure behind an opaque generic fallback.
+  if (
+    normalizedError.length >= 4 &&
+    normalizedError.length <= 160 &&
+    !/^\s*[\[{<]/.test(normalizedError) &&
+    !/\b(?:HTTP\s+\d{3}|Traceback|TypeError:|ReferenceError:|SyntaxError:|at\s+\S+\s*\(|Bearer\s+|sk-[A-Za-z0-9])\b/i.test(
+      normalizedError,
+    ) &&
+    !/^[a-z0-9_.:-]+$/i.test(normalizedError)
   ) {
     return normalizedError;
   }

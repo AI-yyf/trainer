@@ -159,6 +159,8 @@ export interface CapabilityFlags {
   structuredOutput: boolean;
   streaming: boolean;
   thinking?: boolean;
+  toolsOverride?: boolean;
+  visionOverride?: boolean;
 }
 
 export interface ProviderModelTokenLimit {
@@ -1943,6 +1945,10 @@ export interface ConversationMessage {
   sourceNote?: string;
   /** Server-side turn metadata (coach focus / next step / review rhythm). */
   metadata?: Record<string, unknown>;
+  /** True when the reply reached the output-length ceiling even after automatic continuations. */
+  truncated?: boolean;
+  /** Partial assistant text streamed before the learner explicitly stopped this turn. */
+  stoppedPartialReply?: string;
   support?: {
     preview?: string;
     lines?: string[];

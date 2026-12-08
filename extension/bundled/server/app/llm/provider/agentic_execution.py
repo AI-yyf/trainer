@@ -268,6 +268,7 @@ async def _prepare_agentic_turn(
         current_file=current_file,
         provider_config=service._config,
         learner_message=message,
+        has_prior_turns=bool(history),
     )
     msg_builder = provider_service_attr("build_coaching_messages", _real_build_coaching_messages)
     messages = msg_builder(

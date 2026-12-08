@@ -564,7 +564,9 @@ export const TurnProcessTimeline = memo(function TurnProcessTimeline({
 
   useEffect(() => {
     if (prevAutoExpandRef.current !== shouldAutoExpand) {
-      setManualOpen(null);
+      // If the learner explicitly pinned the timeline open while inspecting it,
+      // keep it open when answer prose starts instead of snapping it shut.
+      setManualOpen((current) => (!shouldAutoExpand && current === true ? true : null));
     }
     prevAutoExpandRef.current = shouldAutoExpand;
   }, [shouldAutoExpand]);

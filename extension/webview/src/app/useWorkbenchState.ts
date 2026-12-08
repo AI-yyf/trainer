@@ -436,6 +436,8 @@ type StreamingState = ReturnType<typeof normalizeTrainerStreamingState> & {
    * artifacts carry the same marker instead.
    */
   completionNextStepRequiresConfirmation?: boolean;
+  /** True when the just-completed turn hit the output-length ceiling even after continuations. */
+  completionTruncated?: boolean;
   /**
    * Message id for which a `stream/complete` event has already been applied.
    * Tracks deduplication independently of host `syncState()` setting
@@ -2444,6 +2446,7 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           completionNextStep: nextStep,
           completionNextStepRequiresConfirmation:
             message.payload.nextStepRequiresConfirmation === true ? true : undefined,
+          completionTruncated: message.payload.truncated === true ? true : undefined,
           completionStopReason: stopReason,
           toolCount,
           agentic: message.payload.agentic,

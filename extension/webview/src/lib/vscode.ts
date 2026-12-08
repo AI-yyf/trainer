@@ -421,6 +421,7 @@ const hostMessageSchema = z.discriminatedUnion("type", [
         .nullish()
         .transform((value) => value ?? undefined),
       reasoningDurationMs: z.number().nullish().transform((value) => value ?? undefined),
+      truncated: z.boolean().nullish().transform((value) => value ?? undefined),
     }),
   }),
   z.object({

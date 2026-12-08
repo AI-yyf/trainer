@@ -435,6 +435,9 @@ export function IdentityAndMemoryPanel({
             data-identity-add-memory-input="true"
             onChange={(e) => setNewMemoryText(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                return;
+              }
               if (e.key === "Enter") {
                 e.preventDefault();
                 handleAddMemory();

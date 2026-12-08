@@ -1048,4 +1048,146 @@ async def test_library_exec_seatbelt_denies_network_and_host_secrets_and_fails_c
     assert fail_closed_res["sandbox_backend"] == "unavailable"
 
 
+def test_progressive_tool_exposure_trims_greetings_and_pure_concept_lectures() -> None:
+    """Greetings drop all tools and pure conceptual RethinkFun queries mount only 3 read-only tools."""
+    # Pure greetings get zero tool schemas to save tokens and avoid tool-call leakage.
+    assert select_orthogonal_tools_for_turn({}, "你好") == []
+    assert select_orthogonal_tools_for_turn({}, "hi!") == []
+    assert select_orthogonal_tools_for_turn({}, "谢谢") == []
 
+    # Multi-turn confirmations and follow-ups must NEVER lose tool access.
+    assert len(select_orthogonal_tools_for_turn({}, "好的")) == 8
+    assert len(select_orthogonal_tools_for_turn({}, "ok")) == 8
+    assert len(select_orthogonal_tools_for_turn({}, "收到")) == 8
+    assert len(select_orthogonal_tools_for_turn({"has_prior_turns": True}, "你好")) == 8
+    assert len(select_orthogonal_tools_for_turn({"has_prior_turns": True}, "谢谢")) == 8
+
+    # Pure conceptual / RethinkFun lecture turns without file/action/web cues mount only read-only tools.
+    assert select_orthogonal_tools_for_turn({}, "RoPE的方式是干嘛的") == [
+        "project_read",
+        "library_read",
+        "learning_inspect",
+    ]
+    assert select_orthogonal_tools_for_turn({}, "讲透 Transformer 注意力缩放因子的原理") == [
+        "project_read",
+        "library_read",
+        "learning_inspect",
+    ]
+
+    # Once a file, web search, mutation, or active file context is present, full 8 tools mount.
+    assert len(select_orthogonal_tools_for_turn({}, "讲透 app.py 里的 RoPE 原理")) == 8
+    assert len(select_orthogonal_tools_for_turn({}, "帮我联网搜索 RoPE 论文并讲明白")) == 8
+    assert (
+        len(
+            select_orthogonal_tools_for_turn(
+                {"current_file": {"path": "rope.py", "content": "x = 1"}},
+                "RoPE的方式是干嘛的",
+            )
+        )
+        == 8
+    )
+
+
+def test_streaming_dsml_filter_captures_arbitrary_spaced_pipes_across_single_char_chunks() -> None:
+    """Arbitrary-whitespace DSML tool markup streamed 1 char at a time never leaks and parses cleanly."""
+    import json
+
+    from app.llm.provider.text import ReasoningBlockFilter
+
+    samples = [
+        (
+            '上次我说要读 datasets.py 却只说了没做，这轮补上。\n'
+            '< | DSML | calls> < | DSML | invoke name="project_read"> '
+            '< | DSML | parameter name="action" string="true">read</ | DSML | parameter> '
+            '< | DSML | parameter name="path" string="true">emu3_base_yyf/datasets.py</ | DSML | parameter> '
+            '</ | DSML | invoke> </ | DSML | calls>'
+        ),
+        (
+            '现在真读。\n'
+            '<| DSML | invoke name="project_read">'
+            '< |DSML| parameter name="action" string="true">read</ | DSML | parameter>'
+            '< │ DSML │ parameter name="path" string="true">emu3_base_yyf/datasets.py</ │ DSML │ parameter>'
+            '</ | DSML | invoke>'
+        ),
+    ]
+    for raw in samples:
+        filt = ReasoningBlockFilter()
+        visible_parts = [filt.push(ch) for ch in raw]
+        visible_parts.append(filt.flush())
+        visible = "".join(visible_parts)
+        assert "DSML" not in visible
+        assert "invoke" not in visible
+        assert "< |" not in visible
+        assert "<|" not in visible
+        calls = filt.consume_captured_tool_calls()
+        assert len(calls) == 1
+        assert calls[0]["name"] == "project_read"
+        assert json.loads(calls[0]["arguments"]) == {"action": "read", "path": "emu3_base_yyf/datasets.py"}
+
+
+def test_manual_capability_overrides_and_non_image_attachment_routing() -> None:
+    """Explicit manual Settings toggles for tools and vision always take precedence over heuristics."""
+    from app.api.router_support import (
+        _provider_can_attempt_autonomous_tools,
+        _resolve_agent_loop_enabled,
+    )
+    from app.core.models import (
+        CapabilityFlags,
+        MessageAttachment,
+        ProviderConfig,
+        SessionMessageRequest,
+    )
+    from app.llm.provider_service import ProviderService
+
+    # 1. Manual tools_override=False disables tools even for known tool-capable models & verified probes.
+    cfg_tools_off = ProviderConfig(
+        name="deepseek",
+        baseUrl="https://api.deepseek.com/v1",
+        apiKeyRef="trainer.deepseek",
+        model="deepseek-chat",
+        capabilities=CapabilityFlags(chat=True, tools=False, toolsOverride=False, streaming=True),
+    )
+    svc_tools_off = ProviderService(config=cfg_tools_off, api_key="sk-test")
+    svc_tools_off.apply_observed_capability_states({"tools": "verified"})
+    assert svc_tools_off.supports_executable_tools() is False
+    assert _provider_can_attempt_autonomous_tools(svc_tools_off) is False
+
+    # 2. Manual vision_override=True enables image attachment delivery even before a live probe.
+    cfg_vision_on = ProviderConfig(
+        name="custom-vision",
+        baseUrl="https://relay.example.com/v1",
+        apiKeyRef="trainer.vision",
+        model="gpt-4o",
+        capabilities=CapabilityFlags(chat=True, vision=True, visionOverride=True, tools=True, streaming=True),
+    )
+    svc_vision_on = ProviderService(config=cfg_vision_on, api_key="sk-test")
+    delivery_on = svc_vision_on.describe_attachment_delivery(
+        attachments=[{"kind": "image", "mime_type": "image/png", "data_base64": "xx"}],
+        use_agent_loop=True,
+    )
+    assert delivery_on["attachments_delivered_to_model"] is True
+
+    # 3. Manual vision_override=False disables image delivery even after a verified vision probe.
+    cfg_vision_off = ProviderConfig(
+        name="custom-vision",
+        baseUrl="https://relay.example.com/v1",
+        apiKeyRef="trainer.vision",
+        model="gpt-4o",
+        capabilities=CapabilityFlags(chat=True, vision=False, visionOverride=False, tools=True, streaming=True),
+    )
+    svc_vision_off = ProviderService(config=cfg_vision_off, api_key="sk-test")
+    svc_vision_off.apply_observed_capability_states({"vision": "verified"})
+    delivery_off = svc_vision_off.describe_attachment_delivery(
+        attachments=[{"kind": "image", "mime_type": "image/png", "data_base64": "xx"}],
+        use_agent_loop=True,
+    )
+    assert delivery_off["attachments_delivered_to_model"] is False
+    assert delivery_off["attachments_delivery_reason"] == "vision_not_available"
+
+    # 4. Non-image file attachments keep agent loop enabled when provider supports tools.
+    req = SessionMessageRequest(
+        message="请帮我分析这份附件",
+        attachments=[MessageAttachment(kind="file", name="notes.md")],
+    )
+    assert _resolve_agent_loop_enabled(req, svc_vision_on) is True
+    assert _resolve_agent_loop_enabled(req, svc_tools_off) is False

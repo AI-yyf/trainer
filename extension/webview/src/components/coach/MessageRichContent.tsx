@@ -94,6 +94,10 @@ let markdownPluginsPromise: Promise<MarkdownPluginBundle> | undefined;
  * failure, the rejection is passed on to the caller, and the next attempt
  * starts over.
  */
+export function areMarkdownPluginsReady(): boolean {
+  return Boolean(resolvedMarkdownPlugins);
+}
+
 export async function loadMarkdownPlugins(): Promise<MarkdownPluginBundle> {
   if (resolvedMarkdownPlugins) {
     return resolvedMarkdownPlugins;

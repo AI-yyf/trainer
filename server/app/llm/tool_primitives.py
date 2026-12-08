@@ -2082,14 +2082,90 @@ def register_orthogonal_primitives(registry: ToolRegistry) -> None:
             registry.register(tool)
 
 
+_PURE_GREETING_PATTERN = re.compile(
+    r"^(?:"
+    r"hi|hello|hey|yo|sup|thanks|thank you|thx|good morning|good afternoon|good evening"
+    r"|你好|您好|嗨|哈喽|在吗|在么|在不在|早|早上好|下午好|晚上好|谢谢|多谢|感谢"
+    r")[\s!！?？.,。，~～]*$",
+    re.IGNORECASE,
+)
+
+_ACTION_OR_MUTATION_TOOL_CUE_PATTERN = re.compile(
+    r"(?:"
+    r"\.[a-z0-9]{1,6}\b|https?://|www\."
+    r"|资料库|图书馆|文件|代码|仓库|项目|源码|目录|函数|类|报错|错误|异常|调试|日志|终端"
+    r"|联网|搜索|检索|查一下|查查|论文|文档|官网|最新|网页"
+    r"|保存|写入|修改|编辑|整理|删除|恢复|导入|导出|创建|新建|生成|画图|配图|图解|示意图|脑图|流程图"
+    r"|运行|执行|脚本|命令|测试|验证|检查|核验|评估|打分|计划|规划|路线图|卡片|练习|刷题|复习|记录|记住|记忆|目标"
+    r"|\b(?:file|code|repo|project|workspace|library|search|web|fetch|url|paper|docs|save|write|edit|delete|restore|import|export|create|diagram|image|draw|run|exec|execute|script|command|test|verify|check|plan|roadmap|card|review|remember|memory|goal)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_MINIMAL_READ_ONLY_PRIMITIVES: tuple[str, ...] = (
+    "project_read",
+    "library_read",
+    "learning_inspect",
+)
+
+
+def _has_active_workspace_or_workflow_flags(extra: dict[str, Any]) -> bool:
+    if isinstance(extra.get("current_file"), dict) and extra.get("current_file"):
+        return True
+    if bool(extra.get("attachments_present")):
+        return True
+    if bool(extra.get("library_sandbox_work")) or bool(extra.get("formal_plan_mutation")):
+        return True
+    if bool(extra.get("rubric_review_requested")) or bool(extra.get("allow_coach_only_tools")):
+        return True
+    active_view = str(extra.get("active_view") or "").strip().lower()
+    if active_view in {"resources", "plan", "training"}:
+        return True
+    return False
+
+
+def _is_pure_greeting_turn(extra: dict[str, Any], learner_message: str | None) -> bool:
+    if bool(extra.get("has_prior_turns")):
+        return False
+    text = " ".join(str(learner_message or "").strip().split())
+    if not text or len(text) > 32:
+        return False
+    if _has_active_workspace_or_workflow_flags(extra):
+        return False
+    return bool(_PURE_GREETING_PATTERN.match(text))
+
+
+def _is_pure_concept_lecture_turn(extra: dict[str, Any], learner_message: str | None) -> bool:
+    text = " ".join(str(learner_message or "").strip().split())
+    if not text or _has_active_workspace_or_workflow_flags(extra):
+        return False
+    from .prompt_domains.templates_and_system import _is_rethinkfun_lecture_request
+
+    if not _is_rethinkfun_lecture_request(text):
+        return False
+    if _ACTION_OR_MUTATION_TOOL_CUE_PATTERN.search(text):
+        return False
+    return True
+
+
 def select_orthogonal_tools_for_turn(
     extra: dict[str, Any],
     learner_message: str | None = None,
 ) -> list[str]:
-    """Mount the clean 8 orthogonal primitives on open turns; restrict closed-book recall turns."""
-    _ = learner_message
+    """Progressively expose orthogonal primitives by turn intent.
+
+    - Closed-book recall turns: minimal read-only subset.
+    - Pure greetings / phatic acknowledgments with no workspace/workflow flags: no tools.
+    - Pure conceptual / RethinkFun lecture questions with no file/action/web/mutation cues:
+      minimal read-only subset (avoids dumping 8 heavy schemas onto fast/weak models).
+    - All other turns: full 8 orthogonal primitives.
+    """
     if is_closed_book_turn(extra):
-        return ["project_read", "library_read", "learning_inspect"]
+        return list(_MINIMAL_READ_ONLY_PRIMITIVES)
+    if _is_pure_greeting_turn(extra, learner_message):
+        return []
+    if _is_pure_concept_lecture_turn(extra, learner_message):
+        return list(_MINIMAL_READ_ONLY_PRIMITIVES)
     return list(ORTHOGONAL_PRIMITIVE_NAMES)
 
 

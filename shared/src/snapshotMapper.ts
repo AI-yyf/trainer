@@ -1525,6 +1525,10 @@ export function mapConversationMessage(
     : rawTimestamp ?? createdAt ?? "";
   const sourceView = normalizeConversationSourceView(asRawString(metadata?.active_view));
   const durationMs = asNumber(metadata?.duration_ms ?? metadata?.durationMs);
+  const truncated = metadata?.truncated === true ? true : undefined;
+  const stoppedPartialReply =
+    asRawString(metadata?.stopped_partial_reply) ??
+    asRawString(metadata?.stoppedPartialReply);
   const parts = metadata ? normalizeTrainerMessageParts(metadata.parts) : undefined;
   const artifacts = mapMessageArtifacts(metadata?.artifacts, normalizeText);
   const imagePreviews = mapMessageImagePreviews(metadata?.image_previews);
@@ -1543,6 +1547,8 @@ export function mapConversationMessage(
       record?.sourceResourceIds ?? record?.source_resource_ids ?? metadata?.resource_ids,
     ),
     ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(truncated ? { truncated } : {}),
+    ...(stoppedPartialReply ? { stoppedPartialReply } : {}),
     ...(researchPreparation ? { researchPreparation } : {}),
     ...(parts ? { parts } : {}),
     ...(imagePreviews ? { imagePreviews } : {}),

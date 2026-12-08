@@ -782,7 +782,34 @@
 }
 
 .coach-scroll-fab:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 72%, transparent);
+  outline-offset: 2px;
+}
+
+.coach-scroll-fab.is-streaming {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--line));
+}
+
+.coach-scroll-fab__live-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  animation: coach-scroll-fab-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes coach-scroll-fab-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
 }
 
 .coach-scroll-fab.is-visible:active {
@@ -794,7 +821,8 @@
   .coach-conversation-view .message-bubble__more-menu,
   .coach-conversation-view .message-bubble__more-menu[data-menu-placement="above"],
   .coach-scroll-fab,
-  .coach-scroll-fab.is-visible {
+  .coach-scroll-fab.is-visible,
+  .coach-scroll-fab__live-dot {
     animation: none;
     transition: none;
   }

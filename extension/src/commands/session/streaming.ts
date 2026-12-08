@@ -1437,6 +1437,7 @@ export async function sendStreamMessageCommand(
         ...(completionMeta.reasoningDurationMs !== undefined
           ? { reasoningDurationMs: completionMeta.reasoningDurationMs }
           : {}),
+        ...(completionMeta.truncated ? { truncated: true } : {}),
       },
     });
     await context.workbench.syncState();

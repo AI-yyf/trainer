@@ -38,8 +38,22 @@ export function RichCodeBlock({
   streaming = false,
 }: RichCodeBlockProps) {
   const [copied, setCopied] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(() => streaming);
+  const [wrapped, setWrapped] = useState(false);
+  const wasStreamingRef = useRef(streaming);
   const copyTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (streaming) {
+      wasStreamingRef.current = true;
+      setExpanded(true);
+    } else if (wasStreamingRef.current) {
+      // A code block that just finished streaming stays expanded so the lines
+      // the learner was reading never snap shut on turn completion.
+      wasStreamingRef.current = false;
+      setExpanded(true);
+    }
+  }, [streaming]);
   // The collapsible region is the code itself: the collapsed/expanded class on
   // the wrapper is what clamps its height. The id lives on the code region and
   // not on the wrapper, because a toggle that points `aria-controls` at an
@@ -100,6 +114,7 @@ export function RichCodeBlock({
   const wrapperClasses = [
     "code-block-wrapper",
     collapsible ? (expanded ? "is-expanded" : "is-collapsed") : "",
+    wrapped ? "is-wrapped" : "",
     className,
   ]
     .filter(Boolean)
@@ -110,6 +125,16 @@ export function RichCodeBlock({
       <div className="code-block-header">
         <span className="code-block-lang">{headerLabel}</span>
         <div className="code-block-header__actions">
+          <button
+            type="button"
+            className={`code-block-wrap-btn${wrapped ? " is-active" : ""}`}
+            data-code-wrap-toggle="true"
+            aria-pressed={wrapped}
+            title={wrapped ? copy.unwrap : copy.wrap}
+            onClick={() => setWrapped((current) => !current)}
+          >
+            {wrapped ? copy.unwrap : copy.wrap}
+          </button>
           {collapsible ? (
             <button
               type="button"

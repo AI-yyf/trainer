@@ -1335,6 +1335,12 @@ function draftCapabilities(
       defaults[capability] = supplied[capability] as boolean;
     }
   }
+  if (typeof supplied?.toolsOverride === 'boolean') {
+    defaults.toolsOverride = supplied.toolsOverride;
+  }
+  if (typeof supplied?.visionOverride === 'boolean') {
+    defaults.visionOverride = supplied.visionOverride;
+  }
   return defaults;
 }
 

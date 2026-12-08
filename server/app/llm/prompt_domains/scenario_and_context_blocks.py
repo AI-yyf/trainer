@@ -36,6 +36,7 @@ from .templates_and_system import (
     _estimate_coaching_history_tokens,
     _filter_function_guidance_entry_points,
     _growth_loop_honesty_block,
+    _is_rethinkfun_lecture_request,
     _prioritize_current_request_context,
     _resource_composer_mode,
     _truncate_coaching_history_content,
@@ -370,7 +371,11 @@ def _learner_count(value: object) -> str:
     return str(value)
 
 
-def _build_learner_state_block(context: dict[str, Any]) -> str:
+def _build_learner_state_block(
+    context: dict[str, Any],
+    *,
+    include_teaching_decision: bool = True,
+) -> str:
     """Render the cognitive state and this turn's teaching reasoning into Tier 3.
 
     Both are computed every turn and carried in the coach context, but nothing read
@@ -379,7 +384,7 @@ def _build_learner_state_block(context: dict[str, Any]) -> str:
     direct-answer gates are rendered separately and later in this same block list.
     """
     state = context.get("learner_state")
-    decision = context.get("teaching_decision")
+    decision = context.get("teaching_decision") if include_teaching_decision else None
     state = state if isinstance(state, dict) else None
     decision = decision if isinstance(decision, dict) else None
     if state is None and decision is None:
@@ -392,21 +397,27 @@ def _build_learner_state_block(context: dict[str, Any]) -> str:
         # preferred_hint_depth="medium" and learner_signal="steady", so showing them would
         # hand the model fake measurements instead of learner state. Re-add them here only
         # once a producer derives them.
-        lines = [
-            f"- Recent attempts {_learner_count(state.get('attempt_count_recent'))}",
-            f"- Needs review: {'yes' if state.get('needs_review') else 'no'}",
-        ]
+        raw_attempts = state.get("attempt_count_recent")
+        has_attempts = isinstance(raw_attempts, int) and not isinstance(raw_attempts, bool) and raw_attempts > 0
+        needs_review = bool(state.get("needs_review"))
         focus = _compact_text(state.get("active_focus"), 160)
-        if focus:
-            lines.append(f"- Active focus: {focus}")
         state_evidence = _compact_list(state.get("evidence"), 4)
-        if state_evidence:
-            lines.append("- Evidence: " + "; ".join(state_evidence))
-        parts.append(
-            "## Learner State — adapt to this, never announce it\n"
-            "- Let it change how much you explain, how directly you push, and when you back off.\n"
-            + "\n".join(lines)
-        )
+        # Omit pure zero-signal default rows (0 attempts, no review needed, no focus/evidence)
+        # so conceptual/fresh turns do not dilute the teaching prompt with idle scaffolding.
+        if has_attempts or needs_review or focus or state_evidence:
+            lines = [
+                f"- Recent attempts {_learner_count(raw_attempts)}",
+                f"- Needs review: {'yes' if needs_review else 'no'}",
+            ]
+            if focus:
+                lines.append(f"- Active focus: {focus}")
+            if state_evidence:
+                lines.append("- Evidence: " + "; ".join(state_evidence))
+            parts.append(
+                "## Learner State — adapt to this, never announce it\n"
+                "- Let it change how much you explain, how directly you push, and when you back off.\n"
+                + "\n".join(lines)
+            )
 
     if decision:
         lines = []
@@ -1014,7 +1025,20 @@ def build_turn_dynamic_tail(
 
     # Cognitive state and turn reasoning: computed every turn, previously never rendered.
     # Placed before the hard gates below so those stay the last word on this turn.
-    learner_state_block = _build_learner_state_block(coaching_context)
+    # On pure conceptual RethinkFun lecture turns with no active code/assessment/plan/goal gate,
+    # skip generic teaching-decision meta-chatter so SOUL.md and rethinkfun-lecture stay dominant.
+    pure_concept_lecture = (
+        _is_rethinkfun_lecture_request(message)
+        and not current_file
+        and ctx.get("closed_book_assessment") is not True
+        and ctx.get("formal_plan_mutation") is not True
+        and ctx.get("completed_training_return_feedback") is not True
+        and not ctx.get("active_goal")
+    )
+    learner_state_block = _build_learner_state_block(
+        coaching_context,
+        include_teaching_decision=not pure_concept_lecture,
+    )
     if learner_state_block:
         runtime_context_blocks.append(learner_state_block)
 

@@ -1802,9 +1802,15 @@ export function createChromeSidePanelTransport(
           }
           if (!isStreamStillCurrent()) return;
           const completeExtras = extractSidePanelCompleteExtras(parsed, responseObj);
+          const completeTruncated =
+            parsed.truncated === true ||
+            responseObj?.truncated === true ||
+            (typeof responseObj?.agent === "object" &&
+              responseObj?.agent !== null &&
+              (responseObj.agent as Record<string, unknown>).truncated === true);
           emitHostMessage({
             type: "stream/complete",
-            payload: { messageId, tokens: typeof parsed.tokens === "number" ? parsed.tokens : 0, ...completeExtras, ...(latestTokenUsage ? { latestTokenUsage } : {}), ...(memoryUpdates ? { memoryUpdates } : {}), ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}) },
+            payload: { messageId, tokens: typeof parsed.tokens === "number" ? parsed.tokens : 0, ...completeExtras, ...(latestTokenUsage ? { latestTokenUsage } : {}), ...(memoryUpdates ? { memoryUpdates } : {}), ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}), ...(completeTruncated ? { truncated: true } : {}) },
           });
         }
       });

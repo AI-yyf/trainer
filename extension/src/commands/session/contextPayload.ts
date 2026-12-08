@@ -44,6 +44,7 @@ export type StreamAgentCompletionMeta = {
   latestTokenUsage?: LatestTokenUsage;
   memoryUpdates?: TurnMemoryUpdate[];
   reasoningDurationMs?: number;
+  truncated?: boolean;
 };
 
 export type CoachCheckpointScope = {

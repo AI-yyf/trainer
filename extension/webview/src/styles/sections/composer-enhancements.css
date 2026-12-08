@@ -94,6 +94,7 @@
 }
 
 .composer__char-count--near-limit {
+  display: inline-flex;
   color: color-mix(in srgb, var(--warning) 80%, transparent);
 }
 

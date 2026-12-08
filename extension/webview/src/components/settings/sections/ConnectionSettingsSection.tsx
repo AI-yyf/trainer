@@ -634,6 +634,7 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                           capabilities: {
                             ...draftCapabilities,
                             tools: event.target.checked,
+                            toolsOverride: event.target.checked,
                           },
                         })
                       }
@@ -649,6 +650,7 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                           capabilities: {
                             ...draftCapabilities,
                             vision: event.target.checked,
+                            visionOverride: event.target.checked,
                           },
                         })
                       }

@@ -70,6 +70,80 @@
   max-width: 180px;
 }
 
+.composer__attachment-chip--thumb {
+  padding: 2px 6px 2px 3px;
+}
+
+.composer__attachment-preview-trigger {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  cursor: zoom-in;
+  border-radius: 5px;
+  overflow: hidden;
+  flex: none;
+}
+
+.composer__attachment-thumb {
+  width: 22px;
+  height: 22px;
+  object-fit: cover;
+  border-radius: 4px;
+  display: block;
+}
+
+.composer__attachment-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--bg-0) 76%, transparent);
+  backdrop-filter: blur(4px);
+}
+
+.composer__attachment-lightbox-card {
+  max-width: min(92vw, 680px);
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
+  background: var(--bg-1);
+  box-shadow: var(--shadow-soft);
+}
+
+.composer__attachment-lightbox-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--trainer-font-2xs);
+  color: var(--fg-1);
+}
+
+.composer__attachment-lightbox-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer__attachment-lightbox-img {
+  max-width: 100%;
+  max-height: calc(84vh - 54px);
+  object-fit: contain;
+  border-radius: 8px;
+}
+
 .composer__attachment-icon {
   font-size: var(--trainer-font-2xs);
   line-height: 1;
@@ -108,12 +182,13 @@
   height: 16px;
 }
 
-/* Keep the five-view shell on one quiet VS Code-sized title track. */
-.coach-view :where(h1, h2, h3, h4, h5, h6),
-.plan-view :where(h1, h2, h3, h4, h5, h6),
-.resources-view :where(h1, h2, h3, h4, h5, h6),
-.training-view :where(h1, h2, h3, h4, h5, h6),
-.settings-view :where(h1, h2, h3, h4, h5, h6),
+/* Keep the five-view shell on one quiet VS Code-sized title track without
+   overriding Markdown headings rendered inside assistant replies. */
+.coach-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *),
+.plan-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *),
+.resources-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *),
+.training-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *),
+.settings-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *),
 .section-block__header h2,
 .workbench-pane__heading h2,
 .settings-sheet__header h2,

@@ -509,12 +509,17 @@ class ProviderService(ProviderReplyStateMixin):
             getattr(self._config, "base_url", None)
         ):
             return False
+        capabilities = getattr(self._config, "capabilities", None)
+        tools_override = getattr(capabilities, "tools_override", None)
+        if tools_override is False:
+            return False
+        if tools_override is True:
+            return True
         truth = str(self._capability_truth.get("tools") or "").strip().lower()
         if truth == "verified":
             return True
         if truth in {"unsupported", "disabled"}:
             return False
-        capabilities = getattr(self._config, "capabilities", None)
         return bool(capabilities is not None and getattr(capabilities, "tools", False))
 
     @property
@@ -1012,7 +1017,11 @@ class ProviderService(ProviderReplyStateMixin):
                 "attachments_delivery_reason": "no_attachments",
             }
 
-        if config is not None and self._capability_truth.get("vision") != "verified":
+        vision_override = getattr(getattr(config, "capabilities", None), "vision_override", None)
+        if config is not None and (
+            vision_override is False
+            or (vision_override is not True and self._capability_truth.get("vision") != "verified")
+        ):
             return {
                 "attachments_present": True,
                 "image_attachment_count": image_attachment_count,

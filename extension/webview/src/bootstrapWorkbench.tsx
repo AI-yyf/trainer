@@ -48,7 +48,6 @@ import "./styles/sections/resources-workbench-w1-collapsesection-collections-row
 import "./styles/sections/plan-view-staging-w3-w1-stage-collapsesections-with-the.css";
 import "./styles/sections/settings-ia-rebuild-status-summary-bar-section-anchors.css";
 import "./styles/sections/message-bubble-refinement-pass-premium-surfaces-calmer-hierarchy.css";
-import "./styles/sections/coach-conversation-polish-w2-additive-coach-classes.css";
 import "./styles/sections/coach-empty-state.css";
 import "./styles/sections/panel-surface.css";
 import "./styles/sections/templates.css";

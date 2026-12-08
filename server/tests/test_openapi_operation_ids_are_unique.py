@@ -67,4 +67,17 @@ def test_split_routes_keep_every_method(tmp_path: Path) -> None:
 
 def test_dead_digest_route_is_not_published(tmp_path: Path) -> None:
     schema = _schema(tmp_path)
-    assert "/resource/digest" not in schema.get("paths", {})
+    paths = schema.get("paths", {})
+    for retired in (
+        "/resource/digest",
+        "/sandbox/preview",
+        "/resource/course/import",
+        "/resource/course/adopt",
+        "/resource/course/export",
+        "/project/analysis",
+        "/project/import/status",
+        "/learner/state",
+        "/plan/context",
+        "/mcp/status",
+    ):
+        assert retired not in paths, retired

@@ -547,6 +547,19 @@ test('live stringified tool_call args show URL targets, localize tls_failed/404,
     '先读文件。\n<｜DSML｜ invoke name="project_read"><｜DSML｜ parameter name="path" string="true">a.py</｜DSML｜ parameter></｜DSML｜ invoke>',
   );
   assert.equal(normalizedDsml, '先读文件。');
+  // Multi-letter snake_case assignments stay code spans (never mangled into KaTeX subscripts).
+  const normalizedMlCode = latex.normalizeCoachMarkdown('设置 `d_model = 512`、`n_heads = 8` 与 `x_max = 10`，公式 `c_t = 1`。');
+  assert.ok(normalizedMlCode.includes('`d_model = 512`'), normalizedMlCode);
+  assert.ok(normalizedMlCode.includes('`n_heads = 8`'), normalizedMlCode);
+  assert.ok(normalizedMlCode.includes('`x_max = 10`'), normalizedMlCode);
+  assert.ok(normalizedMlCode.includes('$c_t = 1$'), normalizedMlCode);
+  // Tilde math fences normalize into $$ blocks, and pure-DSML messages with │ strip completely.
+  const normalizedTildeMath = latex.normalizeCoachMarkdown('~~~math\nx^2 + y^2 = r^2\n~~~');
+  assert.equal(normalizedTildeMath, '$$\nx^2 + y^2 = r^2\n$$');
+  const pureDsml = latex.normalizeCoachMarkdown(
+    '< │ DSML │ invoke name="project_read">< │ DSML │ parameter name="path">a.py</ │ DSML │ parameter></ │ DSML │ invoke>',
+  );
+  assert.equal(pureDsml, '');
 
   // 4. Side-panel HTTP error parser extracts clean server detail instead of raw JSON.
   const err409 = sidePanelHelpers.parseSidecarHttpError(
@@ -651,4 +664,202 @@ test('live stringified tool_call args show URL targets, localize tls_failed/404,
       assert.ok(!html.includes('coach-thinking-block__indicator'), 'Thinking disclosure must stay pure typography without orb spinner');
     },
   );
+});
+
+test('Manual visionOverride, retry branch plan, continue bar, stopped partial restore, and code wrap work end-to-end', () => {
+  const providerStatus = loadWebviewModule('../../../shared/src/providerStatus.ts');
+  const retryHelpers = loadWebviewModule('app/coachRetryHelpers.ts');
+
+  // 1. Manual visionOverride ON/OFF takes precedence in describeProviderImageInputState.
+  const baseProvider = {
+    configured: true,
+    apiKeyConfigured: true,
+    baseUrl: 'https://relay.example.com/v1',
+    model: 'gpt-4o',
+    protocol: 'openai_chat_completions_compatible',
+    capabilities: { chat: true, responses: true, vision: true, visionOverride: true, embeddings: true, tools: true, jsonSchema: false, structuredOutput: false, streaming: true },
+  };
+  assert.equal(providerStatus.describeProviderImageInputState(baseProvider, 'zh-CN').supported, true);
+  const visionForcedOff = {
+    ...baseProvider,
+    capabilities: { ...baseProvider.capabilities, vision: false, visionOverride: false },
+    lastTestResult: { ok: true, capabilityEvidence: [{ name: 'vision', state: 'verified', observed: true }] },
+  };
+  assert.equal(providerStatus.describeProviderImageInputState(visionForcedOff, 'zh-CN').supported, false);
+
+  // 2. buildRetryTurnPlan forks before the broken reply and preserves image attachments + sourceView.
+  const retryPlan = retryHelpers.buildRetryTurnPlan(
+    [
+      { id: 'u1', role: 'user', author: '你', body: '第一轮', timestamp: '10:00' },
+      { id: 'a1', role: 'assistant', author: 'Trainer', body: '第一轮回答', timestamp: '10:01' },
+      {
+        id: 'u2',
+        role: 'user',
+        author: '你',
+        body: '看图讲解 RoPE',
+        timestamp: '10:02',
+        sourceView: 'resources',
+        imagePreviews: [{ id: 'img1', name: 'rope.png', mimeType: 'image/png', dataUrl: 'data:image/png;base64,QUJD' }],
+      },
+      { id: 'a2', role: 'assistant', author: 'Trainer', body: '写歪了的回复', timestamp: '10:03', truncated: true },
+    ],
+    'a2',
+  );
+  assert.ok(retryPlan);
+  assert.equal(retryPlan.prompt, '看图讲解 RoPE');
+  assert.equal(retryPlan.activeView, 'resources');
+  assert.equal(retryPlan.branchAnchor?.anchorMessageId, 'a1');
+  assert.equal(retryPlan.attachments.length, 1);
+  assert.equal(retryPlan.attachments[0].dataBase64, 'QUJD');
+
+  // 3. Truncated reply renders continue CTA, stopped partial reply restores after reload, and RichCodeBlock offers Wrap.
+  withFakeWindow(() => {
+    const { CoachConversationView, RichCodeBlock } = loadCombinedWebviewExports(`
+      export { CoachConversationView } from "./components/coach/CoachConversationView";
+      export { RichCodeBlock } from "./components/coach/RichCodeBlock";
+    `);
+    const feedHtml = renderToStaticMarkup(
+      React.createElement(CoachConversationView, {
+        language: 'zh-CN',
+        onMessageAction() {},
+        messages: [
+          {
+            id: 'u-stop',
+            role: 'user',
+            author: '你',
+            body: '讲透 RoPE',
+            timestamp: '10:10',
+            stoppedPartialReply: 'RoPE 通过二维旋转矩阵编码相对位置',
+          },
+        ],
+      }),
+    );
+    assert.ok(feedHtml.includes('data-testid="message-continue-bar"'), feedHtml);
+    assert.ok(feedHtml.includes('继续生成'), feedHtml);
+    assert.ok(feedHtml.includes('回复已手动停止'), feedHtml);
+
+    const codeHtml = renderToStaticMarkup(
+      React.createElement(RichCodeBlock, {
+        code: 'const x = 1;\nconst y = 2;',
+        language: 'zh-CN',
+        languageId: 'ts',
+      }),
+    );
+    assert.ok(codeHtml.includes('data-code-wrap-toggle="true"'), codeHtml);
+    assert.ok(codeHtml.includes('换行'), codeHtml);
+  });
+});
+
+test('Audit wave 3: snapshotMapper truncation, stream/complete truncated, model switch override reset, and nested history branches', () => {
+  const { mapConversationMessage } = loadWebviewModule('../../../shared/src/snapshotMapper.ts');
+  const { buildModelAdaptationDraftPatch } = loadWebviewModule('components/settings/coachSettingsHelpers.ts');
+
+  // 1. Sidepanel/shared snapshotMapper maps truncated and stopped_partial_reply.
+  const mappedTruncated = mapConversationMessage(
+    {
+      id: 'a-trunc',
+      role: 'assistant',
+      content: 'Partial answer',
+      metadata: { truncated: true },
+    },
+    0,
+  );
+  assert.equal(mappedTruncated.truncated, true);
+  const mappedStopped = mapConversationMessage(
+    {
+      id: 'u-stop',
+      role: 'user',
+      content: 'Explain RoPE',
+      metadata: { stopped_partial_reply: 'Halfway through derivation' },
+    },
+    1,
+  );
+  assert.equal(mappedStopped.stoppedPartialReply, 'Halfway through derivation');
+
+  // 2. Switching model resets stale toolsOverride/visionOverride on both known and unknown models.
+  const capsWithOverrides = {
+    chat: true,
+    streaming: true,
+    tools: true,
+    vision: true,
+    toolsOverride: true,
+    visionOverride: false,
+    jsonSchema: true,
+    structuredOutput: true,
+  };
+  const unknownSwitch = buildModelAdaptationDraftPatch({
+    modelName: 'my-custom-local-model-v2',
+    currentDraftModel: 'gpt-4o',
+    protocol: 'openai_chat_completions_compatible',
+    currentCapabilities: capsWithOverrides,
+  });
+  assert.equal(unknownSwitch.capabilities?.toolsOverride, undefined);
+  assert.equal(unknownSwitch.capabilities?.visionOverride, undefined);
+
+  const knownSwitch = buildModelAdaptationDraftPatch({
+    modelName: 'deepseek-chat',
+    currentDraftModel: 'gpt-4o',
+    protocol: 'openai_chat_completions_compatible',
+    currentCapabilities: capsWithOverrides,
+  });
+  assert.equal(knownSwitch.capabilities?.toolsOverride, undefined);
+  assert.equal(knownSwitch.capabilities?.visionOverride, undefined);
+
+  const sameModel = buildModelAdaptationDraftPatch({
+    modelName: 'deepseek-chat',
+    currentDraftModel: 'deepseek-chat',
+    protocol: 'openai_chat_completions_compatible',
+    currentCapabilities: capsWithOverrides,
+  });
+  assert.equal(sameModel.capabilities?.toolsOverride, true);
+  assert.equal(sameModel.capabilities?.visionOverride, false);
+
+  // 3. stream/complete propagates truncated=true into Zustand store immediately.
+  withFakeWindow(() => {
+    const { useWorkbenchState, CoachHistoryDrawer } = loadCombinedWebviewExports(`
+      export { useWorkbenchState } from "./app/useWorkbenchState";
+      export { CoachHistoryDrawer } from "./components/coach/CoachHistoryDrawer";
+    `);
+    const store = useWorkbenchState;
+    store.getState().applyHostMessage({
+      type: 'stream/start',
+      payload: { messageId: 'm-trunc', mode: 'learn' },
+    });
+    store.getState().applyHostMessage({
+      type: 'stream/chunk',
+      payload: { messageId: 'm-trunc', text: 'Truncated body' },
+    });
+    store.getState().applyHostMessage({
+      type: 'stream/complete',
+      payload: { messageId: 'm-trunc', truncated: true },
+    });
+    assert.equal(store.getState().streaming.completionTruncated, true);
+
+    // 4. History drawer nests child branch directly beneath its parent in the freshest bucket.
+    const nowIso = new Date().toISOString();
+    const earlierIso = new Date(Date.now() - 10 * 86_400_000).toISOString();
+    const drawerHtml = renderToStaticMarkup(
+      React.createElement(CoachHistoryDrawer, {
+        zh: true,
+        language: 'zh-CN',
+        sessions: [
+          { session_id: 's-other', summary: '其他今天会话', message_count: 1, updated_at: new Date(Date.now() - 60_000).toISOString() },
+          { session_id: 's-branch', parent_session_id: 's-root', summary: '重试分支', message_count: 2, updated_at: nowIso, is_active: true },
+          { session_id: 's-root', summary: '主线会话', message_count: 4, updated_at: earlierIso },
+        ],
+        status: 'ready',
+        onActivate() {},
+        onRefresh() {},
+        onNewChat() {},
+        onClose() {},
+      }),
+    );
+    const rootPos = drawerHtml.indexOf('主线会话');
+    const branchPos = drawerHtml.indexOf('重试分支');
+    const otherPos = drawerHtml.indexOf('其他今天会话');
+    assert.ok(rootPos > -1 && branchPos > -1 && otherPos > -1, drawerHtml);
+    assert.ok(rootPos < branchPos && branchPos < otherPos, 'Parent+fresh-branch cluster should precede older today session with branch directly beneath parent');
+    assert.ok(drawerHtml.includes('data-session-branch="nested"'), drawerHtml);
+    assert.ok(drawerHtml.includes('composer-session-list__entry--branch'), drawerHtml);
+  });
 });

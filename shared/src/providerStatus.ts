@@ -563,6 +563,13 @@ function providerCapabilityIsVerified(
 function providerHasVisionCapability(
   provider: Pick<ProviderStatusLike, 'capabilities' | 'lastTestResult'> | undefined,
 ): boolean {
+  const visionOverride = (provider?.capabilities as { visionOverride?: boolean } | undefined)?.visionOverride;
+  if (visionOverride === false) {
+    return false;
+  }
+  if (visionOverride === true) {
+    return true;
+  }
   return providerCapabilityIsVerified(provider, 'vision');
 }
 

@@ -260,7 +260,7 @@ export const CoachComposer = memo(function CoachComposer({
   secondaryActions,
   modeControl,
   showCharCount = true,
-  maxLength = 2000,
+  maxLength = 32000,
   language = "zh-CN",
   onKeyDown,
   onNavigateHistory,
@@ -293,6 +293,7 @@ export const CoachComposer = memo(function CoachComposer({
   const dragDepthRef = useRef(0);
   const sideButtonHandledRef = useRef<number | null>(null);
   const [showAttachmentCapabilityNote, setShowAttachmentCapabilityNote] = useState(false);
+  const [previewAttachment, setPreviewAttachment] = useState<MessageAttachment | null>(null);
   const [isDragActive, setIsDragActive] = useState(false);
   const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
   const [isPlusMenuOpen, setIsPlusMenuOpen] = useState(false);
@@ -840,10 +841,27 @@ export const CoachComposer = memo(function CoachComposer({
   const handleTextareaKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.nativeEvent.isComposing || event.keyCode === 229 || imComposingRef.current) {
-        if (event.key === "Enter") {
-          event.preventDefault();
-        }
+        // Never preventDefault on IME composition Enter: macOS/Windows CJK IMEs
+        // use Enter to commit raw Latin characters (e.g. `RoPE`, `datasets.py`).
+        // Skipping onKeyDown here is enough to keep the form from submitting.
         return;
+      }
+      if (event.key === "Escape") {
+        if (previewAttachment) {
+          event.preventDefault();
+          setPreviewAttachment(null);
+          return;
+        }
+        if (mentionMenu) {
+          event.preventDefault();
+          setMentionMenu(null);
+          return;
+        }
+        if (busy && onCancel && !isPlusMenuOpen && !isModeMenuOpen && !accessoryPopup) {
+          event.preventDefault();
+          onCancel();
+          return;
+        }
       }
       if (mentionMenu) {
         if (event.key === "Escape") {
@@ -905,10 +923,16 @@ export const CoachComposer = memo(function CoachComposer({
       }
     },
     [
+      accessoryPopup,
+      busy,
       filteredMentionItems,
+      isModeMenuOpen,
+      isPlusMenuOpen,
       mentionMenu,
+      onCancel,
       onKeyDown,
       onNavigateHistory,
+      previewAttachment,
       selectMention,
     ],
   );
@@ -967,7 +991,7 @@ export const CoachComposer = memo(function CoachComposer({
       Math.round(lineHeight * minRows) + padTop + padBottom,
       26,
     );
-    const maxHeight = Math.max(minHeight, compactMode ? 128 : 168);
+    const maxHeight = Math.max(minHeight, compactMode ? 156 : 220);
 
     textarea.style.height = "0px";
     const contentHeight = textarea.scrollHeight;
@@ -1229,29 +1253,88 @@ export const CoachComposer = memo(function CoachComposer({
           />
           {attachmentsEnabled && stagedAttachments.length > 0 ? (
             <div className="composer__attachments" aria-label={attachmentCountLabel} aria-live="polite">
-              {stagedAttachments.map((attachment) => (
-                <span
-                  key={attachment.id}
-                  className="composer__attachment-chip"
-                  title={`${attachment.name ?? attachment.id} (${attachment.mimeType})`}
-                >
-                  <span className="composer__attachment-icon" aria-hidden="true">
-                    <AttachmentIcon size={12} />
+              {stagedAttachments.map((attachment) => {
+                const thumbSrc =
+                  attachment.kind === "image" && attachment.dataBase64
+                    ? `data:${attachment.mimeType || "image/png"};base64,${attachment.dataBase64}`
+                    : undefined;
+                return (
+                  <span
+                    key={attachment.id}
+                    className={`composer__attachment-chip${thumbSrc ? " composer__attachment-chip--thumb" : ""}`}
+                    title={`${attachment.name ?? attachment.id} (${attachment.mimeType})`}
+                  >
+                    {thumbSrc ? (
+                      <button
+                        type="button"
+                        className="composer__attachment-preview-trigger"
+                        aria-label={attachment.name ?? localizedCopy.image}
+                        onClick={() => setPreviewAttachment(attachment)}
+                      >
+                        <img
+                          src={thumbSrc}
+                          alt={attachment.name ?? localizedCopy.image}
+                          className="composer__attachment-thumb"
+                        />
+                      </button>
+                    ) : (
+                      <span className="composer__attachment-icon" aria-hidden="true">
+                        <AttachmentIcon size={12} />
+                      </span>
+                    )}
+                    <span className="composer__attachment-label">
+                      {attachment.name ?? localizedCopy.image}
+                    </span>
+                    <button
+                      type="button"
+                      className="composer__attachment-remove"
+                      aria-label={localizedCopy.removeAttachment}
+                      onClick={() => {
+                        if (previewAttachment?.id === attachment.id) {
+                          setPreviewAttachment(null);
+                        }
+                        handleRemoveAttachment(attachment.id);
+                      }}
+                      disabled={isTextareaDisabled}
+                    >
+                      <CloseIcon size={12} />
+                    </button>
                   </span>
-                  <span className="composer__attachment-label">
-                    {attachment.name ?? localizedCopy.image}
+                );
+              })}
+            </div>
+          ) : null}
+          {previewAttachment && previewAttachment.dataBase64 ? (
+            <div
+              className="composer__attachment-lightbox"
+              role="dialog"
+              aria-modal="true"
+              aria-label={previewAttachment.name ?? localizedCopy.image}
+              onClick={() => setPreviewAttachment(null)}
+            >
+              <div
+                className="composer__attachment-lightbox-card"
+                onClick={(event) => event.stopPropagation()}
+              >
+                <div className="composer__attachment-lightbox-header">
+                  <span className="composer__attachment-lightbox-name">
+                    {previewAttachment.name ?? localizedCopy.image}
                   </span>
                   <button
                     type="button"
                     className="composer__attachment-remove"
                     aria-label={localizedCopy.removeAttachment}
-                    onClick={() => handleRemoveAttachment(attachment.id)}
-                    disabled={isTextareaDisabled}
+                    onClick={() => setPreviewAttachment(null)}
                   >
-                    <CloseIcon size={12} />
+                    <CloseIcon size={14} />
                   </button>
-                </span>
-              ))}
+                </div>
+                <img
+                  src={`data:${previewAttachment.mimeType || "image/png"};base64,${previewAttachment.dataBase64}`}
+                  alt={previewAttachment.name ?? localizedCopy.image}
+                  className="composer__attachment-lightbox-img"
+                />
+              </div>
             </div>
           ) : null}
           {isDragActive ? (

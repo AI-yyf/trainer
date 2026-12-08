@@ -353,6 +353,8 @@ class CapabilityFlags(BaseModel):
     structured_output: bool = Field(default=False, alias="structuredOutput")
     streaming: bool = True
     thinking: bool = False
+    tools_override: bool | None = Field(default=None, alias="toolsOverride")
+    vision_override: bool | None = Field(default=None, alias="visionOverride")
 
 
 class ProviderProtocolCatalogEntry(BaseModel):

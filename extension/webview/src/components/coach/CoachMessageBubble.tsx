@@ -162,7 +162,8 @@ export type CoachMessageAction =
   | "training-card"
   | "flash-card"
   | "set-goal"
-  | "retry";
+  | "retry"
+  | "continue";
 
 interface CoachMessageBubbleProps {
   message: ConversationMessage;
@@ -579,6 +580,20 @@ function CoachMessageBubbleImpl({
       textarea.setSelectionRange?.(length, length);
     }
   }, [isEditingInline]);
+  useEffect(() => {
+    if (!isEditingInline) {
+      return;
+    }
+    const textarea = editTextareaRef.current;
+    if (!textarea) {
+      return;
+    }
+    textarea.style.height = "auto";
+    const nextHeight = Math.min(260, Math.max(54, textarea.scrollHeight));
+    textarea.style.height = `${nextHeight}px`;
+    textarea.style.overflowY = textarea.scrollHeight > 260 ? "auto" : "hidden";
+  }, [editDraft, isEditingInline]);
+
   const memoryUpdatesKey = (memoryUpdates ?? []).map((item) => item.id).join(",");
   useEffect(() => {
     setMemoryPillDismissed(false);
@@ -645,8 +660,17 @@ function CoachMessageBubbleImpl({
   const hasSupplementMaterial = message.role !== "assistant" && supportDetails.length > 0;
   const showSystemMeta = message.role === "system";
   const showUserMeta = false;
-  const showAssistantMetaLine = message.role === "assistant" && !streaming && timestamp.length > 0;
+  const showAssistantMetaLine =
+    message.role === "assistant" && (streaming || timestamp.length > 0);
   const showAssistantRail = message.role === "assistant" && (Boolean(headNote) || showAssistantMetaLine);
+  const isStoppedPartialMessage =
+    message.id.startsWith("cancelled-") || message.id.startsWith("stopped-");
+  const showContinueBar =
+    message.role === "assistant" &&
+    !streaming &&
+    isLatestAssistant &&
+    Boolean(onMessageAction) &&
+    Boolean(message.truncated || isStoppedPartialMessage);
   const pendingAssistantAction = pendingMessageAction?.startsWith(`${message.id}:`)
     ? (pendingMessageAction.slice(message.id.length + 1) as CoachMessageAction)
     : null;
@@ -763,6 +787,9 @@ function CoachMessageBubbleImpl({
                     rows={Math.max(2, Math.min(8, editDraft.split("\n").length))}
                     onChange={(event) => setEditDraft(event.target.value)}
                     onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                        return;
+                      }
                       if (event.key === "Escape") {
                         event.preventDefault();
                         setEditDraft(message.body);
@@ -795,6 +822,7 @@ function CoachMessageBubbleImpl({
                       type="button"
                       className="message-bubble__edit-btn message-bubble__edit-btn--save"
                       data-testid="message-edit-save"
+                      title={`${inlineEditCopy.save} (⌘↵ / Ctrl+Enter)`}
                       disabled={!editDraft.trim()}
                       onClick={() => {
                         const nextText = editDraft.trim();
@@ -805,7 +833,8 @@ function CoachMessageBubbleImpl({
                         onEditSubmit?.(message, nextText);
                       }}
                     >
-                      {inlineEditCopy.save}
+                      <span>{inlineEditCopy.save}</span>
+                      <kbd className="message-bubble__edit-kbd" aria-hidden="true">⌘↵</kbd>
                     </button>
                   </div>
                 </div>
@@ -869,13 +898,21 @@ function CoachMessageBubbleImpl({
             {(
               <div className="message-bubble__body">
         {liveStreamFromStore && streaming && message.role === "assistant" ? (
-          headNote ? (
-            <div className="message-bubble__assistant-rail message-bubble__assistant-rail--with-activity">
-              {headNote}
+          <>
+            <div className="message-bubble__assistant-rail">
+              <div className="message-bubble__meta-main">
+                <span className="message-bubble__assistant-label">{resolvedRoleLabel}</span>
+                {timestamp ? <span className="message-bubble__assistant-time">{timestamp}</span> : null}
+              </div>
             </div>
-          ) : (
-            <LiveStreamingHeadNote language={language} resources={resources} />
-          )
+            {headNote ? (
+              <div className="message-bubble__assistant-rail message-bubble__assistant-rail--with-activity">
+                {headNote}
+              </div>
+            ) : (
+              <LiveStreamingHeadNote language={language} resources={resources} />
+            )}
+          </>
         ) : showAssistantRail ? (
           <div
             className={`message-bubble__assistant-rail${headNote ? " message-bubble__assistant-rail--stacked message-bubble__assistant-rail--with-activity" : ""}`}
@@ -883,7 +920,7 @@ function CoachMessageBubbleImpl({
             {showAssistantMetaLine ? (
               <div className="message-bubble__meta-main">
                 <span className="message-bubble__assistant-label">{resolvedRoleLabel}</span>
-                <span className="message-bubble__assistant-time">{timestamp}</span>
+                {timestamp ? <span className="message-bubble__assistant-time">{timestamp}</span> : null}
               </div>
             ) : null}
             {headNote}
@@ -1037,6 +1074,23 @@ function CoachMessageBubbleImpl({
             </div>
           );
         })() : null}
+        {showContinueBar ? (
+          <div className="message-bubble__continue-bar" data-testid="message-continue-bar" role="status">
+            <span className="message-bubble__continue-note">
+              {isStoppedPartialMessage
+                ? coachMessageBubbleCopy(language, "回复已手动停止")
+                : coachMessageBubbleCopy(language, "已达到单次输出上限，内容尚未写完")}
+            </span>
+            <button
+              type="button"
+              className="message-bubble__continue-btn"
+              data-testid="message-continue-action"
+              onClick={() => onMessageAction?.("continue", message)}
+            >
+              {coachMessageBubbleCopy(language, "继续生成")}
+            </button>
+          </div>
+        ) : null}
         {isLatestAssistant ? null : primaryNextAction}
         {showAssistantActions ? (
           <div className={`message-bubble__tools${moreOpen ? " is-menu-open" : ""}`}>

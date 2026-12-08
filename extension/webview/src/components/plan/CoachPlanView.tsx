@@ -444,6 +444,9 @@ function EvidenceDecisionControls({
           aria-label={pendingKind === "defer" ? labels.deferPrompt : labels.rejectPrompt}
           onChange={(event) => setReason(event.target.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) {
+              return;
+            }
             if (event.key === "Enter") {
               event.preventDefault();
               submit();

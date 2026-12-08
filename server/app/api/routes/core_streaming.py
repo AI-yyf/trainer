@@ -475,6 +475,8 @@ async def _consume_agentic_coach_events(
             st.agent_next_step = next_step_val if isinstance(next_step_val, str) else None
             stop_reason_val = event.get("stop_reason")
             st.agent_stop_reason = stop_reason_val if isinstance(stop_reason_val, str) else None
+            if event.get("truncated") is True:
+                st.agent_truncated = True
             decision_val = event.get("decision")
             st.agent_decision = decision_val if isinstance(decision_val, str) else None
             blocker_val = event.get("blocker")
@@ -777,6 +779,7 @@ def _apply_stream_guided_repairs_and_card(
         "steps": st.agent_steps,
         "tool_events": st.agent_tool_events,
         "agentic": use_agent_stream and not guided_training_prefers_local_reply,
+        **({"truncated": True} if st.agent_truncated else {}),
         **st.final_agent_meta,
     }
     stop_reason_norm = str(visible_agent_meta.get("stop_reason") or "").strip().lower()
@@ -1225,6 +1228,7 @@ async def _run_non_coach_prepared_turn_stream(
                 "tool_events": st.agent_tool_events,
                 "duration_ms": st.agent_duration_ms,
                 "agentic": True,
+                **({"truncated": True} if st.agent_truncated else {}),
             },
         )
         coach_turn_data = merge_agent_finalize_into_coach_turn(
@@ -1603,6 +1607,7 @@ async def _run_coach_lane_stream(
                 "steps": st.agent_steps,
                 "tool_events": st.agent_tool_events,
                 "agentic": True,
+                **({"truncated": True} if st.agent_truncated else {}),
                 **(normalize_attachment_delivery_payload(attachment_delivery) or {}),
             }
             if include_resume_thread_in_stream_meta:
@@ -2205,6 +2210,14 @@ async def _serve_streaming_turn(
                         except Exception as exc:  # noqa: BLE001
                             logger.warning("Failed to fail stream singleflight: %s", exc)
                     try:
+                        explicit_cancel = core.domain.stream_cancellation_requested(
+                            stream_id, registered_cancel_event
+                        )
+                        stopped_partial = (
+                            st.streamed_reply_content.strip()
+                            if (not st.stream_committed and explicit_cancel and st.streamed_reply_content.strip())
+                            else None
+                        )
                         finalize_stream_persistence(
                             runtime,
                             state=resolved_state,
@@ -2217,6 +2230,7 @@ async def _serve_streaming_turn(
                                 if st.stream_committed
                                 else ("failed" if st.stream_failed else "interrupted")
                             ),
+                            stopped_partial_reply=stopped_partial,
                         )
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("Failed to finalize stream persistence: %s", exc)

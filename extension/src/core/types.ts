@@ -364,6 +364,7 @@ interface StreamCompletePayload {
   latestTokenUsage?: LatestTokenUsage;
   memoryUpdates?: TurnMemoryUpdate[];
   reasoningDurationMs?: number;
+  truncated?: boolean;
 }
 
 interface StreamErrorPayload {

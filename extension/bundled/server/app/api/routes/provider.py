@@ -15,7 +15,6 @@ from ...core.models import (
     ProviderModelsResponse,
     ProviderTestResponse,
 )
-from ...llm.mcp_client import probe_mcp_servers
 from ...llm.provider.capability import _allows_keyless_local_provider
 from ...llm.provider.failure_copy import provider_quota_reply
 from ...llm.provider_gateway import NEWAPI_CONNECTION_TYPE
@@ -1031,10 +1030,5 @@ def build_provider_router(runtime: TrainerRuntime) -> APIRouter:
         response["protocol"] = provider.protocol
         response["protocol_family"] = provider_protocol_family_value
         return response
-
-    @router.get("/mcp/status", response_model=None)
-    async def mcp_status() -> dict[str, object]:
-        """Settings-visible MCP server status."""
-        return await probe_mcp_servers(runtime)
 
     return router

@@ -10,7 +10,6 @@ from ...core.models import (
     SandboxDeleteRequest,
     SandboxMkdirRequest,
     SandboxPreview,
-    SandboxPreviewRequest,
     SandboxRenamePathRequest,
     SandboxRenameRequest,
     SandboxRestoreRequest,
@@ -178,20 +177,6 @@ def build_sandbox_router(runtime: TrainerRuntime) -> APIRouter:
             resources,
             workspace_root_path=runtime.resolve_workspace_path(resolved_workspace_id),
         )
-
-    @router.post("/sandbox/preview", response_model=SandboxPreview)
-    def sandbox_preview(payload: dict) -> SandboxPreview:
-        request, workspace_id, sandbox_service = _prepare_trusted_sandbox_request(
-            payload, SandboxPreviewRequest
-        )
-        try:
-            return sandbox_service.preview(workspace_id, request)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail="Sandbox path was not found.") from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail="Sandbox preview permission was denied.") from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @router.post("/sandbox/mkdir", response_model=SandboxState)
     def sandbox_mkdir(payload: dict) -> SandboxState:

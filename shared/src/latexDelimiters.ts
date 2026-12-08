@@ -40,7 +40,8 @@ function looksLikeInlineFormula(content: string): boolean {
   if (!hasMacro && (/(?:^|\/)[A-Za-z0-9_.-]+\.[A-Za-z]{1,6}(?:$|[:/])/.test(text) || /[A-Za-z0-9_]+\/[A-Za-z0-9_]+/.test(text))) {
     return false;
   }
-  const hasShortSubscript = /(^|[^A-Za-z0-9_])[A-Za-z]_[A-Za-z0-9{]/.test(text);
+  const hasSingleCharSubscript = /(^|[^A-Za-z0-9_])[A-Za-z]_(?:\{[^{}]+\}|[A-Za-z0-9](?![A-Za-z0-9_]))/.test(text);
+  const hasAnySubscript = /(^|[^A-Za-z0-9_])[A-Za-z]_[A-Za-z0-9{]/.test(text);
   const hasCaret = /\^/.test(text);
   const operatorCount = (text.match(/[=+\-*/]/g) ?? []).length;
   if (hasMacro) {
@@ -50,11 +51,12 @@ function looksLikeInlineFormula(content: string): boolean {
   if (hasCaret) {
     return operatorCount >= 1;
   }
-  if (hasShortSubscript && operatorCount <= 1) {
-    // A bare definition like c_t = 1 is still a formula; reject call syntax.
-    return /^[A-Za-z]_[A-Za-z0-9]+\s*=\s*[^;{}()"'`]+$/.test(text);
+  if (operatorCount <= 1) {
+    // Single-assignment snake_case like `d_model = 512` or `n_heads = 8` is code;
+    // only single-char/braced subscripts like `c_t = 1` or `d_{model} = 512` are formulas.
+    return hasSingleCharSubscript && /^[A-Za-z]_(?:\{[^{}]+\}|[A-Za-z0-9])\s*=\s*[^;{}()"'`]+$/.test(text);
   }
-  return hasShortSubscript && operatorCount >= 2;
+  return hasAnySubscript && operatorCount >= 2;
 }
 
 const LATEX_COLOR_COMMAND = /\\(?:textcolor|fcolorbox|colorbox|pagecolor|color|cellcolor|rowcolor|columncolor)(?:\[[^\]]*\])?\{[^{}]*\}/g;
@@ -136,6 +138,7 @@ export function normalizeLatexDelimiters(markdown: string): string {
     !markdown.includes("\\[") &&
     !markdown.includes("\\(") &&
     !markdown.includes("`") &&
+    !markdown.includes("~~~") &&
     !markdown.includes("\\color") &&
     !markdown.includes("\\textcolor")
   ) {
@@ -186,7 +189,12 @@ export function normalizeLatexDelimiters(markdown: string): string {
         } else if (wrappedDisplay && hasMathOperator(wrappedDisplay[1])) {
           out += `$$\n${wrappedDisplay[1].trim()}\n$$`;
         } else if (looksLikeInlineFormula(content)) {
-          out += `$${content.trim()}$`;
+          // Wrap unbraced multi-letter subscripts (`c_retry`) as `c_{\text{retry}}`
+          // so KaTeX renders the full subscript word instead of `c_r etry`.
+          const formattedFormula = content
+            .trim()
+            .replace(/(^|[^A-Za-z0-9_\\])([A-Za-z])_([A-Za-z]{2,})\b/g, "$1$2_{\\text{$3}}");
+          out += `$${formattedFormula}$`;
         } else {
           out += markdown.slice(index, closingIndex + runLength);
         }
@@ -227,8 +235,8 @@ const CJK_STRONG_BOUNDARY_RE = new RegExp(
   "g",
 );
 const DSML_LEAKED_BLOCK_RE =
-  /<\s*[|\uff5c]\s*DSML\s*[|\uff5c]\s*(?:(?:function_)?calls|invoke)\b[^>]*>[\s\S]*?(?:<\/\s*[|\uff5c]\s*DSML\s*[|\uff5c]\s*(?:(?:function_)?calls|invoke)\s*>|$)/gi;
-const DSML_LEAKED_TAG_RE = /<\/?\s*[|\uff5c]\s*DSML\s*[|\uff5c]\s*[^>]*>/gi;
+  /<\s*[|\uff5c\u2502]\s*DSML\s*[|\uff5c\u2502]\s*(?:(?:function_)?calls|invoke)\b[^>]*>[\s\S]*?(?:<\/\s*[|\uff5c\u2502]\s*DSML\s*[|\uff5c\u2502]\s*(?:(?:function_)?calls|invoke)\s*>|$)/gi;
+const DSML_LEAKED_TAG_RE = /<\/?\s*[|\uff5c\u2502]\s*DSML\s*[|\uff5c\u2502]\s*[^>]*>/gi;
 
 function escapeUnescapedPipesInCodeSpans(line: string): string {
   if (!line.includes("`") || !line.includes("|")) {
@@ -300,13 +308,10 @@ export function normalizeCoachMarkdown(markdown: string): string {
   }
   let working = markdown;
   if (/dsml/i.test(working)) {
-    const stripped = working
+    working = working
       .replace(DSML_LEAKED_BLOCK_RE, "")
       .replace(DSML_LEAKED_TAG_RE, "")
       .trim();
-    if (stripped) {
-      working = stripped;
-    }
   }
 
   const lines = working.split("\n");

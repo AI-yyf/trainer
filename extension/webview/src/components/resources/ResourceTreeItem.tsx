@@ -208,6 +208,9 @@ export function ResourceTreeItem({
               }}
               onKeyDown={(event) => {
                 event.stopPropagation();
+                if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                  return;
+                }
                 if (event.key === "Escape") {
                   event.preventDefault();
                   onInlineRenameCancel?.();
@@ -445,6 +448,9 @@ export function ResourceTreeItem({
               }}
               onKeyDown={(event) => {
                 event.stopPropagation();
+                if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                  return;
+                }
                 if (event.key === "Escape") {
                   event.preventDefault();
                   onInlineRenameCancel?.();

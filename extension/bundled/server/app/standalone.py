@@ -589,7 +589,15 @@ def main(argv: list[str] | None = None) -> int:
             format_banner(app.state.standalone, options.host, options.port, displaced_from),
             flush=True,
         )
-        uvicorn.run(app, host=options.host, port=options.port, log_level="warning")
+        uvicorn.run(
+            app,
+            host=options.host,
+            port=options.port,
+            log_level="warning",
+            loop="asyncio",
+            http="h11",
+            ws="none",
+        )
     finally:
         release_standalone_lock(lock_handle)
     return 0

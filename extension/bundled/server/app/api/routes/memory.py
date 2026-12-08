@@ -148,23 +148,6 @@ def build_memory_router(runtime: TrainerRuntime, domain: DomainState) -> APIRout
             "evidence": [item.model_dump(by_alias=True) for item in unified],
         }
 
-    @router.get("/learner/state")
-    def learner_state(
-        workspace_id: str | None = None,
-        session_id: str | None = None,
-        limit: int = 50,
-    ) -> dict[str, object]:
-        """The single read projection Coach, Plan, Training and Review consume."""
-        resolved_workspace_id = current_workspace_id(
-            runtime,
-            session_id=session_id,
-            workspace_id=workspace_id,
-        )
-        service = getattr(runtime, "learner_state_service", None)
-        if service is None:
-            raise HTTPException(status_code=503, detail="Learner state projection is unavailable.")
-        return service.snapshot(resolved_workspace_id, evidence_limit=limit).to_payload()
-
     @router.post("/evidence/enqueue", response_model=EvidenceItem)
     def evidence_enqueue(payload: dict) -> EvidenceItem:
         workspace_id = current_workspace_id(

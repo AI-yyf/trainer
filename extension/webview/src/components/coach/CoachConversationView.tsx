@@ -119,9 +119,11 @@ function CoachConversationViewImpl({
     settledBody,
     previousAssistantId,
     storeCompletionStopReason,
+    storeCompletionTruncated,
     storeStreamMessageId,
     storeMemoryUpdates,
     coachScrolledUp,
+    isStoreStreaming,
   } = useWorkbenchState(
     useShallow((state) => ({
       // Subscribe to the final body only at rest. Live chunks stay inside the bubble.
@@ -132,9 +134,11 @@ function CoachConversationViewImpl({
         ? state.streaming.streamedContent : "",
       previousAssistantId: state.streaming.previousAssistantId,
       storeCompletionStopReason: state.streaming.completionStopReason,
+      storeCompletionTruncated: state.streaming.completionTruncated === true,
       storeStreamMessageId: state.streaming.streamMessageId,
       storeMemoryUpdates: state.streaming.latestMemoryUpdates,
       coachScrolledUp: state.coachScrolledUp,
+      isStoreStreaming: state.streaming.isStreaming,
     })),
   );
   const effectiveMemoryUpdates = memoryUpdates ?? storeMemoryUpdates;
@@ -173,15 +177,49 @@ function CoachConversationViewImpl({
   // share one React instance: the reply finishes in place, with no remount and
   // no entrance-animation replay.
   const items = useMemo<CoachConversationItem[]>(() => {
-    const next: CoachConversationItem[] = messages.map((message, index) => ({
-      key: index,
-      message: fillEmptyReply && message === confirmedReply ? { ...message, body: settledBody } : message,
-      streaming: false,
-      isLatestAssistant: false,
-    }));
+    const next: CoachConversationItem[] = [];
+    messages.forEach((message, index) => {
+      next.push({
+        key: next.length,
+        message: fillEmptyReply && message === confirmedReply ? { ...message, body: settledBody } : message,
+        streaming: false,
+        isLatestAssistant: false,
+      });
+      // Restore a user-stopped partial reply persisted on user turn metadata
+      // after reload or session switch without mutating committed assistant rows.
+      const nextMessage = messages[index + 1];
+      const hasFollowingAssistant = nextMessage?.role === "assistant";
+      const isTrailingStopped =
+        message.role === "user" &&
+        Boolean(message.stoppedPartialReply?.trim()) &&
+        !hasFollowingAssistant &&
+        !(index === messages.length - 1 && (Boolean(streamingMessage) || showSettledBody));
+      if (isTrailingStopped && message.stoppedPartialReply) {
+        next.push({
+          key: next.length,
+          streaming: false,
+          isLatestAssistant: false,
+          message: {
+            id: `stopped-${message.id}`,
+            role: "assistant",
+            author: assistantLabel ?? "Trainer",
+            body: message.stoppedPartialReply,
+            timestamp: appUiCopy(language, "已停止"),
+            sourceView: message.sourceView,
+            truncated: true,
+          },
+        });
+      }
+    });
     for (let index = next.length - 1; index >= 0; index--) {
       if (next[index].message.role === "assistant") {
         next[index].isLatestAssistant = true;
+        if (storeCompletionTruncated && !next[index].message.truncated && confirmedReply && next[index].message.id === confirmedReply.id) {
+          next[index] = {
+            ...next[index],
+            message: { ...next[index].message, truncated: true },
+          };
+        }
         break;
       }
     }
@@ -220,6 +258,7 @@ function CoachConversationViewImpl({
           author: assistantLabel ?? "Trainer",
           body: settledBody,
           timestamp: cancelled ? appUiCopy(language, "已停止") : "",
+          ...(storeCompletionTruncated ? { truncated: true } : {}),
         },
       });
     }
@@ -233,6 +272,7 @@ function CoachConversationViewImpl({
     confirmedReply,
     settledBody,
     cancelled,
+    storeCompletionTruncated,
     storeStreamMessageId,
     assistantLabel,
     language,
@@ -325,7 +365,9 @@ function CoachConversationViewImpl({
       {hasMessages ? (
         <button
           type="button"
-          className={`coach-scroll-fab${coachScrolledUp ? " is-visible" : ""}`}
+          className={`coach-scroll-fab${coachScrolledUp ? " is-visible" : ""}${
+            (Boolean(streamingMessage) || isStoreStreaming) && coachScrolledUp ? " is-streaming" : ""
+          }`}
           data-testid="coach-scroll-to-bottom"
           aria-label={scrollToBottomLabel}
           title={scrollToBottomLabel}
@@ -333,6 +375,9 @@ function CoachConversationViewImpl({
           tabIndex={coachScrolledUp ? 0 : -1}
           onClick={() => useWorkbenchState.getState().requestCoachScrollToBottom()}
         >
+          {(Boolean(streamingMessage) || isStoreStreaming) && coachScrolledUp ? (
+            <span className="coach-scroll-fab__live-dot" aria-hidden="true" />
+          ) : null}
           <svg
             viewBox="0 0 16 16"
             width="15"

@@ -258,6 +258,7 @@ def _build_agent_tool_context_extra(
     current_file: dict[str, object] | None,
     provider_config: ProviderConfig | None = None,
     learner_message: str | None = None,
+    has_prior_turns: bool = False,
 ) -> dict[str, Any]:
     from ..training.card_request import message_requests_explicit_training_card
 
@@ -266,6 +267,7 @@ def _build_agent_tool_context_extra(
         "attachments_will_send": bool(attachment_delivery.get("attachments_delivered_to_model")),
         "answer_mode": normalized_answer_mode,
         "allow_coach_only_tools": normalized_answer_mode in {"guided", "balanced"},
+        **({"has_prior_turns": True} if has_prior_turns else {}),
     }
     if provider_config is not None:
         window = getattr(provider_config, "context_window_tokens", None)

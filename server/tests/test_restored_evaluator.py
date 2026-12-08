@@ -1251,3 +1251,52 @@ def test_provenance_verifiability(tmp_path: Path) -> None:
         assert total >= 3, f"Expected ≥3 citations, got {total}"
         rate = verifiable / total
         assert rate >= 0.95, f"Provenance verifiability {rate:.2%} < 95%"
+
+
+def test_code_toolchain_planner_discovers_project_venv_and_windows_tsc_cmd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.evaluator.models import EvaluationRequest
+    from app.evaluator.verifiers import CodeToolchainPlanner, _resolve_tsc_bin
+
+    project_root = tmp_path / "learner_proj"
+    sandbox_root = tmp_path / "sandbox"
+    project_root.mkdir()
+    sandbox_root.mkdir()
+
+    # 1. Project .venv Python is automatically discovered even under frozen PyInstaller mode.
+    venv_python = project_root / ".venv" / "bin" / "python"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.write_text("#!/bin/sh\n", encoding="utf-8")
+    target_py = project_root / "src" / "rope.py"
+    target_py.parent.mkdir(parents=True)
+    target_py.write_text("x = 1\n", encoding="utf-8")
+
+    monkeypatch.setattr("app.evaluator.verifiers.os.name", "posix")
+    monkeypatch.setattr("app.evaluator.verifiers.sys.frozen", True, raising=False)
+    commands = CodeToolchainPlanner().plan(
+        EvaluationRequest(
+            spec=TaskSpec(id="t-venv", title="Verify venv", objective="Verify"),
+            workspace=str(sandbox_root),
+            project_root=str(project_root),
+            target_path=str(target_py),
+        )
+    )
+    assert commands[0].argv[0] == str(venv_python.resolve())
+    assert commands[0].argv[1:3] == ["-m", "ruff"]
+    assert commands[2].argv[0] == str(venv_python.resolve())
+    assert commands[2].argv[1:3] == ["-m", "pytest"]
+
+    # 2. On Windows, local node_modules/.bin/tsc.cmd is preferred over the POSIX shell shim.
+    tsc_shim = project_root / "node_modules" / ".bin" / "tsc"
+    tsc_cmd = project_root / "node_modules" / ".bin" / "tsc.cmd"
+    tsc_shim.parent.mkdir(parents=True)
+    tsc_shim.write_text("#!/bin/sh\n", encoding="utf-8")
+    tsc_cmd.write_text("@echo off\r\n", encoding="utf-8")
+    target_ts = project_root / "src" / "index.ts"
+    target_ts.write_text("export const x: number = 1;\n", encoding="utf-8")
+
+    monkeypatch.setattr("app.evaluator.verifiers.os.name", "nt")
+    resolved_tsc = _resolve_tsc_bin(target_ts, sandbox_root, project_root)
+    assert resolved_tsc == str(tsc_cmd.resolve())

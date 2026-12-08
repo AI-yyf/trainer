@@ -1699,7 +1699,13 @@ class ProviderAgentBinding:
 
     def _infer_vision_enabled(self) -> bool:
         config = getattr(self._provider_service, "_config", None)
-        declared = bool(getattr(getattr(config, "capabilities", None), "vision", False))
+        capabilities = getattr(config, "capabilities", None)
+        vision_override = getattr(capabilities, "vision_override", None)
+        if vision_override is False:
+            return False
+        if vision_override is True:
+            return attachments_supported(self._protocol, True)
+        declared = bool(getattr(capabilities, "vision", False))
         truth = getattr(self._provider_service, "_capability_truth", {})
         verified = truth.get("vision") == "verified" or any(
             getattr(item, "name", "") == "vision" and getattr(item, "state", "") == "verified" and getattr(item, "observed", False) is True

@@ -16,10 +16,15 @@ import {
 
 type CoachHistoryGroupKey = "today" | "yesterday" | "last7" | "earlier";
 
+interface OrderedHistoryEntry {
+  session: CoachSessionSummary;
+  nested: boolean;
+}
+
 interface CoachHistoryGroup {
   key: CoachHistoryGroupKey;
   label: string;
-  sessions: CoachSessionSummary[];
+  entries: OrderedHistoryEntry[];
 }
 
 const GROUP_ORDER: CoachHistoryGroupKey[] = ["today", "yesterday", "last7", "earlier"];
@@ -28,10 +33,16 @@ function dayStart(value: Date): number {
   return new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
 }
 
+function sessionTimestamp(session: CoachSessionSummary): number {
+  const stamp = session.updated_at ? new Date(session.updated_at) : undefined;
+  return stamp && !Number.isNaN(stamp.getTime()) ? stamp.getTime() : Number.NEGATIVE_INFINITY;
+}
+
 /**
  * ChatGPT-style recency buckets (spec §63): Today / Yesterday / Last 7 Days /
- * Earlier. Sessions without a parseable timestamp land in "earlier" so nothing
- * silently disappears.
+ * Earlier. Child branch sessions whose parent is also visible nest directly
+ * beneath their parent, and the cluster is placed by its freshest timestamp so
+ * parent and branch stay together.
  */
 function groupSessionsByRecency(
   sessions: CoachSessionSummary[],
@@ -41,30 +52,90 @@ function groupSessionsByRecency(
   const todayStart = dayStart(now);
   const yesterdayStart = todayStart - 86_400_000;
   const last7Start = todayStart - 7 * 86_400_000;
-  const buckets: Record<CoachHistoryGroupKey, CoachSessionSummary[]> = {
+  const buckets: Record<CoachHistoryGroupKey, OrderedHistoryEntry[]> = {
     today: [],
     yesterday: [],
     last7: [],
     earlier: [],
   };
+  const byId = new Map<string, CoachSessionSummary>();
+  const indexById = new Map<string, number>();
+  sessions.forEach((session, index) => {
+    byId.set(session.session_id, session);
+    indexById.set(session.session_id, index);
+  });
+  const childrenByParent = new Map<string, CoachSessionSummary[]>();
   for (const session of sessions) {
-    const stamp = session.updated_at ? new Date(session.updated_at) : undefined;
-    const time =
-      stamp && !Number.isNaN(stamp.getTime()) ? stamp.getTime() : Number.NEGATIVE_INFINITY;
+    const parentId = session.parent_session_id?.trim();
+    if (parentId && parentId !== session.session_id && byId.has(parentId)) {
+      const list = childrenByParent.get(parentId) ?? [];
+      list.push(session);
+      childrenByParent.set(parentId, list);
+    }
+  }
+  const visited = new Set<string>();
+  const clusters: Array<{
+    entries: OrderedHistoryEntry[];
+    latestTime: number;
+    firstIndex: number;
+  }> = [];
+  const collectCluster = (root: CoachSessionSummary) => {
+    const entries: OrderedHistoryEntry[] = [];
+    let latestTime = Number.NEGATIVE_INFINITY;
+    let firstIndex = Number.POSITIVE_INFINITY;
+    const walk = (node: CoachSessionSummary, nested: boolean) => {
+      if (visited.has(node.session_id)) {
+        return;
+      }
+      visited.add(node.session_id);
+      entries.push({ session: node, nested });
+      latestTime = Math.max(latestTime, sessionTimestamp(node));
+      firstIndex = Math.min(firstIndex, indexById.get(node.session_id) ?? Number.POSITIVE_INFINITY);
+      const children = childrenByParent.get(node.session_id);
+      if (children) {
+        for (const child of children) {
+          walk(child, true);
+        }
+      }
+    };
+    walk(root, false);
+    if (entries.length > 0) {
+      clusters.push({ entries, latestTime, firstIndex });
+    }
+  };
+  for (const session of sessions) {
+    const parentId = session.parent_session_id?.trim();
+    if (!parentId || parentId === session.session_id || !byId.has(parentId)) {
+      collectCluster(session);
+    }
+  }
+  for (const session of sessions) {
+    if (!visited.has(session.session_id)) {
+      collectCluster(session);
+    }
+  }
+  clusters.sort((left, right) => {
+    if (left.latestTime !== right.latestTime) {
+      return right.latestTime - left.latestTime;
+    }
+    return left.firstIndex - right.firstIndex;
+  });
+  for (const cluster of clusters) {
+    const time = cluster.latestTime;
     if (time >= todayStart) {
-      buckets.today.push(session);
+      buckets.today.push(...cluster.entries);
     } else if (time >= yesterdayStart) {
-      buckets.yesterday.push(session);
+      buckets.yesterday.push(...cluster.entries);
     } else if (time >= last7Start) {
-      buckets.last7.push(session);
+      buckets.last7.push(...cluster.entries);
     } else {
-      buckets.earlier.push(session);
+      buckets.earlier.push(...cluster.entries);
     }
   }
   return GROUP_ORDER.filter((key) => buckets[key].length > 0).map((key) => ({
     key,
     label: labels[key],
-    sessions: buckets[key],
+    entries: buckets[key],
   }));
 }
 
@@ -235,7 +306,7 @@ export function CoachHistoryDrawer({
             <div key={group.key} className="composer-history-group" role="group">
               <p className="composer-history-group__label">{group.label}</p>
               <div className="composer-provider-list composer-session-list" role="list">
-                {group.sessions.map((session) => {
+                {group.entries.map(({ session, nested }) => {
                   const active = session.is_active === true;
                   const title = sessionTitle(session, untitledLabel);
                   const time = formatSessionTime(session.updated_at);
@@ -254,9 +325,10 @@ export function CoachHistoryDrawer({
                       <div
                         key={session.session_id}
                         role="listitem"
+                        data-session-branch={nested ? "nested" : undefined}
                         className={`composer-session-list__entry composer-session-list__entry--editing${
-                          active ? " is-active" : ""
-                        }`}
+                          nested ? " composer-session-list__entry--branch" : ""
+                        }${active ? " is-active" : ""}`}
                       >
                         <input
                           ref={renameInputRef}
@@ -269,6 +341,9 @@ export function CoachHistoryDrawer({
                           maxLength={120}
                           onChange={(event) => setRenameDraft(event.target.value)}
                           onKeyDown={(event) => {
+                            if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                              return;
+                            }
                             if (event.key === "Enter") {
                               event.preventDefault();
                               commitRename(session);
@@ -307,7 +382,10 @@ export function CoachHistoryDrawer({
                     <div
                       key={session.session_id}
                       role="listitem"
-                      className={`composer-session-list__entry${active ? " is-active" : ""}${
+                      data-session-branch={nested ? "nested" : undefined}
+                      className={`composer-session-list__entry${
+                        nested ? " composer-session-list__entry--branch" : ""
+                      }${active ? " is-active" : ""}${
                         isConfirmingDelete ? " is-confirming-delete" : ""
                       }`}
                     >
