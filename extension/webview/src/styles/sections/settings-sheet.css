@@ -1369,10 +1369,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px var(--space-2);
-  padding: 5px 8px;
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  padding: 2px 0 2px 8px;
+  border: 0;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-radius: 0;
+  background: transparent;
   font-size: var(--trainer-font-3xs);
 }
 
@@ -1448,10 +1449,11 @@
 .settings-identity__memory-item {
   display: grid;
   gap: 4px;
-  padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-1) 50%, transparent);
+  padding: 8px 0 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 30%, transparent);
+  border-radius: 0;
+  background: transparent;
 }
 
 .settings-identity__memory-meta {
@@ -2769,15 +2771,15 @@
 }
 
 .thinking-intensity-slider--settings {
-  padding: 8px 10px 7px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
-  background: color-mix(in srgb, var(--bg-1) 72%, var(--bg-0));
+  padding: 6px 0 2px;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
 }
 
 :root[data-theme="light"] .thinking-intensity-slider--settings {
-  background: color-mix(in srgb, var(--bg-1) 82%, #ffffff);
-  border-color: color-mix(in srgb, var(--line) 56%, transparent);
+  background: transparent;
+  border-color: transparent;
 }
 
 @keyframes settings-thinking-budget-in {
@@ -2796,10 +2798,10 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  padding: 7px 9px;
-  border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
-  background: color-mix(in srgb, var(--bg-1) 64%, var(--bg-0));
+  padding: 4px 0 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
   animation: settings-thinking-budget-in 180ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
@@ -2832,7 +2834,7 @@
 
 @container trainer (max-width: 220px) {
   .thinking-intensity-slider--settings {
-    padding: 7px 6px 6px;
+    padding: 4px 0 2px;
   }
 }
 
@@ -2842,18 +2844,18 @@
   }
 }
 
-/* Browser Extension & Side Panel 3-Step Interactive Wizard + Provider Search */
+/* Browser Extension & Side Panel setup flow — single outer card, hairline steps */
 .browser-wizard {
   display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-1) 82%, transparent);
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .browser-wizard--compact {
-  padding: 8px 10px;
+  padding: 0;
 }
 
 .browser-wizard__head {
@@ -2894,31 +2896,34 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: 4px 8px;
+  padding: 2px 0 2px 8px;
   margin: 2px 0;
-  border-radius: var(--radius-sm);
-  border: 1px dashed color-mix(in srgb, var(--accent) 44%, var(--line));
-  background: color-mix(in srgb, var(--accent) 6%, var(--bg-1));
+  border: 0;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-radius: 0;
+  background: transparent;
 }
 
 .browser-wizard__drag-pill {
   display: inline-grid;
   gap: 1px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--line) 64%, transparent);
-  background: var(--bg-0);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   font-size: var(--trainer-font-3xs);
+  font-weight: 500;
   color: var(--fg-0);
 }
 
 .browser-wizard__drag-pill--target {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-color: transparent;
 }
 
 .browser-wizard__drag-pill small {
   font-size: 10.5px;
+  font-weight: 400;
   color: var(--fg-muted);
 }
 
@@ -2929,11 +2934,12 @@
 }
 
 .browser-wizard__cookies--visible {
-  margin-top: 2px;
-  padding: 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
-  background: var(--bg-0);
+  margin-top: 0;
+  padding: 8px 0 0;
+  border-radius: 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
+  background: transparent;
 }
 
 .browser-wizard__browsers {
@@ -2953,20 +2959,21 @@
   padding: 0;
   list-style: none;
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
 
 .browser-wizard__step {
   display: grid;
-  gap: 4px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
-  background: var(--bg-0);
+  gap: 6px;
+  padding: 8px 0 0;
+  border-radius: 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
+  background: transparent;
 }
 
 .browser-wizard__step.is-done {
-  border-color: color-mix(in srgb, var(--success) 55%, var(--line));
+  border-top-color: color-mix(in srgb, var(--success) 48%, var(--line));
 }
 
 .browser-wizard__step-title {
@@ -3030,9 +3037,9 @@
 .browser-wizard__fallback {
   display: grid;
   gap: 6px;
-  margin-top: 4px;
-  padding-top: 6px;
-  border-top: 1px dashed color-mix(in srgb, var(--line) 46%, transparent);
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 0;
   font-size: var(--trainer-font-3xs);
 }
 
@@ -3052,8 +3059,8 @@
   gap: 5px;
   padding: 3px 7px;
   border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 32%, transparent);
   color: var(--fg-0);
   font: inherit;
   font-size: var(--trainer-font-3xs);
@@ -3061,7 +3068,8 @@
 }
 
 .browser-wizard__url-chip:hover {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--line) 74%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 54%, transparent);
 }
 
 .browser-wizard__url-chip code {
@@ -3081,8 +3089,8 @@
 .browser-wizard__cookies {
   display: grid;
   gap: 6px;
-  padding-top: 4px;
-  border-top: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
   font-size: var(--trainer-font-3xs);
 }
 
@@ -3096,10 +3104,15 @@
   margin-top: 10px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
-  background: color-mix(in srgb, var(--accent) 6%, var(--bg-1));
+  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  background: color-mix(in srgb, var(--bg-1) 38%, transparent);
   display: grid;
   gap: 8px;
+}
+
+.settings-browser-companion__body {
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
 }
 
 .settings-browser-companion__head {
@@ -3198,6 +3211,11 @@
 
 .settings-browser-disclosure__toggle {
   flex: none;
+}
+
+.settings-browser-disclosure__body {
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
 }
 
 .settings-browser-disclosure__body[hidden] {
