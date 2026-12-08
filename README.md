@@ -265,7 +265,7 @@ npm run verify
 
 ### Verification Snapshot (`v1.6.7`)
 
-- **Backend (`pytest`)**: 3,077 automated tests (`0` failures) · `ruff` & `pyright` clean (`0` errors)
+- **Backend (`pytest`)**: 3,080 automated tests (`0` failures) · `ruff` & `pyright` clean (`0` errors)
 - **Extension & Shared (`node:test`)**: 1,883 automated tests (`0` failures) · full TypeScript & copy-vocabulary checks clean
 - **End-to-End (`Playwright`)**: 135 webview E2E cases + 29 real Chromium extension checks + 361 UI geometry assertions
 - **Localization & Security**: 8-locale completeness gate (`0` missing keys / `0` leaks) + full repository credential scan clean
