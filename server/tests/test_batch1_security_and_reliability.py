@@ -1354,3 +1354,144 @@ def test_review_round_pdf_rect_empty_guard_worker_preview_ingest_and_lazy_sideca
         check=False,
     )
     assert probe.returncode == 0, probe.stderr
+
+
+def test_comprehensive_batch1_ssrf_rebinding_pairlock_sandbox_and_evaluator_hardening(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+    import socket
+
+    from fastapi.testclient import TestClient
+
+    from app.api.routes.browser_chat import _apply_browser_coaching_fields
+    from app.browser_bridge.service import (
+        PAIR_CODE_MAX_FAILED_ATTEMPTS,
+        BrowserBridgeService,
+        BrowserPairingError,
+    )
+    from app.core.config import SIDECAR_SECRET_ENV_VARS, child_process_environment
+    from app.evaluator.hooks import FormulaStructureHook
+    from app.evaluator.models import EvaluationRequest
+    from app.evaluator.runner_process import run_bounded_sandboxed_command
+    from app.evaluator.verifiers import CodeToolchainPlanner
+
+    # 1. Host header DNS rebinding rejected on sidecar ASGI middleware
+    from app.main import create_app
+    from app.network_fetch import ControlledFetchError, ControlledHttpFetcher
+    from app.project.symbols import walk_source_files
+    from app.resources.browser_fetch import BrowserRelayHub, _validate_cdp_request_url
+    from app.training.specs import TaskSpec
+
+    monkeypatch.setenv("TRAINER_DATA_DIR", str(tmp_path / "host-check"))
+    monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "host-check-token")
+    with TestClient(create_app()) as client:
+        rebinding = client.get("/health", headers={"Host": "rebind.attacker.example:8765"})
+        assert rebinding.status_code == 403
+        ok = client.get("/health", headers={"Host": "127.0.0.1:8765", "x-trainer-token": "host-check-token"})
+        assert ok.status_code == 200
+
+    # 2. NO_PROXY Fake-IP rejection + single-label hostname rejection + relay SSRF DNS check
+    monkeypatch.setenv("NO_PROXY", "intranet.example")
+    fetcher = ControlledHttpFetcher()
+    assert fetcher._fake_ip_allowed("public.example") is True
+    assert fetcher._fake_ip_allowed("intranet.example") is False
+    with pytest.raises(ControlledFetchError):
+        fetcher.fetch("http://metadata/latest", network_enabled=True)
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 80))],
+    )
+    hub = BrowserRelayHub()
+    with pytest.raises(ControlledFetchError):
+        hub.enqueue_task("fetch", "http://rebind.example/secret", timeout_seconds=5)
+    assert _validate_cdp_request_url("data:text/javascript,alert(1)", resource_type="script")[0] is False
+    assert _validate_cdp_request_url("blob:https://example.com/1", resource_type="fetch")[0] is False
+
+    # 3. browser_chat profile owner_id immutable + image size/b64 validated
+    from app.api.routes.browser_chat import _USER_PROFILE_FIELDS
+
+    assert "owner_id" not in _USER_PROFILE_FIELDS
+    assert "ownerId" not in _USER_PROFILE_FIELDS
+    att_payload: dict[str, object] = {}
+    _apply_browser_coaching_fields(
+        att_payload,
+        {
+            "attachments": [
+                {"kind": "image", "mime_type": "image/png", "data_base64": "not-valid-base64!!!"},
+                {
+                    "kind": "image",
+                    "mime_type": "image/png",
+                    "data_base64": base64.b64encode(b"x" * 200_000).decode("ascii"),
+                },
+            ]
+        },
+    )
+    assert "attachments" not in att_payload
+
+    # 4. Pair code lockout applies even after pair codes dict empties
+    bridge = BrowserBridgeService(data_root=tmp_path / "bridge")
+    bridge._pair_failed_attempts = PAIR_CODE_MAX_FAILED_ATTEMPTS
+    with pytest.raises(BrowserPairingError) as exc_info:
+        bridge.exchange_pair_code("000000")
+    assert exc_info.value.status_code == 429
+
+    # 5. Child env strips ambient LLM keys without breaking SIDECAR_SECRET_ENV_VARS contract
+    assert SIDECAR_SECRET_ENV_VARS == ("TRAINER_SIDECAR_TOKEN",)
+    cleaned_env = child_process_environment({"OPENAI_API_KEY": "sk-secret", "PATH": "/usr/bin"})
+    assert cleaned_env == {"PATH": "/usr/bin"}
+
+    # 6. FormulaStructureHook catches reversed \\)\\( delimiters and prose-only symbols
+    hook = FormulaStructureHook(required_symbols=("x",))
+    assert hook.run(r"\)x\(").status.value == "failed"
+    assert hook.run("The variable x equals $y$.").status.value == "failed"
+    assert hook.run("Equation: $x = y$.").status.value == "passed"
+
+    # 7. Evaluator tsc --incremental false & bounded stream overflow teardown
+    ts_proj = tmp_path / "ts_proj"
+    ts_proj.mkdir()
+    (ts_proj / "tsconfig.json").write_text('{"compilerOptions":{"incremental":true}}', encoding="utf-8")
+    ts_file = ts_proj / "main.ts"
+    ts_file.write_text("export const x: number = 1;\n", encoding="utf-8")
+    eval_sandbox = tmp_path / "eval_sandbox"
+    eval_sandbox.mkdir()
+    planned = CodeToolchainPlanner().plan(
+        EvaluationRequest(
+            spec=TaskSpec(id="t", title="t", objective="ts"),
+            target_path=str(ts_file),
+            workspace=str(eval_sandbox),
+            project_root=str(ts_proj),
+        )
+    )
+    assert planned[0].project_root == str(ts_proj.resolve())
+    assert "--incremental" in planned[0].argv and "false" in planned[0].argv
+
+    overflow = run_bounded_sandboxed_command(
+        [sys.executable, "-c", "import sys; sys.stdout.write('A' * (300 * 1024))"],
+        cwd=str(eval_sandbox),
+        env=child_process_environment(),
+        timeout_seconds=10.0,
+        project_root=str(ts_proj),
+        max_stream_bytes=4096,
+    )
+    assert overflow.output_overflow is True
+    assert len(overflow.stdout.encode("utf-8")) <= 4096
+
+    # 8. walk_source_files skips symlinks
+    sym_proj = tmp_path / "sym_proj"
+    sym_proj.mkdir()
+    outside = tmp_path / "outside.py"
+    outside.write_text("SECRET = 1\n", encoding="utf-8")
+    (sym_proj / "real.py").write_text("OK = 1\n", encoding="utf-8")
+    try:
+        (sym_proj / "leak.py").symlink_to(outside)
+    except OSError:
+        pass
+    walked_files, _ = walk_source_files(sym_proj)
+    walked_names = {p.name for p in walked_files}
+    assert "real.py" in walked_names
+    assert "leak.py" not in walked_names
+

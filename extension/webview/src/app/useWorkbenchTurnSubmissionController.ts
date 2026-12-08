@@ -198,7 +198,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
       setOperationMessage({
         tone: "info",
         message: blockedComposerGuidance,
-      });
+      }, "settings");
       return;
     }
 

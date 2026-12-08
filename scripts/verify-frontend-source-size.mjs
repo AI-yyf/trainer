@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const baselinePath = path.join(repoRoot, "scripts", "frontend-source-size-baseline.json");
 
-// Authored TypeScript roots. Build output is never scanned.
+// Authored TypeScript & extension JS roots. Build output is never scanned.
 const SCAN_ROOTS = [
   "shared/src",
   "extension/src",
@@ -58,7 +58,7 @@ const SKIP_DIR_NAMES = new Set([
 // `browser-extension/sidepanel` is a committed Vite build output, not source.
 const SKIP_PATHS = new Set(["browser-extension/sidepanel"]);
 
-const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"];
+const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs"];
 
 // Mirrors the backend gate: a module at or past 2600 lines is a violation.
 const NEW_FILE_CEILING = 2600;

@@ -106,7 +106,7 @@
   transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
 }
 .side-panel-project__chip:hover, .side-panel-project__chip[aria-expanded="true"] { background: var(--bg-1); color: var(--fg-0); }
-.side-panel-project__chip:focus-visible { outline: 1px solid transparent; outline-offset: -2px; }
+.side-panel-project__chip:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; }
 .side-panel-project__dot {
   flex: none;
   width: 7px;
@@ -177,7 +177,7 @@
   cursor: pointer;
 }
 .side-panel-project__row:hover { background: var(--bg-1); }
-.side-panel-project__row:focus-visible { outline: 1px solid transparent; outline-offset: -2px; }
+.side-panel-project__row:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; }
 .side-panel-project__row[data-active="true"] .side-panel-project__row-name { color: var(--fg-0); font-weight: 600; }
 .side-panel-project__row-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-panel-project__tag {
@@ -204,7 +204,7 @@
   cursor: pointer;
 }
 .side-panel-project__follow:hover { background: var(--accent-soft); }
-.side-panel-project__follow:focus-visible { outline: 1px solid transparent; outline-offset: -2px; }
+.side-panel-project__follow:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; }
 .app-shell-header__utility {
   display: grid;
   place-items: center;
@@ -226,7 +226,7 @@
 .app-shell-header__utility[aria-pressed="true"],
 .app-shell-header__utility[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
 .app-shell-header__utility:disabled { opacity: 0.45; cursor: default; background: transparent; color: var(--fg-muted); }
-:where(.app-shell-header button, .template-back):focus-visible { outline: 1px solid transparent; outline-offset: -2px; }
+:where(.app-shell-header button, .template-back):focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; }
 .template-metadata { overflow-wrap: anywhere; margin: 0; color: var(--fg-muted); font-size: var(--trainer-font-xs); line-height: 1.5; }
 .template-next-action { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-block: 16px; }
 .template-next-action h3 { margin: 0; font-size: var(--trainer-font-md); font-weight: 600; line-height: 1.5; }
@@ -245,7 +245,7 @@
 .template-back--with-icon { display: inline-flex; align-items: center; gap: 4px; }
 .template-back { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px 4px 0; border: 0; border-radius: 6px; background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--trainer-font-sm); cursor: pointer; }
 .template-back:hover { color: var(--fg-0); }
-.template-back:focus-visible { outline: 1px solid transparent; outline-offset: -2px; }
+.template-back:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; }
 .template-back:hover { color: var(--fg-0); }
 /* §3.7 red line 5: the dock send-preference switch is a two-option group; the
    pressed option lifts out of the muted text color. */
@@ -254,7 +254,7 @@
 .template-secondary-links--learning { display: flex; gap: 16px; margin-top: 2px; padding: 0; }
 .template-learning-route { flex: 0 0 auto; min-height: 26px; padding: 2px 0; border: 0; border-radius: 0; background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--trainer-font-2xs); line-height: 1.3; text-align: start; cursor: pointer; transition: color var(--motion-fast) var(--ease-out); }
 .template-learning-route:hover { color: var(--fg-0); text-decoration: underline; text-underline-offset: 2px; }
-.template-learning-route:focus-visible { outline: 1px solid transparent; outline-offset: 1px; }
+.template-learning-route:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 1px; }
 .template-learning-home > header .eyebrow { margin: 0; }
 .template-learning-home__header--row,
 .template-learning-home__header--row .coach-plan-view__surface-control {
@@ -270,7 +270,7 @@
 .template-practice-response { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; padding-block: 16px; }
 .template-practice-response label { font-size: var(--trainer-font-sm); font-weight: 600; }
 .template-practice-response textarea { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-0); color: var(--fg-0); font: inherit; line-height: 1.5; resize: vertical; }
-.template-practice-response textarea:focus-visible { outline: 1px solid transparent; outline-offset: 2px; }
+.template-practice-response textarea:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 2px; }
 .template-surface { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .template-surface[hidden] { display: none; }
 @keyframes trainer-overlay-backdrop-in {
@@ -345,7 +345,7 @@
 }
 .app-shell-overlay__close:hover { background: var(--bg-1); color: var(--fg-0); }
 .app-shell-overlay__close:active { transform: scale(0.94); }
-.app-shell-overlay__close:focus-visible { outline: 1px solid transparent; outline-offset: 1px; }
+.app-shell-overlay__close:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 1px; }
 .app-shell-overlay[data-overlay="history"] .app-shell-overlay__close { position: absolute; top: 8px; right: 8px; z-index: 2; margin: 0; }
 /* The learning sheet starts below the header, and the header stays above its
    backdrop, so the close control rides the panel's own top-right corner
@@ -478,7 +478,7 @@ button.inline-practice-answer__cue:hover {
   color: var(--fg-1);
 }
 button.inline-practice-answer__cue:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .inline-progress-card {
@@ -521,7 +521,7 @@ button.inline-practice-answer__cue:focus-visible {
   cursor: pointer;
 }
 .learning-strip:hover { color: var(--fg-1); }
-.learning-strip:focus-visible { outline: 1px solid transparent; outline-offset: -2px; border-radius: 6px; }
+.learning-strip:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; border-radius: 6px; }
 .learning-strip__icon { display: inline-flex; flex: none; align-items: center; color: currentColor; }
 .learning-strip__label { flex: none; color: var(--fg-muted); }
 /* Each of the three state fields keeps its own slot and truncates on its own,
@@ -735,7 +735,7 @@ button.inline-practice-answer__cue:focus-visible {
 .template-settings-index__row > button:first-child { flex: 1; }
 .template-settings-index__action { flex: none; display: inline-flex; align-items: center; gap: 4px; width: auto !important; min-height: 28px; padding: 6px 10px !important; border: 1px solid var(--line) !important; border-radius: 8px; font-size: var(--trainer-font-xs) !important; color: var(--accent) !important; }
 .template-settings-index__action:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)) !important; background: color-mix(in srgb, var(--accent) 6%, transparent) !important; }
-.template-settings-index__action:focus-visible { outline: 1px solid transparent; outline-offset: 2px; }
+.template-settings-index__action:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 2px; }
 .template-settings-index__action-icon { display: inline-flex; }
 .template-settings-index__chevron { display: inline-flex; flex: none; color: var(--fg-muted); }
 .template-settings-index button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 6px; border: 0; background: transparent; color: var(--fg-0); text-align: start; font: inherit; cursor: pointer; }
@@ -779,7 +779,7 @@ button.inline-practice-answer__cue:focus-visible {
 .template-overflow > summary { display: grid; place-items: center; width: 24px; height: 24px; list-style: none; border-radius: 6px; color: var(--fg-muted); cursor: pointer; }
 .template-overflow > summary::-webkit-details-marker { display: none; }
 .template-overflow > summary:hover, .template-overflow > summary:focus-visible { background: var(--bg-1); color: var(--fg-0); }
-.template-overflow > summary:focus-visible { outline: 1px solid transparent; outline-offset: -1px; }
+.template-overflow > summary:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -1px; }
 .template-overflow__actions { display: flex; flex-direction: column; align-items: stretch; min-width: 150px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-0); }
 .template-overflow__actions button { padding: 5px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--fg-1); text-align: start; font: inherit; font-size: var(--trainer-font-xs); line-height: 1.35; cursor: pointer; }
 .template-overflow__actions button:hover { background: var(--bg-1); color: var(--fg-0); }
@@ -804,7 +804,7 @@ button.inline-practice-answer__cue:focus-visible {
 .resource-briefs__citation blockquote { padding-inline-start: var(--space-2); border-inline-start: 1px solid var(--line); background: transparent; white-space: pre-wrap; }
 .resource-briefs__citation figcaption { display: grid; min-width: 0; margin-block-start: var(--space-1); }
 .resource-briefs__citation .resource-citation-chip { width: fit-content; padding: var(--space-1) 0; }
-.resource-briefs summary:focus-visible { outline: 1px solid transparent; outline-offset: 2px; }
+.resource-briefs summary:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 2px; }
 .training-library { margin-block: var(--space-2); }
 .training-library > summary { padding-block: var(--space-1); font-weight: 600; }
 .training-library__counts { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); margin-inline-start: var(--space-2); color: var(--fg-muted); font-weight: 400; font-size: var(--trainer-font-xs); }
@@ -817,7 +817,7 @@ button.inline-practice-answer__cue:focus-visible {
 .training-library__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-block: var(--space-2); }
 .training-library__actions label { color: var(--fg-muted); font-size: var(--trainer-font-xs); }
 .training-library__actions select { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-0); color: var(--fg-0); font: inherit; }
-.training-library :is(summary, textarea, select):focus-visible { outline: 1px solid transparent; outline-offset: 2px; }
+.training-library :is(summary, textarea, select):focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 2px; }
 .template-learning-more { display: grid; gap: 8px; }
 .template-learning-more__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .template-learning-workspace { flex: 1; align-self: flex-start; min-width: 0; min-height: 100%; max-width: 760px; margin-inline: auto; overflow-wrap: anywhere; }
@@ -826,7 +826,7 @@ button.inline-practice-answer__cue:focus-visible {
 .template-learning-tab { min-height: 36px; min-width: 0; padding: var(--space-1); border: 0; border-block-end: 1px solid var(--line); background: transparent; color: var(--fg-1); font: inherit; font-size: var(--trainer-font-sm); line-height: 1.3; overflow-wrap: anywhere; cursor: pointer; }
 .template-learning-tab:hover { color: var(--fg-0); background: var(--bg-1); }
 .template-learning-tab[aria-selected="true"] { border-block-end-color: var(--accent); box-shadow: inset 0 -1px var(--accent); color: var(--fg-0); font-weight: 600; }
-.template-learning-tab:focus-visible, .template-learning-panel:focus-visible { outline: 1px solid transparent; outline-offset: -2px; }
+.template-learning-tab:focus-visible, .template-learning-panel:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; }
 .template-learning-panel { min-width: 0; padding-block: var(--space-1) var(--space-3); scroll-margin-block-start: 56px; }
 .template-learning-panel > .training-view { height: auto; overflow: visible; }
 .view-stack--plan .template-learning-panel > .plan-view { mask-image: none; }
@@ -880,7 +880,7 @@ button.inline-practice-answer__cue:focus-visible {
 .template-command-palette__copy strong { font-weight: 400; font-size: var(--trainer-font-xs); line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .template-command-palette__detail { color: var(--fg-muted); font-size: var(--trainer-font-2xs); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .template-command-palette__tag { flex: none; padding: 1px 5px; border: 1px solid color-mix(in srgb, var(--line) 50%, transparent); border-radius: var(--radius-full); color: var(--fg-muted); font-size: var(--trainer-font-2xs); }
-.template-command-palette__entry:focus-visible { outline: 1px solid transparent; outline-offset: -2px; }
+.template-command-palette__entry:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; }
 .template-command-palette__footer { padding: 2px 6px; }
 .skill-projection-entry { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; padding-block: 4px; font-size: var(--trainer-font-sm); }
 .template-growth-evidence { padding-block: 8px 16px; }
@@ -888,7 +888,7 @@ button.inline-practice-answer__cue:focus-visible {
 .template-global-state .template-system-state { flex-direction: row; align-items: center; padding-block: 8px; }
 .template-global-state .template-system-state h3 { flex: 1; font-size: var(--trainer-font-xs); font-weight: 400; }
 
-.template-command-palette__entry:focus-visible { outline: 1px solid transparent; outline-offset: -2px; }
+.template-command-palette__entry:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -2px; }
 
 .settings-skill-import { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-0); color: var(--fg-0); font: inherit; resize: vertical; }
 

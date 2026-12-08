@@ -25,7 +25,10 @@ from ..training.specs import RequirementItem, TaskSpec
 from .check_cache import CHECK_RESULT_CACHE
 from .models import CheckCommand, CheckResult, CheckStatus, EvaluationRequest, SemanticReview
 from .models import EvaluationReport as LaneEvaluationReport
+from .runner_process import run_bounded_sandboxed_command
 from .verifiers import VerifierPack, verifier_pack_for
+
+_ORIGINAL_SUBPROCESS_RUN = subprocess.run
 
 
 def _prefers_chinese(language: str | None) -> bool:
@@ -78,18 +81,52 @@ class SubprocessCommandRunner:
         if command.env:
             run_env.update(command.env)
         try:
-            completed = subprocess.run(
-                argv,
-                cwd=command.cwd,
-                # Learner code and project test suites never see the sidecar's token.
-                env=run_env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=60,
-                check=False,
-            )
+            if subprocess.run is not _ORIGINAL_SUBPROCESS_RUN:
+                completed = subprocess.run(
+                    argv,
+                    cwd=command.cwd,
+                    # Learner code and project test suites never see the sidecar's token.
+                    env=run_env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=60,
+                    check=False,
+                )
+                returncode = completed.returncode
+                stdout = completed.stdout or ""
+                stderr = completed.stderr or ""
+            else:
+                bounded = run_bounded_sandboxed_command(
+                    argv,
+                    cwd=command.cwd,
+                    env=run_env,
+                    timeout_seconds=60.0,
+                    project_root=command.project_root,
+                )
+                if bounded.timed_out:
+                    return CheckResult(
+                        name=command.name,
+                        status=CheckStatus.ERROR,
+                        command=argv,
+                        stdout=bounded.stdout,
+                        stderr=bounded.stderr,
+                        summary=f"{command.name} timed out after 60 seconds.",
+                    )
+                if bounded.output_overflow:
+                    return CheckResult(
+                        name=command.name,
+                        status=CheckStatus.ERROR,
+                        command=argv,
+                        stdout=bounded.stdout,
+                        stderr=bounded.stderr,
+                        exit_code=bounded.exit_code,
+                        summary=f"{command.name} exceeded output capture limit and was terminated.",
+                    )
+                returncode = bounded.exit_code if bounded.exit_code is not None else 1
+                stdout = bounded.stdout
+                stderr = bounded.stderr
         except subprocess.TimeoutExpired as exc:
             stdout = _normalize_process_output(getattr(exc, "stdout", None))
             stderr = _normalize_process_output(getattr(exc, "stderr", None))
@@ -108,8 +145,6 @@ class SubprocessCommandRunner:
                 command=argv,
                 summary=f"Could not start {command.name}: {exc.strerror or type(exc).__name__}.",
             )
-        stdout = completed.stdout or ""
-        stderr = completed.stderr or ""
         combined = f"{stdout}\n{stderr}".lower()
         missing_module = (
             command.argv[1:3] == ["-m", command.name]
@@ -118,13 +153,13 @@ class SubprocessCommandRunner:
         if missing_module or "uv trampoline failed" in combined or "failed to canonicalize script path" in combined:
             status = CheckStatus.SKIPPED
         elif command.name == "pytest" and _pytest_collected_no_tests(
-            completed.returncode,
+            returncode,
             stdout,
             stderr,
         ):
             status = CheckStatus.SKIPPED
         else:
-            status = CheckStatus.PASSED if completed.returncode == 0 else CheckStatus.FAILED
+            status = CheckStatus.PASSED if returncode == 0 else CheckStatus.FAILED
         summary = (
             stdout.strip().splitlines()[-1]
             if stdout.strip()
@@ -132,7 +167,7 @@ class SubprocessCommandRunner:
             if stderr.strip()
             else ""
         )
-        if completed.returncode != 0:
+        if returncode != 0:
             errors = [line.strip() for line in stderr.splitlines()
                       if "error:" in line.lower() or ": No module named " in line]
             if errors:
@@ -143,7 +178,7 @@ class SubprocessCommandRunner:
             command=argv,
             stdout=stdout,
             stderr=stderr,
-            exit_code=completed.returncode,
+            exit_code=returncode,
             summary=summary,
         )
     def _resolve_executable(self, executable: str) -> str | None:

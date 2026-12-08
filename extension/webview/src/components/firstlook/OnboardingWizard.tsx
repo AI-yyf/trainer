@@ -4,6 +4,7 @@ import { parseProviderConnectionPaste } from "../../../../../shared/src/provider
 import { providerBaseUrlIsLocalService } from "../../../../../shared/src/providerStatus";
 import type { CopyKey } from "../../lib/i18n/copy";
 import { useTranslation } from "../../lib/i18n/context";
+import { CheckMarkIcon } from "../icons/CoachIcons";
 import { BrowserExtensionWizardCard, browserWizardPromoCopy } from "../settings/BrowserExtensionWizardCard";
 
 /**
@@ -160,7 +161,13 @@ export function OnboardingWizard({
           aria-current={modelStep?.status === "active" && !modelDone ? "step" : undefined}
         >
           <span className="onboarding-setup__marker" aria-hidden>
-            {modelDone ? "✓" : "○"}
+            {modelDone ? (
+              <CheckMarkIcon size={12} />
+            ) : (
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <circle cx="8" cy="8" r="4.8" />
+              </svg>
+            )}
           </span>
           <span className="onboarding-setup__name">{t(STEP_LABEL_KEY.connect_model)}</span>
           <button
@@ -255,7 +262,13 @@ export function OnboardingWizard({
           aria-current={workspaceStep?.status === "active" && !rootDone ? "step" : undefined}
         >
           <span className="onboarding-setup__marker" aria-hidden>
-            {rootDone ? "✓" : "○"}
+            {rootDone ? (
+              <CheckMarkIcon size={12} />
+            ) : (
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <circle cx="8" cy="8" r="4.8" />
+              </svg>
+            )}
           </span>
           <span className="onboarding-setup__name">{t(STEP_LABEL_KEY.workspace_root)}</span>
           <button

@@ -425,18 +425,19 @@ class CodeToolchainPlanner:
         sandbox_root = Path(cwd).resolve()
 
         project_root = Path(request.project_root).resolve() if request.project_root else None
+        project_root_str = str(project_root) if project_root is not None else None
         if suffix in _TS_SUFFIXES and target_path is not None:
             return self._plan_typescript(target_path, target, cwd, sandbox_root, project_root)
         if suffix in _JS_SUFFIXES and target_path is not None:
-            return self._plan_javascript(target_path, target, cwd)
+            return self._plan_javascript(target_path, target, cwd, project_root_str)
         if suffix in _GO_SUFFIXES and target_path is not None:
-            return self._plan_go(target_path, target, cwd, sandbox_root)
+            return self._plan_go(target_path, target, cwd, sandbox_root, project_root_str)
         if suffix in _RUST_SUFFIXES and target_path is not None:
-            return self._plan_rust(target_path, target, cwd, sandbox_root, request.code or "")
+            return self._plan_rust(target_path, target, cwd, sandbox_root, request.code or "", project_root_str)
         if suffix in _C_SUFFIXES and target_path is not None:
-            return self._plan_c(target, cwd)
+            return self._plan_c(target, cwd, project_root_str)
         if suffix in _CPP_SUFFIXES and target_path is not None:
-            return self._plan_cpp(target, cwd)
+            return self._plan_cpp(target, cwd, project_root_str)
         return self._plan_python(request, target, cwd)
 
     def _plan_python(
@@ -449,6 +450,7 @@ class CodeToolchainPlanner:
         # Prefer the learner's own project virtualenv (.venv / venv) over a bare system python.
         target_path = Path(request.target_path).resolve() if request.target_path else None
         project_root = Path(request.project_root).resolve() if request.project_root else None
+        project_root_str = str(project_root) if project_root is not None else None
         project_venv_python = (
             _resolve_project_venv_python(target_path, project_root)
             if not request.verification_python
@@ -469,20 +471,30 @@ class CodeToolchainPlanner:
                 name="ruff",
                 argv=[python, "-m", "ruff", "check", target] if modules else ["ruff", "check", target],
                 cwd=cwd,
+                project_root=project_root_str,
             ),
             CheckCommand(
                 name="pyright",
                 argv=[python, "-m", "pyright", target] if modules else ["pyright", target],
                 cwd=cwd,
+                project_root=project_root_str,
             ),
             CheckCommand(
                 name="pytest",
                 argv=[python, "-m", "pytest", *pytest_args],
                 cwd=cwd,
+                project_root=project_root_str,
             ),
         ]
         if _has_python_script_entrypoint(request.code or ""):
-            commands.append(CheckCommand(name="python-script", argv=[python, "-B", target], cwd=cwd))
+            commands.append(
+                CheckCommand(
+                    name="python-script",
+                    argv=[python, "-B", target],
+                    cwd=cwd,
+                    project_root=project_root_str,
+                )
+            )
         return tuple(commands)
 
     def _plan_typescript(
@@ -493,12 +505,13 @@ class CodeToolchainPlanner:
         sandbox_root: Path,
         project_root: Path | None = None,
     ) -> tuple[CheckCommand, ...]:
+        project_root_str = str(project_root) if project_root is not None else None
         tsc = _resolve_tsc_bin(target_path, sandbox_root, project_root)
         tsconfig = _find_upward_in_sandbox(target_path, sandbox_root, "tsconfig.json")
         if tsconfig is None and project_root is not None:
             tsconfig = _find_upward_in_sandbox(target_path, project_root, "tsconfig.json")
         if tsconfig is not None:
-            argv = [tsc, "--noEmit", "--pretty", "false", "-p", str(tsconfig)]
+            argv = [tsc, "--noEmit", "--incremental", "false", "--pretty", "false", "-p", str(tsconfig)]
         else:
             argv = [
                 tsc,
@@ -514,27 +527,47 @@ class CodeToolchainPlanner:
                 "bundler",
                 target,
             ]
-        commands = [CheckCommand(name="tsc", argv=argv, cwd=cwd)]
+        commands = [CheckCommand(name="tsc", argv=argv, cwd=cwd, project_root=project_root_str)]
         if _is_js_ts_test_file(target_path):
             commands.append(
                 CheckCommand(
                     name="node-test",
                     argv=["node", "--experimental-strip-types", "--test", target],
                     cwd=cwd,
+                    project_root=project_root_str,
                 )
             )
         return tuple(commands)
 
     def _plan_javascript(
-        self, target_path: Path, target: str, cwd: str
+        self, target_path: Path, target: str, cwd: str, project_root_str: str | None = None
     ) -> tuple[CheckCommand, ...]:
-        commands = [CheckCommand(name="node-check", argv=["node", "--check", target], cwd=cwd)]
+        commands = [
+            CheckCommand(
+                name="node-check",
+                argv=["node", "--check", target],
+                cwd=cwd,
+                project_root=project_root_str,
+            )
+        ]
         if _is_js_ts_test_file(target_path):
-            commands.append(CheckCommand(name="node-test", argv=["node", "--test", target], cwd=cwd))
+            commands.append(
+                CheckCommand(
+                    name="node-test",
+                    argv=["node", "--test", target],
+                    cwd=cwd,
+                    project_root=project_root_str,
+                )
+            )
         return tuple(commands)
 
     def _plan_go(
-        self, target_path: Path, target: str, cwd: str, sandbox_root: Path
+        self,
+        target_path: Path,
+        target: str,
+        cwd: str,
+        sandbox_root: Path,
+        project_root_str: str | None = None,
     ) -> tuple[CheckCommand, ...]:
         go_mod = _find_upward_in_sandbox(target_path, sandbox_root, "go.mod")
         go_cwd = str(go_mod.parent) if go_mod is not None else str(target_path.parent)
@@ -544,7 +577,13 @@ class CodeToolchainPlanner:
         }
         pkg_target = "./..." if go_mod is not None else target
         commands = [
-            CheckCommand(name="go-vet", argv=["go", "vet", pkg_target], cwd=go_cwd, env=go_env)
+            CheckCommand(
+                name="go-vet",
+                argv=["go", "vet", pkg_target],
+                cwd=go_cwd,
+                env=go_env,
+                project_root=project_root_str,
+            )
         ]
         has_go_tests = target_path.name.endswith("_test.go") or any(
             Path(go_cwd).glob("*_test.go")
@@ -556,12 +595,19 @@ class CodeToolchainPlanner:
                     argv=["go", "test", "-count=1", pkg_target],
                     cwd=go_cwd,
                     env=go_env,
+                    project_root=project_root_str,
                 )
             )
         return tuple(commands)
 
     def _plan_rust(
-        self, target_path: Path, target: str, cwd: str, sandbox_root: Path, code: str
+        self,
+        target_path: Path,
+        target: str,
+        cwd: str,
+        sandbox_root: Path,
+        code: str,
+        project_root_str: str | None = None,
     ) -> tuple[CheckCommand, ...]:
         cargo_toml = _find_upward_in_sandbox(target_path, sandbox_root, "Cargo.toml")
         if cargo_toml is not None:
@@ -572,6 +618,7 @@ class CodeToolchainPlanner:
                     argv=["cargo", "check", "--manifest-path", str(cargo_toml)],
                     cwd=cwd,
                     env=rust_env,
+                    project_root=project_root_str,
                 )
             ]
             if "#[test]" in code or target_path.parent.name == "tests":
@@ -581,6 +628,7 @@ class CodeToolchainPlanner:
                         argv=["cargo", "test", "--manifest-path", str(cargo_toml)],
                         cwd=cwd,
                         env=rust_env,
+                        project_root=project_root_str,
                     )
                 )
             return tuple(commands)
@@ -591,26 +639,33 @@ class CodeToolchainPlanner:
                 name="rustc",
                 argv=["rustc", "--crate-type", crate_type, "--emit=metadata", "-o", meta_out, target],
                 cwd=cwd,
+                project_root=project_root_str,
             ),
         )
 
-    def _plan_c(self, target: str, cwd: str) -> tuple[CheckCommand, ...]:
+    def _plan_c(
+        self, target: str, cwd: str, project_root_str: str | None = None
+    ) -> tuple[CheckCommand, ...]:
         compiler = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc") or "cc"
         return (
             CheckCommand(
                 name="c-syntax",
                 argv=[compiler, "-fsyntax-only", "-Wall", target],
                 cwd=cwd,
+                project_root=project_root_str,
             ),
         )
 
-    def _plan_cpp(self, target: str, cwd: str) -> tuple[CheckCommand, ...]:
+    def _plan_cpp(
+        self, target: str, cwd: str, project_root_str: str | None = None
+    ) -> tuple[CheckCommand, ...]:
         compiler = shutil.which("clang++") or shutil.which("g++") or shutil.which("c++") or "c++"
         return (
             CheckCommand(
                 name="cpp-syntax",
                 argv=[compiler, "-std=c++17", "-fsyntax-only", "-Wall", target],
                 cwd=cwd,
+                project_root=project_root_str,
             ),
         )
 

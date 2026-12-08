@@ -171,9 +171,14 @@ def iterdir_paths(path: Path) -> list[Path]:
     return [path / child for child in os.listdir(fs_path(path))]
 
 
+def _skip_symlinks(_directory: str, names: list[str]) -> list[str]:
+    base = Path(_directory)
+    return [name for name in names if (base / name).is_symlink()]
+
+
 def copy_tree(source: Path, target: Path) -> None:
     try:
-        shutil.copytree(fs_path(source), fs_path(target))
+        shutil.copytree(fs_path(source), fs_path(target), symlinks=True, ignore=_skip_symlinks)
     except (shutil.Error, OSError) as exc:
         raise ValueError(f"Failed to copy resource folder into sandbox: {exc}") from exc
 
@@ -235,8 +240,13 @@ def _assert_no_symlink_components_under_root(
             except ValueError:
                 continue
         if not matched_base:
-            if os.path.islink(fs_path(norm_cand)):
-                raise ValueError("Symlink paths are not permitted inside the sandbox root.")
+            probe = norm_cand
+            while True:
+                if os.path.islink(fs_path(probe)):
+                    raise ValueError("Symlink paths are not permitted inside the sandbox root.")
+                if probe.resolve(strict=False) == root_resolved or probe.parent == probe:
+                    break
+                probe = probe.parent
             return
     current = root_resolved
     for part in raw_parts:

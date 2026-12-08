@@ -28,8 +28,9 @@
 ├── Trainer Library/                        # 用户可见的资料库（文件夹分组 / 下载的 PDF 与仓库）
 │   ├── .trash/                             # 软删除回收站（可恢复）
 │   └── .trainer-resources/
-│       └── markdown/                       # 规范化 Markdown 与配套资源（唯一资料产物）
-│           └── assets/
+│       ├── markdown/                       # 规范化 Markdown 与配套资源
+│       │   └── assets/
+│       └── originals/                      # PDF 受控原件阅读副本（其余格式仅保留 Markdown）
 ├── Knowledge/                              # 结构化知识资产目录
 ├── Projects/                               # 被管理项目的投影视图
 ├── Skills/                                 # 个人与项目技能资产
@@ -38,7 +39,7 @@
     └── runtime/                            # sidecar TRAINER_DATA_DIR（全部运行时库与记忆）
         ├── trainer.db                      # SQLite 主库：会话/消息、记忆、画像、计划、目标、练习卡、FSRS、尝试与证据、统一事件账本
         ├── research.db                     # Research Brief 与研究状态库
-        ├── qdrant/                         # 语义记忆向量索引
+        ├── qdrant/                         # 语义记忆检索库（当前为 SQLite FTS5，保留兼容目录名）
         ├── search-indexes/                 # SQLite FTS5 检索索引
         ├── inline-resources/               # 临时内联上传暂存（写入规范 Markdown 后清理）
         ├── sandboxes/                      # 受控学习沙箱

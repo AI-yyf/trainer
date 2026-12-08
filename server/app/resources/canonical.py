@@ -37,6 +37,21 @@ logger = logging.getLogger(__name__)
 MAX_ZIP_MEMBER_BYTES = 16 * 1024 * 1024
 MAX_PDF_STREAM_DECOMPRESSED_BYTES = 8 * 1024 * 1024
 MAX_PDF_TOTAL_DECOMPRESSED_BYTES = 32 * 1024 * 1024
+MAX_LOCAL_RESOURCE_BYTES = 128 * 1024 * 1024
+
+
+def read_bounded_local_bytes(
+    path: Path,
+    *,
+    max_bytes: int = MAX_LOCAL_RESOURCE_BYTES,
+) -> bytes:
+    """Stat first and read local resource bytes only within ``max_bytes``."""
+    size = path.stat().st_size
+    if size > max_bytes:
+        raise OSError(
+            f"Resource file {path.name} ({size} bytes) exceeds the {max_bytes}-byte limit."
+        )
+    return path.read_bytes()
 
 
 def read_zip_member_bounded(
@@ -584,7 +599,7 @@ def build_canonical_document(
     if source_type is None:
         raise CanonicalParseError(f"Unsupported document type: {suffix or source.name}")
     try:
-        raw = source.read_bytes()
+        raw = read_bounded_local_bytes(source)
     except OSError as exc:
         raise CanonicalParseError(f"Could not read the source file: {exc}") from exc
 

@@ -11,7 +11,8 @@ export type SpeedTestCopyKey =
   | "running"
   | "adoptFastest"
   | "selected"
-  | "collapse";
+  | "collapse"
+  | "unreachable";
 
 /**
  * The role every phrase plays, mapped to the Chinese source key that names it.
@@ -32,6 +33,7 @@ export const SPEED_TEST_SOURCE_KEYS: Record<SpeedTestCopyKey, string> = {
   adoptFastest: "采用最快端点",
   selected: "当前",
   collapse: "收起",
+  unreachable: "不可用",
 };
 
 export const SPEED_TEST_TEXT: Record<string, Record<string, string>> = {
@@ -124,6 +126,16 @@ export const SPEED_TEST_TEXT: Record<string, Record<string, string>> = {
     "ja-JP": "折りたたむ",
     "ko-KR": "접기",
     "pt-BR": "Recolher",
+  },
+  "不可用": {
+    "zh-CN": "不可用",
+    "en-US": "Unavailable",
+    "es-ES": "No disponible",
+    "fr-FR": "Indisponible",
+    "de-DE": "Nicht verfügbar",
+    "ja-JP": "利用不可",
+    "ko-KR": "사용 불가",
+    "pt-BR": "Indisponível",
   },
 };
 

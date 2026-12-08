@@ -424,7 +424,7 @@ test('Chrome extension manifest, popup, and background wire cookies import and s
   const cookieReply = await new Promise((resolve) => {
     messageListener(
       { type: 'trainer:import-site-cookies', url: 'https://docs.example/guide' },
-      {},
+      { id: 'abcdefghijklmnopabcdefghijklmnop' },
       resolve,
     );
   });
@@ -434,7 +434,11 @@ test('Chrome extension manifest, popup, and background wire cookies import and s
   assert.match(importCall.body, /docs\.example/);
 
   const panelReply = await new Promise((resolve) => {
-    messageListener({ type: 'trainer:set-panel-behavior', openPanelOnActionClick: true }, {}, resolve);
+    messageListener(
+      { type: 'trainer:set-panel-behavior', openPanelOnActionClick: true },
+      { id: 'abcdefghijklmnopabcdefghijklmnop' },
+      resolve,
+    );
   });
   assert.equal(panelReply.ok, true);
   assert.equal(store['trainerCapture.openPanelOnActionClick'], true);

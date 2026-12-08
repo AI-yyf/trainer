@@ -8,7 +8,7 @@ import type { ComposerLanguage } from "./types";
 // view, while scoped failures render only while their owning view is active.
 
 type OperationMessage = TrainerOperationMessage;
-export type OperationMessageSurface = "global" | "training" | "plan" | "resources";
+export type OperationMessageSurface = "global" | "coach" | "training" | "plan" | "resources" | "settings";
 type RecoverableFailureKind = "bootstrap" | "send" | "upload" | "provider" | "operation";
 type LivePlanTaskGateKind = "no_live" | "leftover";
 

@@ -248,6 +248,7 @@ type RemoteVerificationSummaryKind =
   | 'cancelled'
   | 'interrupted'
   | 'artifact_unavailable'
+  | 'attestation_undelivered'
   | 'attestation_summary_passed'
   | 'attestation_summary_failed'
   | 'remote_attestation_summary_passed'
@@ -259,6 +260,7 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
 > = {
   'zh-CN': {
     artifact_unavailable: '运行已完成，但文件或哈希未确认；没有记录验证证据。',
+    attestation_undelivered: '运行已完成 (exit {exit})，但训练结果回传失败，未记录验证证据。',
     passed: '已验证通过 (exit {exit})',
     failed: '已验证未通过 (exit {exit})',
     timed_out: '远程验证超时,执行结果未知。',
@@ -271,6 +273,7 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
   },
   'en-US': {
     artifact_unavailable: 'The run completed, but the artifact or hash could not be confirmed; no verification evidence was recorded.',
+    attestation_undelivered: 'The run finished (exit {exit}), but recording training verification evidence failed.',
     passed: 'Verification passed (exit {exit})',
     failed: 'Verification failed (exit {exit})',
     timed_out: 'The remote verification timed out; its outcome is unknown.',
@@ -283,6 +286,7 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
   },
   'es-ES': {
     artifact_unavailable: 'La ejecución terminó, pero no se pudo confirmar el archivo o su hash; no se registró evidencia de verificación.',
+    attestation_undelivered: 'La ejecución terminó (exit {exit}), pero falló el registro de evidencia de verificación.',
     passed: 'Verificado como superado (exit {exit})',
     failed: 'Verificado como fallido (exit {exit})',
     timed_out: 'La verificación remota agotó el tiempo; su resultado es desconocido.',
@@ -295,6 +299,7 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
   },
   'fr-FR': {
     artifact_unavailable: 'L’exécution est terminée, mais le fichier ou son empreinte n’a pas pu être confirmé ; aucune preuve de vérification n’a été enregistrée.',
+    attestation_undelivered: 'L’exécution est terminée (exit {exit}), mais l’enregistrement de la preuve de vérification a échoué.',
     passed: 'Vérifié : réussi (exit {exit})',
     failed: 'Vérifié : échoué (exit {exit})',
     timed_out: 'La vérification distante a expiré ; son résultat est inconnu.',
@@ -307,6 +312,7 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
   },
   'de-DE': {
     artifact_unavailable: 'Der Lauf ist beendet, aber Datei oder Hash konnten nicht bestätigt werden; es wurde kein Verifizierungsnachweis gespeichert.',
+    attestation_undelivered: 'Der Lauf ist beendet (exit {exit}), aber der Verifizierungsnachweis konnte nicht gespeichert werden.',
     passed: 'Verifiziert: bestanden (exit {exit})',
     failed: 'Verifiziert: fehlgeschlagen (exit {exit})',
     timed_out: 'Die Remote-Verifizierung hat Zeitüberschreitung; das Ergebnis ist unbekannt.',
@@ -319,6 +325,7 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
   },
   'ja-JP': {
     artifact_unavailable: '実行は完了しましたが、ファイルまたはハッシュを確認できず、検証証拠は記録されませんでした。',
+    attestation_undelivered: '実行は完了しました (exit {exit}) が、検証証拠の記録に失敗しました。',
     passed: '検証をパスしました (exit {exit})',
     failed: '検証はパスしませんでした (exit {exit})',
     timed_out: 'リモート検証がタイムアウトし、結果は不明です。',
@@ -331,6 +338,7 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
   },
   'ko-KR': {
     artifact_unavailable: '실행은 완료되었지만 파일 또는 해시를 확인하지 못해 검증 증거가 기록되지 않았습니다.',
+    attestation_undelivered: '실행이 완료되었으나 (exit {exit}), 검증 증거 기록에 실패했습니다.',
     passed: '검증 통과 (exit {exit})',
     failed: '검증 실패 (exit {exit})',
     timed_out: '원격 검증이 시간 초과되어 결과를 알 수 없습니다.',
@@ -343,6 +351,7 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
   },
   'pt-BR': {
     artifact_unavailable: 'A execução terminou, mas o arquivo ou hash não pôde ser confirmado; nenhuma evidência de verificação foi registrada.',
+    attestation_undelivered: 'A execução terminou (exit {exit}), mas falhou ao registrar a evidência de verificação.',
     passed: 'Verificado como aprovado (exit {exit})',
     failed: 'Verificado como reprovado (exit {exit})',
     timed_out: 'A verificação remota excedeu o tempo; o resultado é desconhecido.',
@@ -489,8 +498,22 @@ export async function remoteVerifyActiveFileCommand(context: CommandContext, pay
     // posting a frame the workbench schema would drop and leave the card running.
     const state = verification.state === 'running' || (verification.state === 'completed' && !completed)
       ? 'connection_lost' : verification.state;
-    const summary = completed ? remoteVerificationSummary(scope.cardId && delivery === 'not_requested' ? 'artifact_unavailable' : passed ? 'passed' : 'failed', language, exitCode)
-      : remoteVerificationSummary(state === 'timed_out' ? 'timed_out' : state === 'cancelled' ? 'cancelled' : 'interrupted', language);
+    const summary = completed
+      ? remoteVerificationSummary(
+          scope.cardId && delivery === 'not_requested'
+            ? 'artifact_unavailable'
+            : scope.cardId && delivery === 'undelivered'
+              ? 'attestation_undelivered'
+              : passed
+                ? 'passed'
+                : 'failed',
+          language,
+          exitCode,
+        )
+      : remoteVerificationSummary(
+          state === 'timed_out' ? 'timed_out' : state === 'cancelled' ? 'cancelled' : 'interrupted',
+          language,
+        );
     post({ type: 'remoteVerification/finished', payload: { sessionId: run.sessionId ?? '', state,
       ...(scope.cardId ? { cardId: scope.cardId } : {}),
       exitCode, ...(completed ? { passed } : {}), summary } });

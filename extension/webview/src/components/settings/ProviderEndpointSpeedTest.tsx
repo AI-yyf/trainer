@@ -114,7 +114,7 @@ export function ProviderEndpointSpeedTest({
                   </span>
                   <span className="settings-endpoint-speed__url">{item.url}</span>
                   <span className="settings-endpoint-speed__latency">
-                    {item.latencyMs !== null ? `${item.latencyMs}ms` : (item.error ?? "—")}
+                    {item.latencyMs !== null ? `${item.latencyMs}ms` : (item.error ?? speedTestCopy(language, "unreachable"))}
                   </span>
                   {selected ? <span className="settings-endpoint-speed__tag">{speedTestCopy(language, "selected")}</span> : null}
                 </button>

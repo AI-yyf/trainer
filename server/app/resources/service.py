@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import OrderedDict
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from threading import Lock, RLock
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, TypeVar
 from uuid import uuid4
 
 from ..core.models import (
@@ -28,6 +29,7 @@ from .canonical import (
     build_canonical_document,
     build_canonical_from_text,
     canonicalizable,
+    read_bounded_local_bytes,
     strip_front_matter,
 )
 from .canonical_store import (
@@ -92,6 +94,23 @@ _RESERVED_GROUP_SEGMENTS = frozenset(
     {".trainer", ".trainer-sandbox", "collections", "groups", "inline-resources", "sandbox", "trainer"}
 )
 
+_CacheKey = TypeVar("_CacheKey")
+_CacheValue = TypeVar("_CacheValue")
+
+
+class _BoundedLRUDict(OrderedDict[_CacheKey, _CacheValue]):
+    """Bounded LRU dict preserving compatibility with standard dict interfaces."""
+
+    def __init__(self, *, max_entries: int) -> None:
+        super().__init__()
+        self._max_entries = max(1, int(max_entries))
+
+    def __setitem__(self, key: _CacheKey, value: _CacheValue) -> None:
+        super().__setitem__(key, value)
+        self.move_to_end(key)
+        while len(self) > self._max_entries:
+            self.popitem(last=False)
+
 
 class ResourceService:
     """Orchestrates workspace resources across ingestion, canonical storage, search, and lifecycle."""
@@ -121,15 +140,16 @@ class ResourceService:
         self._library_root_resolver: Callable[[str], Path | None] | None = None
         self._search_indexes: dict[str, SearchIndex] = {}
         self._resource_restore_locks: dict[tuple[str, str], RLock] = {}
-        self._prepared_canonical: dict[str, dict[str, Any]] = {}
-        self._search_cache: dict[
+        self._prepared_canonical: _BoundedLRUDict[str, dict[str, Any]] = _BoundedLRUDict(max_entries=32)
+        self._search_cache: _BoundedLRUDict[
             tuple[str, str, int, tuple[tuple[str, Any], ...]],
             tuple[float, SearchResponse],
-        ] = {}
+        ] = _BoundedLRUDict(max_entries=128)
         self._search_cache_ttl_seconds = 120.0
         self._search_cache_hits = 0
         self._search_cache_misses = 0
         self._resource_restore_locks_guard = Lock()
+        self._state_lock = RLock()
 
     def set_workspace_path_resolver(
         self,
@@ -236,21 +256,22 @@ class ResourceService:
     def _search_index(self, workspace_id: str) -> SearchIndex:
         database_path = self._search_index_path(workspace_id)
         cache_key = str(database_path.resolve(strict=False)).lower()
-        cached = self._search_indexes.get(cache_key)
-        if cached is not None:
-            return cached
-        created = SearchIndex(database_path)
-        indexes_root = self.data_root / "search-indexes"
-        if indexes_root.is_dir():
-            for legacy_db in sorted(indexes_root.glob("*/index.sqlite3")):
-                if legacy_db.parent.name == "library":
-                    continue
-                try:
-                    created.ingest_legacy_index(legacy_db)
-                except Exception as exc:
-                    logger.debug("Skipping legacy search index %s: %s", legacy_db, exc)
-        self._search_indexes[cache_key] = created
-        return created
+        with self._state_lock:
+            cached = self._search_indexes.get(cache_key)
+            if cached is not None:
+                return cached
+            created = SearchIndex(database_path)
+            indexes_root = self.data_root / "search-indexes"
+            if indexes_root.is_dir():
+                for legacy_db in sorted(indexes_root.glob("*/index.sqlite3")):
+                    if legacy_db.parent.name == "library":
+                        continue
+                    try:
+                        created.ingest_legacy_index(legacy_db)
+                    except Exception as exc:
+                        logger.debug("Skipping legacy search index %s: %s", legacy_db, exc)
+            self._search_indexes[cache_key] = created
+            return created
 
     def _search_index_for_workspace(self, workspace_id: str) -> SearchIndex:
         return self._search_index(workspace_id)
@@ -335,7 +356,7 @@ class ResourceService:
         if source_path is not None and source_path.is_file():
             if resource.kind == "pdf" and source_path.suffix.lower() == ".pdf":
                 try:
-                    raw_pdf = source_path.read_bytes()
+                    raw_pdf = read_bounded_local_bytes(source_path)
                     if raw_pdf:
                         _, original_rel = persist_pdf_original_copy(
                             self._canonical_writable_root(workspace_id),
@@ -353,7 +374,9 @@ class ResourceService:
                     )
                     self._record_resource_version(workspace_id, resource, canonical_version_bytes(document))
                 else:
-                    self._record_resource_version(workspace_id, resource, source_path.read_bytes())
+                    self._record_resource_version(
+                        workspace_id, resource, read_bounded_local_bytes(source_path)
+                    )
             except (OSError, CanonicalParseError, ValueError) as exc:
                 logger.debug("Initial upload version digest skipped for %s: %s", resource.id, exc)
         self.repository.save_resource(workspace_id, resource)
@@ -627,9 +650,8 @@ class ResourceService:
             try:
                 resolved = path.resolve(strict=True)
                 if is_managed_inline_source(self.data_root, workspace_id, str(resolved)):
-                    data = resolved.read_bytes()
-                    if len(data) <= 4 * 1024 * 1024:
-                        return data.decode("utf-8")
+                    data = read_bounded_local_bytes(resolved, max_bytes=4 * 1024 * 1024)
+                    return data.decode("utf-8")
             except (OSError, UnicodeError, ValueError) as exc:
                 logger.debug("Snapshot inline read failed for %s: %s", resource.id, exc)
         markdown_path = self._resolve_canonical_markdown_file(workspace_id, resource.canonical_markdown_path)
@@ -745,7 +767,7 @@ class ResourceService:
         local_source = effective_source_path or governance.local_source_path(resource.source)
         if local_source is not None and local_source.is_file():
             try:
-                initial_source_hash = compute_content_hash(local_source.read_bytes())
+                initial_source_hash = compute_content_hash(read_bounded_local_bytes(local_source))
             except OSError:
                 initial_source_hash = None
 
@@ -808,7 +830,7 @@ class ResourceService:
             source_path = governance.local_source_path(resource.source)
             if not is_folder and source_path is not None and source_path.is_file():
                 try:
-                    version_content = source_path.read_bytes()
+                    version_content = read_bounded_local_bytes(source_path)
                 except OSError as exc:
                     logger.debug("Using extracted text for version digest of %s: %s", resource.id, exc)
             current_version = self._record_resource_version(workspace_id, resource, version_content)
@@ -1292,17 +1314,20 @@ class ResourceService:
             tuple(sorted((k, v) for k, v in asdict(filters).items() if v)),
         )
         now = time.monotonic()
-        cached = self._search_cache.get(cache_key)
-        if cached is not None and now - cached[0] <= self._search_cache_ttl_seconds:
-            self._search_cache_hits += 1
-            return cached[1]
-        self._search_cache_misses += 1
+        with self._state_lock:
+            cached = self._search_cache.get(cache_key)
+            if cached is not None and now - cached[0] <= self._search_cache_ttl_seconds:
+                self._search_cache.move_to_end(cache_key)
+                self._search_cache_hits += 1
+                return cached[1]
+            self._search_cache_misses += 1
         index = self._search_index(workspace_id)
         response = index.search(query, filters=filters, top_k=max(1, min(top_k, 50)))
         enrich_search_locations(index, response, query)
         enrich_search_filing(self.repository.list_all_resources(), response)
         mark_stale_search_versions(workspace_id, self.version_store, response)
-        self._search_cache[cache_key] = (now, response)
+        with self._state_lock:
+            self._search_cache[cache_key] = (now, response)
         return response
 
     def read_canonical_text(self, workspace_id: str, resource_id: str) -> str | None:
@@ -1332,17 +1357,19 @@ class ResourceService:
         )
 
     def search_cache_stats(self) -> dict[str, Any]:
-        total = self._search_cache_hits + self._search_cache_misses
-        return {
-            "hits": self._search_cache_hits,
-            "misses": self._search_cache_misses,
-            "hit_rate": round(self._search_cache_hits / total, 3) if total else 0.0,
-            "ttl_seconds": int(self._search_cache_ttl_seconds),
-        }
+        with self._state_lock:
+            total = self._search_cache_hits + self._search_cache_misses
+            return {
+                "hits": self._search_cache_hits,
+                "misses": self._search_cache_misses,
+                "hit_rate": round(self._search_cache_hits / total, 3) if total else 0.0,
+                "ttl_seconds": int(self._search_cache_ttl_seconds),
+            }
 
     def invalidate_search_cache(self, workspace_id: str | None = None) -> None:
         del workspace_id
-        self._search_cache.clear()
+        with self._state_lock:
+            self._search_cache.clear()
 
     def dedupe_resources(self, resources: list[ApiResourceRecord]) -> list[ApiResourceRecord]:
         return governance.dedupe_resources(resources)

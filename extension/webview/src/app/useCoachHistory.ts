@@ -4,6 +4,7 @@ import { trainerCommands } from "../../../../shared/src/commands";
 import type { CoachSessionSummary } from "../lib/types";
 import { postMessage } from "../lib/vscode";
 import type { ContextMenu } from "./composerHooks";
+import type { OperationMessageSurface } from "../lib/operationMessageGovernance";
 import { useWorkbenchState } from "./useWorkbenchState";
 
 type CoachHistoryStatus = "idle" | "loading" | "ready" | "error";
@@ -100,10 +101,13 @@ interface UseCoachHistoryInput {
   /** Cache scope: the workspace name, so another window never sees foreign sessions. */
   cacheScope: string;
   setOpenMenu: Dispatch<SetStateAction<ComposerContextMenu | undefined>>;
-  setOperationMessage: (message: {
-    tone: "info" | "error";
-    message: string;
-  }) => void;
+  setOperationMessage: (
+    message: {
+      tone: "info" | "error";
+      message: string;
+    },
+    surface?: OperationMessageSurface,
+  ) => void;
   /** Invoked at the click, before the host replaces the session snapshot. */
   onNewChatStart?: () => void;
 }
@@ -307,7 +311,7 @@ export function useCoachHistory(input: UseCoachHistoryInput): CoachHistoryContro
         message: zh
           ? "预览模式不会创建新会话。"
           : "Preview mode does not create new conversations.",
-      });
+      }, "coach");
       return;
     }
     postMessage({

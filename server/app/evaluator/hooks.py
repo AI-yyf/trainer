@@ -233,6 +233,28 @@ _INLINE_MATH_RE = re.compile(
 _UNESCAPED_DOUBLE_DOLLAR_RE = re.compile(r"(?<!\\)\$\$")
 _UNESCAPED_SINGLE_DOLLAR_RE = re.compile(r"(?<!\\)(?<!\$)\$(?!\$)")
 
+
+def _balanced_escaped_pairs(text: str, open_token: str, close_token: str) -> bool:
+    """Return True iff unescaped ``open_token`` / ``close_token`` pairs match left-to-right."""
+    pattern = re.compile(rf"({re.escape(open_token)}|{re.escape(close_token)})")
+    depth = 0
+    for match in pattern.finditer(text):
+        pos = match.start()
+        backslashes = 0
+        probe = pos - 1
+        while probe >= 0 and text[probe] == "\\":
+            backslashes += 1
+            probe -= 1
+        if backslashes % 2 == 1:
+            continue
+        if match.group(1) == open_token:
+            depth += 1
+        else:
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
 _CITATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     # Page references: p. 12, pp. 12-14, page 5, 第12页, 第 12-14 页
     re.compile(
@@ -288,13 +310,13 @@ class FormulaStructureHook:
                 status=CheckStatus.FAILED,
                 summary="unbalanced math delimiter '$'",
             )
-        if submission.count(r"\(") != submission.count(r"\)"):
+        if not _balanced_escaped_pairs(submission, r"\(", r"\)"):
             return CheckResult(
                 name=self.name,
                 status=CheckStatus.FAILED,
                 summary=r"unbalanced math delimiter '\(...\)'",
             )
-        if submission.count(r"\[") != submission.count(r"\]"):
+        if not _balanced_escaped_pairs(submission, r"\[", r"\]"):
             return CheckResult(
                 name=self.name,
                 status=CheckStatus.FAILED,
@@ -312,7 +334,9 @@ class FormulaStructureHook:
                 summary=f"found {formula_count} math formula(s), required {self.min_formulas}",
             )
 
-        missing_symbols = [symbol for symbol in self.required_symbols if symbol not in submission]
+        math_spans = [*display_matches, *inline_matches]
+        symbol_haystack = "\n".join(math_spans) if math_spans else submission
+        missing_symbols = [symbol for symbol in self.required_symbols if symbol not in symbol_haystack]
         if missing_symbols:
             return CheckResult(
                 name=self.name,

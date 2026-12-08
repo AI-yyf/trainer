@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -151,6 +153,7 @@ class SkillRegistry:
     def __init__(self, storage_dir: Path) -> None:
         self._storage_dir = Path(storage_dir)
         self._skills: dict[str, SkillRecord] = {}
+        self._lock = threading.RLock()
         self._load_persisted()
         self._seed_builtin_skills()
 
@@ -225,19 +228,21 @@ class SkillRegistry:
             self._persist()
 
     def _persist(self) -> None:
-        self._storage_dir.mkdir(parents=True, exist_ok=True)
-        payload = {
-            sid: record.to_payload(
-                # Inline/builtin skills have no SKILL.md to re-read on load, so
-                # their body must live in the registry file itself; file-backed
-                # skills stay progressive (body loaded from disk at activation).
-                include_body=record.source_path is None,
-            )
-            for sid, record in self._skills.items()
-        }
-        (self._storage_dir / "skill-registry.json").write_text(
-            json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8"
-        )
+        with self._lock:
+            self._storage_dir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                sid: record.to_payload(
+                    # Inline/builtin skills have no SKILL.md to re-read on load, so
+                    # their body must live in the registry file itself; file-backed
+                    # skills stay progressive (body loaded from disk at activation).
+                    include_body=record.source_path is None,
+                )
+                for sid, record in self._skills.items()
+            }
+            target = self._storage_dir / "skill-registry.json"
+            tmp_path = self._storage_dir / f".skill-registry.{threading.get_ident()}.tmp"
+            tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp_path, target)
 
     def _load_persisted(self) -> None:
         path = self._storage_dir / "skill-registry.json"
@@ -491,29 +496,30 @@ class SkillRegistry:
         current = str(current_content_hash or "").strip()
         if not rid or not current:
             return 0
-        updated = 0
-        now = datetime.now(UTC).isoformat()
-        for record in self._skills.values():
-            if record.kind != "knowledge":
-                continue
-            if scope and record.workspace_id not in {"", scope}:
-                continue
-            metadata = record.metadata
-            if str(metadata.get("origin") or "") != "project-analysis":
-                continue
-            if str(metadata.get("source_resource_id") or "") != rid:
-                continue
-            distilled_hash = str(metadata.get("source_content_hash") or "").strip()
-            if not distilled_hash or distilled_hash == current or metadata.get("stale"):
-                continue
-            metadata["stale"] = True
-            metadata["stale_reason"] = "resource_version_changed"
-            metadata["stale_at"] = now
-            record.active = False
-            updated += 1
-        if updated:
-            self._persist()
-        return updated
+        with self._lock:
+            updated = 0
+            now = datetime.now(UTC).isoformat()
+            for record in self._skills.values():
+                if record.kind != "knowledge":
+                    continue
+                if scope and record.workspace_id not in {"", scope}:
+                    continue
+                metadata = record.metadata
+                if str(metadata.get("origin") or "") != "project-analysis":
+                    continue
+                if str(metadata.get("source_resource_id") or "") != rid:
+                    continue
+                distilled_hash = str(metadata.get("source_content_hash") or "").strip()
+                if not distilled_hash or distilled_hash == current or metadata.get("stale"):
+                    continue
+                metadata["stale"] = True
+                metadata["stale_reason"] = "resource_version_changed"
+                metadata["stale_at"] = now
+                record.active = False
+                updated += 1
+            if updated:
+                self._persist()
+            return updated
 
     def record_failure(
         self,
@@ -524,28 +530,28 @@ class SkillRegistry:
         session_id: str = "",
     ) -> SkillRecord:
         """执行失败记录: consecutive streak drives failing/quarantined state."""
-
-        record = self._require_for_workspace(skill_id, workspace_id)
-        record.metadata["consecutive_failures"] = record.failure_streak + 1
-        record.metadata["last_failure_at"] = datetime.now(UTC).isoformat()
-        record.metadata["last_error"] = str(error or "")[:240]
-        if workspace_id:
-            record.metadata["last_failed_workspace"] = workspace_id
-        if session_id:
-            record.metadata["last_failed_session"] = session_id
-        self._persist()
-        return record
+        with self._lock:
+            record = self._require_for_workspace(skill_id, workspace_id)
+            record.metadata["consecutive_failures"] = record.failure_streak + 1
+            record.metadata["last_failure_at"] = datetime.now(UTC).isoformat()
+            record.metadata["last_error"] = str(error or "")[:240]
+            if workspace_id:
+                record.metadata["last_failed_workspace"] = workspace_id
+            if session_id:
+                record.metadata["last_failed_session"] = session_id
+            self._persist()
+            return record
 
     def retry(self, skill_id: str, *, workspace_id: str = "") -> SkillRecord:
         """可重试: clear the failure streak so the skill can be selected again."""
-
-        record = self._require_for_workspace(skill_id, workspace_id)
-        record.metadata["consecutive_failures"] = 0
-        record.metadata.pop("last_error", None)
-        record.metadata.pop("last_failure_at", None)
-        record.metadata["last_retry_at"] = datetime.now(UTC).isoformat()
-        self._persist()
-        return record
+        with self._lock:
+            record = self._require_for_workspace(skill_id, workspace_id)
+            record.metadata["consecutive_failures"] = 0
+            record.metadata.pop("last_error", None)
+            record.metadata.pop("last_failure_at", None)
+            record.metadata["last_retry_at"] = datetime.now(UTC).isoformat()
+            self._persist()
+            return record
 
     def record_usage(
         self,
@@ -557,53 +563,55 @@ class SkillRegistry:
         evidence: dict[str, Any] | None = None,
     ) -> SkillRecord:
         """Persist one usage fact (执行结果回流). Skill 使用成功 ≠ 掌握."""
-
-        record = self._require_for_workspace(skill_id, workspace_id)
-        metadata = record.metadata
-        metadata["usage_count"] = int(metadata.get("usage_count") or 0) + 1
-        if applied:
-            metadata["applied_count"] = int(metadata.get("applied_count") or 0) + 1
-        metadata["last_used_at"] = datetime.now(UTC).isoformat()
-        if workspace_id:
-            metadata["last_used_workspace"] = workspace_id
-        if session_id:
-            metadata["last_used_session"] = session_id
-        metadata["last_applied"] = bool(applied)
-        if evidence:
-            metadata["last_evidence"] = dict(evidence)
-        # Only an actually applied skill clears the failure streak. Being
-        # selected but unused is neither success nor a new failure.
-        if applied:
-            metadata["consecutive_failures"] = 0
-            metadata.pop("last_error", None)
-            metadata.pop("last_failure_at", None)
-        self._persist()
-        return record
+        with self._lock:
+            record = self._require_for_workspace(skill_id, workspace_id)
+            metadata = record.metadata
+            metadata["usage_count"] = int(metadata.get("usage_count") or 0) + 1
+            if applied:
+                metadata["applied_count"] = int(metadata.get("applied_count") or 0) + 1
+            metadata["last_used_at"] = datetime.now(UTC).isoformat()
+            if workspace_id:
+                metadata["last_used_workspace"] = workspace_id
+            if session_id:
+                metadata["last_used_session"] = session_id
+            metadata["last_applied"] = bool(applied)
+            if evidence:
+                metadata["last_evidence"] = dict(evidence)
+            # Only an actually applied skill clears the failure streak. Being
+            # selected but unused is neither success nor a new failure.
+            if applied:
+                metadata["consecutive_failures"] = 0
+                metadata.pop("last_error", None)
+                metadata.pop("last_failure_at", None)
+            self._persist()
+            return record
 
     def activate(self, skill_id: str, *, workspace_id: str = "") -> SkillRecord:
-        record = self._require_for_workspace(skill_id, workspace_id)
-        if record.kind == "action" and (
-            not record.reviewed or self.review_is_stale(record)
-        ):
-            reason = (
-                "changed on disk after review; review it again"
-                if record.reviewed
-                else "not been reviewed by the user. Review it first"
-            )
-            raise ValueError(
-                f"Action skill {skill_id!r} has {reason} before activation."
-            )
-        record.active = True
-        record.body = self._load_body(record)
-        self._persist()
-        return record
+        with self._lock:
+            record = self._require_for_workspace(skill_id, workspace_id)
+            if record.kind == "action" and (
+                not record.reviewed or self.review_is_stale(record)
+            ):
+                reason = (
+                    "changed on disk after review; review it again"
+                    if record.reviewed
+                    else "not been reviewed by the user. Review it first"
+                )
+                raise ValueError(
+                    f"Action skill {skill_id!r} has {reason} before activation."
+                )
+            record.active = True
+            record.body = self._load_body(record)
+            self._persist()
+            return record
 
     def deactivate(self, skill_id: str, *, workspace_id: str = "") -> SkillRecord:
-        record = self._require_for_workspace(skill_id, workspace_id)
-        record.active = False
-        record.body = ""
-        self._persist()
-        return record
+        with self._lock:
+            record = self._require_for_workspace(skill_id, workspace_id)
+            record.active = False
+            record.body = ""
+            self._persist()
+            return record
 
     def _load_body(self, record: SkillRecord) -> str:
         if record.source_path and Path(record.source_path).is_file():

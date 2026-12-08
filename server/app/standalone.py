@@ -311,7 +311,7 @@ async def bind_standalone_workspace(app: Any, options: StandaloneOptions, instan
     headers = {"x-trainer-token": instance_token}
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
-        base_url="http://standalone-sidecar",
+        base_url="http://127.0.0.1",
         headers=headers,
         timeout=30,
     ) as client:
@@ -399,7 +399,7 @@ async def reconnect_personal_provider(app: Any, options: StandaloneOptions, toke
     if provider is None:
         return
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://standalone-sidecar", headers={"x-trainer-token": token}
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1", headers={"x-trainer-token": token}
     ) as client:
         delay = 15
         summary = app.state.standalone
@@ -420,7 +420,7 @@ async def renew_personal_pairing(app: Any, options: StandaloneOptions, token: st
     """A browser opened hours after login can still pair with the private installation."""
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
-        base_url="http://standalone-sidecar",
+        base_url="http://127.0.0.1",
         headers={"x-trainer-token": token},
     ) as client:
         delay = PAIR_CODE_TTL_SECONDS // 2

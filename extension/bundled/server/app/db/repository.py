@@ -231,7 +231,7 @@ class TrainerRepository(RepositoryPersonalMemoryMixin, RepositoryAssetsAndTransf
                 conn.close()
 
     @contextmanager
-    def _connect(self):
+    def _connect(self, *, immediate: bool = False):
         connection = self._get_thread_connection()
         depth = int(getattr(self._local, "depth", 0))
         if depth > 0:
@@ -255,6 +255,8 @@ class TrainerRepository(RepositoryPersonalMemoryMixin, RepositoryAssetsAndTransf
         committed = False
         broken = False
         try:
+            if immediate:
+                connection.execute("BEGIN IMMEDIATE")
             yield connection
             connection.commit()
             committed = True
@@ -539,6 +541,12 @@ class TrainerRepository(RepositoryPersonalMemoryMixin, RepositoryAssetsAndTransf
                     owner_id UNINDEXED,
                     cjk_text,
                     tokenize='unicode61'
+                );
+                CREATE TABLE IF NOT EXISTS owner_identity_roots (
+                    owner_id TEXT PRIMARY KEY,
+                    root_id TEXT NOT NULL DEFAULT '',
+                    identity_dir TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
                 );
                 """
             )

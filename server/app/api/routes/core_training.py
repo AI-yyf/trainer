@@ -746,7 +746,9 @@ def _register_training_drill_and_artifact_routes(
             evidence_source=request.evidence_source,
             verified_by_evaluator=False,
             manual_verification=manual_verification,
-            assistance_level=request.assistance_level or "independent",
+            assistance_level=resolve_recall_assistance_level(
+                runtime, request.workspace_id, request.card_id, request.assistance_level
+            ),
             request_id=request.request_id,
             idempotency_key=request.idempotency_key,
             revision=request.revision,

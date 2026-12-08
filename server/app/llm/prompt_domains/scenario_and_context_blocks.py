@@ -18,6 +18,7 @@ from .messages_and_turn_signals import (
     _has_execution_ready_next_step_request,
     _library_analysis_system_prompt,
     _looks_like_first_turn,
+    _read_attr_or_key,
     build_stable_cognition_layer,
     build_static_coaching_prefix,
     infer_coaching_scenario,
@@ -26,6 +27,8 @@ from .messages_and_turn_signals import (
 from .templates_and_system import (
     DEFAULT_COACHING_HISTORY_TOKEN_BUDGET,
     _agent_loop_lane_skill_suffix,
+    _answer_policy_instruction,
+    _answer_policy_label,
     _attached_material_grounding,
     _budget_coaching_history,
     _build_active_thread_block,
@@ -919,7 +922,14 @@ def build_turn_dynamic_tail(
 ) -> str:
     """Tier 3: per-turn dynamic tail appended ONLY to the latest user message."""
     ctx = coach_context if isinstance(coach_context, dict) else {}
-    raw_answer_policy = answer_mode or getattr(profile, "answer_policy", "guided")
+    hydrated = _hydrated_context if isinstance(_hydrated_context, dict) else {}
+    global_profile = hydrated.get("global_profile") or hydrated.get("globalProfile")
+    baseline_answer_policy = str(
+        _read_attr_or_key(global_profile, "answer_policy", "answerPolicy")
+        or getattr(profile, "answer_policy", "guided")
+        or "guided"
+    ).strip()
+    raw_answer_policy = answer_mode or baseline_answer_policy
     minimal_context = ctx.get("context_tier") == "minimal"
     if _coaching_context is not None:
         coaching_context = _coaching_context
@@ -1140,6 +1150,17 @@ def build_turn_dynamic_tail(
         runtime_context_blocks.append(f"Memory scope: {memory_scope}.")
     if working_set_mode:
         runtime_context_blocks.append(f"Working set mode: {working_set_mode}.")
+
+    if (
+        isinstance(answer_mode, str)
+        and answer_mode.strip()
+        and _answer_policy_label(answer_mode) != _answer_policy_label(baseline_answer_policy)
+    ):
+        override_label = _answer_policy_label(answer_mode)
+        runtime_context_blocks.append(
+            f"## Turn Answer Mode Override ({override_label})\n"
+            f"- Answer policy ({override_label}): {_answer_policy_instruction(answer_mode)}"
+        )
 
     if _looks_like_first_turn(coaching_context) and not minimal_context:
         runtime_context_blocks.append(

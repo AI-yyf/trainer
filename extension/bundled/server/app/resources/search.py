@@ -422,6 +422,7 @@ class SearchIndex:
 
         conn = self._connect()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute("DELETE FROM resource_search WHERE resource_id = ?", (resource_id,))
             conn.execute("DELETE FROM resource_search_cjk WHERE resource_id = ?", (resource_id,))
             conn.execute("""
@@ -1329,6 +1330,7 @@ class SearchIndex:
         """
         conn = self._connect()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute("DELETE FROM resource_search WHERE resource_id = ?", (resource_id,))
             conn.execute("DELETE FROM resource_search_cjk WHERE resource_id = ?", (resource_id,))
             conn.execute("DELETE FROM search_metadata WHERE resource_id = ?", (resource_id,))

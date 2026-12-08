@@ -65,6 +65,13 @@ export function useComposerProviderController({
   setOpenMenu,
   setOperationMessage,
 }: UseComposerProviderControllerParams) {
+  const composerOwnerSurface = useCallback((): OperationMessageSurface => {
+    const view = useWorkbenchState.getState().layout.activeView;
+    if (view === "resources" || view === "settings" || view === "plan" || view === "training") {
+      return view;
+    }
+    return "coach";
+  }, []);
   const composerHasSavedProfiles = useMemo(
     () => hasSavedProviderProfiles(providerConfig),
     [providerConfig.profileCount, providerConfig.providerProfiles],
@@ -179,7 +186,7 @@ export function useComposerProviderController({
       setOperationMessage({
         tone: "info",
         message: appUiCopy(composerLanguage, "先保存连接，再更新模型列表。"),
-      });
+      }, composerOwnerSurface());
       return;
     }
 
@@ -190,7 +197,7 @@ export function useComposerProviderController({
       setOperationMessage({
         tone: "info",
         message: appUiCopy(composerLanguage, "先填写访问密钥，再更新模型列表。"),
-      });
+      }, composerOwnerSurface());
       return;
     }
 
@@ -207,7 +214,7 @@ export function useComposerProviderController({
           setOperationMessage({
             tone: "error",
             message: recoverableFailureMessage("provider", composerLanguage),
-          });
+          }, composerOwnerSurface());
         });
       return;
     }
@@ -242,7 +249,7 @@ export function useComposerProviderController({
           message:
             composerModelPolicyHint(composerLanguage, modelPolicy.reason) ??
             appUiCopy(composerLanguage, "\u8bf7\u5148\u9009\u62e9\u4e00\u4e2a\u53ef\u4ee5\u4f7f\u7528\u7684\u6a21\u578b\u3002"),
-        });
+        }, composerOwnerSurface());
         return;
       }
 
@@ -262,7 +269,7 @@ export function useComposerProviderController({
             setOperationMessage({
               tone: "error",
               message: recoverableFailureMessage("provider", composerLanguage),
-            });
+            }, composerOwnerSurface());
           });
         return;
       }
@@ -325,7 +332,7 @@ export function useComposerProviderController({
             setOperationMessage({
               tone: "error",
               message: recoverableFailureMessage("provider", composerLanguage),
-            });
+            }, composerOwnerSurface());
           });
         return;
       }
@@ -387,7 +394,7 @@ export function useComposerProviderController({
             setOperationMessage({
               tone: "error",
               message: recoverableFailureMessage("provider", composerLanguage),
-            });
+            }, composerOwnerSurface());
           });
         return;
       }

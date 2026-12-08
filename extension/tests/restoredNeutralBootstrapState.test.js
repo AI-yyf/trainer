@@ -17,7 +17,8 @@ const fs = require('node:fs');
 const Module = require('node:module');
 const path = require('node:path');
 const typescript = require('typescript');
-const { loadWebviewModuleAsync } = require('./helpers/loadWebviewModule');
+const { loadWebviewModule, loadWebviewModuleAsync } = require('./helpers/loadWebviewModule');
+const realProtocol = loadWebviewModule('shared/src/protocol.ts');
 
 const stateSourcePath = path.resolve(
   __dirname,
@@ -180,6 +181,7 @@ function createProtocolShim() {
     agentActivity: [],
   });
   return {
+    normalizeTurnMemoryUpdates: realProtocol.normalizeTurnMemoryUpdates,
     createEmptyTrainerStreamingState: emptyStreamingState,
     toolResultWasSkipped(result) {
       return typeof result === 'object' && result !== null && result.skipped === true;

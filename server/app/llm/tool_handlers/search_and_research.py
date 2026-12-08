@@ -509,16 +509,31 @@ async def _handle_read_project_symbol(context: ToolContext, args: dict[str, Any]
         }
 
     match = matches[0]
-    symbol_path = source_root / str(match.get("path", ""))
+    rel_match = str(match.get("path", "")).strip()
+    symbol_path = source_root / rel_match
     line = int(match.get("line", 1) or 1)
     excerpt = ""
     try:
-        text = symbol_path.read_text(encoding="utf-8", errors="replace")
-        lines = text.splitlines()
-        start = max(0, line - 9)
-        end = min(len(lines), line + 31)
-        excerpt = "\n".join(lines[start:end])[:2000]
-    except OSError:
+        resolved_root = source_root.resolve()
+        probe = source_root
+        has_symlink = symbol_path.is_symlink()
+        if not has_symlink:
+            for part in Path(rel_match).parts:
+                if part in {"", "."}:
+                    continue
+                probe = probe / part
+                if probe.is_symlink():
+                    has_symlink = True
+                    break
+        resolved_symbol = symbol_path.resolve()
+        resolved_symbol.relative_to(resolved_root)
+        if not has_symlink:
+            text = resolved_symbol.read_text(encoding="utf-8", errors="replace")
+            lines = text.splitlines()
+            start = max(0, line - 9)
+            end = min(len(lines), line + 31)
+            excerpt = "\n".join(lines[start:end])[:2000]
+    except (OSError, ValueError):
         excerpt = ""
     return {
         "ok": True,

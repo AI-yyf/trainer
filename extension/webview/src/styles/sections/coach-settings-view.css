@@ -89,5 +89,5 @@
 }
 
 .settings-answer-style .settings-answer-style__option.is-active:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
 }

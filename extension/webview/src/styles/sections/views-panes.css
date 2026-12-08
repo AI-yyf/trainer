@@ -242,7 +242,7 @@
 }
 
 .view-context-rail__open-coach:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -285,7 +285,7 @@
 }
 
 .view-agent-reply > summary:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -401,7 +401,7 @@
 }
 
 .view-stack__divider:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -580,7 +580,7 @@
 }
 
 .resource-library-authority > summary:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 3px;
   border-radius: var(--radius-sm);
 }
@@ -1049,7 +1049,7 @@
 }
 
 .resources-library-hero__root:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -1536,7 +1536,7 @@
 }
 
 .resources-library-tree__node:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -1649,7 +1649,7 @@
 
 .resources-library-tree__preview:focus-visible,
 .resources-library-tree__open:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
   opacity: 1;
 }
@@ -2042,7 +2042,7 @@
 }
 
 .resources-sandbox-row__main:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -2068,7 +2068,7 @@
 }
 
 .resources-sandbox-tree__node:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -2759,7 +2759,7 @@
 .training-card-route-details summary:focus-visible,
 .training-review-row__fsrs summary:focus-visible,
 .training-review-row__actions-details summary:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 

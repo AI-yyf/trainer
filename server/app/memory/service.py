@@ -106,6 +106,7 @@ class MemoryService:
     ) -> None:
         self.repository = repository
         self._event_ledger = event_ledger
+        self._attempt_store: Any | None = None
         self._asset_library = AssetLibraryService(repository)
         self.identity_service = IdentityService(
             repository,

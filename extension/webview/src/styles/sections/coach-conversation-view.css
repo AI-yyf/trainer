@@ -174,7 +174,7 @@
 }
 
 .coach-conversation-view .message-bubble__edit-input:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   border-color: color-mix(in srgb, var(--line) 86%, transparent);
 }
 
@@ -369,7 +369,7 @@
   cursor: pointer;
 }
 .coach-conversation-view .coach-branch-banner__back:hover { background: var(--bg-1); color: var(--fg-0); }
-.coach-conversation-view .coach-branch-banner__back:focus-visible { outline: 1px solid transparent; }
+.coach-conversation-view .coach-branch-banner__back:focus-visible { outline: 1.5px solid var(--focus-ring); }
 
 /* A side question branches from a message: one quiet line under either
    side's bubble, dimmed at rest and raised on hover or keyboard focus, like
@@ -398,7 +398,7 @@
   transition: color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
 }
 .coach-conversation-view .message-bubble__branch-link:hover { background: var(--bg-1); color: var(--fg-0); }
-.coach-conversation-view .message-bubble__branch-link:focus-visible { outline: 1px solid transparent; }
+.coach-conversation-view .message-bubble__branch-link:focus-visible { outline: 1.5px solid var(--focus-ring); }
 
 .coach-conversation-view .message-bubble__tools .artifact-next-slim {
   min-width: 0;

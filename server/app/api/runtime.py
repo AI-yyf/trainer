@@ -610,6 +610,8 @@ class TrainerRuntime:
     def __post_init__(self) -> None:
         if self.event_ledger is not None and getattr(self.memory_service, "_event_ledger", None) is None:
             self.memory_service._event_ledger = self.event_ledger
+        if self.attempt_store is not None and getattr(self.memory_service, "_attempt_store", None) is None:
+            self.memory_service._attempt_store = self.attempt_store
         self.memory_service.set_library_root_resolver(self.resolve_library_carrier_root)
         if not isinstance(self.sessions, BoundedSessionDict):
             self.sessions = BoundedSessionDict(

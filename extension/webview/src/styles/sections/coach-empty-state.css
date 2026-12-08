@@ -79,7 +79,7 @@
 }
 
 .trainer-shell .coach-workspace-admission__provider-action:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -270,7 +270,7 @@
 }
 
 .workspace-admission .button:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -299,7 +299,7 @@
 }
 
 .workspace-root-recovery--ready > summary:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -377,7 +377,7 @@
 }
 
 .workspace-root-recovery__more > summary:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 

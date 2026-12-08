@@ -280,15 +280,30 @@ class BrowserFetchResult:
 
 
 def _validate_final_url(raw_final_url: str) -> tuple[bool, str]:
-    """Validate final post-navigation URL fail-closed against SSRF/scheme redirects."""
+    """Validate final post-navigation URL fail-closed against SSRF/scheme/DNS redirects."""
     candidate = str(raw_final_url or "").strip()
     if not candidate:
         return False, "blocked_redirect_target: empty_url"
     try:
-        normalized = validate_public_http_url(candidate)
+        normalized = validate_public_http_target(candidate)
         return True, normalized
     except ControlledFetchError as exc:
         return False, f"blocked_redirect_target: {exc.code}"
+
+
+_BLOCKED_DATA_BLOB_RESOURCE_TYPES = frozenset(
+    {
+        "",
+        "document",
+        "subdocument",
+        "iframe",
+        "script",
+        "xhr",
+        "fetch",
+        "websocket",
+        "eventsource",
+    }
+)
 
 
 def _validate_cdp_request_url(raw_url: str, *, resource_type: str = "") -> tuple[bool, str]:
@@ -299,9 +314,9 @@ def _validate_cdp_request_url(raw_url: str, *, resource_type: str = "") -> tuple
     if candidate == "about:blank":
         return True, candidate
     lowered = candidate.lower()
-    is_document = resource_type.strip().lower() in {"", "document"}
+    normalized_type = resource_type.strip().lower()
     if lowered.startswith(("data:", "blob:")):
-        if is_document:
+        if normalized_type in _BLOCKED_DATA_BLOB_RESOURCE_TYPES:
             return False, "unsupported_scheme"
         return True, candidate
     try:
@@ -486,8 +501,8 @@ class BrowserRelayHub:
         *,
         timeout_seconds: float = 15.0,
     ) -> _PendingRelayTask:
-        """Enqueue a validated public-URL task and wake any waiting pollers."""
-        normalized_url = validate_public_http_url(url)
+        """Enqueue a DNS-vetted public-URL task and wake any waiting pollers."""
+        normalized_url = validate_public_http_target(url)
         timeout_ms = max(1000, min(int(timeout_seconds * 1000), 25_000))
         task = _PendingRelayTask(
             task_id=f"relay_{uuid4().hex[:12]}",
@@ -1546,7 +1561,7 @@ def _fetch_via_channels(
     timeout_seconds: float = 15.0,
 ) -> BrowserFetchResult:
     try:
-        normalized_url = validate_public_http_url(url)
+        normalized_url = validate_public_http_target(url)
     except ControlledFetchError as exc:
         return BrowserFetchResult(
             ok=False,

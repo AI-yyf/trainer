@@ -107,6 +107,8 @@ def walk_source_files(root: Path) -> tuple[list[Path], bool]:
         except OSError:
             continue
         for entry in entries:
+            if entry.is_symlink():
+                continue
             if entry.is_dir():
                 if entry.name in _SKIP_DIRS or _is_sidecar_state_dir(entry):
                     continue

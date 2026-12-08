@@ -824,7 +824,26 @@ def _format_anthropic_payload(
     _apply_anthropic_history_cache_breakpoint(anthropic_messages)
     payload: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "messages": anthropic_messages}
     if system_text:
-        payload["system"] = [{"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}}]
+        tier_boundary = "\n\n## Learner Profile"
+        if tier_boundary in system_text:
+            prefix_part, learner_part = system_text.split(tier_boundary, 1)
+            system_blocks: list[dict[str, Any]] = []
+            if prefix_part.strip():
+                system_blocks.append(
+                    {"type": "text", "text": prefix_part, "cache_control": {"type": "ephemeral"}}
+                )
+            system_blocks.append(
+                {
+                    "type": "text",
+                    "text": f"{tier_boundary[2:]}{learner_part}",
+                    "cache_control": {"type": "ephemeral"},
+                }
+            )
+            payload["system"] = system_blocks
+        else:
+            payload["system"] = [
+                {"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}}
+            ]
     if tools:
         payload["tools"] = tools
     if stream:

@@ -1523,6 +1523,12 @@ def persist_turn_reflection(runtime: TrainerRuntime,
                     workspace_id=workspace_id,
                     assistance_level="demonstrated",
                 )
+            elif len(matches) == 0 and selected_card_id and not active_attempts:
+                attempt_store.start_attempt(
+                    workspace_id=workspace_id,
+                    card_id=selected_card_id,
+                    assistance_level="demonstrated",
+                )
 
     if not recovery_without_learning_evidence:
         reply_obj = coach_turn_data.get("reply")

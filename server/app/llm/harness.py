@@ -1027,8 +1027,6 @@ def structured_compaction_summary(
             entry = (name, failure_reason)
             if entry not in failed_or_skipped:
                 failed_or_skipped.append(entry)
-        if len(done) + len(failed_or_skipped) >= 16:
-            break
 
     unique_done = list(dict.fromkeys(done))
     last_user = ""
@@ -1044,13 +1042,15 @@ def structured_compaction_summary(
     if unique_done:
         for name in unique_done[:8]:
             lines.append(f"- [x] {name}")
+        if len(unique_done) > 8:
+            lines.append(f"- ... (+{len(unique_done) - 8} more completed tool types)")
     elif seen_tool_messages == 0:
         lines.append("- [x] Earlier turns compacted")
     else:
         lines.append("- None yet")
     if failed_or_skipped:
         lines.extend(["", "### Failed / Skipped"])
-        for name, reason in failed_or_skipped[:8]:
+        for name, reason in failed_or_skipped[-8:]:
             lines.append(f"- [!] {name}: {reason}")
     lines.append("")
     lines.append("### In Progress")

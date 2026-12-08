@@ -20,7 +20,7 @@
   --trainer-fallback-success: #22c55e;
   --trainer-fallback-warning: #f59e0b;
   --trainer-fallback-danger: #ef4444;
-  --trainer-fallback-focus-ring: rgba(236, 238, 242, 0.22);
+  --trainer-fallback-focus-ring: rgba(236, 238, 242, 0.68);
   --trainer-fallback-link: #60a5fa;
   --trainer-fallback-overlay: rgba(20, 21, 24, 0.78);
   --trainer-fallback-shadow-soft: 0 4px 16px rgba(0, 0, 0, 0.28);
@@ -92,7 +92,7 @@
   --trainer-fallback-success: #16a34a;
   --trainer-fallback-warning: #d97706;
   --trainer-fallback-danger: #dc2626;
-  --trainer-fallback-focus-ring: rgba(22, 24, 29, 0.18);
+  --trainer-fallback-focus-ring: rgba(22, 24, 29, 0.65);
   --trainer-fallback-link: #2563eb;
   --trainer-fallback-overlay: rgba(255, 255, 255, 0.82);
   --trainer-fallback-shadow-soft: 0 4px 16px rgba(15, 23, 42, 0.07);
@@ -130,7 +130,7 @@ body {
   --success: var(--vscode-testing-iconPassed, var(--trainer-fallback-success));
   --warning: var(--vscode-editorWarning-foreground, var(--trainer-fallback-warning));
   --danger: var(--vscode-editorError-foreground, var(--trainer-fallback-danger));
-  --focus-ring: color-mix(in srgb, var(--fg-0) 20%, transparent);
+  --focus-ring: var(--vscode-focusBorder, color-mix(in srgb, var(--fg-0) 68%, transparent));
   --overlay: var(--vscode-editorWidget-background, var(--vscode-quickInput-background, var(--trainer-fallback-overlay)));
   --shadow-soft: var(--trainer-fallback-shadow-soft);
   --shadow-md: var(--trainer-fallback-shadow-md);

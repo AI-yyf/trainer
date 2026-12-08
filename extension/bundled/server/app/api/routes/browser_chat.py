@@ -20,6 +20,8 @@ narrow, bearer-authenticated proxy:
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import logging
 import os
@@ -165,8 +167,6 @@ _RESOURCE_SEARCH_FIELDS = (
 _USER_PROFILE_FIELDS = (
     "session_id",
     "sessionId",
-    "owner_id",
-    "ownerId",
     "name",
     "background",
     "long_term_goals",
@@ -583,6 +583,12 @@ def _apply_browser_coaching_fields(payload: dict[str, Any], body: dict[str, Any]
             if kind != "image" or mime_type not in _ALLOWED_IMAGE_MIMES or not data_b64:
                 continue
             if len(data_b64) > 240_000:
+                continue
+            try:
+                decoded = base64.b64decode(data_b64, validate=True)
+            except (ValueError, binascii.Error):
+                continue
+            if not decoded or len(decoded) > 180_000:
                 continue
             att: dict[str, str] = {
                 "id": str(item.get("id") or f"img-{idx + 1}").strip()[:64],

@@ -727,6 +727,7 @@ class CoachAgentLoop:
             if index >= self.max_steps:
                 if reopened is not None:
                     yield _with_turn_telemetry(self._reopened_answer_final(reopened))
+                    self._schedule_memory_hook(history, reason="milestone")
                     return
                 summary, next_step = _build_step_limit_recovery(
                     previous_step,
@@ -742,6 +743,7 @@ class CoachAgentLoop:
                     "next_step": next_step,
                     "stop_reason": "max_steps",
                 })
+                self._schedule_memory_hook(history, reason="max_steps")
                 return
             if cancel_event is not None and cancel_event.is_set():
                 raise asyncio.CancelledError
@@ -1353,14 +1355,7 @@ class CoachAgentLoop:
                     "stop_reason": "completed",
                     **({"truncated": True} if is_truncated_stop(stream_stop_reason) else {}),
                 })
-                schedule_memory_extraction_hook(
-                    messages=history,
-                    extra=self._extra(),
-                    runtime=self.context.runtime,
-                    workspace_id=self.context.workspace_id,
-                    session_id=self.context.session_id or "",
-                    reason="milestone",
-                )
+                self._schedule_memory_hook(history, reason="milestone")
                 return
 
             continuation_prefix = ""
@@ -1392,6 +1387,7 @@ class CoachAgentLoop:
                     "next_step": next_step,
                     "stop_reason": "no_progress",
                 })
+                self._schedule_memory_hook(history, reason="no_progress")
                 return
             last_tool_calls_signature = tool_calls_signature
 
@@ -1455,6 +1451,7 @@ class CoachAgentLoop:
                     "confidence": finalize_data["confidence"],
                     "evidence": finalize_data["evidence"],
                 })
+                self._schedule_memory_hook(history, reason="milestone")
                 return
 
             current_tool_results_signature = _tool_results_signature(step.tool_results)
@@ -1478,6 +1475,7 @@ class CoachAgentLoop:
                     "next_step": next_step,
                     "stop_reason": "no_progress",
                 })
+                self._schedule_memory_hook(history, reason="no_progress")
                 return
             if current_tool_results_signature:
                 last_tool_results_signature = current_tool_results_signature
@@ -1487,6 +1485,18 @@ class CoachAgentLoop:
             index += 1
 
     # ---- helpers -----------------------------------------------------------
+
+    def _schedule_memory_hook(
+        self, history: list[dict[str, Any]], *, reason: str = "milestone"
+    ) -> None:
+        schedule_memory_extraction_hook(
+            messages=history,
+            extra=self._extra(),
+            runtime=self.context.runtime,
+            workspace_id=self.context.workspace_id,
+            session_id=self.context.session_id or "",
+            reason=reason,
+        )
 
     def _continue_required_plan_save(
         self,
@@ -1730,6 +1740,15 @@ class CoachAgentLoop:
                         "result": skipped_result,
                         "step": step.index,
                     }
+                    step.tool_results.append(
+                        {
+                            "id": skipped_id,
+                            "name": skipped_name,
+                            "arguments": call.get("arguments"),
+                            "result": skipped_result,
+                            "duration_ms": 0,
+                        }
+                    )
                     history.append(_tool_message(skipped_id, skipped_name, skipped_result))
                 append_steering_messages(history, steered)
                 return
@@ -1783,6 +1802,8 @@ class CoachAgentLoop:
             ordered_results: list[tuple[str, str, Any, Any, dict[str, Any], int] | None] = [
                 None
             ] * len(tool_calls)
+            yielded_positions: set[int] = set()
+            steered_mid: list[str] = []
             try:
                 for completed_fut in asyncio.as_completed(tasks):
                     pos, tool_id, tool_name, arguments, tool_result, duration_ms = await completed_fut
@@ -1795,6 +1816,7 @@ class CoachAgentLoop:
                         ui_details,
                         duration_ms,
                     )
+                    yielded_positions.add(pos)
                     yield {
                         "type": "tool_result",
                         "id": tool_id,
@@ -1804,16 +1826,57 @@ class CoachAgentLoop:
                         "step": step.index,
                         "duration_ms": duration_ms,
                     }
+                    steered_mid = drain_steering_messages(self.context)
+                    if steered_mid:
+                        for task in tasks:
+                            if not task.done():
+                                task.cancel()
+                        await asyncio.gather(*tasks, return_exceptions=True)
+                        for idx_pos, task in enumerate(tasks):
+                            if ordered_results[idx_pos] is not None:
+                                continue
+                            if task.done() and not task.cancelled() and task.exception() is None:
+                                _p, tid, tname, targs, tres, dur = task.result()
+                                t_llm, t_ui = split_tool_result_channels(tname, tres)
+                                ordered_results[idx_pos] = (tid, tname, targs, t_llm, t_ui, dur)
+                                continue
+                            call_item = tool_calls[idx_pos]
+                            s_name = str(call_item.get("name") or "")
+                            s_id = str(call_item.get("id") or s_name)
+                            s_res = {
+                                "ok": False,
+                                "skipped": True,
+                                "detail": "Skipped because the learner sent a steering message.",
+                            }
+                            ordered_results[idx_pos] = (
+                                s_id,
+                                s_name,
+                                call_item.get("arguments"),
+                                s_res,
+                                s_res,
+                                0,
+                            )
+                        break
             except BaseException:
                 for task in tasks:
                     if not task.done():
                         task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
                 raise
-            for entry in ordered_results:
+            for idx_pos, entry in enumerate(ordered_results):
                 if entry is None:
                     continue
                 tool_id, tool_name, arguments, llm_content, ui_details, duration_ms = entry
+                if idx_pos not in yielded_positions:
+                    yield {
+                        "type": "tool_result",
+                        "id": tool_id,
+                        "name": tool_name,
+                        "ok": bool(ui_details.get("ok")) if isinstance(ui_details, dict) else True,
+                        "result": ui_details,
+                        "step": step.index,
+                        "duration_ms": duration_ms,
+                    }
                 step.tool_results.append(
                     {
                         "id": tool_id,
@@ -1824,6 +1887,8 @@ class CoachAgentLoop:
                     }
                 )
                 history.append(_tool_message(tool_id, tool_name, llm_content))
+            if steered_mid:
+                append_steering_messages(history, steered_mid)
             return
 
         for call_idx, call in enumerate(tool_calls):

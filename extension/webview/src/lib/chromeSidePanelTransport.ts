@@ -1,12 +1,16 @@
 import { trainerCommands } from "../../../../shared/src/commands";
 import { normalizeUserRelationshipMaturity } from "../../../../shared/src/models";
-import type { TrainerResourceOperationKind } from "../../../../shared/src/protocol";
+import {
+  normalizeTurnMemoryUpdates,
+  type TrainerResourceOperationKind,
+} from "../../../../shared/src/protocol";
 import {
   asRecord,
   mergeCanonicalUserProfile,
   normalizeCrossDomainCapabilityOverview,
   normalizeGlobalUserProfile,
   normalizeIdentityFilesSnapshot,
+  normalizeLatestTokenUsage,
   normalizePersonalMemoryItems,
 } from "../../../../shared/src/snapshotMapper";
 import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalog";
@@ -42,7 +46,6 @@ import type {
   SidePanelProject,
   SidePanelProjectsPayload,
   StreamMessageRequest,
-  TurnMemoryUpdate,
   WebviewAction,
 } from "./types";
 
@@ -419,45 +422,6 @@ function resolveCurrentLanguage(persisted: PersistedWorkbenchState | undefined):
   if (persisted?.composerLanguage) return persisted.composerLanguage;
   if (typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("zh")) return "zh-CN";
   return "en-US";
-}
-
-function normalizeSidePanelLatestTokenUsage(value: unknown): LatestTokenUsage | undefined {
-  const rec = asRecord(value);
-  if (!rec) return undefined;
-  const promptTokens = finiteNumber(rec.promptTokens ?? rec.prompt_tokens);
-  const completionTokens = finiteNumber(rec.completionTokens ?? rec.completion_tokens);
-  const cachedTokens = finiteNumber(rec.cachedTokens ?? rec.cached_tokens) ?? 0;
-  const totalTokens =
-    finiteNumber(rec.totalTokens ?? rec.total_tokens) ?? ((promptTokens ?? 0) + (completionTokens ?? 0));
-  if (promptTokens === undefined && completionTokens === undefined && totalTokens <= 0) return undefined;
-  const model = nonEmptyString(rec.model);
-  const updatedAt = nonEmptyString(rec.updatedAt ?? rec.updated_at);
-  return {
-    promptTokens: Math.max(0, Math.floor(promptTokens ?? 0)),
-    completionTokens: Math.max(0, Math.floor(completionTokens ?? 0)),
-    cachedTokens: Math.max(0, Math.floor(cachedTokens)),
-    totalTokens: Math.max(0, Math.floor(totalTokens)),
-    ...(model ? { model } : {}),
-    ...(updatedAt ? { updatedAt } : {}),
-  };
-}
-
-function normalizeSidePanelTurnMemoryUpdates(value: unknown): TurnMemoryUpdate[] | undefined {
-  if (!Array.isArray(value) || value.length === 0) return undefined;
-  const items: TurnMemoryUpdate[] = [];
-  for (const entry of value) {
-    const rec = asRecord(entry);
-    const id = nonEmptyString(rec?.id);
-    const content = nonEmptyString(rec?.content);
-    if (!rec || !id || !content) continue;
-    items.push({
-      id,
-      kind: nonEmptyString(rec.kind) ?? "preference",
-      content,
-      action: rec.action === "updated" ? "updated" : "added",
-    });
-  }
-  return items.length > 0 ? items : undefined;
 }
 
 function finalizeBootstrapPayload(
@@ -1424,7 +1388,7 @@ export function createChromeSidePanelTransport(
       const payload = finalizeBootstrapPayload(basePayload, {
         overlay: userOverlay,
         thinkingConfigFallback: workspaceProviderRecord?.thinkingConfig ?? workspaceProviderRecord?.thinking_config,
-        latestTokenUsage: normalizeSidePanelLatestTokenUsage(
+        latestTokenUsage: normalizeLatestTokenUsage(
           snapshot.latest_token_usage ?? snapshot.latestTokenUsage,
         ),
       });
@@ -1751,7 +1715,7 @@ export function createChromeSidePanelTransport(
           sawTerminalFrame = true;
           const responseObj = asRecord(parsed.response);
           const inlineSnapshot = asRecord(responseObj?.snapshot);
-          const latestTokenUsage = normalizeSidePanelLatestTokenUsage(
+          const latestTokenUsage = normalizeLatestTokenUsage(
             parsed.latest_token_usage ??
               parsed.latestTokenUsage ??
               responseObj?.latest_token_usage ??
@@ -1759,8 +1723,9 @@ export function createChromeSidePanelTransport(
               inlineSnapshot?.latest_token_usage ??
               inlineSnapshot?.latestTokenUsage,
           );
-          const memoryUpdates = normalizeSidePanelTurnMemoryUpdates(
+          const memoryUpdates = normalizeTurnMemoryUpdates(
             parsed.memory_updates ?? parsed.memoryUpdates ?? responseObj?.memory_updates ?? responseObj?.memoryUpdates,
+            { defaultKind: "preference" },
           );
           const reasoningDurationMs = finiteNumber(
             parsed.reasoning_duration_ms ??

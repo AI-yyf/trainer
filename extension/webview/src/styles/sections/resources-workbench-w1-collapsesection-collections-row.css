@@ -170,7 +170,7 @@
 
 .resources-knowledge__url-import-field input:focus-visible,
 .resources-knowledge__url-import-field select:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -328,7 +328,7 @@
 }
 
 .resources-knowledge__organize-field input:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -472,7 +472,7 @@
 }
 
 .resources-knowledge__folder-toggle:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -566,7 +566,7 @@
 }
 
 .resources-knowledge__folder-prompt-field input:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -1060,7 +1060,7 @@
 }
 
 .resources-inline-rename__input:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 0;
 }
 

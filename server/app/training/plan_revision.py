@@ -17,10 +17,10 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, cast
 
+from ..core.model_domains.foundations_and_provider import utc_now_iso
 from ..core.models import LearningPlan, TrainingPlanBinding
 from ..core.workspace_live_identity import formal_plan_is_live_runtime_identity
 from ..db.sqlite import open_sqlite_connection
@@ -41,7 +41,7 @@ CREATE INDEX IF NOT EXISTS idx_plan_revisions
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return utc_now_iso()
 
 
 class PlanRevisionConflict(Exception):

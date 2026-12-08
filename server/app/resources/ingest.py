@@ -21,6 +21,7 @@ from .canonical import (
     html_to_markdown,
     html_to_text,
     optional_import,
+    read_bounded_local_bytes,
     read_epub_package,
     read_zip_member_bounded,
 )
@@ -801,7 +802,7 @@ def _extract_image_stub(request: IngestionRequest, *, vision_enabled: bool) -> t
         raw = request.content
     elif request.content is None:
         try:
-            raw = Path(request.source_uri).read_bytes()
+            raw = read_bounded_local_bytes(Path(request.source_uri))
         except OSError:
             raw = None
     if raw:

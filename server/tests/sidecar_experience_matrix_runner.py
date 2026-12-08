@@ -78,7 +78,7 @@ async def _run_matrix() -> dict[str, Any]:
         runtime = app.state.runtime
         transport = httpx.ASGITransport(app=app)
 
-        async with httpx.AsyncClient(transport=transport, base_url="https://sidecar.test") as client:
+        async with httpx.AsyncClient(transport=transport, base_url="https://localhost") as client:
             # 1. Session LRU bounding + SQLite rehydration
             created_sessions: list[str] = []
             total_to_create = MAX_RESIDENT_SESSIONS + 6

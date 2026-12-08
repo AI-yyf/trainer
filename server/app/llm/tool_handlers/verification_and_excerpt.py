@@ -1321,10 +1321,16 @@ def _persist_practice_verification_result(
             if str(item).strip()
         ]
     raw_assistance = args.get("assistance_level") or current_file.get("assistance_level")
+    from ...training.evidence import resolve_recall_assistance_level
+
     assistance_level = (
-        str(raw_assistance).strip()
-        if isinstance(raw_assistance, str) and str(raw_assistance).strip()
-        else None
+        resolve_recall_assistance_level(runtime, workspace_id, card_id, raw_assistance)
+        if runtime is not None and card_id
+        else (
+            str(raw_assistance).strip()
+            if isinstance(raw_assistance, str) and str(raw_assistance).strip()
+            else None
+        )
     )
     try:
         workspace_update = memory_service.record_training_practice_evaluation_result(

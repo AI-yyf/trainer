@@ -22,6 +22,7 @@ class CheckCommand:
     cwd: str | None = None
     required: bool = True
     env: dict[str, str] = field(default_factory=dict)
+    project_root: str | None = None
 
 
 @dataclass(slots=True)

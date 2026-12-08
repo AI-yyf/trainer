@@ -752,7 +752,7 @@ function useAppFoundation() {
                 message.role === "user" ? "已复制到剪贴板。" : "这条教练回复已复制到剪贴板。",
               )
             : appUiCopy(layout.composerLanguage, "复制失败,请重试。"),
-        });
+        }, "coach");
         return;
       }
       if (action === "export-markdown" || action === "export-pdf") {
@@ -770,6 +770,7 @@ function useAppFoundation() {
               renderPdfBlob: async (payload) =>
                 (await requireBrowserPreviewAdapter()).renderBrowserPreviewExportPdf(payload),
             }),
+            "coach",
           );
           return;
         }
@@ -816,19 +817,19 @@ function useAppFoundation() {
                 result.failedUploadCount > 0
                   ? appUiCopy(layout.composerLanguage, "这条回复没有存进资料库,请重试。")
                   : appUiCopy(layout.composerLanguage, "已把这条回复存入资料库。"),
-            });
+            }, "coach");
           } else {
             await requestCoachReplyUpload(message);
             setOperationMessage({
               tone: "success",
               message: appUiCopy(layout.composerLanguage, "已把这条回复存入资料库。"),
-            });
+            }, "coach");
           }
         } catch (error) {
           setOperationMessage({
             tone: "error",
             message: `${appUiCopy(layout.composerLanguage, "这条回复没有存进资料库,请重试。")} ${sanitizeErrorSurfaceText(error instanceof Error ? error.message : String(error), layout.composerLanguage)}`,
-          });
+          }, "coach");
         } finally {
           finishPendingMessageAction();
         }
@@ -863,12 +864,12 @@ function useAppFoundation() {
           if (currentScope()) setOperationMessage({
             tone: "success",
             message: appUiCopy(layout.composerLanguage, "备课简报已存入资料库。"),
-          });
+          }, "coach");
         } catch (error) {
           if (currentScope()) setOperationMessage({
             tone: "error",
             message: `${appUiCopy(layout.composerLanguage, "这份回复没有生成备课简报。")} ${sanitizeErrorSurfaceText(error instanceof Error ? error.message : String(error), layout.composerLanguage)}`,
-          });
+          }, "coach");
         } finally {
           finishPendingMessageAction();
         }
@@ -904,7 +905,7 @@ function useAppFoundation() {
         setOperationMessage({
           tone: "error",
           message: sanitizeErrorSurfaceText(error instanceof Error ? error.message : String(error), layout.composerLanguage),
-        });
+        }, "coach");
       } finally {
         finishPendingMessageAction();
       }
@@ -1452,7 +1453,7 @@ function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
         setOperationMessage({
           tone: "info",
           message: workspaceSessionBlockMessage ?? blockedComposerGuidance,
-        });
+        }, "coach");
         return;
       }
 
@@ -1460,7 +1461,7 @@ function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
         setOperationMessage({
           tone: "info",
           message: blockedComposerGuidance,
-        });
+        }, "coach");
         return;
       }
 
@@ -1521,7 +1522,7 @@ function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
       return;
     }
     if (!providerCanCoachNow || providerBlockReason) {
-      setOperationMessage({ tone: "info", message: blockedComposerGuidance });
+      setOperationMessage({ tone: "info", message: blockedComposerGuidance }, "coach");
       return;
     }
     // The minted card is inline in the conversation: land on Chat instead of
@@ -2016,7 +2017,7 @@ export function App() {
             setOperationMessage({
               tone: "error",
               message: recoverableFailureMessage("operation", layout.composerLanguage),
-            });
+            }, "coach");
           });
         return;
       }
@@ -2051,7 +2052,7 @@ export function App() {
             setOperationMessage({
               tone: "error",
               message: recoverableFailureMessage("operation", layout.composerLanguage),
-            });
+            }, "coach");
           });
         return;
       }

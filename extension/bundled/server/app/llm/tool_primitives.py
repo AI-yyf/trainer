@@ -207,7 +207,11 @@ _LIBRARY_EXEC_FORBIDDEN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         "Irreversible cleanup commands (git clean / shred) are forbidden in library_exec.",
     ),
     (
-        re.compile(r"(?:^|[;&|\n`$(]\s*)ln\s+|\bos\.symlink\s*\(", re.IGNORECASE),
+        re.compile(
+            r"(?:^|[;&|\n`$(]\s*|(?:xargs|env|command)\s+)(?:['\"]?/(?:bin|usr/bin)/)?['\"]?ln['\"]?(?:\s|$)"
+            r"|\b(?:os\.(?:symlink|link)|Path\([^)]*\)\.(?:symlink_to|hardlink_to))\s*\(",
+            re.IGNORECASE,
+        ),
         "Creating symlinks is forbidden in library_exec to prevent sandbox path escapes.",
     ),
     (
@@ -955,6 +959,12 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
     for secret_root in secret_data_roots:
         _emit_rule(f'(deny file-read* (subpath "{_sbpl_escape(secret_root)}"))')
 
+    for extra_deny in ("/Volumes", "/Network", "/private/var/root", "/private/tmp", "/tmp"):
+        cand_extra = _lexical_norm_path(extra_deny)
+        if _is_within_lexical(cand_extra, resolved_lib) or _is_within_lexical(resolved_lib, cand_extra):
+            continue
+        _emit_rule(f'(deny file-read* (subpath "{_sbpl_escape_str(cand_extra)}"))')
+
     _emit_rule(f'(allow file-read* (subpath "{lib_escaped}"))')
     for runtime_root_raw in {sys.prefix, sys.base_prefix}:
         if not runtime_root_raw:
@@ -983,6 +993,16 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
             # emitted above, and re-emitting it here is exactly what outranks the project deny
             # for the library subtree. The protected-library denies appended below still win.
             lines.append(f'(allow file-read* (subpath "{lib_escaped}"))')
+        for runtime_root_raw in {sys.prefix, sys.base_prefix}:
+            if not runtime_root_raw:
+                continue
+            runtime_root = _lexical_norm_path(runtime_root_raw)
+            if (
+                runtime_root != resolved_proj
+                and _is_within_lexical(resolved_proj, runtime_root)
+                and (runtime_root / "pyvenv.cfg").is_file()
+            ):
+                lines.append(f'(allow file-read* (subpath "{_sbpl_escape_str(runtime_root)}"))')
 
     # Recoverable deletions and protected library areas (Identity/, .trainer/runtime)
     # are never writable inside library_exec; runtime storage is also read-denied.
@@ -1246,11 +1266,7 @@ def _build_sandboxed_exec_argv(
             mounted_targets.add(str(guard_dir))
             argv.extend(["--ro-bind", str(guard_dir), str(guard_dir)])
         if resolved_proj is not None and resolved_proj != resolved_lib:
-            if (
-                not _is_within_root(resolved_lib, resolved_proj)
-                and not _is_within_root(resolved_proj, resolved_lib)
-                and resolved_proj.exists()
-            ):
+            if not _is_within_root(resolved_proj, resolved_lib) and resolved_proj.exists():
                 mounted_targets.add(str(resolved_proj))
                 if resolved_proj.is_dir():
                     empty_readonly_dir = resolved_lib / ".trainer-runtime" / "empty-readonly"

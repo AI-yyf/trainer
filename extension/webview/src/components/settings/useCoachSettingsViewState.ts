@@ -180,7 +180,7 @@ export function useCoachSettingsViewState({
     message?: TrainerOperationMessage,
     surface?: OperationMessageSurface,
   ): void => {
-    const resolvedSurface = resolveOperationMessageSurface(message, surface);
+    const resolvedSurface = resolveOperationMessageSurface(message, surface ?? "settings");
     useWorkbenchState.getState().setOperationMessage(
       message ? sanitizeOperationFailureMessage(message, language) : undefined,
       resolvedSurface,

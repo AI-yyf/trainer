@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { trainerCommands } from "../../../../../shared/src/commands";
 import type { ComposerLanguage } from "../../lib/types";
 import { postMessage as postWebviewMessage, subscribeToHostMessages } from "../../lib/vscode";
+import { CheckMarkIcon } from "../icons/CoachIcons";
 import { browserCaptureSettingsCopy, formatBrowserCookieStatusSummary } from "./coachSettingsHelpers";
 
 type WizardCookieStatus = Parameters<typeof formatBrowserCookieStatusSummary>[1];
@@ -485,7 +486,10 @@ export function BrowserExtensionWizardCard({
           </span>
         ) : step1Done ? (
           <span className="browser-wizard__status browser-wizard__status--waiting">
-            ◌ {copy.statusWaitingDrop}
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2.5 2.5" aria-hidden="true">
+              <circle cx="8" cy="8" r="4.8" />
+            </svg>{" "}
+            {copy.statusWaitingDrop}
           </span>
         ) : null}
       </div>
@@ -494,7 +498,11 @@ export function BrowserExtensionWizardCard({
       <ol className="browser-wizard__steps">
         <li className={`browser-wizard__step${step1Done || extensionPaired ? " is-done" : ""}`}>
           <span className="browser-wizard__step-title">
-            {step1Done || extensionPaired ? "✓ " : ""}
+            {step1Done || extensionPaired ? (
+              <>
+                <CheckMarkIcon size={12} aria-hidden="true" />{" "}
+              </>
+            ) : null}
             {copy.step1Title}
           </span>
           <div className="browser-wizard__step-actions">
@@ -545,7 +553,15 @@ export function BrowserExtensionWizardCard({
                 onClick={() => handleCopyText(installReceipt.zipPath!)}
               >
                 <code>{installReceipt.zipPath}</code>
-                <span>{copiedValue === installReceipt.zipPath ? `✓ ${copy.copyDone}` : ""}</span>
+                <span>
+                  {copiedValue === installReceipt.zipPath ? (
+                    <>
+                      <CheckMarkIcon size={12} aria-hidden="true" /> {copy.copyDone}
+                    </>
+                  ) : (
+                    ""
+                  )}
+                </span>
               </button>
             </div>
           ) : null}
@@ -553,7 +569,11 @@ export function BrowserExtensionWizardCard({
 
         <li className={`browser-wizard__step${extensionPaired ? " is-done" : ""}`}>
           <span className="browser-wizard__step-title">
-            {extensionPaired ? "✓ " : ""}
+            {extensionPaired ? (
+              <>
+                <CheckMarkIcon size={12} aria-hidden="true" />{" "}
+              </>
+            ) : null}
             {copy.step2Title}
           </span>
           <div className="browser-wizard__drag-diagram" aria-hidden="false">
@@ -583,7 +603,15 @@ export function BrowserExtensionWizardCard({
                 onClick={() => handleCopyText(url)}
               >
                 <code>{url}</code>
-                <span>{copiedValue === url ? `✓ ${copy.copyDone}` : ""}</span>
+                <span>
+                  {copiedValue === url ? (
+                    <>
+                      <CheckMarkIcon size={12} aria-hidden="true" /> {copy.copyDone}
+                    </>
+                  ) : (
+                    ""
+                  )}
+                </span>
               </button>
             ))}
             <button
@@ -608,7 +636,15 @@ export function BrowserExtensionWizardCard({
               onClick={() => handleCopyText(fallbackFolderPath)}
             >
               <code>{fallbackFolderPath}</code>
-              <span>{copiedValue === fallbackFolderPath ? `✓ ${copy.copyDone}` : ""}</span>
+              <span>
+                {copiedValue === fallbackFolderPath ? (
+                  <>
+                    <CheckMarkIcon size={12} aria-hidden="true" /> {copy.copyDone}
+                  </>
+                ) : (
+                  ""
+                )}
+              </span>
             </button>
           </details>
         </li>

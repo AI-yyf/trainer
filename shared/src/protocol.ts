@@ -512,24 +512,39 @@ export type TrainerMessagePart =
   | ChecklistPart
   | AlertPart;
 
+export interface NormalizeTurnMemoryUpdatesOptions {
+  defaultKind?: string;
+  allowGeneratedId?: boolean;
+  sanitizeText?: (raw: unknown) => string;
+}
+
 export function normalizeTurnMemoryUpdates(
   value: unknown,
+  options?: NormalizeTurnMemoryUpdatesOptions,
 ): TurnMemoryUpdate[] | undefined {
   if (!Array.isArray(value) || value.length === 0) {
     return undefined;
   }
+  const defaultKind = options?.defaultKind ?? "teaching_insight";
+  const allowGeneratedId = options?.allowGeneratedId === true;
+  const sanitizeText = options?.sanitizeText;
   const updates: TurnMemoryUpdate[] = [];
   for (const entry of value) {
     const row = asObjectRecord(entry);
     if (!row) {
       continue;
     }
-    const id = asString(row.id)?.trim();
-    const content = asString(row.content)?.trim();
-    if (!id || !content) {
+    const rawContent = sanitizeText ? sanitizeText(row.content) : asString(row.content);
+    const content = (rawContent ?? "").trim();
+    if (!content) {
       continue;
     }
-    const kind = asString(row.kind)?.trim() || "teaching_insight";
+    const rawId = asString(row.id)?.trim();
+    const id = rawId || (allowGeneratedId ? `mem-${updates.length}` : "");
+    if (!id) {
+      continue;
+    }
+    const kind = asString(row.kind)?.trim() || defaultKind;
     const rawAction = asString(row.action)?.trim().toLowerCase();
     const action: TurnMemoryUpdate["action"] =
       rawAction === "updated" ? "updated" : "added";

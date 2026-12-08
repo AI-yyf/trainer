@@ -14,6 +14,8 @@ import inspect
 import json
 import logging
 import re
+import threading
+from collections import OrderedDict
 from typing import Any
 
 logger = logging.getLogger("trainer.llm.harness")
@@ -52,7 +54,9 @@ _DEFAULT_MEMORY_EXTRACTION_PROMPT = (
 )
 
 
-_RECENT_EXTRACTED_TURN_DIGESTS: set[str] = set()
+_MAX_EXTRACTED_DIGEST_LRU = 256
+_STATE_LOCK = threading.Lock()
+_RECENT_EXTRACTED_TURN_DIGESTS: OrderedDict[str, None] = OrderedDict()
 _EXTRACTION_STATS: dict[str, Any] = {
     "attempts": 0,
     "succeeded": 0,
@@ -66,23 +70,25 @@ _EXTRACTION_STATS: dict[str, Any] = {
 
 def get_memory_extraction_stats() -> dict[str, Any]:
     """Return a snapshot of in-process background memory-extraction telemetry."""
-    return dict(_EXTRACTION_STATS)
+    with _STATE_LOCK:
+        return dict(_EXTRACTION_STATS)
 
 
 def reset_memory_extraction_stats() -> None:
     """Reset in-process extraction counters and digest cache (for tests/diagnostics)."""
-    _RECENT_EXTRACTED_TURN_DIGESTS.clear()
-    _EXTRACTION_STATS.update(
-        {
-            "attempts": 0,
-            "succeeded": 0,
-            "saved_items": 0,
-            "parse_failures": 0,
-            "provider_failures": 0,
-            "persist_failures": 0,
-            "last_error": "",
-        }
-    )
+    with _STATE_LOCK:
+        _RECENT_EXTRACTED_TURN_DIGESTS.clear()
+        _EXTRACTION_STATS.update(
+            {
+                "attempts": 0,
+                "succeeded": 0,
+                "saved_items": 0,
+                "parse_failures": 0,
+                "provider_failures": 0,
+                "persist_failures": 0,
+                "last_error": "",
+            }
+        )
 
 
 def _head_tail_trim(text: str, max_chars: int) -> str:
@@ -242,8 +248,10 @@ async def _default_llm_memory_extraction(
     seen_hashes = extra_map.get("_extracted_memory_turn_digests")
     if isinstance(seen_hashes, set) and digest in seen_hashes:
         return None
-    if digest in _RECENT_EXTRACTED_TURN_DIGESTS:
-        return None
+    with _STATE_LOCK:
+        if digest in _RECENT_EXTRACTED_TURN_DIGESTS:
+            _RECENT_EXTRACTED_TURN_DIGESTS.move_to_end(digest)
+            return None
 
     provider_svc = None
     ws_provider_resolver = getattr(resolved_runtime, "workspace_provider_service", None)
@@ -277,7 +285,8 @@ async def _default_llm_memory_extraction(
         logger.debug("Provider credential probe failed in memory extraction hook: %s", exc)
         return None
 
-    _EXTRACTION_STATS["attempts"] += 1
+    with _STATE_LOCK:
+        _EXTRACTION_STATS["attempts"] += 1
     try:
         raw_reply = chat_fn(
             [
@@ -290,21 +299,24 @@ async def _default_llm_memory_extraction(
         if inspect.isawaitable(raw_reply):
             raw_reply = await raw_reply
     except Exception as exc:
-        _EXTRACTION_STATS["provider_failures"] += 1
-        _EXTRACTION_STATS["last_error"] = f"provider_error:{type(exc).__name__}"
+        with _STATE_LOCK:
+            _EXTRACTION_STATS["provider_failures"] += 1
+            _EXTRACTION_STATS["last_error"] = f"provider_error:{type(exc).__name__}"
         logger.warning("Default async memory extraction failed (%s): %s", reason, exc)
         return None
     if not isinstance(raw_reply, str):
-        _EXTRACTION_STATS["provider_failures"] += 1
-        _EXTRACTION_STATS["last_error"] = "non_string_reply"
+        with _STATE_LOCK:
+            _EXTRACTION_STATS["provider_failures"] += 1
+            _EXTRACTION_STATS["last_error"] = "non_string_reply"
         return None
 
     # Validate JSON before recording the dedup digest so transient provider or
     # malformed responses never poison future retries of the same excerpt.
     parsed_raw, parse_ok = _decode_json_array_resilient(raw_reply)
     if not parse_ok or parsed_raw is None:
-        _EXTRACTION_STATS["parse_failures"] += 1
-        _EXTRACTION_STATS["last_error"] = "invalid_extraction_json"
+        with _STATE_LOCK:
+            _EXTRACTION_STATS["parse_failures"] += 1
+            _EXTRACTION_STATS["last_error"] = "invalid_extraction_json"
         logger.warning(
             "Memory extraction returned unparseable JSON (%s, len=%d); leaving excerpt retryable.",
             reason,
@@ -312,12 +324,14 @@ async def _default_llm_memory_extraction(
         )
         return None
 
-    if len(_RECENT_EXTRACTED_TURN_DIGESTS) > 256:
-        _RECENT_EXTRACTED_TURN_DIGESTS.clear()
-    _RECENT_EXTRACTED_TURN_DIGESTS.add(digest)
-    if isinstance(seen_hashes, set):
-        seen_hashes.add(digest)
-    _EXTRACTION_STATS["succeeded"] += 1
+    with _STATE_LOCK:
+        _RECENT_EXTRACTED_TURN_DIGESTS[digest] = None
+        _RECENT_EXTRACTED_TURN_DIGESTS.move_to_end(digest)
+        while len(_RECENT_EXTRACTED_TURN_DIGESTS) > _MAX_EXTRACTED_DIGEST_LRU:
+            _RECENT_EXTRACTED_TURN_DIGESTS.popitem(last=False)
+        if isinstance(seen_hashes, set):
+            seen_hashes.add(digest)
+        _EXTRACTION_STATS["succeeded"] += 1
 
     candidates = _parse_extracted_memory_candidates(json.dumps(parsed_raw, ensure_ascii=False))
     if not candidates:

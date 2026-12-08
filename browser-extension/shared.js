@@ -3159,8 +3159,9 @@
   async function saveAutoReloadAttempt(attempt) {
     try {
       await chrome.storage.local.set({ [STORAGE_KEYS.autoReloadAttempt]: attempt || null });
+      return true;
     } catch (_error) {
-      /* ignore */
+      return false;
     }
   }
 

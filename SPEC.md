@@ -176,7 +176,7 @@ Remote-SSH E2E nightly + 远程验证面板（流式 + 停止 + 诚实中断态�
 | Agent Loop & Harness | ✅ | 单一 `_execute_turn_events` + Pi Harness + 8 正交原语 + byte-0 KV-Cache 前缀 + 严格压缩诚实性（`### Done` / `### Failed / Skipped` / `### Cognitive State / Misconceptions`） |
 | Identity & Personal Memory | ✅ | 跨项目 `IdentityService`（`<LibraryRoot>/Identity/SOUL.md` SSOT + `0o444` 只读投影）+ `PersonalMemoryService`（SQLite FTS5 + `EventLedger` + 非阻塞提取 + 行内记忆胶囊） |
 | Workspace Authority & Sandbox | ✅ | `<ProjectRoot>` 严格只读 + 六级权限梯度 + `library_exec` OS 内核沙箱（`sandbox-exec` / `bwrap`, fail-closed）+ checkpoint + `EventLedger` |
-| Library | ✅ | md-only：canonical Markdown 唯一产物，导出也是 md |
+| Library | ✅ | 规范化 Markdown 唯一检索产物（PDF 额外保留 `originals/` 阅读副本），导出为 md |
 | Search | ✅ | SQLite FTS5 + metadata filters |
 | Training | ✅ | FSRS + 单卡片状态机 + 尝试持久化 + 单调 `assistance_level` 合并 |
 | Session History | ✅ | 持久化时间线 + 行内重命名（`PATCH /session/{id}`）+ 删除（`DELETE /session/{id}`）+ 浏览器 Side Panel 对等 |
@@ -259,9 +259,9 @@ localhost sshd：exec / byte-exact read / search / sha256 hash
 
 Coach 默认工作在 inspect / annotate。destructive 需用户明确授权 + trash + checkpoint + ledger。
 
-## 11. 资料库 md-only
+## 11. 资料库规范 Markdown 与 PDF 副本
 
-资料库只有一种产物：**canonical Markdown**。不再有"预览 Tier"——任何支持格式在导入时就被解析成同一形状的 Markdown，资料库只展示、索引、打开 md。
+资料库以 **canonical Markdown** 为唯一索引、解析与笔记产物，不再有"预览 Tier"——非 PDF 格式导入即转为规范 Markdown，仅 PDF 在 `originals/` 下额外保留受控 `.pdf` 阅读副本。
 
 | 环节 | 规则 |
 |------|------|
@@ -269,7 +269,7 @@ Coach 默认工作在 inspect / annotate。destructive 需用户明确授权 + t
 | 捕获入口 | 资料库只有一个「添加到资料库」入口：先选来源（网页链接 / PDF 文件 / 扫码 PDF / GitHub / Gitee / GitLab），再选目标知识库（资料库文件夹），最后加入；仓库支持三个平台（`parse_source_repo`），扫码用平台自带 `BarcodeDetector`，不引入额外依赖 |
 | 导入 | DOCX / PPTX / HTML / PDF / 纯文本 → `build_canonical_document` → 统一标题、摘要、标签 |
 | 规范化 | `normalize_canonical_body`：唯一 H1、无重复标题行、无三连空行、无行尾空白、行尾统一 |
-| 落盘 | canonical Markdown 是唯一文件；原件不落盘（`originals/` 仅作为旧库遗留，成功写入后删除） |
+| 落盘 | 非 PDF 仅落盘 canonical Markdown（旧 `originals/` 在校验规范 Markdown 可读后删除）；PDF 同步保留 `originals/<resource_id>/<name>.pdf` 阅读副本 |
 | 打开 | 只开 canonical Markdown；没有"打开原件"动作；导出也是 md（`text/markdown`） |
 | 旧库迁移 | 先 dry-run 预览（数量 + 备份清单），再一次确认才执行；服务端先写备份清单再删原件；转换失败的资源被标记，原件保留 |
 

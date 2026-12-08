@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import re
+import sqlite3
+import threading
 import unicodedata
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -162,6 +165,7 @@ class PersonalMemoryService:
         self.ledger = ledger
         self.identity_service = identity_service
         self.default_owner_id = owner_id
+        self._write_lock = threading.RLock()
 
     def _resolve_owner(self, owner_id: str | None) -> str:
         cleaned = str(owner_id or self.default_owner_id).strip()
@@ -172,6 +176,28 @@ class PersonalMemoryService:
         if item is None or item.status != "active":
             raise KeyError(f"Unknown active personal memory item: {memory_id}")
         return item
+
+    def _ledger_transaction_for(
+        self,
+        connection: sqlite3.Connection | None,
+    ) -> sqlite3.Connection | None:
+        if connection is None or self.ledger is None:
+            return None
+        store = getattr(self.ledger, "_store", None)
+        if store is None:
+            return None
+        store_path = getattr(store, "_path", None)
+        repo_path = getattr(self.repository, "database_path", None)
+        if store_path is None or repo_path is None:
+            return None
+        if str(store_path) == ":memory:" or str(repo_path) == ":memory:":
+            return None
+        try:
+            if Path(store_path).resolve() == Path(repo_path).resolve():
+                return connection
+        except OSError:
+            return None
+        return None
 
     def _audit(
         self,
@@ -184,6 +210,7 @@ class PersonalMemoryService:
         before_state_ref: dict[str, Any] | None = None,
         after_state_ref: dict[str, Any] | None = None,
         audit_note: str = "",
+        transaction: sqlite3.Connection | None = None,
     ) -> None:
         if self.ledger is None:
             return
@@ -197,6 +224,7 @@ class PersonalMemoryService:
             before_state_ref=before_state_ref,
             after_state_ref=after_state_ref,
             audit_note=audit_note,
+            transaction=self._ledger_transaction_for(transaction),
         )
 
     def _materialize(self, *, owner_id: str, workspace_id: str = "") -> None:
@@ -551,138 +579,141 @@ class PersonalMemoryService:
         cleaned_scope = (scope or "global").strip() or "global"
         now = utc_now_iso()
 
-        # Consolidate exact or near-duplicate active items and supersede stale
-        # inferred memories when explicit/correction guidance updates the same topic.
-        if not supersede_id:
-            existing_items = self.repository.list_personal_memory_items(
-                resolved_owner,
-                kind=kind,
-                scope=cleaned_scope,
-                status="active",
-                limit=200,
-            )
-            norm_incoming_content = _normalize_memory_text(cleaned_content)
-            norm_incoming_title = _normalize_memory_text(cleaned_title)
-            incoming_rank = _PROVENANCE_RANK.get(provenance, 1)
-            for existing in existing_items:
-                norm_existing_content = _normalize_memory_text(existing.content)
-                norm_existing_title = _normalize_memory_text(existing.title)
-                exact_match = norm_existing_content == norm_incoming_content
-                similarity = 1.0 if exact_match else _memory_jaccard(cleaned_content, existing.content)
-                same_title = bool(norm_incoming_title and norm_incoming_title == norm_existing_title)
-                distinct_explicit_titles = bool(
-                    provenance == "explicit_user"
-                    and norm_incoming_title
-                    and norm_existing_title
-                    and norm_incoming_title != norm_existing_title
+        with self._write_lock, self.repository._connect(immediate=True) as connection:
+            # Consolidate exact or near-duplicate active items and supersede stale
+            # inferred memories when explicit/correction guidance updates the same topic.
+            if not supersede_id:
+                existing_items = self.repository.list_personal_memory_items(
+                    resolved_owner,
+                    kind=kind,
+                    scope=cleaned_scope,
+                    status="active",
+                    limit=5000,
                 )
-                containment = (
-                    (norm_existing_content in norm_incoming_content or norm_incoming_content in norm_existing_content)
-                    and min(len(norm_existing_content), len(norm_incoming_content))
-                    >= 0.6 * max(len(norm_existing_content), len(norm_incoming_content), 1)
-                )
-                if exact_match or (
-                    not distinct_explicit_titles
-                    and (similarity >= 0.65 or (same_title and similarity >= 0.40) or containment)
-                ):
-                    existing_rank = _PROVENANCE_RANK.get(existing.provenance, 1)
-                    merged_provenance: PersonalMemoryProvenance = (
-                        provenance if incoming_rank > existing_rank else existing.provenance
+                norm_incoming_content = _normalize_memory_text(cleaned_content)
+                norm_incoming_title = _normalize_memory_text(cleaned_title)
+                incoming_rank = _PROVENANCE_RANK.get(provenance, 1)
+                for existing in existing_items:
+                    norm_existing_content = _normalize_memory_text(existing.content)
+                    norm_existing_title = _normalize_memory_text(existing.title)
+                    exact_match = norm_existing_content == norm_incoming_content
+                    similarity = 1.0 if exact_match else _memory_jaccard(cleaned_content, existing.content)
+                    same_title = bool(norm_incoming_title and norm_incoming_title == norm_existing_title)
+                    distinct_explicit_titles = bool(
+                        provenance == "explicit_user"
+                        and norm_incoming_title
+                        and norm_existing_title
+                        and norm_incoming_title != norm_existing_title
                     )
-                    max_cap = 0.95 if merged_provenance == "model_inferred" else 1.0
-                    reinforced_conf = min(max_cap, max(existing.confidence, float(confidence)) + 0.05)
-                    merged_evidence = _merge_evidence_summary(
-                        existing.evidence_summary, evidence_summary
+                    containment = (
+                        (norm_existing_content in norm_incoming_content or norm_incoming_content in norm_existing_content)
+                        and min(len(norm_existing_content), len(norm_incoming_content))
+                        >= 0.6 * max(len(norm_existing_content), len(norm_incoming_content), 1)
                     )
-                    # Upgrade content in-place if the incoming statement is strictly richer
-                    # and comes from equal or stronger provenance.
-                    if (
-                        not exact_match
-                        and incoming_rank >= existing_rank
-                        and len(cleaned_content) > len(existing.content.strip())
+                    if exact_match or (
+                        not distinct_explicit_titles
+                        and (similarity >= 0.65 or (same_title and similarity >= 0.40) or containment)
                     ):
-                        self.update(
+                        existing_rank = _PROVENANCE_RANK.get(existing.provenance, 1)
+                        merged_provenance: PersonalMemoryProvenance = (
+                            provenance if incoming_rank > existing_rank else existing.provenance
+                        )
+                        max_cap = 0.95 if merged_provenance == "model_inferred" else 1.0
+                        reinforced_conf = min(max_cap, max(existing.confidence, float(confidence)) + 0.05)
+                        merged_evidence = _merge_evidence_summary(
+                            existing.evidence_summary, evidence_summary
+                        )
+                        # Upgrade content in-place if the incoming statement is strictly richer
+                        # and comes from equal or stronger provenance.
+                        if (
+                            not exact_match
+                            and incoming_rank >= existing_rank
+                            and len(cleaned_content) > len(existing.content.strip())
+                        ):
+                            self.update(
+                                existing.id,
+                                title=cleaned_title or existing.title,
+                                content=cleaned_content,
+                                evidence_summary=merged_evidence,
+                                confidence=reinforced_conf,
+                                workspace_id=source_workspace_id,
+                                session_id=source_session_id,
+                                owner_id=resolved_owner,
+                                actor=actor,
+                            )
+                        return self.confirm(
                             existing.id,
-                            title=cleaned_title or existing.title,
-                            content=cleaned_content,
-                            evidence_summary=merged_evidence,
                             confidence=reinforced_conf,
+                            evidence_summary=merged_evidence,
+                            provenance=merged_provenance,
                             workspace_id=source_workspace_id,
                             session_id=source_session_id,
                             owner_id=resolved_owner,
                             actor=actor,
                         )
-                    return self.confirm(
-                        existing.id,
-                        confidence=reinforced_conf,
-                        evidence_summary=merged_evidence,
-                        provenance=merged_provenance,
-                        workspace_id=source_workspace_id,
-                        session_id=source_session_id,
-                        owner_id=resolved_owner,
-                        actor=actor,
-                    )
-                # Conflict superseding: explicit/verified guidance or a coach correction
-                # with the same topic title replaces an older model-inferred guess.
-                if (
-                    same_title
-                    and existing.provenance == "model_inferred"
-                    and (incoming_rank >= 2 or kind == "coach_correction")
-                ):
-                    supersede_id = existing.id
-                    break
+                    # Conflict superseding: explicit/verified guidance or a coach correction
+                    # with the same topic title replaces an older model-inferred guess.
+                    if (
+                        same_title
+                        and existing.provenance == "model_inferred"
+                        and (incoming_rank >= 2 or kind == "coach_correction")
+                    ):
+                        supersede_id = existing.id
+                        break
 
-        item = PersonalMemoryItem(
-            id=memory_id or _make_memory_id(),
-            ownerId=resolved_owner,
-            kind=kind,
-            scope=cleaned_scope,
-            title=cleaned_title,
-            content=cleaned_content,
-            evidenceSummary=evidence_summary.strip(),
-            provenance=provenance,
-            confidence=max(0.0, min(1.0, float(confidence))),
-            status="active",
-            sourceWorkspaceId=source_workspace_id.strip(),
-            sourceSessionId=source_session_id.strip(),
-            createdAt=now,
-            updatedAt=now,
-        )
-
-        if supersede_id:
-            prior = self._require_active_item(supersede_id, owner_id=resolved_owner)
-            superseded_prior = prior.model_copy(
-                update={
-                    "status": "superseded",
-                    "superseded_by_id": item.id,
-                    "updated_at": now,
-                }
+            item = PersonalMemoryItem(
+                id=memory_id or _make_memory_id(),
+                ownerId=resolved_owner,
+                kind=kind,
+                scope=cleaned_scope,
+                title=cleaned_title,
+                content=cleaned_content,
+                evidenceSummary=evidence_summary.strip(),
+                provenance=provenance,
+                confidence=max(0.0, min(1.0, float(confidence))),
+                status="active",
+                sourceWorkspaceId=source_workspace_id.strip(),
+                sourceSessionId=source_session_id.strip(),
+                createdAt=now,
+                updatedAt=now,
             )
-            self.repository.save_personal_memory_item(superseded_prior)
+
+            if supersede_id:
+                prior = self._require_active_item(supersede_id, owner_id=resolved_owner)
+                superseded_prior = prior.model_copy(
+                    update={
+                        "status": "superseded",
+                        "superseded_by_id": item.id,
+                        "updated_at": now,
+                    }
+                )
+                self.repository.save_personal_memory_item(superseded_prior)
+                self._audit(
+                    EVENT_PERSONAL_MEMORY_SUPERSEDED,
+                    owner_id=resolved_owner,
+                    actor=actor,
+                    workspace_id=source_workspace_id,
+                    before_state_ref=prior.model_dump(mode="json", by_alias=False),
+                    after_state_ref=superseded_prior.model_dump(mode="json", by_alias=False),
+                    payload_ref={"superseded_by_id": item.id},
+                    audit_note=f"Superseded personal memory {prior.id} with {item.id}.",
+                    transaction=connection,
+                )
+
+            saved = self.repository.save_personal_memory_item(item)
             self._audit(
-                EVENT_PERSONAL_MEMORY_SUPERSEDED,
+                EVENT_PERSONAL_MEMORY_CREATED,
                 owner_id=resolved_owner,
                 actor=actor,
                 workspace_id=source_workspace_id,
-                before_state_ref=prior.model_dump(mode="json", by_alias=False),
-                after_state_ref=superseded_prior.model_dump(mode="json", by_alias=False),
-                payload_ref={"superseded_by_id": item.id},
-                audit_note=f"Superseded personal memory {prior.id} with {item.id}.",
+                after_state_ref=saved.model_dump(mode="json", by_alias=False),
+                payload_ref={"memory_id": saved.id, "kind": saved.kind, "scope": saved.scope},
+                audit_note=f"Created personal memory item ({saved.kind}).",
+                transaction=connection,
             )
-
-        saved = self.repository.save_personal_memory_item(item)
-        self._audit(
-            EVENT_PERSONAL_MEMORY_CREATED,
-            owner_id=resolved_owner,
-            actor=actor,
-            workspace_id=source_workspace_id,
-            after_state_ref=saved.model_dump(mode="json", by_alias=False),
-            payload_ref={"memory_id": saved.id, "kind": saved.kind, "scope": saved.scope},
-            audit_note=f"Created personal memory item ({saved.kind}).",
-        )
-        self._materialize(owner_id=resolved_owner, workspace_id=source_workspace_id)
-        _record_turn_memory_update(saved, "updated" if supersede_id else "added")
-        return saved
+            self._materialize(owner_id=resolved_owner, workspace_id=source_workspace_id)
+            _record_turn_memory_update(saved, "updated" if supersede_id else "added")
+            return saved
 
     def confirm(
         self,
@@ -697,41 +728,43 @@ class PersonalMemoryService:
         actor: str = "coach",
     ) -> PersonalMemoryItem:
         resolved_owner = self._resolve_owner(owner_id)
-        current = self._require_active_item(memory_id, owner_id=resolved_owner)
-        next_conf = (
-            max(0.0, min(1.0, float(confidence)))
-            if confidence is not None
-            else min(1.0, max(current.confidence, 0.9))
-        )
-        updated = current.model_copy(
-            update={
-                "confidence": next_conf,
-                "evidence_summary": (
-                    evidence_summary.strip()
-                    if evidence_summary is not None and evidence_summary.strip()
-                    else current.evidence_summary
-                ),
-                "provenance": provenance or current.provenance,
-                "updated_at": utc_now_iso(),
-            }
-        )
-        saved = self.repository.save_personal_memory_item(updated)
-        self._audit(
-            EVENT_PERSONAL_MEMORY_CONFIRMED,
-            owner_id=resolved_owner,
-            actor=actor,
-            workspace_id=workspace_id or saved.source_workspace_id,
-            before_state_ref=current.model_dump(mode="json", by_alias=False),
-            after_state_ref=saved.model_dump(mode="json", by_alias=False),
-            payload_ref={"memory_id": saved.id, "session_id": session_id},
-            audit_note=f"Confirmed personal memory {saved.id}.",
-        )
-        self._materialize(
-            owner_id=resolved_owner,
-            workspace_id=workspace_id or saved.source_workspace_id,
-        )
-        _record_turn_memory_update(saved, "updated")
-        return saved
+        with self._write_lock, self.repository._connect(immediate=True) as connection:
+            current = self._require_active_item(memory_id, owner_id=resolved_owner)
+            next_conf = (
+                max(0.0, min(1.0, float(confidence)))
+                if confidence is not None
+                else min(1.0, max(current.confidence, 0.9))
+            )
+            updated = current.model_copy(
+                update={
+                    "confidence": next_conf,
+                    "evidence_summary": (
+                        evidence_summary.strip()
+                        if evidence_summary is not None and evidence_summary.strip()
+                        else current.evidence_summary
+                    ),
+                    "provenance": provenance or current.provenance,
+                    "updated_at": utc_now_iso(),
+                }
+            )
+            saved = self.repository.save_personal_memory_item(updated)
+            self._audit(
+                EVENT_PERSONAL_MEMORY_CONFIRMED,
+                owner_id=resolved_owner,
+                actor=actor,
+                workspace_id=workspace_id or saved.source_workspace_id,
+                before_state_ref=current.model_dump(mode="json", by_alias=False),
+                after_state_ref=saved.model_dump(mode="json", by_alias=False),
+                payload_ref={"memory_id": saved.id, "session_id": session_id},
+                audit_note=f"Confirmed personal memory {saved.id}.",
+                transaction=connection,
+            )
+            self._materialize(
+                owner_id=resolved_owner,
+                workspace_id=workspace_id or saved.source_workspace_id,
+            )
+            _record_turn_memory_update(saved, "updated")
+            return saved
 
     def update(
         self,
@@ -749,44 +782,46 @@ class PersonalMemoryService:
         actor: str = "user",
     ) -> PersonalMemoryItem:
         resolved_owner = self._resolve_owner(owner_id)
-        current = self._require_active_item(memory_id, owner_id=resolved_owner)
-        updates: dict[str, Any] = {"updated_at": utc_now_iso()}
-        if kind is not None:
-            updates["kind"] = kind
-        if scope is not None:
-            updates["scope"] = scope
-        if title is not None:
-            updates["title"] = title.strip()
-        if content is not None:
-            cleaned_content = content.strip()
-            if not cleaned_content:
-                raise ValueError("Personal memory content cannot be empty.")
-            updates["content"] = cleaned_content
-        if evidence_summary is not None:
-            updates["evidence_summary"] = evidence_summary.strip()
-        if confidence is not None:
-            updates["confidence"] = max(0.0, min(1.0, float(confidence)))
+        with self._write_lock, self.repository._connect(immediate=True) as connection:
+            current = self._require_active_item(memory_id, owner_id=resolved_owner)
+            updates: dict[str, Any] = {"updated_at": utc_now_iso()}
+            if kind is not None:
+                updates["kind"] = kind
+            if scope is not None:
+                updates["scope"] = scope
+            if title is not None:
+                updates["title"] = title.strip()
+            if content is not None:
+                cleaned_content = content.strip()
+                if not cleaned_content:
+                    raise ValueError("Personal memory content cannot be empty.")
+                updates["content"] = cleaned_content
+            if evidence_summary is not None:
+                updates["evidence_summary"] = evidence_summary.strip()
+            if confidence is not None:
+                updates["confidence"] = max(0.0, min(1.0, float(confidence)))
 
-        updated = PersonalMemoryItem.model_validate(
-            {**current.model_dump(by_alias=False), **updates}
-        )
-        saved = self.repository.save_personal_memory_item(updated)
-        self._audit(
-            EVENT_PERSONAL_MEMORY_UPDATED,
-            owner_id=resolved_owner,
-            actor=actor,
-            workspace_id=workspace_id or saved.source_workspace_id,
-            before_state_ref=current.model_dump(mode="json", by_alias=False),
-            after_state_ref=saved.model_dump(mode="json", by_alias=False),
-            payload_ref={"memory_id": saved.id, "session_id": session_id},
-            audit_note=f"Updated personal memory {saved.id}.",
-        )
-        self._materialize(
-            owner_id=resolved_owner,
-            workspace_id=workspace_id or saved.source_workspace_id,
-        )
-        _record_turn_memory_update(saved, "updated")
-        return saved
+            updated = PersonalMemoryItem.model_validate(
+                {**current.model_dump(by_alias=False), **updates}
+            )
+            saved = self.repository.save_personal_memory_item(updated)
+            self._audit(
+                EVENT_PERSONAL_MEMORY_UPDATED,
+                owner_id=resolved_owner,
+                actor=actor,
+                workspace_id=workspace_id or saved.source_workspace_id,
+                before_state_ref=current.model_dump(mode="json", by_alias=False),
+                after_state_ref=saved.model_dump(mode="json", by_alias=False),
+                payload_ref={"memory_id": saved.id, "session_id": session_id},
+                audit_note=f"Updated personal memory {saved.id}.",
+                transaction=connection,
+            )
+            self._materialize(
+                owner_id=resolved_owner,
+                workspace_id=workspace_id or saved.source_workspace_id,
+            )
+            _record_turn_memory_update(saved, "updated")
+            return saved
 
     def supersede(
         self,
@@ -805,26 +840,27 @@ class PersonalMemoryService:
         actor: str = "coach",
     ) -> tuple[PersonalMemoryItem, PersonalMemoryItem]:
         resolved_owner = self._resolve_owner(owner_id)
-        prior = self._require_active_item(old_memory_id, owner_id=resolved_owner)
-        created = self.remember(
-            kind=kind or prior.kind,
-            content=content,
-            title=title if title is not None else prior.title,
-            scope=scope or prior.scope,
-            evidence_summary=evidence_summary,
-            provenance=provenance,
-            confidence=confidence,
-            source_workspace_id=source_workspace_id or prior.source_workspace_id,
-            source_session_id=source_session_id or prior.source_session_id,
-            supersede_id=prior.id,
-            owner_id=resolved_owner,
-            actor=actor,
-        )
-        refreshed_prior = self.repository.get_personal_memory_item(
-            prior.id, owner_id=resolved_owner
-        )
-        assert refreshed_prior is not None
-        return refreshed_prior, created
+        with self._write_lock, self.repository._connect(immediate=True):
+            prior = self._require_active_item(old_memory_id, owner_id=resolved_owner)
+            created = self.remember(
+                kind=kind or prior.kind,
+                content=content,
+                title=title if title is not None else prior.title,
+                scope=scope or prior.scope,
+                evidence_summary=evidence_summary,
+                provenance=provenance,
+                confidence=confidence,
+                source_workspace_id=source_workspace_id or prior.source_workspace_id,
+                source_session_id=source_session_id or prior.source_session_id,
+                supersede_id=prior.id,
+                owner_id=resolved_owner,
+                actor=actor,
+            )
+            refreshed_prior = self.repository.get_personal_memory_item(
+                prior.id, owner_id=resolved_owner
+            )
+            assert refreshed_prior is not None
+            return refreshed_prior, created
 
     def delete(
         self,
@@ -837,34 +873,36 @@ class PersonalMemoryService:
         actor: str = "user",
     ) -> PersonalMemoryItem:
         resolved_owner = self._resolve_owner(owner_id)
-        current = self.repository.get_personal_memory_item(memory_id, owner_id=resolved_owner)
-        if current is None:
-            raise KeyError(f"Unknown personal memory item: {memory_id}")
-        if current.status == "deleted":
-            return current
-        deleted = current.model_copy(
-            update={"status": "deleted", "updated_at": utc_now_iso()}
-        )
-        saved = self.repository.save_personal_memory_item(deleted)
-        self._audit(
-            EVENT_PERSONAL_MEMORY_DELETED,
-            owner_id=resolved_owner,
-            actor=actor,
-            workspace_id=workspace_id or saved.source_workspace_id,
-            before_state_ref=current.model_dump(mode="json", by_alias=False),
-            after_state_ref=saved.model_dump(mode="json", by_alias=False),
-            payload_ref={
-                "memory_id": saved.id,
-                "reason": reason.strip(),
-                "session_id": session_id,
-            },
-            audit_note=f"Deleted personal memory {saved.id}.",
-        )
-        self._materialize(
-            owner_id=resolved_owner,
-            workspace_id=workspace_id or saved.source_workspace_id,
-        )
-        return saved
+        with self._write_lock, self.repository._connect(immediate=True) as connection:
+            current = self.repository.get_personal_memory_item(memory_id, owner_id=resolved_owner)
+            if current is None:
+                raise KeyError(f"Unknown personal memory item: {memory_id}")
+            if current.status == "deleted":
+                return current
+            deleted = current.model_copy(
+                update={"status": "deleted", "updated_at": utc_now_iso()}
+            )
+            saved = self.repository.save_personal_memory_item(deleted)
+            self._audit(
+                EVENT_PERSONAL_MEMORY_DELETED,
+                owner_id=resolved_owner,
+                actor=actor,
+                workspace_id=workspace_id or saved.source_workspace_id,
+                before_state_ref=current.model_dump(mode="json", by_alias=False),
+                after_state_ref=saved.model_dump(mode="json", by_alias=False),
+                payload_ref={
+                    "memory_id": saved.id,
+                    "reason": reason.strip(),
+                    "session_id": session_id,
+                },
+                audit_note=f"Deleted personal memory {saved.id}.",
+                transaction=connection,
+            )
+            self._materialize(
+                owner_id=resolved_owner,
+                workspace_id=workspace_id or saved.source_workspace_id,
+            )
+            return saved
 
     def relationship_maturity(
         self,

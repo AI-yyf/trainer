@@ -744,7 +744,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .composer__queue-btn:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -886,12 +886,12 @@ button.composer__page-context-chip:focus-visible {
 
 .composer__send:focus-visible,
 .composer__clear-btn:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 .action-button:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -1671,7 +1671,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .composer-history-new:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -1893,7 +1893,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .composer-session-list__action-btn:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -2218,7 +2218,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .coach-goal-bar__action:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -2456,7 +2456,7 @@ button.composer__page-context-chip:focus-visible {
    all once forced colours replace every tint, so the field carries a ring of
    its own. */
 .composer-model-menu__search input:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -2918,7 +2918,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .thinking-intensity-slider__stop:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 

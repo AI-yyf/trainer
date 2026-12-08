@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import (
@@ -329,7 +329,7 @@ def utc_now() -> datetime:
 
 
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return utc_now().isoformat()
 
 
 _ASCII_END_AT_A_WORD_EDGE = r"[.!?](?!\w)|(?<!\w)[.!?]"

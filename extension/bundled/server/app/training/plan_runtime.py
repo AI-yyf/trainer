@@ -42,7 +42,11 @@ from ..core.workspace_scope_runtime import (
     normalize_plan_runtime_recovery,
     stamp_workspace_scope,
 )
-from .assistance import is_independent_mastery_eligible, normalize_assistance_level
+from .assistance import (
+    fsrs_rating_for_outcome,
+    is_independent_mastery_eligible,
+    normalize_assistance_level,
+)
 from .fsrs_scheduler import (
     TrainingRating,
     card_state_from_payload,
@@ -578,7 +582,7 @@ class PlanRuntimeCoordinator:
         if card is None:
             return None
         canonical_assistance = normalize_assistance_level(assistance_level)
-        if passed and not is_independent_mastery_eligible(canonical_assistance):
+        if passed and canonical_assistance in {"demonstrated", "unknown"}:
             return {
                 "card_id": cleaned_card_id,
                 "rating": None,
@@ -618,9 +622,14 @@ class PlanRuntimeCoordinator:
             "good": TrainingRating.GOOD,
             "easy": TrainingRating.EASY,
         }
-        rating_enum = rating_map.get(str(rating or "").strip().lower()) or (
-            TrainingRating.GOOD if passed else TrainingRating.AGAIN
-        )
+        independent_pass = bool(passed and is_independent_mastery_eligible(canonical_assistance))
+        derived_rating = fsrs_rating_for_outcome(passed, canonical_assistance)
+        if rating is not None and not independent_pass and passed:
+            rating_enum = TrainingRating.HARD
+        else:
+            rating_enum = rating_map.get(str(rating or "").strip().lower()) or rating_map.get(
+                derived_rating, TrainingRating.GOOD if independent_pass else TrainingRating.AGAIN
+            )
         result = scheduler.process_review(cleaned_card_id, rating_enum)
         updated_state = scheduler.get_card_state(cleaned_card_id)
         if updated_state is None:
@@ -635,10 +644,10 @@ class PlanRuntimeCoordinator:
             fail_streak = int(previous.get("fail_streak") or 0)
         except (TypeError, ValueError):
             fail_streak = 0
-        if passed:
+        if independent_pass:
             success_streak += 1
             fail_streak = 0
-        else:
+        elif not passed:
             fail_streak += 1
             success_streak = 0
         payload["success_streak"] = success_streak
@@ -719,6 +728,8 @@ class PlanRuntimeCoordinator:
         return {
             "card_id": cleaned_card_id,
             "rating": rating_enum.name.lower(),
+            "assistance_level": canonical_assistance,
+            "independent_mastery_recorded": independent_pass,
             "interval_days": result.new_interval,
             "next_due": result.next_due.isoformat() if result.next_due else None,
             "stability": result.new_stability,

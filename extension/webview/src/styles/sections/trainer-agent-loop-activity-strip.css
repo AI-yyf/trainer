@@ -82,7 +82,7 @@
 }
 
 .agent-activity-strip__summary:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
 }
 
 .agent-activity-strip__lead-wrap {
@@ -311,7 +311,7 @@
 }
 
 .agent-timeline__target--link:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
 }
 
 .turn-timeline__tool-list {
@@ -402,7 +402,7 @@
 }
 
 .turn-timeline__detail-toggle:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
 }
 
 .turn-timeline__detail-chevron {

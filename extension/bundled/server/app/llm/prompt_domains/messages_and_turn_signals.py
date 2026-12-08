@@ -318,9 +318,9 @@ def build_stable_cognition_layer(
         or "guided"
     ).strip()
     raw_answer_policy = str(
-        answer_mode
-        or _read_attr_or_key(global_profile, "answer_policy", "answerPolicy")
+        _read_attr_or_key(global_profile, "answer_policy", "answerPolicy")
         or _read_attr_or_key(profile, "answer_policy")
+        or answer_mode
         or "guided"
     ).strip()
     target_project = str(

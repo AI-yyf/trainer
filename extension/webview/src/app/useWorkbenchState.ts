@@ -22,11 +22,13 @@ import {
   createEmptyTrainerStreamingState,
   deriveTrainerStreamingOperationMessage,
   normalizeTrainerStreamingState,
+  normalizeTurnMemoryUpdates,
   toolResultWasSkipped,
   upsertTrainerToolActivity,
   type TrainerOperationMessage,
   type TrainerToolActivity,
 } from "../../../../shared/src/protocol";
+import { normalizeLatestTokenUsage } from "../../../../shared/src/snapshotMapper";
 import { parseToolCallArguments } from "../../../../shared/src/turnProcessTimeline";
 import {
   formalPlanIdentityIsLive,
@@ -102,54 +104,6 @@ function asNonNegativeInt(value: unknown): number | undefined {
     return undefined;
   }
   return Math.round(value);
-}
-
-function normalizeLatestTokenUsageLocal(value: unknown): WorkbenchLatestTokenUsage | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return undefined;
-  }
-  const record = value as Record<string, unknown>;
-  const promptTokens = asNonNegativeInt(record.promptTokens ?? record.prompt_tokens) ?? 0;
-  const completionTokens = asNonNegativeInt(record.completionTokens ?? record.completion_tokens) ?? 0;
-  const cachedTokens = asNonNegativeInt(record.cachedTokens ?? record.cached_tokens) ?? 0;
-  const rawTotal = asNonNegativeInt(record.totalTokens ?? record.total_tokens);
-  const totalTokens = rawTotal ?? promptTokens + completionTokens;
-  if (promptTokens <= 0 && completionTokens <= 0 && totalTokens <= 0) {
-    return undefined;
-  }
-  const model = typeof record.model === "string" && record.model.trim() ? record.model.trim() : undefined;
-  const updatedAtRaw = record.updatedAt ?? record.updated_at;
-  const updatedAt = typeof updatedAtRaw === "string" && updatedAtRaw.trim() ? updatedAtRaw.trim() : undefined;
-  return {
-    promptTokens,
-    completionTokens,
-    cachedTokens,
-    totalTokens,
-    ...(model ? { model } : {}),
-    ...(updatedAt ? { updatedAt } : {}),
-  };
-}
-
-function normalizeTurnMemoryUpdatesLocal(value: unknown): WorkbenchTurnMemoryUpdate[] | undefined {
-  if (!Array.isArray(value) || value.length === 0) {
-    return undefined;
-  }
-  const items: WorkbenchTurnMemoryUpdate[] = [];
-  for (const entry of value) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-      continue;
-    }
-    const record = entry as Record<string, unknown>;
-    const content = sanitizeVisibleText(record.content).trim();
-    if (!content) {
-      continue;
-    }
-    const id = typeof record.id === "string" && record.id.trim() ? record.id.trim() : `mem-${items.length}`;
-    const kind = typeof record.kind === "string" && record.kind.trim() ? record.kind.trim() : "fact";
-    const action = record.action === "updated" ? "updated" : "added";
-    items.push({ id, kind, content, action });
-  }
-  return items.length > 0 ? items : undefined;
 }
 
 type WorkbenchMemoryState = BootstrapData["memory"] & {
@@ -293,7 +247,7 @@ function normalizeBootstrapData(
   const hasLatestTokenUsageField =
     Object.prototype.hasOwnProperty.call(source, "latestTokenUsage") ||
     Object.prototype.hasOwnProperty.call(source, "latest_token_usage");
-  const normalizedLatestTokenUsage = normalizeLatestTokenUsageLocal(
+  const normalizedLatestTokenUsage = normalizeLatestTokenUsage(
     source.latestTokenUsage ?? source.latest_token_usage,
   );
   const nextConversation = Array.isArray(source.conversation)
@@ -2420,11 +2374,12 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
               ? state.streaming.agentActivity.length
               : undefined;
         const rawCompletePayload = message.payload as unknown as Record<string, unknown>;
-        const completeTokenUsage = normalizeLatestTokenUsageLocal(
+        const completeTokenUsage = normalizeLatestTokenUsage(
           rawCompletePayload.latestTokenUsage ?? rawCompletePayload.latest_token_usage,
         );
-        const completeMemoryUpdates = normalizeTurnMemoryUpdatesLocal(
+        const completeMemoryUpdates = normalizeTurnMemoryUpdates(
           rawCompletePayload.memoryUpdates ?? rawCompletePayload.memory_updates,
+          { defaultKind: "fact", allowGeneratedId: true, sanitizeText: sanitizeVisibleText },
         );
         const completeReasoningDurationMs =
           asNonNegativeInt(

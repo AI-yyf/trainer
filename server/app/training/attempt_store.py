@@ -17,10 +17,10 @@ import json
 import sqlite3
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..core.model_domains.foundations_and_provider import utc_now_iso
 from ..db.sqlite import open_sqlite_connection
 from .assistance import merge_assistance_level, normalize_assistance_level
 from .skill_projection import normalize_evidence_result
@@ -47,7 +47,7 @@ CREATE INDEX IF NOT EXISTS idx_training_evidence_attempt
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return utc_now_iso()
 
 _ACTIVE_STATUSES = ("active", "answered", "implemented", "verified")
 

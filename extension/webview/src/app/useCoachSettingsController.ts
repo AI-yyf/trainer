@@ -1059,13 +1059,13 @@ export function useCoachSettingsController({
             setOperationMessage({
               tone: "success",
               message: appUiCopy(payload.responseLanguage, "已保存教练默认设置。"),
-            });
+            }, "settings");
           })
           .catch(() => {
             setOperationMessage({
               tone: "error",
               message: recoverableFailureMessage("operation", layout.composerLanguage),
-            });
+            }, "settings");
           });
         return;
       }
@@ -1168,7 +1168,7 @@ export function useCoachSettingsController({
       setOperationMessage({
         tone: "error",
         message: appUiCopy(layout.composerLanguage, "粘贴的内容不是有效的技能分享包。"),
-      });
+      }, "settings");
       return;
     }
     const builtinCollision = trainerSkillCatalog.some(
@@ -1181,7 +1181,7 @@ export function useCoachSettingsController({
           "{v}",
           skill.trigger,
         ),
-      });
+      }, "settings");
       return;
     }
     const remaining = customSkills.filter(
@@ -1194,7 +1194,7 @@ export function useCoachSettingsController({
           layout.composerLanguage,
           "最多只能有 {v} 个自定义技能，先删除一个。",
         ).replace("{v}", String(TRAINER_CUSTOM_SKILL_LIMIT)),
-      });
+      }, "settings");
       return;
     }
     persistCustomSkills([...remaining, skill]);
@@ -1202,7 +1202,7 @@ export function useCoachSettingsController({
     setOperationMessage({
       tone: "success",
       message: appUiCopy(layout.composerLanguage, "已安装 {v}。").replace("{v}", skill.trigger),
-    });
+    }, "settings");
   }, [
     customSkills,
     layout.composerLanguage,
@@ -1222,12 +1222,12 @@ export function useCoachSettingsController({
             layout.composerLanguage,
             "{v} 分享包已复制，可粘贴给其他工作区。",
           ).replace("{v}", skill.trigger),
-        });
+        }, "settings");
       } catch {
         setOperationMessage({
           tone: "error",
           message: appUiCopy(layout.composerLanguage, "复制失败，请重试。"),
-        });
+        }, "settings");
       }
     },
     [layout.composerLanguage, setOperationMessage],
@@ -1260,7 +1260,7 @@ export function useCoachSettingsController({
             setOperationMessage({
               tone: "error",
               message: recoverableFailureMessage("provider", layout.composerLanguage),
-            });
+            }, "settings");
           });
         return;
       }
@@ -1304,7 +1304,7 @@ export function useCoachSettingsController({
           setOperationMessage({
             tone: "error",
             message: recoverableFailureMessage("provider", layout.composerLanguage),
-          });
+          }, "settings");
         });
       return;
     }

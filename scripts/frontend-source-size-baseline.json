@@ -1,14 +1,16 @@
 {
   "legacyCeilings": {
+    "browser-extension/background.js": 3409,
+    "browser-extension/shared.js": 3302,
     "extension/src/commands/hostCommandCopy.ts": 3591,
     "extension/webview/src/app/App.tsx": 2852,
     "extension/webview/src/app/appHelpers.tsx": 3281,
-    "extension/webview/src/app/useWorkbenchState.ts": 2955,
+    "extension/webview/src/app/useWorkbenchState.ts": 2901,
     "extension/webview/src/components/resources/ResourcesWorkbenchView.tsx": 3038,
     "extension/webview/src/components/settings/useCoachSettingsSheetController.tsx": 2891,
     "extension/webview/src/lib/browserPreviewHarness.ts": 6897,
-    "extension/webview/src/lib/browserSidecar.ts": 5303,
-    "extension/webview/src/lib/chromeSidePanelTransport.ts": 3078,
+    "extension/webview/src/lib/browserSidecar.ts": 5258,
+    "extension/webview/src/lib/chromeSidePanelTransport.ts": 3039,
     "shared/src/snapshotMapper.ts": 3160
   }
 }

@@ -859,7 +859,7 @@
 }
 
 .resource-citation-chip__action:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }
 

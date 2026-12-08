@@ -117,7 +117,7 @@
 }
 
 .settings-model-picker > summary:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
 }
 
 .settings-model-picker > summary > span {

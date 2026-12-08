@@ -30,6 +30,7 @@ from .canonical import (
     build_canonical_from_text,
     canonicalizable,
     plain_text_preview,
+    read_bounded_local_bytes,
 )
 from .capture import capture_url_from_tags
 from .governance import local_source_path, safe_slug
@@ -671,7 +672,7 @@ def analyze_canonical_resources(
             results.append(item)
             continue
         try:
-            raw = source_path.read_bytes()
+            raw = read_bounded_local_bytes(source_path)
             content_hash = sha256(raw).hexdigest()
             document = build_canonical_document(
                 source_path,
@@ -734,7 +735,7 @@ def materialize_canonical_resources(
             results.append(item)
             continue
         try:
-            raw = source_path.read_bytes()
+            raw = read_bounded_local_bytes(source_path)
         except OSError as exc:
             item["error"] = f"Could not read the source file: {exc}"
             results.append(item)
@@ -826,7 +827,7 @@ def canonical_local_ingest(
     if not canonicalizable(source_path):
         return None
     try:
-        raw_bytes = source_path.read_bytes()
+        raw_bytes = read_bounded_local_bytes(source_path)
     except OSError as exc:
         return build_canonical_failure(registry, resource, [f"Could not read the source file: {exc}"]), {}
 

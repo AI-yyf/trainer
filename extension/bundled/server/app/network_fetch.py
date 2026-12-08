@@ -459,12 +459,14 @@ class ControlledHttpFetcher:
                 return endpoint
         return None
 
-    def _fake_ip_allowed(self) -> bool:
+    def _fake_ip_allowed(self, host: str = "") -> bool:
         if self.allow_fake_ip_dns is not None:
             return bool(self.allow_fake_ip_dns)
         if _env_truthy("TRAINER_ALLOW_FAKE_IP_DNS"):
             return True
         if _system_proxy_disabled():
+            return False
+        if host and _host_bypasses_proxy(host):
             return False
         return bool(_discover_system_proxies())
 
@@ -494,6 +496,8 @@ class ControlledHttpFetcher:
                 if exc.code != "dns_resolution_failed":
                     raise
                 normalized_url, scheme, host, port, request_target = _parse_public_http_url(current_url)
+                if "." not in host and ":" not in host:
+                    raise
                 if self._resolve_proxy(scheme, host) is None:
                     raise
                 # Corporate/VPN environments may leave public DNS resolution solely to the HTTP proxy.
@@ -544,7 +548,7 @@ class ControlledHttpFetcher:
     def _resolve_target(self, url: str) -> _ResolvedTarget:
         normalized_url, scheme, host, port, request_target = _parse_public_http_url(url)
         host_is_literal_ip = _parse_literal_ip(host) is not None
-        allow_fake_ip = (not host_is_literal_ip) and self._fake_ip_allowed()
+        allow_fake_ip = (not host_is_literal_ip) and self._fake_ip_allowed(host)
 
         try:
             records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)

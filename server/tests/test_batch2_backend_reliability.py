@@ -580,7 +580,7 @@ async def test_item4_honest_unusable_stream_patch_and_delete_use_session_lock(tm
     # 4B: DELETE /session/{id} rejects with 409 when session_lock is held and succeeds once released
     from httpx import ASGITransport, AsyncClient
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as aclient:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as aclient:
         async with runtime.acquire_session_lock(session_id):
             del_busy = await aclient.delete(
                 f"/session/{session_id}",

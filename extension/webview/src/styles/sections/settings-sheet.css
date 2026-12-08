@@ -238,7 +238,7 @@
 }
 
 .settings-connection-summary__link:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -299,7 +299,7 @@
 .settings-provider-directory__item:focus-visible {
   /* Settings focus language: one inset ring everywhere (§四十八 — one idiom
      per surface; the inset offset never clips inside scroll lists). */
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -449,7 +449,7 @@
 .toolbar-button:focus-visible,
 .settings-sheet__choice-pill:focus-visible,
 .context-chip:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -696,7 +696,7 @@
 }
 
 .settings-level-head__back:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -829,7 +829,7 @@
 
 .settings-provider-bar__icon-button:focus-visible,
 .settings-provider-bar__add:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -859,7 +859,7 @@
 }
 
 .settings-provider-profile:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -1001,7 +1001,7 @@
 }
 
 .settings-model-limit-row__model:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -1327,7 +1327,7 @@
 }
 
 .settings-sheet__minor-panel > summary:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
   border-radius: var(--radius-sm);
 }
@@ -1649,7 +1649,7 @@
 }
 
 .settings-sheet__workspace-list-item:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -2096,7 +2096,7 @@
 }
 
 .settings-connection-model__change:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -2117,7 +2117,7 @@
 
 .settings-form-discard:hover { color: var(--fg-0); }
 .settings-form-discard:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -2191,7 +2191,7 @@
 }
 
 .settings-model-editor__close:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -2233,7 +2233,7 @@
 
 .settings-api-key-visibility:hover { color: var(--fg-0); }
 .settings-api-key-visibility:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -2263,7 +2263,7 @@
 }
 
 .settings-api-key-test:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -2309,7 +2309,7 @@
 }
 
 .settings-model-editor__cancel:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -2436,7 +2436,7 @@
 }
 
 .settings-advanced-presets button:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -2603,7 +2603,7 @@
 }
 
 .settings-thinking-intensity__input-wrap input:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
@@ -2660,7 +2660,7 @@
 .settings-model-refresh:hover:not(:disabled) { color: var(--fg-0); }
 .settings-model-refresh:disabled { opacity: 0.55; cursor: default; }
 .settings-model-refresh:focus-visible {
-  outline: 1px solid transparent;
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 

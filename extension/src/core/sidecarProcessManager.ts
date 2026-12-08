@@ -20,6 +20,26 @@ interface LaunchCandidate {
 }
 
 const SIDECAR_BINARY_MANIFEST_FILE = 'trainer-sidecar-manifest.json';
+const SIDECAR_PID_FILE = 'sidecar-pid.json';
+
+interface SidecarPidRecord {
+  pid: number;
+  parentPid: number;
+  port: number;
+  startedAt: string;
+}
+
+function isOsPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !isEsrchError(error);
+  }
+}
 
 export interface ManagedDataFolderChangeResult {
   changed: boolean;
@@ -529,6 +549,7 @@ export class SidecarProcessManager implements vscode.Disposable {
       this.process = undefined;
       this.removeHostExitHook();
     }
+    this.clearPidRecord(child.pid);
     if (this.startPromise) {
       await this.startPromise.catch(() => undefined);
     }
@@ -683,6 +704,7 @@ export class SidecarProcessManager implements vscode.Disposable {
       return status;
     }
     const racedPorts = new Set<number>();
+    await this.reclaimOrphanedSidecar();
     let port: number | undefined;
     let lastError: Error | undefined;
     while (true) {
@@ -819,6 +841,7 @@ export class SidecarProcessManager implements vscode.Disposable {
 
     const commandLine = `${candidate.command} ${candidate.args.join(' ')}`;
     this.process = child;
+    this.writePidRecord(port, child.pid);
     this.missedHealthProbes = 0;
     this.updateStatus({
       lifecycle: 'starting',
@@ -915,6 +938,7 @@ export class SidecarProcessManager implements vscode.Disposable {
     child.removeAllListeners('error');
     child.on('error', () => undefined);
     child.once('exit', (code, signal) => {
+      this.clearPidRecord(child.pid);
       if (this.process === child) {
         this.process = undefined;
         this.removeHostExitHook();
@@ -1403,6 +1427,100 @@ export class SidecarProcessManager implements vscode.Disposable {
         return false;
       }
     });
+  }
+
+  private getPidFilePath(): string {
+    return path.join(this.resolveSidecarDataDirectory(), SIDECAR_PID_FILE);
+  }
+
+  private writePidRecord(port: number, pid: number | undefined): void {
+    if (!Number.isInteger(pid) || (pid ?? 0) <= 0) {
+      return;
+    }
+    try {
+      const pidFile = this.getPidFilePath();
+      fs.mkdirSync(path.dirname(pidFile), { recursive: true });
+      const record: SidecarPidRecord = {
+        pid: pid as number,
+        parentPid: process.pid,
+        port,
+        startedAt: new Date().toISOString(),
+      };
+      fs.writeFileSync(pidFile, JSON.stringify(record), 'utf8');
+    } catch {
+      // Best-effort orphan tracking only.
+    }
+  }
+
+  private clearPidRecord(pid?: number): void {
+    try {
+      const pidFile = this.getPidFilePath();
+      if (!fs.existsSync(pidFile)) {
+        return;
+      }
+      if (pid !== undefined) {
+        const parsed = JSON.parse(fs.readFileSync(pidFile, 'utf8')) as Partial<SidecarPidRecord>;
+        if (parsed.pid !== undefined && parsed.pid !== pid) {
+          return;
+        }
+      }
+      fs.unlinkSync(pidFile);
+    } catch {
+      // Ignore cleanup errors on shutdown.
+    }
+  }
+
+  private async reclaimOrphanedSidecar(): Promise<void> {
+    let record: Partial<SidecarPidRecord> | undefined;
+    const pidFile = this.getPidFilePath();
+    try {
+      if (!fs.existsSync(pidFile)) {
+        return;
+      }
+      record = JSON.parse(fs.readFileSync(pidFile, 'utf8')) as Partial<SidecarPidRecord>;
+    } catch {
+      return;
+    }
+    const orphanPid = record?.pid;
+    const oldParentPid = record?.parentPid;
+    const orphanPort = record?.port;
+    if (
+      !Number.isInteger(orphanPid) ||
+      !Number.isInteger(oldParentPid) ||
+      !Number.isInteger(orphanPort) ||
+      (orphanPid as number) <= 0 ||
+      (orphanPid as number) === process.pid ||
+      (oldParentPid as number) === process.pid
+    ) {
+      return;
+    }
+    // Never touch another live VS Code window's sidecar.
+    if (isOsPidAlive(oldParentPid as number) || !isOsPidAlive(orphanPid as number)) {
+      if (!isOsPidAlive(orphanPid as number)) {
+        this.clearPidRecord(orphanPid as number);
+      }
+      return;
+    }
+    const healthy = await this.client.probeHealth(orphanPort as number).catch(() => false);
+    if (!healthy) {
+      return;
+    }
+    this.logSidecarLine(`[sidecar] reclaiming orphaned process pid=${orphanPid} on port=${orphanPort}.`);
+    try {
+      if (process.platform !== 'win32') {
+        try {
+          process.kill(-(orphanPid as number), 'SIGTERM');
+        } catch {
+          process.kill(orphanPid as number, 'SIGTERM');
+        }
+      } else {
+        process.kill(orphanPid as number, 'SIGTERM');
+      }
+    } catch {
+      // Process may have exited between probes.
+    }
+    await delayWithAbort(250);
+    this.clearPidRecord(orphanPid as number);
   }
 
   private resolveSidecarDataDirectory(): string {

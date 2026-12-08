@@ -79,6 +79,13 @@ function spawnVerificationProcess(
       listener(chunk);
     }
   });
+  let sigkillTimer: ReturnType<typeof setTimeout> | undefined;
+  child.once('close', () => {
+    if (sigkillTimer !== undefined) {
+      clearTimeout(sigkillTimer);
+      sigkillTimer = undefined;
+    }
+  });
   const killTree = () => {
     if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
       return;
@@ -87,10 +94,33 @@ function spawnVerificationProcess(
       spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
       return;
     }
+    const targetPid = child.pid;
     try {
-      process.kill(-child.pid, 'SIGTERM');
+      process.kill(-targetPid, 'SIGTERM');
     } catch {
-      child.kill('SIGTERM');
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        return;
+      }
+    }
+    if (sigkillTimer === undefined) {
+      sigkillTimer = setTimeout(() => {
+        sigkillTimer = undefined;
+        if (child.exitCode !== null || child.signalCode !== null) {
+          return;
+        }
+        try {
+          process.kill(-targetPid, 'SIGKILL');
+        } catch {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // Child already terminated.
+          }
+        }
+      }, 1500);
+      sigkillTimer.unref?.();
     }
   };
   return {
@@ -575,6 +605,19 @@ const DENIED_NODE_LONG_OPTIONS = new Set([
 ]);
 
 const PYTHON_BOOL_SHORT_FLAGS = new Set('bBdEhIiOPqRsStuvVx?');
+const PYTHON_ALLOWED_MODULES = new Set([
+  'pytest',
+  'unittest',
+  'ruff',
+  'pyright',
+  'mypy',
+  'coverage',
+  'doctest',
+  'compileall',
+  'flake8',
+  'black',
+  'isort',
+]);
 
 function normalizeNodeLongOptionName(arg: string): string {
   const eqIndex = arg.indexOf('=');
@@ -675,6 +718,21 @@ function validatePythonVerificationArgs(args: string[]): void {
         return;
       }
       if (ch === 'm') {
+        const attached = arg.slice(j + 1);
+        const moduleName = (attached.length > 0 ? attached : (args[i + 1] ?? '')).trim();
+        if (!PYTHON_ALLOWED_MODULES.has(moduleName)) {
+          throw new Error(
+            `Verification python -m module is not allowed: ${moduleName || '<empty>'}.`,
+          );
+        }
+        const moduleArgs = attached.length > 0 ? args.slice(i + 1) : args.slice(i + 2);
+        if (
+          (moduleName === 'black' || moduleName === 'isort') &&
+          !moduleArgs.some((entry) => entry === '--check' || entry === '--diff')
+        ) {
+          throw new Error(`Verification python -m ${moduleName} requires --check or --diff.`);
+        }
+        validateCheckerArgs(moduleName, moduleArgs);
         return;
       }
       if (!PYTHON_BOOL_SHORT_FLAGS.has(ch)) {
@@ -990,12 +1048,13 @@ async function resolveProjectPythonExecutable(
   for (const venvName of ['.venv', 'venv']) {
     const venvDir = path.join(cwdFsPath, venvName);
     const pyvenvCfg = path.join(venvDir, 'pyvenv.cfg');
+    let realVenvDir = '';
     try {
       const cfgStat = await fs.lstat(pyvenvCfg);
       if (!cfgStat.isFile()) {
         continue;
       }
-      const realVenvDir = await fs.realpath(venvDir);
+      realVenvDir = await fs.realpath(venvDir);
       const rel = path.relative(realCwd, realVenvDir);
       if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
         continue;
@@ -1009,6 +1068,11 @@ async function resolveProjectPythonExecutable(
         : [path.join(venvDir, 'bin', 'python3'), path.join(venvDir, 'bin', 'python')];
     for (const candidate of candidates) {
       try {
+        const realBinDir = await fs.realpath(path.dirname(candidate));
+        const binRel = path.relative(realVenvDir, realBinDir);
+        if (binRel === '..' || binRel.startsWith(`..${path.sep}`) || path.isAbsolute(binRel)) {
+          continue;
+        }
         await fs.access(
           candidate,
           process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK,

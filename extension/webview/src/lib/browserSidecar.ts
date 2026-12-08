@@ -1,4 +1,5 @@
 import { normalizeCoachOrientationRecord } from "../../../../shared/src/coachOrientationGovernance";
+import { normalizeTurnMemoryUpdates } from "../../../../shared/src/protocol";
 import { evaluateProviderModelPolicy } from "../../../../shared/src/providerModelPolicy";
 import {
   applyProviderModelCatalog,
@@ -44,6 +45,7 @@ import {
   mapProjectIdeas,
   mapResourceSearchResult as normalizePreviewResourceSearchResult,
   mapSandboxPreview,
+  normalizeLatestTokenUsage,
   toComposerLanguage,
 } from "../../../../shared/src/snapshotMapper";
 import { isComposerLanguage } from "../../../../shared/src/types";
@@ -77,7 +79,6 @@ import type {
   StreamCompleteEvent,
   StreamErrorEvent,
   ThinkingConfigInput,
-  TurnMemoryUpdate,
 } from "./types";
 import {
   getInjectedBootstrapState,
@@ -436,51 +437,6 @@ function normalizePreviewThinkingConfig(
     };
   }
   return base;
-}
-
-function normalizePreviewLatestTokenUsage(value: unknown): LatestTokenUsage | undefined {
-  const rec = asRecord(value);
-  if (!rec) return undefined;
-  const promptTokens = asNumber(rec.promptTokens ?? rec.prompt_tokens);
-  const completionTokens = asNumber(rec.completionTokens ?? rec.completion_tokens);
-  const cachedTokens = asNumber(rec.cachedTokens ?? rec.cached_tokens) ?? 0;
-  const totalTokens =
-    asNumber(rec.totalTokens ?? rec.total_tokens) ??
-    ((promptTokens ?? 0) + (completionTokens ?? 0));
-  if (promptTokens === undefined && completionTokens === undefined && totalTokens <= 0) {
-    return undefined;
-  }
-  return {
-    promptTokens: Math.max(0, Math.floor(promptTokens ?? 0)),
-    completionTokens: Math.max(0, Math.floor(completionTokens ?? 0)),
-    cachedTokens: Math.max(0, Math.floor(cachedTokens)),
-    totalTokens: Math.max(0, Math.floor(totalTokens)),
-    ...(asString(rec.model) ? { model: asString(rec.model) } : {}),
-    ...(asString(rec.updatedAt ?? rec.updated_at)
-      ? { updatedAt: asString(rec.updatedAt ?? rec.updated_at) }
-      : {}),
-  };
-}
-
-function normalizePreviewTurnMemoryUpdates(value: unknown): TurnMemoryUpdate[] | undefined {
-  if (!Array.isArray(value) || value.length === 0) {
-    return undefined;
-  }
-  const items: TurnMemoryUpdate[] = [];
-  for (const entry of value) {
-    const rec = asRecord(entry);
-    if (!rec) continue;
-    const id = asString(rec.id)?.trim() ?? "";
-    const content = asString(rec.content)?.trim() ?? "";
-    if (!id || !content) continue;
-    items.push({
-      id,
-      kind: asString(rec.kind)?.trim() || "preference",
-      content,
-      action: rec.action === "updated" ? "updated" : "added",
-    });
-  }
-  return items.length > 0 ? items : undefined;
 }
 
 const STANDALONE_DEFAULT_PORT = 8765;
@@ -4504,17 +4460,18 @@ export async function streamBrowserPreviewMessage(
           item && typeof item === "object" && (item as Record<string, unknown>).type === "tool_call",
         );
       }).length;
-      const latestTokenUsage = normalizePreviewLatestTokenUsage(
+      const latestTokenUsage = normalizeLatestTokenUsage(
         parsed.latest_token_usage ??
           parsed.latestTokenUsage ??
           responseRecord?.latest_token_usage ??
           responseRecord?.latestTokenUsage,
       );
-      const memoryUpdates = normalizePreviewTurnMemoryUpdates(
+      const memoryUpdates = normalizeTurnMemoryUpdates(
         parsed.memory_updates ??
           parsed.memoryUpdates ??
           responseRecord?.memory_updates ??
           responseRecord?.memoryUpdates,
+        { defaultKind: "preference" },
       );
       const reasoningDurationMs = asNumber(
         parsed.reasoning_duration_ms ??

@@ -85,7 +85,7 @@ export function buildProviderSettingsActions(deps: ProviderSettingsActionsDeps) 
       useWorkbenchState.getState().setOperationMessage({
         tone: "error",
         message: previewFailure(),
-      });
+      }, "settings");
     }
   };
 
@@ -230,7 +230,7 @@ export function buildProviderSettingsActions(deps: ProviderSettingsActionsDeps) 
             language,
             "浏览器预览没有工作区配置文件入口。这个按钮只在 VS Code 侧栏里可用。",
           ),
-        });
+        }, "settings");
         return;
       }
       postMessage({

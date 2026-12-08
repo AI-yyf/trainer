@@ -27,7 +27,11 @@ from ..pedagogy.evidence_controls import (
     resolve_pedagogy_controls,
     review_after_days_for_frequency,
 )
-from .assistance import is_independent_mastery_eligible, normalize_assistance_level
+from .assistance import (
+    is_independent_mastery_eligible,
+    merge_assistance_level,
+    normalize_assistance_level,
+)
 from .card_lifecycle import (
     _normalize_dependency_key,
     _record_persisted_card_activity,
@@ -167,8 +171,16 @@ class LearningOutcomesCoordinator:
         canonical_assistance = (
             normalize_assistance_level(assistance_level) if assistance_level is not None else "independent"
         )
-        structured = self._memory._structured_for(resolved_workspace_id)
         cleaned_card_id = (card_id or "").strip()
+        attempt_store = getattr(self._memory, "_attempt_store", None)
+        if attempt_store is not None and cleaned_card_id:
+            active_attempt = attempt_store.find_active_attempt(resolved_workspace_id, cleaned_card_id)
+            if active_attempt is not None:
+                canonical_assistance = merge_assistance_level(
+                    active_attempt.get("assistance_level"),
+                    canonical_assistance,
+                )
+        structured = self._memory._structured_for(resolved_workspace_id)
         cleaned_summary = summary.strip()
         cleaned_next_step = next_step.strip()
         cleaned_focus = focus_area.strip() or "practice verification"

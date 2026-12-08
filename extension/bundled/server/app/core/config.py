@@ -70,6 +70,24 @@ class AppSettings:
 
 
 SIDECAR_SECRET_ENV_VARS: tuple[str, ...] = ("TRAINER_SIDECAR_TOKEN",)
+_CHILD_PROCESS_EXTRA_SECRET_ENV_VARS: tuple[str, ...] = (
+    "TRAINER_OPENAI_API_KEY",
+    "TRAINER_ANTHROPIC_API_KEY",
+    "TRAINER_GEMINI_API_KEY",
+    "TRAINER_PROVIDER_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "OPENROUTER_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "HF_TOKEN",
+    "NPM_TOKEN",
+)
 
 
 def child_process_environment(
@@ -78,12 +96,15 @@ def child_process_environment(
 ) -> dict[str, str]:
     """A copy of ``base`` (default: this process's environment) for a child.
 
-    The sidecar's own secrets are removed so learner code, project test suites,
-    and MCP servers never inherit ``TRAINER_SIDECAR_TOKEN``. ``overrides`` are
-    applied last so an explicit per-process setting still wins.
+    The sidecar's own secrets and ambient provider/cloud tokens are removed so
+    learner code, project test suites, and MCP servers never inherit them.
+    ``overrides`` are applied last so an explicit per-process setting wins.
     """
     source = os.environ if base is None else base
-    secret_names = {name.casefold() for name in SIDECAR_SECRET_ENV_VARS}
+    secret_names = {
+        name.casefold()
+        for name in (*SIDECAR_SECRET_ENV_VARS, *_CHILD_PROCESS_EXTRA_SECRET_ENV_VARS)
+    }
     environment = {
         key: value
         for key, value in source.items()

@@ -46,6 +46,53 @@ from .training.specs import SpecService
 from .workspace.root_scope_recovery import recover_legacy_root_registrations
 from .workspace.runtime_path_recovery import recover_runtime_paths
 
+_ALLOWED_LOCAL_HTTP_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "testserver", "testclient"})
+
+
+def _is_loopback_host_header(raw_host: str) -> bool:
+    cleaned = raw_host.strip().lower()
+    if not cleaned:
+        return True
+    if cleaned.startswith("["):
+        end = cleaned.find("]")
+        if end < 0:
+            return False
+        hostname = cleaned[1:end]
+        rest = cleaned[end + 1 :]
+        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+            return False
+    else:
+        if ":" in cleaned:
+            host_part, _, port_part = cleaned.rpartition(":")
+            if not port_part.isdigit():
+                return False
+            hostname = host_part
+        else:
+            hostname = cleaned
+    return hostname in _ALLOWED_LOCAL_HTTP_HOSTS
+
+
+class _LocalHostHeaderMiddleware:
+    """Reject DNS-rebinding Host headers targeting the loopback sidecar."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = Request(scope).headers
+        raw_host = str(headers.get("host") or "")
+        if raw_host and not _is_loopback_host_header(raw_host):
+            response = JSONResponse(
+                status_code=403,
+                content={"detail": "Host header is not permitted on the local Trainer sidecar."},
+            )
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
 
 class _InstanceTokenMiddleware:
     """Pure ASGI per-instance token gate that rejects unauthorized requests before reading bodies."""
@@ -355,7 +402,7 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         return False
 
     # Starlette wraps add_middleware LIFO, so register inner -> outer:
-    # CORSMiddleware -> _InstanceTokenMiddleware -> _BrowseOnlyAdmissionMiddleware -> app.
+    # _LocalHostHeaderMiddleware -> CORSMiddleware -> _InstanceTokenMiddleware -> _BrowseOnlyAdmissionMiddleware -> app.
     app.add_middleware(_BrowseOnlyAdmissionMiddleware)
     app.add_middleware(
         _InstanceTokenMiddleware,
@@ -370,10 +417,18 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
             r"|moz-extension://[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
         ),
         allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Trainer-Token",
+            "X-Trainer-Request-Id",
+            "Accept",
+            "Last-Event-ID",
+        ],
         expose_headers=["X-PDF-Page-Width", "X-PDF-Page-Height", "Content-Disposition"],
     )
+    app.add_middleware(_LocalHostHeaderMiddleware)
     app.include_router(build_router(runtime))
     app.include_router(build_training_handoff_router(runtime))
     app.include_router(build_training_attempts_router(runtime))

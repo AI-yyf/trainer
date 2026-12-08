@@ -402,7 +402,7 @@ export function useWorkspaceAdmissionFlow({
       setOperationMessage({
         tone: "info",
         message: appUiCopy(composerLanguage, "练习模式需要在 VS Code 扩展中启动。"),
-      });
+      }, "coach");
       return;
     }
     postMessage({

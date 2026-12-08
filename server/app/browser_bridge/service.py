@@ -670,6 +670,12 @@ class BrowserBridgeService:
             )
         now = self._clock()
         with self._lock:
+            if self._pair_lockout_active:
+                raise BrowserPairingError(
+                    "pair_attempts_exceeded",
+                    "Too many failed pairing attempts. Generate a new pairing code in Trainer.",
+                    status_code=429,
+                )
             registration = self._pair_codes.get(normalized_code)
             matched_bootstrap_hash = ""
             if registration is None and normalized_code.startswith(BOOTSTRAP_PAIR_PREFIX):
@@ -692,12 +698,11 @@ class BrowserBridgeService:
                 self._pair_failed_attempts += 1
                 if (
                     self._pair_lockout_active
-                    or (self._pair_codes and self._pair_failed_attempts >= PAIR_CODE_MAX_FAILED_ATTEMPTS)
+                    or self._pair_failed_attempts >= PAIR_CODE_MAX_FAILED_ATTEMPTS
                 ):
-                    # Kill the live window: the guesses were close enough to a
-                    # brute force that the code must not keep accepting tries.
-                    # The lockout stays honest (429, not "unknown") until a
-                    # fresh code is registered in Trainer.
+                    # Kill the live window: repeated misses lock pairing until
+                    # a fresh pairing code is explicitly registered in Trainer,
+                    # even if no active code is currently registered.
                     self._pair_codes = {}
                     self._pair_failed_attempts = 0
                     self._pair_lockout_active = True

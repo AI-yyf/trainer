@@ -137,9 +137,24 @@ async function notifyResult(title, message, deepLink) {
   }
 }
 
-async function openDeepLink(url) {
+const ALLOWED_DEEP_LINK_PROTOCOLS = new Set(['https:', 'http:', 'vscode:', 'vscode-insiders:']);
+
+function isAllowedDeepLinkUrl(url) {
   const target = String(url || '').trim();
   if (!target) {
+    return false;
+  }
+  try {
+    const parsed = new URL(target);
+    return ALLOWED_DEEP_LINK_PROTOCOLS.has(parsed.protocol.toLowerCase());
+  } catch (_error) {
+    return false;
+  }
+}
+
+async function openDeepLink(url) {
+  const target = String(url || '').trim();
+  if (!isAllowedDeepLinkUrl(target)) {
     return false;
   }
   try {
@@ -1194,13 +1209,17 @@ async function maybeAutoReloadUnpackedExtension(status, options) {
   }
   autoReloadInFlight = true;
   try {
-    await TrainerCapture.saveAutoReloadAttempt({
+    const persisted = await TrainerCapture.saveAutoReloadAttempt({
       fromVersion: currentVersion,
       fromHash: currentHash,
       targetVersion: decision.targetVersion,
       targetHash: decision.targetHash,
       attemptedAt: Date.now()
     });
+    if (!persisted) {
+      autoReloadInFlight = false;
+      return { reloaded: false, reason: 'attempt_persist_failed' };
+    }
     chrome.runtime.reload();
     return {
       reloaded: true,
@@ -2855,20 +2874,63 @@ const MESSAGE_HANDLERS = {
     const question = await takePendingQuestion(message && message.tabId);
     return { ok: true, question };
   },
-  'trainer:open': async (message) => ({ ok: await openDeepLink(message.url) }),
-  'trainer:pdf-capture': async (message) =>
-    runCapture(
+  'trainer:open': async (message) => ({ ok: await openDeepLink(message && message.url) }),
+  'trainer:pdf-capture': async (message) => {
+    const targetUrl = message && typeof message.url === 'string' ? message.url.trim() : '';
+    if (!TrainerCapture.httpUrlOnly(targetUrl)) {
+      return { ok: false, status: 'failed', message: dict().captureNoUrl };
+    }
+    return runCapture(
       {
-        url: message.url,
+        url: targetUrl,
         kind: 'pdf',
-        title: message.title || ''
+        title: (message && message.title) || ''
       },
       { notify: false }
-    )
+    );
+  }
 };
+
+const CONTENT_SCRIPT_MESSAGE_TYPES = new Set([
+  'trainer:live-selection',
+  'trainer:pdf-capture',
+  'trainer:open-ask-panel'
+]);
+
+function isTrustedExtensionMessageSender(type, sender) {
+  const runtimeId =
+    typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.id === 'string'
+      ? chrome.runtime.id
+      : '';
+  if (runtimeId && sender && typeof sender.id === 'string' && sender.id && sender.id !== runtimeId) {
+    return false;
+  }
+  if (runtimeId && (!sender || !sender.id) && !(sender && sender.tab)) {
+    return false;
+  }
+  if (sender && sender.tab) {
+    if (!CONTENT_SCRIPT_MESSAGE_TYPES.has(type)) {
+      return false;
+    }
+    const tabUrl =
+      typeof sender.tab.url === 'string'
+        ? sender.tab.url
+        : typeof sender.url === 'string'
+          ? sender.url
+          : '';
+    if (tabUrl && !TrainerCapture.httpUrlOnly(tabUrl)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const type = message && message.type ? String(message.type) : '';
+  if (!isTrustedExtensionMessageSender(type, sender)) {
+    sendResponse({ ok: false, status: 'rejected', message: `Unauthorized Trainer Capture message sender for ${type}` });
+    return false;
+  }
   const handler = MESSAGE_HANDLERS[type];
   if (!handler) {
     sendResponse({ ok: false, message: `Unknown Trainer Capture message: ${type}` });
