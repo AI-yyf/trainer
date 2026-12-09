@@ -170,11 +170,10 @@ export function runServerTests(options = {}) {
     args: [
       "-m", "pytest", "tests", "-q",
       ...parallel,
-      // Per-file distribution: several modules build state in one test and
-      // assert it in the next (memory, evaluator, evidence). Splitting a file
-      // across workers breaks that implicit order and produced ~26
-      // interleaving-dependent failures. Files still run in parallel.
-      "--dist", "loadfile",
+      // Test-level work stealing across xdist workers: every test isolates
+      // its own state/tmp_path, so "--dist load" prevents stragglers and
+      // continuously guards against intra-file test ordering coupling.
+      "--dist", "load",
       "--basetemp", basetemp,
       "-p", "no:cacheprovider",
       "-p", "trainer_suite_heartbeat",

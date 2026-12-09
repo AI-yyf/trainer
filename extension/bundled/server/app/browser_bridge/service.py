@@ -228,6 +228,7 @@ class BrowserBridgeService:
         self._consumed_bootstrap_hashes: list[str] = []
         self._pair_failed_attempts = 0
         self._pair_lockout_active = False
+        self._pair_lockout_epoch = 0
         self._latest_pair_code_id = ""
         self._credentials: dict[str, dict[str, object]] = {}
         self._trusted_extension_origins: list[str] = []
@@ -241,6 +242,7 @@ class BrowserBridgeService:
         self._captures: dict[str, dict[str, object]] = {}
         self._pending_drafts: list[_PendingDraft] = []
         self._acked_draft_client_ids: list[str] = []
+        self._consumed_draft_ids: list[str] = []
         self._host_focus_workspace_id = ""
         self._host_focus_at = ""
         self._event_seq = 0
@@ -302,36 +304,53 @@ class BrowserBridgeService:
         # acknowledged to the browser as stored, so losing them on a sidecar
         # restart would break that promise.
         raw_drafts = payload.get("pending_drafts")
-        if isinstance(raw_drafts, list):
-            drafts: list[_PendingDraft] = []
-            for entry in raw_drafts:
-                if not isinstance(entry, dict):
-                    continue
-                draft_id = str(entry.get("id") or "").strip()
-                workspace_id = str(entry.get("workspace_id") or "").strip()
-                text = str(entry.get("text") or "")
-                if not draft_id or not workspace_id or not text:
-                    continue
-                drafts.append(
-                    _PendingDraft(
-                        id=draft_id,
-                        workspace_id=workspace_id,
-                        text=text,
-                        client_id=str(entry.get("client_id") or ""),
-                        created_at=str(entry.get("created_at") or _utc_now_iso()),
-                        url=str(entry.get("url") or ""),
-                        title=str(entry.get("title") or ""),
-                        selection=str(entry.get("selection") or ""),
-                        question=str(entry.get("question") or ""),
-                        source_kind=str(entry.get("source_kind") or ""),
-                    )
-                )
-            self._pending_drafts = drafts
+        self._pending_drafts = self._parse_pending_drafts(raw_drafts)
         raw_acked = payload.get("acked_draft_client_ids")
         if isinstance(raw_acked, list):
             self._acked_draft_client_ids = [
                 str(item) for item in raw_acked if str(item).strip()
-            ]
+            ][-_MAX_ACKED_DRAFT_IDS:]
+        raw_consumed_drafts = payload.get("consumed_draft_ids")
+        if isinstance(raw_consumed_drafts, list):
+            self._consumed_draft_ids = [
+                str(item) for item in raw_consumed_drafts if str(item).strip()
+            ][-_MAX_ACKED_DRAFT_IDS:]
+        raw_epoch = payload.get("pair_lockout_epoch")
+        if isinstance(raw_epoch, int) and not isinstance(raw_epoch, bool) and raw_epoch >= 0:
+            self._pair_lockout_epoch = raw_epoch
+        raw_attempts = payload.get("pair_failed_attempts")
+        if isinstance(raw_attempts, int) and not isinstance(raw_attempts, bool) and raw_attempts >= 0:
+            self._pair_failed_attempts = raw_attempts
+        self._pair_lockout_active = bool(payload.get("pair_lockout_active"))
+
+    @staticmethod
+    def _parse_pending_drafts(raw_drafts: object) -> list[_PendingDraft]:
+        if not isinstance(raw_drafts, list):
+            return []
+        drafts: list[_PendingDraft] = []
+        for entry in raw_drafts:
+            if not isinstance(entry, dict):
+                continue
+            draft_id = str(entry.get("id") or "").strip()
+            workspace_id = str(entry.get("workspace_id") or "").strip()
+            text = str(entry.get("text") or "")
+            if not draft_id or not workspace_id or not text:
+                continue
+            drafts.append(
+                _PendingDraft(
+                    id=draft_id,
+                    workspace_id=workspace_id,
+                    text=text,
+                    client_id=str(entry.get("client_id") or ""),
+                    created_at=str(entry.get("created_at") or _utc_now_iso()),
+                    url=str(entry.get("url") or ""),
+                    title=str(entry.get("title") or ""),
+                    selection=str(entry.get("selection") or ""),
+                    question=str(entry.get("question") or ""),
+                    source_kind=str(entry.get("source_kind") or ""),
+                )
+            )
+        return drafts
 
     @contextmanager
     def _state_file_lock(self) -> Iterator[None]:
@@ -401,6 +420,11 @@ class BrowserBridgeService:
         self._synced_stamp = stamp
         disk_credentials: dict[str, dict[str, object]] = {}
         disk_origins: list[str] = []
+        disk_captures: dict[str, dict[str, object]] = {}
+        disk_drafts: list[_PendingDraft] = []
+        disk_epoch = 0
+        disk_failed_attempts = 0
+        disk_lockout_active = False
         payload = None
         try:
             raw = self._state_path.read_text(encoding="utf-8")
@@ -426,6 +450,35 @@ class BrowserBridgeService:
                         "last_used_at": entry.get("last_used_at") or None,
                         "pair_code_id": str(entry.get("pair_code_id") or ""),
                     }
+            raw_captures = payload.get("captures")
+            if isinstance(raw_captures, dict):
+                disk_captures = {
+                    str(key): dict(value)
+                    for key, value in raw_captures.items()
+                    if str(key).strip() and isinstance(value, dict)
+                }
+            disk_drafts = self._parse_pending_drafts(payload.get("pending_drafts"))
+            raw_acked = payload.get("acked_draft_client_ids")
+            if isinstance(raw_acked, list):
+                self._remember_bounded_ids_locked(
+                    self._acked_draft_client_ids,
+                    (str(item) for item in raw_acked),
+                    limit=_MAX_ACKED_DRAFT_IDS,
+                )
+            raw_consumed_drafts = payload.get("consumed_draft_ids")
+            if isinstance(raw_consumed_drafts, list):
+                self._remember_bounded_ids_locked(
+                    self._consumed_draft_ids,
+                    (str(item) for item in raw_consumed_drafts),
+                    limit=_MAX_ACKED_DRAFT_IDS,
+                )
+            raw_epoch = payload.get("pair_lockout_epoch")
+            if isinstance(raw_epoch, int) and not isinstance(raw_epoch, bool) and raw_epoch >= 0:
+                disk_epoch = raw_epoch
+            raw_attempts = payload.get("pair_failed_attempts")
+            if isinstance(raw_attempts, int) and not isinstance(raw_attempts, bool) and raw_attempts >= 0:
+                disk_failed_attempts = raw_attempts
+            disk_lockout_active = bool(payload.get("pair_lockout_active"))
             origins = payload.get("trusted_extension_origins")
             if isinstance(origins, list):
                 disk_origins = [
@@ -483,6 +536,36 @@ class BrowserBridgeService:
         self._trusted_extension_origins = [
             origin for origin in origins if origin not in revoked_origins
         ][-_MAX_TRUSTED_EXTENSION_ORIGINS:]
+        merged_captures = dict(disk_captures)
+        merged_captures.update(self._captures)
+        while len(merged_captures) > _MAX_REMEMBERED_CAPTURES:
+            merged_captures.pop(next(iter(merged_captures)))
+        self._captures = merged_captures
+
+        consumed_draft_set = set(self._consumed_draft_ids)
+        acked_client_set = set(self._acked_draft_client_ids)
+        merged_drafts_by_id: dict[str, _PendingDraft] = {}
+        for draft in [*disk_drafts, *self._pending_drafts]:
+            if draft.id in consumed_draft_set:
+                continue
+            if draft.client_id and _draft_dedupe_key(draft.workspace_id, draft.client_id) in acked_client_set:
+                continue
+            merged_drafts_by_id[draft.id] = draft
+        merged_drafts = list(merged_drafts_by_id.values())
+        if len(merged_drafts) > _MAX_PENDING_DRAFTS:
+            merged_drafts = merged_drafts[-_MAX_PENDING_DRAFTS:]
+        self._pending_drafts = merged_drafts
+
+        if disk_epoch > self._pair_lockout_epoch:
+            self._pair_lockout_epoch = disk_epoch
+            self._pair_failed_attempts = disk_failed_attempts
+            self._pair_lockout_active = disk_lockout_active
+        elif disk_epoch == self._pair_lockout_epoch:
+            self._pair_lockout_active = self._pair_lockout_active or disk_lockout_active
+            self._pair_failed_attempts = (
+                0 if self._pair_lockout_active else max(self._pair_failed_attempts, disk_failed_attempts)
+            )
+
         now = self._clock()
         consumed_set = set(self._consumed_bootstrap_hashes)
         merged_bootstraps = dict(disk_bootstraps)
@@ -502,36 +585,47 @@ class BrowserBridgeService:
             for entry in live_bootstraps[-_MAX_PENDING_BOOTSTRAP_HASHES:]
         }
 
+    @staticmethod
+    def _remember_bounded_ids_locked(
+        target: list[str],
+        values: Iterable[str],
+        *,
+        limit: int,
+    ) -> None:
+        for raw_item in values:
+            item = raw_item.strip()
+            if item and item not in target:
+                target.append(item)
+        if len(target) > limit:
+            del target[: len(target) - limit]
+
     def _remember_consumed_bootstrap_hashes_locked(self, hashes: Iterable[str]) -> None:
-        for code_hash in hashes:
-            code_hash = code_hash.strip()
-            if code_hash and code_hash not in self._consumed_bootstrap_hashes:
-                self._consumed_bootstrap_hashes.append(code_hash)
-        self._consumed_bootstrap_hashes = self._consumed_bootstrap_hashes[
-            -_MAX_CONSUMED_BOOTSTRAP_HASHES:
-        ]
+        self._remember_bounded_ids_locked(
+            self._consumed_bootstrap_hashes,
+            hashes,
+            limit=_MAX_CONSUMED_BOOTSTRAP_HASHES,
+        )
 
     def _remember_revoked_token_hashes_locked(self, hashes: Iterable[str]) -> None:
-        for token_hash in hashes:
-            token_hash = token_hash.strip()
-            if token_hash and token_hash not in self._revoked_token_hashes:
-                self._revoked_token_hashes.append(token_hash)
-        self._revoked_token_hashes = self._revoked_token_hashes[-_MAX_REVOKED_CREDENTIAL_HASHES:]
+        self._remember_bounded_ids_locked(
+            self._revoked_token_hashes,
+            hashes,
+            limit=_MAX_REVOKED_CREDENTIAL_HASHES,
+        )
 
     def _remember_revoked_extension_origins_locked(self, origins: Iterable[str]) -> None:
-        for origin in origins:
-            if origin and origin not in self._revoked_extension_origins:
-                self._revoked_extension_origins.append(origin)
-        self._revoked_extension_origins = self._revoked_extension_origins[
-            -_MAX_REVOKED_EXTENSION_ORIGINS:
-        ]
+        self._remember_bounded_ids_locked(
+            self._revoked_extension_origins,
+            origins,
+            limit=_MAX_REVOKED_EXTENSION_ORIGINS,
+        )
 
     def _write_state_locked(self) -> None:
         try:
             self._data_root.mkdir(parents=True, exist_ok=True)
             with self._state_file_lock():
-                # Re-read under the inter-process lock: a revocation another
-                # sidecar wrote since our last sync must be in this payload.
+                # Re-read under the inter-process lock: a revocation, draft, or
+                # lockout written by another sidecar must survive this replace.
                 self._sync_security_state_locked(force=True)
                 payload = {
                     "version": _STATE_VERSION,
@@ -539,6 +633,10 @@ class BrowserBridgeService:
                     "captures": self._captures,
                     "pending_drafts": [asdict(draft) for draft in self._pending_drafts],
                     "acked_draft_client_ids": list(self._acked_draft_client_ids),
+                    "consumed_draft_ids": list(self._consumed_draft_ids),
+                    "pair_lockout_epoch": self._pair_lockout_epoch,
+                    "pair_failed_attempts": self._pair_failed_attempts,
+                    "pair_lockout_active": self._pair_lockout_active,
                     "trusted_extension_origins": list(self._trusted_extension_origins),
                     "revoked_token_hashes": list(self._revoked_token_hashes),
                     "revoked_extension_origins": list(self._revoked_extension_origins),
@@ -621,11 +719,13 @@ class BrowserBridgeService:
             expires_in=ttl,
         )
         with self._lock:
+            self._sync_security_state_locked()
             self._prune_expired_codes_locked(now)
             # Registering a new code retires every previous one: exactly one
             # live pairing window exists at a time.
             self._pair_codes = {normalized_code: registration}
             self._latest_pair_code_id = uuid4().hex[:12]
+            self._pair_lockout_epoch += 1
             self._pair_failed_attempts = 0
             self._pair_lockout_active = False
             if normalized_code.startswith(BOOTSTRAP_PAIR_PREFIX):
@@ -641,7 +741,7 @@ class BrowserBridgeService:
                     "expires_at": registration.expires_at,
                     "expires_in": registration.expires_in,
                 }
-                self._write_state_locked()
+            self._write_state_locked()
         return registration
 
     def _prune_expired_codes_locked(self, now: float) -> None:
@@ -670,6 +770,7 @@ class BrowserBridgeService:
             )
         now = self._clock()
         with self._lock:
+            self._sync_security_state_locked()
             if self._pair_lockout_active:
                 raise BrowserPairingError(
                     "pair_attempts_exceeded",
@@ -706,11 +807,13 @@ class BrowserBridgeService:
                     self._pair_codes = {}
                     self._pair_failed_attempts = 0
                     self._pair_lockout_active = True
+                    self._write_state_locked()
                     raise BrowserPairingError(
                         "pair_attempts_exceeded",
                         "Too many failed pairing attempts. Generate a new pairing code in Trainer.",
                         status_code=429,
                     )
+                self._write_state_locked()
                 raise BrowserPairingError(
                     "unknown_pair_code",
                     "This pairing code is not registered by Trainer (it may have been replaced).",
@@ -1000,6 +1103,7 @@ class BrowserBridgeService:
         if not key:
             return None
         with self._lock:
+            self._sync_security_state_locked()
             entry = self._captures.get(key)
             return dict(entry) if entry is not None else None
 
@@ -1008,6 +1112,7 @@ class BrowserBridgeService:
         if not key:
             return
         with self._lock:
+            self._sync_security_state_locked()
             self._captures[key] = {**payload, "client_capture_id": key}
             while len(self._captures) > _MAX_REMEMBERED_CAPTURES:
                 oldest = next(iter(self._captures))
@@ -1056,6 +1161,7 @@ class BrowserBridgeService:
             excerpt = excerpt[: _DRAFT_SELECTION_LIMIT - 1].rstrip() + "…"
         normalized_client_id = str(client_id or "").strip()
         with self._lock:
+            self._sync_security_state_locked()
             if normalized_client_id:
                 for draft in self._pending_drafts:
                     if (
@@ -1112,6 +1218,7 @@ class BrowserBridgeService:
             # project's captures: an unscoped read is refused, not guessed.
             return []
         with self._lock:
+            self._sync_security_state_locked()
             return [
                 draft.as_payload()
                 for draft in self._pending_drafts
@@ -1124,19 +1231,23 @@ class BrowserBridgeService:
         if not normalized_workspace or not wanted:
             return 0
         with self._lock:
+            self._sync_security_state_locked()
             remaining: list[_PendingDraft] = []
             removed = 0
             for draft in self._pending_drafts:
                 if draft.workspace_id == normalized_workspace and draft.id in wanted:
                     removed += 1
+                    self._remember_bounded_ids_locked(
+                        self._consumed_draft_ids,
+                        [draft.id],
+                        limit=_MAX_ACKED_DRAFT_IDS,
+                    )
                     if draft.client_id:
-                        self._acked_draft_client_ids.append(
-                            _draft_dedupe_key(draft.workspace_id, draft.client_id)
+                        self._remember_bounded_ids_locked(
+                            self._acked_draft_client_ids,
+                            [_draft_dedupe_key(draft.workspace_id, draft.client_id)],
+                            limit=_MAX_ACKED_DRAFT_IDS,
                         )
-                        if len(self._acked_draft_client_ids) > _MAX_ACKED_DRAFT_IDS:
-                            del self._acked_draft_client_ids[
-                                : len(self._acked_draft_client_ids) - _MAX_ACKED_DRAFT_IDS
-                            ]
                 else:
                     remaining.append(draft)
             self._pending_drafts = remaining

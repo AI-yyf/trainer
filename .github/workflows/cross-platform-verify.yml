@@ -38,9 +38,11 @@ jobs:
           sudo install -d -m 0755 /run/sshd
           bwrap --ro-bind / / -- true
       - name: Python source gates
-        if: runner.os == 'Linux'
+        shell: bash
         run: |
-          server/.venv/bin/ruff check server/app server/tests server/run_sidecar.py
+          cd server
+          uv run --no-sync ruff check app tests run_sidecar.py
+          cd ..
           npm run verify:server-pyright
           if git grep -nE '#[[:space:]]*type:[[:space:]]*ignore' -- 'server/app/*.py' 'server/tests/*.py'; then exit 1; fi
       - name: Server regression suite
@@ -52,6 +54,45 @@ jobs:
       - name: Linux SSH transport
         if: runner.os == 'Linux'
         run: npm run test:remote-ssh-e2e
+
+  workbench-cross-platform:
+    name: host-and-extension (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.12.10'
+      - run: uv sync --project server --frozen --extra dev --python 3.12
+      - run: npm ci
+      - name: Check host, webview, i18n, and source contracts
+        run: |
+          npm run check
+          npm run verify:version
+          npm run verify:credentials
+          npm run verify:i18n
+          npm run verify:copy-vocabulary
+          npm run sync:server --prefix extension
+          test -z "$(git status --porcelain -- extension/bundled/server)"
+      - name: Build extension & browser bundle
+        run: npm run build
+      - name: Extension host & browser-capture suite
+        run: npm run test:extension
 
   workbench:
     runs-on: ubuntu-22.04

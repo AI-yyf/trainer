@@ -37,8 +37,10 @@ tests/**
 tsconfig.json
 !scripts/bundle-sidecar.mjs
 !scripts/bundle-sidecar-binary.mjs
-!bundled/**
+!bundled/bin/**
 !bundled/remote/**
+bundled/server/**
+browser-capture/sidepanel/**
 **/.claude/**
 **/test-results/**
 **/playwright-report/**

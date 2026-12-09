@@ -24,6 +24,7 @@ export const BROWSER_EXTENSION_EXCLUDED_PATTERNS = [
 export const BROWSER_EXTENSION_STATIC_ROOTS = [
   "manifest.json",
   "shared.js",
+  "background",
   "popup",
   "sidepanel",
   "icons",
@@ -148,11 +149,13 @@ export function collectBrowserExtensionSourceScripts(sourceDir, manifest) {
       scripts.add(ref);
     }
   }
-  const popupDir = path.join(sourceDir, "popup");
-  if (fs.existsSync(popupDir)) {
-    for (const name of fs.readdirSync(popupDir).sort()) {
-      if (name.endsWith(".js") && !isExcludedBrowserExtensionEntry(name)) {
-        scripts.add(`popup/${name}`);
+  for (const subDir of ["popup", "background"]) {
+    const absSubDir = path.join(sourceDir, subDir);
+    if (fs.existsSync(absSubDir)) {
+      for (const name of fs.readdirSync(absSubDir).sort()) {
+        if (name.endsWith(".js") && !isExcludedBrowserExtensionEntry(name)) {
+          scripts.add(`${subDir}/${name}`);
+        }
       }
     }
   }

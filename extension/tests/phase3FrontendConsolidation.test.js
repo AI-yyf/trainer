@@ -163,13 +163,18 @@ test("browserPreviewAdapter fails closed when unregistered and resolves register
   adapterMod.registerBrowserPreviewAdapter(undefined);
 });
 
-test("App.tsx (< 3,000 lines) and CoachSettingsView.tsx (< 2,500 lines) converge cleanly into cohesive modules", () => {
+test("App.tsx (< 1,600 lines) and CoachSettingsView.tsx (< 2,500 lines) converge cleanly into cohesive modules", () => {
   const appSource = fs.readFileSync(path.join(webviewSrcRoot, "app/App.tsx"), "utf8");
   const appLines = appSource.split("\n").length;
   assert.ok(
-    appLines < 3000,
-    `Expected App.tsx to shrink below 3,000 lines in Phase 3, got ${appLines}`,
+    appLines < 1600,
+    `Expected App.tsx to shrink below 1,600 lines after domain hook split, got ${appLines}`,
   );
+  const combinedAppSource = [
+    appSource,
+    fs.readFileSync(path.join(webviewSrcRoot, "app/hooks/useAppFoundation.ts"), "utf8"),
+    fs.readFileSync(path.join(webviewSrcRoot, "app/hooks/useAppRuntimeHooks.tsx"), "utf8"),
+  ].join("\n");
   for (const requiredModule of [
     "useWorkbenchHostMessageHandler(",
     "useWorkbenchLifecycleEffects(",
@@ -181,8 +186,8 @@ test("App.tsx (< 3,000 lines) and CoachSettingsView.tsx (< 2,500 lines) converge
     "createWorkbenchSubmitHandler(",
   ]) {
     assert.ok(
-      appSource.includes(requiredModule),
-      `Expected App.tsx to delegate to ${requiredModule}`,
+      combinedAppSource.includes(requiredModule),
+      `Expected App.tsx / app hooks to delegate to ${requiredModule}`,
     );
   }
 

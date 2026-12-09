@@ -25,9 +25,16 @@ FORMER_MONOLITH_CEILINGS = {
     "db/repository.py": 2000,
     "api/domains/training.py": 2000,
     "pedagogy/service.py": 2000,
+    "api/routes/core_streaming.py": 1200,
+    "llm/agent_loop.py": 1700,
 }
 
 STRICT_2K_MODULES = (
+    "api/routes/core_streaming_consumers.py",
+    "api/routes/core_streaming_lanes.py",
+    "llm/agent_loop_helpers.py",
+    "llm/agent_loop_stream.py",
+    "llm/agent_loop_tool_batch.py",
     "core/workspace_live_identity.py",
     "core/workspace_scope_runtime.py",
     "core/workspace_plan_chrome.py",

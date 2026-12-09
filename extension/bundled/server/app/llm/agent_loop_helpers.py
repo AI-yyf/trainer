@@ -1,0 +1,312 @@
+"""Pure message, signature, and coach_finalize helper utilities for CoachAgentLoop."""
+
+from __future__ import annotations
+
+import inspect
+import json
+import re
+from typing import TYPE_CHECKING, Any
+
+from .agent_loop_copy import (
+    _BLOCKER_PREFIX_BY_LOCALE,
+    _normalize_loop_locale,
+)
+from .agent_loop_recovery import _compact_text
+from .agent_loop_replies import joined_reply
+from .harness import (
+    MAX_KEPT_TOOL_RESULT_CHARS as HARNESS_KEPT_TOOL_CHARS,
+)
+from .harness import (
+    RECENT_TOOL_KEEP as HARNESS_RECENT_TOOL_KEEP,
+)
+from .harness import (
+    format_tool_result_for_llm,
+    prune_older_tool_results,
+)
+
+if TYPE_CHECKING:
+    from .agent_loop import AgentStep
+
+DEFAULT_MAX_TURN_HISTORY_CHARS = 80_000
+
+
+_UNFULFILLED_TOOL_PROMISE_RE = re.compile(
+    r"^(?:"
+    r"(?:好(?:的)?|行|可以|明白|收到|嗯+|对|是的)?[，,。!！\s]*"
+    r"(?:我(?:们)?|让我|现在|接下来|下面|先)(?:先|马上去|去|来|马上|直接)?(?:读取|读一下|读一读|查看|查一下|看一眼|看一下|检查|检索|搜索|查阅|打开|追踪|跑一下|运行|验证|整理|写入|保存)"
+    r"|"
+    r"(?:sure|ok(?:ay)?|alright|got it)?[,.\s!]*"
+    r"(?:let me|i(?:'ll| will| am going to)\s+(?:first\s+)?)(?:read|inspect|check|look\s+(?:at|up|into)|search|open|trace|run|verify|list|fetch|save|write)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_unfulfilled_tool_promise(text: str) -> bool:
+    """Detect a brief announcement like '我先读取 datasets.py...' emitted without a tool call."""
+    cleaned = str(text or "").strip()
+    if not cleaned or len(cleaned) > 240:
+        return False
+    if "```" in cleaned or "\n- " in cleaned or "\n1. " in cleaned or "\n##" in cleaned:
+        return False
+    if cleaned.endswith(("?", "？")):
+        return False
+    return bool(_UNFULFILLED_TOOL_PROMISE_RE.search(cleaned))
+
+
+def _clean_process_narration(raw: str) -> str:
+    """Extract a concise, safe learner-facing step note before a tool batch."""
+    text = re.sub(r"<think>.*?</think>", "", str(raw or ""), flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(r"</?(?:tool_call|function_calls|invoke|arg)[^>]*>", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text or text.startswith("{") or text.startswith("["):
+        return ""
+    if len(text) > 260:
+        clipped = text[:259].rstrip()
+        for sep in ("。", "！", "？", ". ", "! ", "? "):
+            idx = clipped.rfind(sep)
+            if idx >= 48:
+                return clipped[: idx + len(sep)].strip()
+        return f"{clipped}…"
+    return text
+
+
+def _assistant_message(
+    content: str,
+    tool_calls: list[dict[str, Any]],
+    *,
+    provider_reasoning: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Append an assistant turn to the history in canonical OpenAI format."""
+    message: dict[str, Any] = {"role": "assistant", "content": content or ""}
+    if tool_calls:
+        message["tool_calls"] = [
+            {
+                "id": str(call.get("id") or call.get("name") or ""),
+                "type": "function",
+                "function": {
+                    "name": str(call.get("name") or ""),
+                    "arguments": _ensure_string_args(call.get("arguments")),
+                },
+            }
+            for call in tool_calls
+        ]
+    if provider_reasoning:
+        message["_provider_reasoning"] = dict(provider_reasoning)
+    return message
+
+
+def _tool_message(call_id: str, name: str, result: Any) -> dict[str, Any]:
+    return {
+        "role": "tool",
+        "tool_call_id": call_id,
+        "name": name,
+        "content": format_tool_result_for_llm(name, result),
+    }
+
+
+def _shrink_older_tool_history(history: list[dict[str, Any]]) -> None:
+    """Pi/OpenCode within-turn prune: keep recent tool bodies, shrink then stub older ones."""
+
+    prune_older_tool_results(
+        history,
+        recent_keep=HARNESS_RECENT_TOOL_KEEP,
+        kept_chars=HARNESS_KEPT_TOOL_CHARS,
+        history_char_budget=DEFAULT_MAX_TURN_HISTORY_CHARS,
+    )
+
+
+def _visible_after_interjections(
+    prefix: str, steps: list[AgentStep], summary: str | None, next_step: str | None
+) -> str:
+    """What the learner keeps when a turn stops without a final reply.
+
+    An answer an interjection reopened was complete when it was shown: it
+    stays, in front of whatever the steps after it showed, instead of being
+    replaced by a failure notice.
+    """
+
+    later = [step for step in steps if step.stop_reason != "steered"]
+    return joined_reply(prefix, _visible_text_from_steps(later, summary, next_step))
+
+
+def _visible_text_from_steps(
+    steps: list[AgentStep],
+    summary: str | None = None,
+    next_step: str | None = None,
+) -> str:
+    """Keep a visible bubble when the loop stops without a natural final reply."""
+
+    for step in reversed(steps):
+        text = str(step.assistant_content or "").strip()
+        if text:
+            return text
+    for step in reversed(steps):
+        for item in reversed(step.tool_results):
+            if not isinstance(item, dict):
+                continue
+            payload = item.get("result")
+            if not isinstance(payload, dict):
+                continue
+            for key in ("summary", "content", "detail"):
+                value = str(payload.get(key) or "").strip()
+                if value:
+                    return value[:2000]
+    parts = [str(summary or "").strip(), str(next_step or "").strip()]
+    return "\n\n".join(part for part in parts if part)
+
+
+def _ensure_string_args(arguments: Any) -> str:
+    if isinstance(arguments, str):
+        return arguments
+    if arguments is None:
+        return ""
+    try:
+        return json.dumps(arguments, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return str(arguments)
+
+
+def _tool_calls_signature(tool_calls: list[dict[str, Any]]) -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (
+            str(call.get("name") or ""),
+            _ensure_string_args(call.get("arguments")),
+        )
+        for call in tool_calls
+    )
+
+
+def _tool_results_signature(
+    tool_results: list[dict[str, Any]],
+) -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (
+            str(result.get("name") or ""),
+            _ensure_string_args(result.get("result")),
+        )
+        for result in tool_results
+    )
+
+
+def _normalize_coach_finalize_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    def text(value: object | None, *, limit: int = 160) -> str:
+        if value is None:
+            return ""
+        return _compact_text(str(value), limit) or ""
+
+    summary = text(payload.get("summary"), limit=240)
+    decision = text(payload.get("decision"), limit=240)
+    next_step = text(payload.get("next_step"), limit=240)
+    blocker = text(payload.get("blocker"), limit=240)
+    teaching_note = text(payload.get("teaching_note"), limit=240)
+    resume_thread = text(payload.get("resume_thread"), limit=240)
+    confidence = text(payload.get("confidence"), limit=80)
+    evidence: list[str] = []
+    raw_evidence = payload.get("evidence")
+    if isinstance(raw_evidence, list):
+        for item in raw_evidence:
+            item_text = text(item, limit=240)
+            if item_text:
+                evidence.append(item_text)
+
+    return {
+        "summary": summary or decision or None,
+        "decision": decision or None,
+        "next_step": next_step or None,
+        "blocker": blocker or None,
+        "teaching_note": teaching_note or None,
+        "resume_thread": resume_thread or None,
+        "confidence": confidence or None,
+        "evidence": evidence or None,
+    }
+
+
+def _visible_coach_finalize_reply(
+    payload: dict[str, Any],
+    *,
+    response_language: str | None,
+) -> str:
+    """Turn verified finalize metadata into a compact learner-facing close.
+
+    The next step intentionally stays out of the body: it reaches the learner
+    through the reply's icon strip (agent_meta.next_step), keeping the reply
+    text to the coach's own words.
+    """
+    locale = _normalize_loop_locale(response_language)
+    blocker_label = _BLOCKER_PREFIX_BY_LOCALE.get(locale, _BLOCKER_PREFIX_BY_LOCALE["en-US"])
+    parts: list[str] = []
+
+    for key in ("summary", "decision", "teaching_note"):
+        value = str(payload.get(key) or "").strip()
+        if value and value not in parts:
+            parts.append(value)
+
+    blocker = str(payload.get("blocker") or "").strip()
+    if blocker:
+        parts.append(f"{blocker_label}{blocker}")
+
+    return "\n\n".join(parts)
+
+
+def _merge_coach_finalize_payload(
+    *,
+    arguments: dict[str, Any],
+    tool_result: dict[str, Any],
+) -> dict[str, Any]:
+    merged = dict(arguments)
+    merged.update(tool_result)
+    for key in (
+        "summary",
+        "next_step",
+        "decision",
+        "blocker",
+        "teaching_note",
+        "resume_thread",
+        "confidence",
+        "evidence",
+    ):
+        if key in merged and merged.get(key):
+            continue
+        if arguments.get(key):
+            merged[key] = arguments.get(key)
+    return merged
+
+
+# ---------------------------------------------------------------------------
+# Convenience: construct a non-streaming hook that calls back into a
+# ProviderService instance using the new tool-aware request paths.
+#
+# Importing here is a stub-friendly pattern: the actual binding lives next to
+# ProviderService (see ``ProviderService.build_agent_provider`` below) so this
+# module stays free of provider_service import cycles.
+# ---------------------------------------------------------------------------
+
+
+def merge_tool_arguments(arguments: Any) -> dict[str, Any]:
+    """Public helper for callers that need to parse tool-call arguments the
+    same way the registry does."""
+    if arguments is None:
+        return {}
+    if isinstance(arguments, dict):
+        return arguments
+    if isinstance(arguments, str):
+        text = arguments.strip()
+        if not text:
+            return {}
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            return {"_raw_arguments": text}
+        if isinstance(parsed, dict):
+            return parsed
+        return {"_raw_arguments": parsed}
+    return {"_raw_arguments": arguments}
+
+
+
+# Allow ``await`` users to keep the module importable in async contexts.
+async def _identity(value: Any) -> Any:  # pragma: no cover - convenience
+    if inspect.isawaitable(value):
+        return await value
+    return value

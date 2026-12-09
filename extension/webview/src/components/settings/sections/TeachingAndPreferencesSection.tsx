@@ -13,9 +13,8 @@ import { ReloadIcon } from "../../icons/inline";
 import { SettingsSkillsIcon } from "../../icons/navigation/settingsNav";
 import { IdentityAndMemoryPanel } from "../IdentityAndMemoryPanel";
 import { AnswerStyleRadioGroup } from "./AnswerStyleRadioGroup";
-import {
-  settingsPhrase
-} from "../coachSettingsHelpers";
+import { isBrowserSidePanelSurface } from "../../../lib/vscode";
+import { settingsPhrase } from "../coachSettingsHelpers";
 import { settingsText } from "../settingsText";
 import type { CoachSettingsSheetController } from "../useCoachSettingsSheetController";
 
@@ -200,6 +199,7 @@ export function PreferencesSettingsSection({
               </div>
             </div>
 
+            {!isBrowserSidePanelSurface() ? (
             <div className="settings-subsection" data-settings-subsection="browser-capture">
               <div className="settings-browser-disclosure__head">
                 <div className="settings-browser-disclosure__meta">
@@ -233,6 +233,7 @@ export function PreferencesSettingsSection({
                 />
               </div>
             </div>
+            ) : null}
 
             <div className="settings-subsection" data-settings-subsection="memory">
               <span className="eyebrow settings-subsection__title">{settingsGlobalCopy.settingsMemoryPrivacy}</span>

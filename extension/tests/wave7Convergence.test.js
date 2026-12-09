@@ -191,6 +191,10 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
   // 1. All browser-extension JS files must parse cleanly (guards against syntax errors like /* *://*/ */)
   for (const rel of [
     'browser-extension/background.js',
+    'browser-extension/background/queueAndCapture.js',
+    'browser-extension/background/pairingAndDiscovery.js',
+    'browser-extension/background/pageAndCookies.js',
+    'browser-extension/background/relayAndCommands.js',
     'browser-extension/shared.js',
     'browser-extension/content-selection.js',
     'browser-extension/pdf-float.js',
@@ -404,9 +408,11 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
     });
     bgContext.self = bgContext;
     bgContext.globalThis = bgContext;
-    bgContext.importScripts = (rel) => {
-      const code = fs.readFileSync(path.join(repoRoot, 'browser-extension', rel), 'utf8');
-      vm.runInContext(code, bgContext, { filename: rel });
+    bgContext.importScripts = (...rels) => {
+      for (const rel of rels) {
+        const code = fs.readFileSync(path.join(repoRoot, 'browser-extension', rel), 'utf8');
+        vm.runInContext(code, bgContext, { filename: rel });
+      }
     };
     vm.runInContext(
       fs.readFileSync(path.join(repoRoot, 'browser-extension', 'background.js'), 'utf8'),

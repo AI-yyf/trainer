@@ -124,6 +124,10 @@ const COPY_TABLES_TO_STRIP = [
   // Host tables that live outside the command files, so the host-literal guard
   // must not mistake their own locale entries for stray hardcoded UI copy.
   "HOST_COMMAND_COPY",
+  "ADMISSION_AND_REMOTE_HOST_COPY",
+  "RESOURCES_AND_SANDBOX_HOST_COPY",
+  "FILES_AND_EDITOR_HOST_COPY",
+  "BROWSER_SESSION_AND_SHELL_HOST_COPY",
   "PROVIDER_HOST_COPY",
   "WORKSPACE_TRUST_COPY",
   "TRAINING_HOST_COPY",
@@ -305,8 +309,31 @@ checkScriptIntegrity("appUiCopy", appUiEntries);
 checkScriptIntegrity("settingsText", settingsEntries);
 
 // 3. Verify HOST_COMMAND_COPY completeness, call sites, and script integrity.
-const hostCopySource = fs.readFileSync(HOST_COMMAND_COPY_PATH, "utf8");
-const hostCopyEntries = parseLocaleRecord(hostCopySource, "HOST_COMMAND_COPY");
+const HOST_COPY_SEGMENTS = [
+  [path.join(COMMANDS_SRC, "hostCopy", "admissionAndRemoteCopy.ts"), "ADMISSION_AND_REMOTE_HOST_COPY"],
+  [path.join(COMMANDS_SRC, "hostCopy", "resourcesAndSandboxCopy.ts"), "RESOURCES_AND_SANDBOX_HOST_COPY"],
+  [path.join(COMMANDS_SRC, "hostCopy", "filesAndEditorCopy.ts"), "FILES_AND_EDITOR_HOST_COPY"],
+  [path.join(COMMANDS_SRC, "hostCopy", "browserSessionAndShellCopy.ts"), "BROWSER_SESSION_AND_SHELL_HOST_COPY"],
+];
+const hostCopyEntries = new Map();
+for (const [segPath, segName] of HOST_COPY_SEGMENTS) {
+  const segRel = path.relative(ROOT, segPath);
+  if (!fs.existsSync(segPath)) {
+    errors.push(`[hostCommandCopy] Missing segment file ${segRel}.`);
+    continue;
+  }
+  const segEntries = parseLocaleRecord(fs.readFileSync(segPath, "utf8"), segName);
+  if (segEntries.size === 0) {
+    errors.push(`[hostCommandCopy] Failed to parse ${segName} entries in ${segRel}.`);
+    continue;
+  }
+  for (const [k, v] of segEntries.entries()) {
+    if (hostCopyEntries.has(k)) {
+      errors.push(`[hostCommandCopy] Duplicate key ${JSON.stringify(k)} in ${segName}.`);
+    }
+    hostCopyEntries.set(k, v);
+  }
+}
 if (hostCopyEntries.size === 0) {
   errors.push("[hostCommandCopy] Failed to parse HOST_COMMAND_COPY entries.");
 }
@@ -349,8 +376,9 @@ for (const [file, name] of KEY_TO_LOCALE_TABLES) {
 
 const checkedHostKeys = new Set();
 const hostKeyTokenRe = new RegExp(strLit, "g");
+const hostCopySegmentsDir = path.join(COMMANDS_SRC, "hostCopy") + path.sep;
 for (const file of walkTsFiles(COMMANDS_SRC)) {
-  if (file === HOST_COMMAND_COPY_PATH) continue;
+  if (file === HOST_COMMAND_COPY_PATH || file.startsWith(hostCopySegmentsDir)) continue;
   const rel = path.relative(ROOT, file);
   const src = fs.readFileSync(file, "utf8");
   const idxRe = /\bhostCommandCopy\s*\(/g;

@@ -82,11 +82,9 @@ export function extractVsixTargetPlatform(manifestXml) {
  * The packaged webview `dist` is also the developer preview build, so the
  * archive is the one place these can be told apart. Each entry below is
  * either not referenced by the shipped bundle at all (the standalone browser
- * preview page) or referenced only from a branch that cannot run inside
- * VS Code (the live-preview harness, which needs a page without
- * `acquireVsCodeApi`). `webview/dist/browserSidecar-test.js` is deliberately
- * not listed: despite its name it is the lazy chunk of a production module
- * (`lib/browserSidecar`) that the workbench loads.
+ * preview page and `browserSidecar-test.js`) or referenced only from a branch
+ * that cannot run inside VS Code (the live-preview harness, which needs a
+ * page without `acquireVsCodeApi`).
  */
 export const DEVELOPMENT_ONLY_VSIX_ENTRY_PATTERNS = [
   /^extension\/webview\/vscode-preview\.html$/,
@@ -115,20 +113,15 @@ export function inspectVsixTargetContents({ targetPlatform, manifestXml, entryNa
     ? "trainer-sidecar.exe"
     : "trainer-sidecar";
   const runtimeRoot = `extension/bundled/bin/${targetPlatform}`;
-  // The subject profiles are package data the sidecar reads at runtime.
-  const expectedProfiles = SHIPPED_SUBJECT_PROFILES.map(
-    (name) =>
-      `extension/bundled/server/app/training/profiles/${name}.profile.json`,
-  );
   const expectedEntries = [
     "extension.vsixmanifest",
     "extension/package.json",
     "extension/dist/extension/src/extension.js",
     "extension/webview/dist/index.html",
+    "extension/webview/dist/sidepanel.html",
     "extension/bundled/remote/trainer-workspace-companion.vsix",
     `${runtimeRoot}/${expectedExecutable}`,
     `${runtimeRoot}/trainer-sidecar-manifest.json`,
-    ...expectedProfiles,
   ];
   const entries = new Set(entryNames);
   const errors = [];
@@ -143,6 +136,33 @@ export function inspectVsixTargetContents({ targetPlatform, manifestXml, entryNa
     if (!entries.has(expectedEntry)) {
       errors.push(`VSIX is missing required ${targetPlatform} runtime entry: ${expectedEntry}.`);
     }
+  }
+  // Subject profiles live inside the frozen sidecar binary (`_internal/` or legacy flat layout).
+  for (const name of SHIPPED_SUBJECT_PROFILES) {
+    const internalProfile = `${runtimeRoot}/_internal/app/training/profiles/${name}.profile.json`;
+    const flatProfile = `${runtimeRoot}/app/training/profiles/${name}.profile.json`;
+    if (!entries.has(internalProfile) && !entries.has(flatProfile)) {
+      errors.push(
+        `VSIX is missing shipped subject profile inside ${targetPlatform} binary: ${internalProfile}.`,
+      );
+    }
+  }
+
+  const redundantServerEntries = entryNames.filter((entryName) =>
+    entryName.startsWith("extension/bundled/server/"),
+  );
+  if (redundantServerEntries.length > 0) {
+    errors.push(
+      `VSIX ships redundant dev-only bundled/server entries (${redundantServerEntries.length}, first: ${redundantServerEntries[0]}).`,
+    );
+  }
+  const duplicateSidepanelEntries = entryNames.filter((entryName) =>
+    entryName.startsWith("extension/browser-capture/sidepanel/"),
+  );
+  if (duplicateSidepanelEntries.length > 0) {
+    errors.push(
+      `VSIX ships duplicate browser-capture/sidepanel entries (${duplicateSidepanelEntries.length}, first: ${duplicateSidepanelEntries[0]}).`,
+    );
   }
 
   const developmentOnlyEntries = findDevelopmentOnlyVsixEntries(entryNames);

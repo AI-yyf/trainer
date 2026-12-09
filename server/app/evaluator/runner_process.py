@@ -32,6 +32,8 @@ class BoundedRunResult:
     stderr: str
     timed_out: bool = False
     output_overflow: bool = False
+    kernel_sandbox_enforced: bool = False
+    sandbox_backend: str = "none"
 
 
 def _sbpl_escape(path: Path | str) -> str:
@@ -78,21 +80,22 @@ def _linux_bwrap_bin() -> str | None:
         return None
 
 
-def _wrap_readonly_project_sandbox(
+def _wrap_readonly_project_sandbox_with_backend(
     argv: list[str],
     *,
     cwd: str | None,
     project_root: str | None,
-) -> list[str]:
-    """Wrap evaluator tool execution so ``<ProjectRoot>`` is kernel-write-protected."""
+) -> tuple[list[str], str]:
+    """Wrap evaluator tool execution and return ``(argv, sandbox_backend)``."""
+    del cwd
     if not project_root:
-        return argv
+        return argv, "none"
     try:
         resolved_project = Path(project_root).resolve()
     except OSError:
-        return argv
+        return argv, "none"
     if not resolved_project.is_dir():
-        return argv
+        return argv, "none"
 
     sb = _macos_seatbelt_bin()
     if sb:
@@ -101,7 +104,7 @@ def _wrap_readonly_project_sandbox(
             "(allow default)",
             f'(deny file-write* (subpath "{_sbpl_escape(resolved_project)}"))',
         ]
-        return [sb, "-p", "\n".join(lines), *argv]
+        return [sb, "-p", "\n".join(lines), *argv], "macos_seatbelt"
 
     bwrap = _linux_bwrap_bin()
     if bwrap:
@@ -116,9 +119,35 @@ def _wrap_readonly_project_sandbox(
             str(resolved_project),
             "--",
             *argv,
-        ]
+        ], "linux_bwrap"
 
-    return argv
+    return argv, "none"
+
+
+def _wrap_readonly_project_sandbox(
+    argv: list[str],
+    *,
+    cwd: str | None,
+    project_root: str | None,
+) -> list[str]:
+    """Wrap evaluator tool execution so ``<ProjectRoot>`` is kernel-write-protected."""
+    wrapped, _backend = _wrap_readonly_project_sandbox_with_backend(
+        argv,
+        cwd=cwd,
+        project_root=project_root,
+    )
+    return wrapped
+
+
+def _prepare_windows_launch_argv(argv: list[str]) -> list[str]:
+    """Invoke Windows ``.cmd`` / ``.bat`` shims via ``cmd.exe /d /s /c`` without shell=True."""
+    if os.name != "nt" or not argv:
+        return argv
+    suffix = Path(argv[0]).suffix.lower()
+    if suffix not in {".cmd", ".bat"}:
+        return argv
+    comspec = (os.environ.get("ComSpec") or "").strip() or shutil.which("cmd.exe") or "cmd.exe"
+    return [comspec, "/d", "/s", "/c", *argv]
 
 
 def _terminate_process_group(proc: subprocess.Popen[bytes]) -> None:
@@ -203,11 +232,12 @@ def run_bounded_sandboxed_command(
     max_stream_bytes: int = DEFAULT_EVALUATOR_STREAM_CAP_BYTES,
 ) -> BoundedRunResult:
     """Execute one verification command with group cleanup and stream caps."""
-    launch_argv = _wrap_readonly_project_sandbox(
+    launch_argv, sandbox_backend = _wrap_readonly_project_sandbox_with_backend(
         argv,
         cwd=cwd,
         project_root=project_root,
     )
+    launch_argv = _prepare_windows_launch_argv(launch_argv)
     if os.name == "nt":  # pragma: no cover - Windows only
         proc = subprocess.Popen(
             launch_argv,
@@ -283,4 +313,6 @@ def run_bounded_sandboxed_command(
         stderr=stderr_text,
         timed_out=timed_out,
         output_overflow=overflow_event.is_set(),
+        kernel_sandbox_enforced=sandbox_backend != "none",
+        sandbox_backend=sandbox_backend,
     )

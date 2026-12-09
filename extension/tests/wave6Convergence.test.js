@@ -406,7 +406,15 @@ test('Chrome extension manifest, popup, and background wire cookies import and s
       }
       return { ok: true, status: 200, text: async () => '{}', json: async () => ({}) };
     },
-    importScripts: () => {},
+    importScripts: (...files) => {
+      for (const file of files) {
+        if (file === 'shared.js' && context.TrainerCapture) {
+          continue;
+        }
+        const subSrc = fs.readFileSync(path.join(repoRoot, 'browser-extension', file), 'utf8');
+        vm.runInContext(subSrc, context, { filename: file });
+      }
+    },
   };
   context.globalThis = context;
   context.self = context;

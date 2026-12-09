@@ -208,6 +208,51 @@ function filesHaveIdenticalBytes(sourcePath: string, targetPath: string): boolea
   }
 }
 
+const EXCLUDED_WEBVIEW_SIDEPANEL_ASSET_PREFIXES = [
+  'browserPreviewHarness-',
+  'browserSidecar-',
+  'preview-',
+  'main-',
+];
+
+interface CaptureSourceEntry {
+  relative: string;
+  sourcePath: string;
+}
+
+function collectWebviewSidepanelFallbackEntries(
+  sourceDir: string,
+  explicitDistDir?: string,
+): CaptureSourceEntry[] {
+  // Packaged VSIX installs omit `browser-capture/sidepanel/` to avoid duplicating
+  // the compiled React workbench; materialize it on install from sibling `webview/dist/`.
+  if (fs.existsSync(path.join(sourceDir, 'sidepanel', 'sidepanel.html'))) {
+    return [];
+  }
+  const distDir = explicitDistDir ?? path.resolve(sourceDir, '..', 'webview', 'dist');
+  const sidepanelHtml = path.join(distDir, 'sidepanel.html');
+  const assetsDir = path.join(distDir, 'assets');
+  if (!fs.existsSync(sidepanelHtml) || !fs.existsSync(assetsDir)) {
+    return [];
+  }
+  const entries: CaptureSourceEntry[] = [
+    { relative: 'sidepanel/sidepanel.html', sourcePath: sidepanelHtml },
+  ];
+  for (const name of fs.readdirSync(assetsDir).sort()) {
+    if (
+      isBundleJunk(name) ||
+      EXCLUDED_WEBVIEW_SIDEPANEL_ASSET_PREFIXES.some((prefix) => name.startsWith(prefix))
+    ) {
+      continue;
+    }
+    const assetPath = path.join(assetsDir, name);
+    if (fs.statSync(assetPath).isFile()) {
+      entries.push({ relative: `sidepanel/assets/${name}`, sourcePath: assetPath });
+    }
+  }
+  return entries;
+}
+
 /**
  * Sync the managed install directory with the bundle that shipped inside the
  * VSIX: changed/new files are written, unchanged files skip redundant writes,
@@ -217,9 +262,11 @@ function filesHaveIdenticalBytes(sourcePath: string, targetPath: string): boolea
 export function installCaptureBundle({
   sourceDir,
   targetDir,
+  sidepanelDistDir,
 }: {
   sourceDir: string;
   targetDir: string;
+  sidepanelDistDir?: string;
 }): { targetDir: string; fileCount: number; version?: string; contentHash?: string; updated: boolean } {
   const manifestRelative = 'manifest.json';
   if (!fs.existsSync(path.join(sourceDir, manifestRelative))) {
@@ -228,7 +275,17 @@ export function installCaptureBundle({
     );
   }
 
-  const bundleFiles = collectCaptureBundleFiles(sourceDir);
+  const bundleEntries: CaptureSourceEntry[] = collectCaptureBundleFiles(sourceDir).map(
+    (relative) => ({ relative, sourcePath: path.join(sourceDir, relative) }),
+  );
+  const existingRelatives = new Set(bundleEntries.map((entry) => entry.relative));
+  for (const fallbackEntry of collectWebviewSidepanelFallbackEntries(sourceDir, sidepanelDistDir)) {
+    if (!existingRelatives.has(fallbackEntry.relative)) {
+      bundleEntries.push(fallbackEntry);
+      existingRelatives.add(fallbackEntry.relative);
+    }
+  }
+
   fs.mkdirSync(targetDir, { recursive: true });
 
   // Write payload files and prune stale assets BEFORE updating manifest.json
@@ -236,18 +293,19 @@ export function installCaptureBundle({
   // reloading the unpacked extension never sees a half-synced tree.
   const deferredOrder = [manifestRelative, BROWSER_CAPTURE.versionFileName];
   const deferredSet = new Set(deferredOrder);
-  const payloadFiles = bundleFiles.filter((relative) => !deferredSet.has(relative));
-  const deferredFiles = deferredOrder.filter((relative) => bundleFiles.includes(relative));
+  const payloadEntries = bundleEntries.filter((entry) => !deferredSet.has(entry.relative));
+  const deferredEntries = deferredOrder
+    .map((relative) => bundleEntries.find((entry) => entry.relative === relative))
+    .filter((entry): entry is CaptureSourceEntry => entry !== undefined);
 
-  const copied = new Set<string>(bundleFiles);
+  const copied = new Set<string>(existingRelatives);
   let updated = false;
 
-  for (const relative of payloadFiles) {
-    const from = path.join(sourceDir, relative);
-    const to = path.join(targetDir, relative);
-    if (!filesHaveIdenticalBytes(from, to)) {
+  for (const entry of payloadEntries) {
+    const to = path.join(targetDir, entry.relative);
+    if (!filesHaveIdenticalBytes(entry.sourcePath, to)) {
       fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.copyFileSync(from, to);
+      fs.copyFileSync(entry.sourcePath, to);
       updated = true;
     }
   }
@@ -259,12 +317,11 @@ export function installCaptureBundle({
     }
   }
 
-  for (const relative of deferredFiles) {
-    const from = path.join(sourceDir, relative);
-    const to = path.join(targetDir, relative);
-    if (!filesHaveIdenticalBytes(from, to)) {
+  for (const entry of deferredEntries) {
+    const to = path.join(targetDir, entry.relative);
+    if (!filesHaveIdenticalBytes(entry.sourcePath, to)) {
       fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.copyFileSync(from, to);
+      fs.copyFileSync(entry.sourcePath, to);
       updated = true;
     }
   }

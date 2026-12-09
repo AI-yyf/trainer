@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,7 +69,104 @@ export function sanitizePackagedSymlinks({
     );
   }
 
-  return { materialized, removed, directories };
+  const deduplicated = deduplicateInternalSharedLibs({ extensionDir, log });
+
+  return { materialized, removed, directories, deduplicated };
+}
+
+const DEDUPLICABLE_SHARED_LIB_RE = /\.(dylib|so)(\.[0-9]+)*$/i;
+
+function isDeduplicableWheelLibSubdir(relativeFromInternal) {
+  const parts = relativeFromInternal.split(path.sep);
+  if (parts.length < 2) {
+    return false;
+  }
+  const topDir = parts[0];
+  if (topDir === "pymupdf" || topDir.endsWith(".libs")) {
+    return true;
+  }
+  return parts.length >= 3 && topDir === "PIL" && parts[1] === ".dylibs";
+}
+
+function sha256File(filePath) {
+  return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+}
+
+/**
+ * PyInstaller preserves wheel-local `.dylib`/`.so` symlinks under `pymupdf/`,
+ * `PIL/.dylibs/`, and `*.libs/` while rewriting every Mach-O/ELF `RPATH` to
+ * top-level `_internal/`. Once symlinks are materialized for ZIP/vsce safety,
+ * remove byte-identical nested shared-library duplicates whose canonical file
+ * already sits directly under `_internal/`.
+ */
+export function deduplicateInternalSharedLibs({
+  extensionDir = path.resolve(__dirname, ".."),
+  log = console.log,
+} = {}) {
+  const binRoot = path.join(extensionDir, "bundled", "bin");
+  if (!fs.existsSync(binRoot)) {
+    return [];
+  }
+  const removed = [];
+  let savedBytes = 0;
+
+  for (const targetEntry of fs.readdirSync(binRoot, { withFileTypes: true })) {
+    if (!targetEntry.isDirectory()) {
+      continue;
+    }
+    const internalDir = path.join(binRoot, targetEntry.name, "_internal");
+    if (!fs.existsSync(internalDir)) {
+      continue;
+    }
+    const topLevelHashes = new Map();
+    for (const entry of fs.readdirSync(internalDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !DEDUPLICABLE_SHARED_LIB_RE.test(entry.name)) {
+        continue;
+      }
+      if (entry.name.includes(".cpython-")) {
+        continue;
+      }
+      topLevelHashes.set(entry.name, sha256File(path.join(internalDir, entry.name)));
+    }
+    if (topLevelHashes.size === 0) {
+      continue;
+    }
+
+    const pending = [internalDir];
+    while (pending.length > 0) {
+      const current = pending.pop();
+      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+        const entryPath = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          pending.push(entryPath);
+          continue;
+        }
+        if (!entry.isFile() || current === internalDir) {
+          continue;
+        }
+        const expectedHash = topLevelHashes.get(entry.name);
+        if (!expectedHash) {
+          continue;
+        }
+        const relativeFromInternal = path.relative(internalDir, entryPath);
+        if (!isDeduplicableWheelLibSubdir(relativeFromInternal)) {
+          continue;
+        }
+        if (sha256File(entryPath) !== expectedHash) {
+          continue;
+        }
+        savedBytes += fs.statSync(entryPath).size;
+        fs.unlinkSync(entryPath);
+        removed.push(path.relative(extensionDir, entryPath).replaceAll(path.sep, "/"));
+      }
+    }
+  }
+
+  if (removed.length > 0) {
+    const savedMb = (savedBytes / (1024 * 1024)).toFixed(2);
+    log(`Deduplicated ${removed.length} PyInstaller shared-library copy/copies (${savedMb} MB saved).`);
+  }
+  return removed;
 }
 
 function resolveSymlinkTargetPath(linkPath) {

@@ -58,7 +58,7 @@ const SKIP_DIR_NAMES = new Set([
 // `browser-extension/sidepanel` is a committed Vite build output, not source.
 const SKIP_PATHS = new Set(["browser-extension/sidepanel"]);
 
-const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs"];
+const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".css"];
 
 // Mirrors the backend gate: a module at or past 2600 lines is a violation.
 const NEW_FILE_CEILING = 2600;
@@ -256,13 +256,25 @@ function main(argv) {
       return 0;
     }
     const next = { ...ceilings };
+    const graduated = [];
     for (const finding of tightening) {
-      next[finding.file] = measured.get(finding.file);
+      const currentLines = measured.get(finding.file);
+      if (currentLines < NEW_FILE_CEILING) {
+        delete next[finding.file];
+        graduated.push([finding.file, ceilings[finding.file], currentLines]);
+      } else {
+        next[finding.file] = currentLines;
+      }
     }
     writeBaseline(next);
     process.stdout.write(`Frontend source size ratchet: tightened ${tightening.length} ceiling(s).\n`);
     for (const finding of tightening) {
-      process.stdout.write(`  ${finding.file} ${ceilings[finding.file]} -> ${next[finding.file]}\n`);
+      const currentLines = measured.get(finding.file);
+      if (currentLines < NEW_FILE_CEILING) {
+        process.stdout.write(`  ${finding.file} ${ceilings[finding.file]} -> ${currentLines} (graduated below ${NEW_FILE_CEILING})\n`);
+      } else {
+        process.stdout.write(`  ${finding.file} ${ceilings[finding.file]} -> ${next[finding.file]}\n`);
+      }
     }
     return 0;
   }

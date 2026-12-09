@@ -120,11 +120,15 @@ function loadBackground({
         text: async () => JSON.stringify(answer.body ?? null),
       };
     },
-    importScripts: (file) => {
-      if (file !== 'shared.js') {
-        throw new Error(`unexpected import: ${file}`);
+    importScripts: (...files) => {
+      for (const file of files) {
+        if (file === 'shared.js') {
+          vm.runInContext(sharedSource, context, { filename: 'shared.js' });
+          continue;
+        }
+        const subSource = fs.readFileSync(path.join(extensionRoot, file), 'utf8');
+        vm.runInContext(subSource, context, { filename: file });
       }
-      vm.runInContext(sharedSource, context, { filename: 'shared.js' });
     },
   });
   // A service worker's `self` is its global.

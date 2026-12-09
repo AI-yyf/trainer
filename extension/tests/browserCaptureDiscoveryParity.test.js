@@ -173,9 +173,15 @@ function loadVersionedWorker({
         json: async () => answer.body ?? null,
       };
     },
-    importScripts: (file) => {
-      assert.equal(file, 'shared.js');
-      vm.runInContext(sharedSource, context, { filename: 'shared.js' });
+    importScripts: (...files) => {
+      for (const file of files) {
+        if (file === 'shared.js') {
+          vm.runInContext(sharedSource, context, { filename: 'shared.js' });
+          continue;
+        }
+        const subSource = fs.readFileSync(path.join(EXTENSION_ROOT, file), 'utf8');
+        vm.runInContext(subSource, context, { filename: file });
+      }
     },
   });
   vm.runInContext('self = globalThis;', context, { filename: 'self.js' });

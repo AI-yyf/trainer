@@ -297,9 +297,11 @@ export function collectBrowserCaptureVsixEntries({
   extensionDir = path.resolve(__dirname, ".."),
 } = {}) {
   const targetDir = path.join(extensionDir, BROWSER_CAPTURE_DIRNAME);
-  return collectBrowserCaptureFiles(targetDir).map(
-    (relative) => `${BROWSER_CAPTURE_DIRNAME}/${relative}`,
-  );
+  // sidepanel/ is reconstructed at install time from extension/webview/dist/
+  // so the VSIX never ships a duplicate copy of the compiled React workbench.
+  return collectBrowserCaptureFiles(targetDir)
+    .filter((relative) => !relative.startsWith("sidepanel/"))
+    .map((relative) => `${BROWSER_CAPTURE_DIRNAME}/${relative}`);
 }
 
 export function inspectBrowserCaptureVsixContents({ entryNames = [], bundleEntries = [] }) {
@@ -311,6 +313,12 @@ export function inspectBrowserCaptureVsixContents({ entryNames = [], bundleEntri
   const errors = missingEntries.map(
     (relative) => `VSIX is missing the bundled browser capture entry: extension/${relative}.`,
   );
+  const duplicateSidepanelEntries = entryNames.filter((entryName) =>
+    entryName.startsWith("extension/browser-capture/sidepanel/"),
+  );
+  for (const duplicateEntry of duplicateSidepanelEntries) {
+    errors.push(`VSIX ships redundant duplicate browser-capture sidepanel entry: ${duplicateEntry}.`);
+  }
   return { required, bundleEntries, missingEntries, errors };
 }
 

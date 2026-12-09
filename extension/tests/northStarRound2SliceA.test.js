@@ -170,13 +170,18 @@ test("extracted workspace admission and coach settings controllers bundle cleanl
 
 test("App.tsx delegates workspace admission & coach settings controllers and drops dead skill-authoring state", () => {
   const appPath = path.join(webviewRoot, "src/app/App.tsx");
-  const source = fs.readFileSync(appPath, "utf8");
-  const lineCount = source.split("\n").length;
+  const appSource = fs.readFileSync(appPath, "utf8");
+  const lineCount = appSource.split("\n").length;
 
   assert.ok(
-    lineCount < 9600,
-    `Expected App.tsx to shrink below 9,600 lines in Round 2 Slice A, got ${lineCount}`,
+    lineCount < 1600,
+    `Expected App.tsx to shrink below 1,600 lines, got ${lineCount}`,
   );
+  const source = [
+    appSource,
+    fs.readFileSync(path.join(webviewRoot, "src/app/hooks/useAppFoundation.ts"), "utf8"),
+    fs.readFileSync(path.join(webviewRoot, "src/app/hooks/useAppRuntimeHooks.tsx"), "utf8"),
+  ].join("\n");
 
   for (const hookName of [
     "useCoachSettingsState(",
@@ -187,7 +192,7 @@ test("App.tsx delegates workspace admission & coach settings controllers and dro
   ]) {
     assert.ok(
       source.includes(hookName),
-      `Expected App.tsx to invoke extracted hook ${hookName}`,
+      `Expected App.tsx / app hooks to invoke extracted hook ${hookName}`,
     );
   }
 
@@ -210,6 +215,6 @@ test("App.tsx delegates workspace admission & coach settings controllers and dro
   assert.match(source, /activityDrafts\?\.\[activityDraftKey\]/);
   assert.match(source, /<CoachComposer[\s\S]*?composerUsesTrainingFlow \? activityDraft : draft/);
   assert.match(source, /triggerToken === "\$" \? 6 : 10/);
-  assert.match(source, /skillSharing:\s*renderSkillSharing\(\),/);
-  assert.match(source, /setActiveView\("settings"\)/);
+  assert.match(appSource, /skillSharing:\s*renderSkillSharing\(\),/);
+  assert.match(appSource, /setActiveView\("settings"\)/);
 });

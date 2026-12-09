@@ -65,7 +65,15 @@ function loadIsolatedBackground(storageSeed = {}) {
     fetch: async () => {
       throw new Error('unexpected network call in isolated background unit test');
     },
-    importScripts: () => {},
+    importScripts: (...files) => {
+      for (const file of files) {
+        if (file === 'shared.js' && sandbox.TrainerCapture) {
+          continue;
+        }
+        const subSrc = fs.readFileSync(path.join(repoRoot, 'browser-extension', file), 'utf8');
+        vm.runInContext(subSrc, sandbox, { filename: file });
+      }
+    },
     self: null,
     chrome: {
       runtime: {
@@ -166,6 +174,29 @@ test('MV3 background sender isolation enforces runtime.id, blocks privileged tab
     { id: 'trainer-ext-self-id', tab: { id: 12, url: 'https://docs.python.org/3/' } },
   );
   assert.equal(allowedAsk.ok, true);
+
+  const ownPopupTabState = await bg.send(
+    { type: 'trainer:state' },
+    {
+      id: 'trainer-ext-self-id',
+      origin: 'chrome-extension://trainer-ext-self-id',
+      url: 'chrome-extension://trainer-ext-self-id/popup/popup.html',
+      tab: { id: 13, url: 'chrome-extension://trainer-ext-self-id/popup/popup.html' },
+    },
+  );
+  assert.equal(typeof ownPopupTabState.paired, 'boolean');
+
+  const nullOriginSandboxedFrame = await bg.send(
+    { type: 'trainer:state' },
+    {
+      id: 'trainer-ext-self-id',
+      origin: 'null',
+      url: 'about:blank',
+      tab: { id: 14, url: 'chrome-extension://trainer-ext-self-id/sidepanel/sidepanel.html' },
+    },
+  );
+  assert.equal(nullOriginSandboxedFrame.ok, false);
+  assert.equal(nullOriginSandboxedFrame.status, 'rejected');
 });
 
 test('MV3 background openDeepLink rejects unsafe URL schemes and allows vscode/https links', async (t) => {

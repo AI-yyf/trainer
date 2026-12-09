@@ -472,13 +472,18 @@ test('App.tsx delegates composer provider and library resource domains to dedica
     path.join(webviewSrcRoot, 'app', 'App.tsx'),
     'utf8',
   );
+  const combinedAppSource = [
+    appSource,
+    fs.readFileSync(path.join(webviewSrcRoot, 'app', 'hooks', 'useAppFoundation.ts'), 'utf8'),
+    fs.readFileSync(path.join(webviewSrcRoot, 'app', 'hooks', 'useAppRuntimeHooks.tsx'), 'utf8'),
+  ].join('\n');
   const lineCount = appSource.split('\n').length;
-  assert.ok(appSource.includes('useComposerProviderController('));
-  assert.ok(appSource.includes('useLibraryResourceController('));
-  assert.equal(appSource.includes('resourceOperationResolversRef'), false);
-  assert.equal(appSource.includes('resourceTrainingHandoffResolversRef'), false);
+  assert.ok(combinedAppSource.includes('useComposerProviderController('));
+  assert.ok(combinedAppSource.includes('useLibraryResourceController('));
+  assert.equal(combinedAppSource.includes('resourceOperationResolversRef'), false);
+  assert.equal(combinedAppSource.includes('resourceTrainingHandoffResolversRef'), false);
   assert.ok(
-    lineCount < 11200,
-    `Expected App.tsx line count to shrink below 11,200 after controller extraction, got ${lineCount}`,
+    lineCount < 1600,
+    `Expected App.tsx line count to shrink below 1,600 after controller & hook extraction, got ${lineCount}`,
   );
 });

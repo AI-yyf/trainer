@@ -838,3 +838,37 @@ test('syncInstalledCaptureBundleOnStartup silently updates staged unpacked folde
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('installCaptureBundle materializes sidepanel/ from sibling webview/dist when VSIX omits browser-capture/sidepanel', () => {
+  const { installCaptureBundle } = loadWithVscodeMock(installBundlePath, {});
+  const tempRoot = createTempRoot();
+  try {
+    const extRoot = path.join(tempRoot, 'vsix-installed');
+    const sourceDir = path.join(extRoot, 'browser-capture');
+    const webviewDist = path.join(extRoot, 'webview', 'dist');
+    const targetDir = path.join(tempRoot, 'home', '.trainer', 'browser-capture');
+
+    writeFile(path.join(sourceDir, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Trainer Capture', version: '1.6.7' }));
+    writeFile(path.join(sourceDir, 'background.js'), '// bg\n');
+    writeFile(path.join(sourceDir, 'trainer-browser-capture.json'), JSON.stringify({ schemaVersion: 1, version: '1.6.7', contentHash: 'h1' }));
+
+    writeFile(path.join(webviewDist, 'sidepanel.html'), '<!doctype html><script src="./assets/sidepanel-123.js"></script>\n');
+    writeFile(path.join(webviewDist, 'index.html'), '<!doctype html><div>VS Code</div>\n');
+    writeFile(path.join(webviewDist, 'assets', 'sidepanel-123.js'), 'console.log("sidepanel");\n');
+    writeFile(path.join(webviewDist, 'assets', 'vendor-react-123.js'), 'console.log("react");\n');
+    writeFile(path.join(webviewDist, 'assets', 'preview-999.js'), 'console.log("preview-only");\n');
+    writeFile(path.join(webviewDist, 'assets', 'browserSidecar-999.js'), 'console.log("mock");\n');
+    writeFile(path.join(webviewDist, 'assets', 'main-999.js'), 'console.log("main-only");\n');
+
+    const installed = installCaptureBundle({ sourceDir, targetDir });
+    assert.equal(installed.updated, true);
+    assert.equal(fs.existsSync(path.join(targetDir, 'sidepanel', 'sidepanel.html')), true);
+    assert.equal(fs.existsSync(path.join(targetDir, 'sidepanel', 'assets', 'sidepanel-123.js')), true);
+    assert.equal(fs.existsSync(path.join(targetDir, 'sidepanel', 'assets', 'vendor-react-123.js')), true);
+    assert.equal(fs.existsSync(path.join(targetDir, 'sidepanel', 'assets', 'preview-999.js')), false);
+    assert.equal(fs.existsSync(path.join(targetDir, 'sidepanel', 'assets', 'browserSidecar-999.js')), false);
+    assert.equal(fs.existsSync(path.join(targetDir, 'sidepanel', 'assets', 'main-999.js')), false);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});

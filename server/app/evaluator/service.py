@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import logging
 import os
 import re
 import shutil
@@ -29,6 +30,7 @@ from .runner_process import run_bounded_sandboxed_command
 from .verifiers import VerifierPack, verifier_pack_for
 
 _ORIGINAL_SUBPROCESS_RUN = subprocess.run
+logger = logging.getLogger(__name__)
 
 
 def _prefers_chinese(language: str | None) -> bool:
@@ -401,15 +403,26 @@ def _path_is_within(path: Path, root: Path) -> bool:
         return False
 
 
-def _copy_project_to_sandbox(project_root: Path, sandbox: Path) -> bool:
-    """Copy a bounded, symlink-free project tree for project-test verification.
+_PROJECT_SANDBOX_DEGRADE_SUMMARIES: dict[str, str] = {
+    "file_count_limit_exceeded": (
+        f"Project exceeds the full-sandbox copy cap ({_PROJECT_COPY_MAX_FILES} files); "
+        "evaluation degraded to an isolated single-file sandbox (cross-file imports and project tests were skipped)."
+    ),
+    "byte_limit_exceeded": (
+        f"Project exceeds the full-sandbox copy cap ({_PROJECT_COPY_MAX_BYTES // (1024 * 1024)} MiB); "
+        "evaluation degraded to an isolated single-file sandbox (cross-file imports and project tests were skipped)."
+    ),
+    "copy_io_error": (
+        "Could not copy the project tree into the isolated evaluation sandbox due to a filesystem error; "
+        "evaluation degraded to single-file scope."
+    ),
+}
 
-    The learner project itself is never written to. The copy exists so a
-    training card's `pytest` check can discover the project's own tests while
-    the edited file comes from the in-memory editor buffer.
-    """
+
+def _copy_project_to_sandbox_with_reason(project_root: Path, sandbox: Path) -> tuple[bool, str | None]:
+    """Copy a bounded, symlink-free project tree and return any degrade reason."""
     if not project_root.is_dir():
-        return False
+        return False, "not_directory"
     total_files = 0
     total_bytes = 0
     for current, dirs, files in os.walk(project_root, followlinks=False):
@@ -432,8 +445,10 @@ def _copy_project_to_sandbox(project_root: Path, sandbox: Path) -> bool:
                 continue
             total_bytes += file_stat.st_size
             total_files += 1
-            if total_files > _PROJECT_COPY_MAX_FILES or total_bytes > _PROJECT_COPY_MAX_BYTES:
-                return False
+            if total_files > _PROJECT_COPY_MAX_FILES:
+                return False, "file_count_limit_exceeded"
+            if total_bytes > _PROJECT_COPY_MAX_BYTES:
+                return False, "byte_limit_exceeded"
     for current, dirs, files in os.walk(project_root, followlinks=False):
         current_path = Path(current)
         dirs[:] = [
@@ -457,8 +472,19 @@ def _copy_project_to_sandbox(project_root: Path, sandbox: Path) -> bool:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, destination)
             except OSError:
-                return False
-    return True
+                return False, "copy_io_error"
+    return True, None
+
+
+def _copy_project_to_sandbox(project_root: Path, sandbox: Path) -> bool:
+    """Copy a bounded, symlink-free project tree for project-test verification.
+
+    The learner project itself is never written to. The copy exists so a
+    training card's `pytest` check can discover the project's own tests while
+    the edited file comes from the in-memory editor buffer.
+    """
+    copied, _reason = _copy_project_to_sandbox_with_reason(project_root, sandbox)
+    return copied
 
 
 class EvaluationPipeline:
@@ -497,6 +523,7 @@ class EvaluationPipeline:
             sandbox = temp_dir.name
             reported_target = target
             project_copy = False
+            sandbox_degrade_reason: str | None = None
             if target_path_value is not None:
                 # Fail-close: never rewrite the learner project. Copy in-memory
                 # content (or the on-disk bytes) into the sandbox and run tools there.
@@ -514,29 +541,38 @@ class EvaluationPipeline:
                     project_root is not None
                     and project_root.is_dir()
                     and _path_is_within(original_target, project_root)
-                    and _copy_project_to_sandbox(project_root, Path(sandbox))
                 ):
-                    # Run the project's own tests against the learner's edited
-                    # file inside the bounded sandbox copy. The real project is
-                    # never written to.
-                    relative_target = original_target.relative_to(project_root)
-                    sandbox_file = Path(sandbox) / relative_target
-                    sandbox_file.parent.mkdir(parents=True, exist_ok=True)
-                    sandbox_file.write_text(code, encoding="utf-8")
-                    sandbox_target = str(sandbox_file)
-                    request = EvaluationRequest(
-                        spec=request.spec,
-                        target_path=sandbox_target,
-                        code=code,
-                        workspace=sandbox,
-                        pytest_args=[sandbox],
-                        project_root=str(project_root),
-                        hypothesis_target=request.hypothesis_target,
-                        verification_python=request.verification_python,
+                    copied_ok, sandbox_degrade_reason = _copy_project_to_sandbox_with_reason(
+                        project_root, Path(sandbox)
                     )
-                    target = sandbox_target
-                    reported_target = original_abs
-                    project_copy = True
+                    if copied_ok:
+                        # Run the project's own tests against the learner's edited
+                        # file inside the bounded sandbox copy. The real project is
+                        # never written to.
+                        relative_target = original_target.relative_to(project_root)
+                        sandbox_file = Path(sandbox) / relative_target
+                        sandbox_file.parent.mkdir(parents=True, exist_ok=True)
+                        sandbox_file.write_text(code, encoding="utf-8")
+                        sandbox_target = str(sandbox_file)
+                        request = EvaluationRequest(
+                            spec=request.spec,
+                            target_path=sandbox_target,
+                            code=code,
+                            workspace=sandbox,
+                            pytest_args=[sandbox],
+                            project_root=str(project_root),
+                            hypothesis_target=request.hypothesis_target,
+                            verification_python=request.verification_python,
+                        )
+                        target = sandbox_target
+                        reported_target = original_abs
+                        project_copy = True
+                if not project_copy and sandbox_degrade_reason in _PROJECT_SANDBOX_DEGRADE_SUMMARIES:
+                    logger.warning(
+                        "Full-project evaluation sandbox degraded (%s) for %s; falling back to single-file sandbox.",
+                        sandbox_degrade_reason,
+                        project_root,
+                    )
                 if not project_copy:
                     sandbox_name = Path(target_path_value).name or "trainer_current_file.py"
                     sandbox_file = Path(sandbox) / sandbox_name
@@ -624,6 +660,26 @@ class EvaluationPipeline:
             if target_suffix not in _NON_PYTHON_SUFFIXES:
                 checks.append(self._hypothesis_hook.run(request))
             semantic_review = self._semantic_reviewer.review(request.spec, code, checks)
+            recommendations = list(semantic_review.recommendations)
+            reflection: dict[str, Any] = {
+                "summary": semantic_review.summary,
+                "missing_requirements": list(semantic_review.missing_requirements),
+                "failed_checks": [
+                    check.name for check in checks if check.status == CheckStatus.FAILED
+                ],
+            }
+            if sandbox_degrade_reason in _PROJECT_SANDBOX_DEGRADE_SUMMARIES:
+                degrade_summary = _PROJECT_SANDBOX_DEGRADE_SUMMARIES[sandbox_degrade_reason]
+                checks.append(
+                    CheckResult(
+                        name="project-sandbox-scope",
+                        status=CheckStatus.SKIPPED,
+                        summary=degrade_summary,
+                    )
+                )
+                recommendations.append(degrade_summary)
+                reflection["project_sandbox_degraded"] = True
+                reflection["project_sandbox_degrade_reason"] = sandbox_degrade_reason
             overall_status = self._overall_status(checks, semantic_review)
             return LaneEvaluationReport(
                 target=reported_target,
@@ -631,14 +687,8 @@ class EvaluationPipeline:
                 checks=checks,
                 semantic_review=semantic_review,
                 missing_requirements=list(semantic_review.missing_requirements),
-                recommendations=list(semantic_review.recommendations),
-                reflection={
-                    "summary": semantic_review.summary,
-                    "missing_requirements": list(semantic_review.missing_requirements),
-                    "failed_checks": [
-                        check.name for check in checks if check.status == CheckStatus.FAILED
-                    ],
-                },
+                recommendations=recommendations,
+                reflection=reflection,
             )
         finally:
             temp_dir.cleanup()
@@ -814,11 +864,23 @@ class EvaluatorService:
     ) -> EvaluationReport:
         diagnostics = [item.strip() for item in (vscode_diagnostics or []) if item and item.strip()]
         has_error_diagnostics = any(item.lower().startswith("[error]") for item in diagnostics)
+        sandbox_scope_checks = [
+            check for check in report.checks if check.name == "project-sandbox-scope"
+        ]
         static_checks = [
             self._to_api_check(check)
             for check in report.checks
             if check.name in _STATIC_CHECK_NAMES
         ]
+        for scope_check in sandbox_scope_checks:
+            static_checks.append(
+                EvaluationCheck(
+                    id="project-sandbox-scope",
+                    label="project-sandbox-scope",
+                    status="skipped",
+                    detail=scope_check.summary,
+                )
+            )
         if diagnostics:
             static_checks.append(
                 EvaluationCheck(
@@ -835,6 +897,7 @@ class EvaluatorService:
         ]
         semantic_detail_lines = [
             *(context_notes or []),
+            *[check.summary.strip() for check in sandbox_scope_checks if check.summary.strip()],
             f"VS Code diagnostics attached: {len(diagnostics)}." if diagnostics else "",
             report.semantic_review.summary.strip(),
             *[item.strip() for item in report.missing_requirements if item and item.strip()],
@@ -935,6 +998,12 @@ class EvaluatorService:
             summary = report.semantic_review.summary or _localized_text(
                 "Evaluation found a blocking issue.",
                 "评估发现一个阻塞问题。",
+                response_language,
+            )
+        if sandbox_scope_checks:
+            summary += _localized_text(
+                " (Degraded to single-file sandbox: project exceeded full-copy limit.)",
+                "（项目超过完整拷贝上限，已退化为单文件沙箱验证。）",
                 response_language,
             )
         if passed:

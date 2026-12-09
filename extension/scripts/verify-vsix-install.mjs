@@ -38,12 +38,14 @@ try {
     fail(`Installed extension list does not include ${expectedListEntry}.\n${list.stdout}`);
   }
 
+  const repoRoot = path.resolve(extensionDir, "..");
   const installedRoot = path.join(extensionsDir, installedDirName);
   const requiredFiles = [
     "package.json",
     "dist/extension/src/extension.js",
     "webview/dist/index.html",
-    "bundled/server/run_sidecar.py",
+    "webview/dist/sidepanel.html",
+    "browser-capture/manifest.json",
     `bundled/bin/${process.platform}-${process.arch}/${process.platform === "win32" ? "trainer-sidecar.exe" : "trainer-sidecar"}`,
     `bundled/bin/${process.platform}-${process.arch}/${SIDECAR_BINARY_MANIFEST_FILE}`,
   ];
@@ -51,11 +53,16 @@ try {
   if (missing.length > 0) {
     fail(`Installed VSIX is missing required runtime files:\n${missing.map((item) => `- ${item}`).join("\n")}`);
   }
+  for (const forbiddenDir of ["bundled/server", "browser-capture/sidepanel"]) {
+    if (fs.existsSync(path.join(installedRoot, forbiddenDir))) {
+      fail(`Installed VSIX contains redundant trimmed directory: ${forbiddenDir}`);
+    }
+  }
 
   const binaryManifestReport = verifyBundledBinaryManifest({
     extensionDir: installedRoot,
-    repoRoot: installedRoot,
-    serverDir: path.join(installedRoot, "bundled", "server"),
+    repoRoot,
+    serverDir: path.join(repoRoot, "server"),
   });
   if (binaryManifestReport.errors.length > 0) {
     fail(

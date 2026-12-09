@@ -39,14 +39,11 @@ incremental stream without duplicating the completion envelope.
 from __future__ import annotations
 
 import asyncio
-import inspect
-import json
 import logging
 import math
-import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Awaitable, Callable, Literal, NoReturn, cast
+from typing import Any, AsyncIterator, cast
 
 from .agent_loop_copy import (
     _BLOCKER_PREFIX_BY_LOCALE as _BLOCKER_PREFIX_BY_LOCALE,
@@ -54,13 +51,63 @@ from .agent_loop_copy import (
 from .agent_loop_copy import (
     _normalize_loop_locale as _normalize_loop_locale,
 )
+from .agent_loop_helpers import (
+    _UNFULFILLED_TOOL_PROMISE_RE as _UNFULFILLED_TOOL_PROMISE_RE,
+)
+from .agent_loop_helpers import (
+    DEFAULT_MAX_TURN_HISTORY_CHARS,
+)
+from .agent_loop_helpers import (
+    _assistant_message as _assistant_message,
+)
+from .agent_loop_helpers import (
+    _clean_process_narration as _clean_process_narration,
+)
+from .agent_loop_helpers import (
+    _ensure_string_args as _ensure_string_args,
+)
+from .agent_loop_helpers import (
+    _identity as _identity,
+)
+from .agent_loop_helpers import (
+    _looks_like_unfulfilled_tool_promise as _looks_like_unfulfilled_tool_promise,
+)
+from .agent_loop_helpers import (
+    _merge_coach_finalize_payload as _merge_coach_finalize_payload,
+)
+from .agent_loop_helpers import (
+    _normalize_coach_finalize_payload as _normalize_coach_finalize_payload,
+)
+from .agent_loop_helpers import (
+    _shrink_older_tool_history as _shrink_older_tool_history,
+)
+from .agent_loop_helpers import (
+    _tool_calls_signature as _tool_calls_signature,
+)
+from .agent_loop_helpers import (
+    _tool_message as _tool_message,
+)
+from .agent_loop_helpers import (
+    _tool_results_signature as _tool_results_signature,
+)
+from .agent_loop_helpers import (
+    _visible_after_interjections as _visible_after_interjections,
+)
+from .agent_loop_helpers import (
+    _visible_coach_finalize_reply as _visible_coach_finalize_reply,
+)
+from .agent_loop_helpers import (
+    _visible_text_from_steps as _visible_text_from_steps,
+)
+from .agent_loop_helpers import (
+    merge_tool_arguments as merge_tool_arguments,
+)
 from .agent_loop_recovery import (
     _build_completion_continuity,
     _build_empty_response_recovery,
     _build_no_progress_recovery,
     _build_runtime_failure_recovery,
     _build_step_limit_recovery,
-    _compact_text,
 )
 from .agent_loop_replies import (
     TRUNCATION_CONTINUATION_PROMPT,
@@ -71,13 +118,40 @@ from .agent_loop_replies import (
     suffix_text_events,
     unstreamed_suffix,
 )
+from .agent_loop_stream import (
+    FIRST_OUTPUT_RESTART_HINT as FIRST_OUTPUT_RESTART_HINT,
+)
+from .agent_loop_stream import (
+    FirstOutputBudgetExceeded as FirstOutputBudgetExceeded,
+)
+from .agent_loop_stream import (
+    ProviderHookCall as ProviderHookCall,
+)
+from .agent_loop_stream import (
+    ProviderHookStream as ProviderHookStream,
+)
+from .agent_loop_stream import (
+    ProviderStreamStalledError as ProviderStreamStalledError,
+)
+from .agent_loop_stream import (
+    _await_with_stream_cancellation as _await_with_stream_cancellation,
+)
+from .agent_loop_stream import (
+    _iterate_with_stream_cancellation as _iterate_with_stream_cancellation,
+)
+from .agent_loop_stream import (
+    _messages_with_restart_hint as _messages_with_restart_hint,
+)
+from .agent_loop_stream import (
+    _stream_cancel_event as _stream_cancel_event,
+)
+from .agent_loop_tool_batch import stream_tool_batch as _run_stream_tool_batch
 from .harness import (
     DEFAULT_TOOL_OUTPUT_LIMIT,
     OVERFLOW_KEEP_RECENT_TOKENS,
     append_steering_messages,
     compact_history,
     drain_steering_messages,
-    format_tool_result_for_llm,
     is_prompt_too_long_error,
     is_truncated_stop,
     mark_steerable,
@@ -85,9 +159,6 @@ from .harness import (
     prepare_next_turn,
     prune_older_tool_results,
     schedule_memory_extraction_hook,
-    split_tool_result_channels,
-    tools_are_read_only,
-    truncated_tool_failure,
 )
 from .harness import (
     MAX_KEPT_TOOL_RESULT_CHARS as HARNESS_KEPT_TOOL_CHARS,
@@ -142,273 +213,6 @@ class AgentLoopError(RuntimeError):
     """Raised when the agent loop cannot make any progress."""
 
 
-class ProviderStreamStalledError(asyncio.TimeoutError):
-    """No provider event arrived for the idle budget: the stream is dead, not slow.
-
-    A timeout (it is handled like a step timeout), but distinct so the turn can say "stalled"
-    instead of "exceeded its budget".
-    """
-
-    def __init__(self, idle_seconds: float | None) -> None:
-        super().__init__(f"no provider event for {idle_seconds:g}s" if idle_seconds else "stalled")
-        self.idle_seconds = idle_seconds
-
-
-class FirstOutputBudgetExceeded(Exception):
-    """A step produced nothing within the first-output budget while the learner had seen no text.
-
-    Reasoning-first models stream hidden reasoning for as long as they like: one measured turn
-    spent 65 s on 1,317 reasoning tokens before its first tool call, another 18.5 s before the
-    answer that followed its tool calls (2026-11-28). A step's wall clock allows that; the learner,
-    who is still waiting for a first word, should not have to.
-    """
-
-    def __init__(self, budget_seconds: float) -> None:
-        super().__init__(f"no learner-visible output for {budget_seconds:g}s")
-        self.budget_seconds = budget_seconds
-
-
-# Appended to the last system message of the retried first step only (never stored in the history
-# the later steps or the session see).
-FIRST_OUTPUT_RESTART_HINT = (
-    "The previous attempt for this turn was stopped because it produced nothing for the learner "
-    "within {budget:g} seconds. Do not deliberate further: give your reply now, or make the tool "
-    "call you need now, and keep the reply short."
-)
-
-
-def _messages_with_restart_hint(
-    messages: list[dict[str, Any]], budget_seconds: float
-) -> list[dict[str, Any]]:
-    """A copy of ``messages`` whose last system message carries the restart hint."""
-
-    hinted = [dict(message) for message in messages]
-    for index in range(len(hinted) - 1, -1, -1):
-        message = hinted[index]
-        if str(message.get("role") or "") not in {"system", "control"}:
-            continue
-        content = message.get("content")
-        text = content if isinstance(content, str) else ""
-        hint = FIRST_OUTPUT_RESTART_HINT.format(budget=budget_seconds)
-        hinted[index] = {**message, "content": f"{text}\n\n{hint}" if text.strip() else hint}
-        return hinted
-    return [{"role": "system", "content": FIRST_OUTPUT_RESTART_HINT.format(budget=budget_seconds)}, *hinted]
-
-
-# -- The provider hook signature --------------------------------------------
-#
-# The loop only needs three concrete capabilities from the provider:
-#
-# 1. ``call_with_tools(messages, tools)`` -> (assistant_text, tool_calls)
-#    A non-streaming completion that may include tool calls.
-# 2. ``call_with_tools_stream(messages, tools)`` -> async generator yielding
-#    ``{"type": "delta", "delta": str}`` and finally
-#    ``{"type": "final", "content": str, "tool_calls": list, "stop_reason": str}``.
-# 3. ``protocol_name`` (string) for tool-schema formatting.
-#
-# We accept a duck-typed object so unit tests can pass a tiny stub.
-
-ProviderHookCall = Callable[
-    [list[dict[str, Any]], list[dict[str, Any]] | None],
-    Awaitable[dict[str, Any]],
-]
-ProviderHookStream = Callable[
-    [list[dict[str, Any]], list[dict[str, Any]] | None],
-    AsyncIterator[dict[str, Any]],
-]
-
-
-def _stream_cancel_event(context: ToolContext) -> asyncio.Event | None:
-    value = context.extra.get("stream_cancel_event") if isinstance(context.extra, dict) else None
-    return value if isinstance(value, asyncio.Event) else None
-
-
-async def _await_with_stream_cancellation(
-    awaitable: Awaitable[Any],
-    cancel_event: asyncio.Event | None,
-) -> Any:
-    """Cancel an upstream await as soon as the active SSE turn is cancelled."""
-
-    if cancel_event is None:
-        return await awaitable
-    if cancel_event.is_set():
-        if inspect.iscoroutine(awaitable):
-            awaitable.close()
-        raise asyncio.CancelledError
-
-    operation = asyncio.ensure_future(awaitable)
-    cancellation = asyncio.create_task(cancel_event.wait())
-    try:
-        done, _ = await asyncio.wait(
-            {operation, cancellation},
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        if cancellation in done and cancel_event.is_set():
-            operation.cancel()
-            await asyncio.gather(operation, return_exceptions=True)
-            raise asyncio.CancelledError
-        return operation.result()
-    finally:
-        if not cancellation.done():
-            cancellation.cancel()
-        await asyncio.gather(cancellation, return_exceptions=True)
-
-
-async def _iterate_with_stream_cancellation(
-    stream: AsyncIterator[dict[str, Any]],
-    cancel_event: asyncio.Event | None,
-    *,
-    step_timeout: float | None = None,
-    idle_timeout: float | None = None,
-    first_output_budget: float | None = None,
-    has_output: Callable[[], bool] | None = None,
-    suspend_step_timeout: Callable[[], bool] | None = None,
-    active_stream_ceiling: float | None = None,
-) -> AsyncIterator[dict[str, Any]]:
-    """Yield provider events while cancellation, step timeouts, stalls and the first-output
-    budget close the upstream iterator.
-
-    ``step_timeout`` bounds the whole step. ``idle_timeout`` bounds the gap between two provider
-    events: a stream silent for that long is dead, not slow, and is reported as a stall even when
-    the step's own budget would still allow it. ``first_output_budget`` bounds the time before
-    ``has_output()`` first turns true (learner-visible text or a finished model message); after
-    that the step is bound only by its own timeouts. When ``suspend_step_timeout`` returns True
-    (an actively streaming reply or reasoning turn without an explicit tight caller wall-clock),
-    ``active_stream_ceiling`` replaces the short step wall-clock while ``idle_timeout`` still
-    catches dead connections.
-    """
-
-    iterator = stream.__aiter__()
-    iterator_closed = False
-    iterator_exhausted = False
-    loop = asyncio.get_running_loop()
-    started = loop.time()
-    deadline = (
-        started + step_timeout
-        if step_timeout is not None and step_timeout > 0
-        else None
-    )
-    ceiling_deadline = (
-        started + active_stream_ceiling
-        if active_stream_ceiling is not None and active_stream_ceiling > 0
-        else None
-    )
-    idle_seconds = float(idle_timeout) if idle_timeout is not None and idle_timeout > 0 else None
-    idle_deadline = started + idle_seconds if idle_seconds is not None else None
-    output_deadline = (
-        started + first_output_budget
-        if first_output_budget is not None and first_output_budget > 0 and has_output is not None
-        else None
-    )
-
-    async def close_iterator() -> None:
-        nonlocal iterator_closed
-        if iterator_closed or iterator_exhausted:
-            return
-        iterator_closed = True
-        close = getattr(iterator, "aclose", None)
-        if close is not None:
-            try:
-                await close()
-            except RuntimeError as exc:
-                if "asynchronous generator is already running" not in str(exc):
-                    raise
-
-    def waiting_for_output() -> bool:
-        assert has_output is not None and output_deadline is not None
-        return not has_output()
-
-    def remaining() -> tuple[float | None, Literal["first_output", "idle", "step"] | None]:
-        now = loop.time()
-        candidates: list[tuple[float, Literal["first_output", "idle", "step"]]] = []
-        if output_deadline is not None and waiting_for_output():
-            candidates.append((output_deadline - now, "first_output"))
-        if idle_deadline is not None:
-            candidates.append((idle_deadline - now, "idle"))
-        step_suspended = suspend_step_timeout is not None and suspend_step_timeout()
-        if deadline is not None and not step_suspended:
-            candidates.append((deadline - now, "step"))
-        elif step_suspended and ceiling_deadline is not None:
-            candidates.append((ceiling_deadline - now, "step"))
-        if not candidates:
-            return None, None
-        # Priority on exact ties preserves first_output > idle > step.
-        best_left, best_owner = min(candidates, key=lambda item: item[0])
-        return best_left, best_owner
-
-    async def fail_closed(owner: Literal["first_output", "idle", "step"] | None) -> NoReturn:
-        # Close the upstream stream first, then say which budget ended the step.
-        await close_iterator()
-        now = loop.time()
-        if (
-            output_deadline is not None
-            and first_output_budget is not None
-            and waiting_for_output()
-            and (now >= output_deadline or owner == "first_output")
-        ):
-            raise FirstOutputBudgetExceeded(float(first_output_budget))
-        if idle_deadline is not None and (now >= idle_deadline or owner == "idle"):
-            raise ProviderStreamStalledError(idle_seconds)
-        raise asyncio.TimeoutError
-
-    try:
-        while True:
-            left, owner = remaining()
-            if left is not None and left <= 0:
-                await fail_closed(owner)
-            if cancel_event is None:
-                try:
-                    if left is None:
-                        item = await iterator.__anext__()
-                    else:
-                        item = await asyncio.wait_for(iterator.__anext__(), timeout=left)
-                except StopAsyncIteration:
-                    iterator_exhausted = True
-                    return
-                except asyncio.TimeoutError:
-                    await fail_closed(owner)
-                if idle_deadline is not None:
-                    assert idle_seconds is not None
-                    idle_deadline = loop.time() + idle_seconds
-                yield item
-                continue
-            if cancel_event.is_set():
-                await close_iterator()
-                raise asyncio.CancelledError
-            next_event = asyncio.ensure_future(iterator.__anext__())
-            cancellation = asyncio.create_task(cancel_event.wait())
-            try:
-                done, _ = await asyncio.wait(
-                    {next_event, cancellation},
-                    timeout=left,
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                if not done:
-                    next_event.cancel()
-                    await asyncio.gather(next_event, return_exceptions=True)
-                    await fail_closed(owner)
-                if cancellation in done and cancel_event.is_set():
-                    next_event.cancel()
-                    await asyncio.gather(next_event, return_exceptions=True)
-                    await close_iterator()
-                    raise asyncio.CancelledError
-                try:
-                    item = next_event.result()
-                except StopAsyncIteration:
-                    iterator_exhausted = True
-                    return
-                if idle_deadline is not None:
-                    assert idle_seconds is not None
-                    idle_deadline = loop.time() + idle_seconds
-                yield item
-            finally:
-                if not cancellation.done():
-                    cancellation.cancel()
-                await asyncio.gather(cancellation, return_exceptions=True)
-    finally:
-        await close_iterator()
-
-
 @dataclass
 class AgentProvider:
     protocol: str
@@ -449,7 +253,7 @@ class CoachAgentLoop:
     MAX_TOOL_RESULT_CHARS = DEFAULT_TOOL_OUTPUT_LIMIT
     MAX_KEPT_TOOL_RESULT_CHARS = HARNESS_KEPT_TOOL_CHARS
     RECENT_TOOL_KEEP = HARNESS_RECENT_TOOL_KEEP
-    MAX_TURN_HISTORY_CHARS = 80_000
+    MAX_TURN_HISTORY_CHARS = DEFAULT_MAX_TURN_HISTORY_CHARS
     PRUNED_TOOL_RESULT_MARK = HARNESS_PRUNED_MARK
     MAX_IDENTICAL_TOOL_STREAK = 2
     # Post-tool answer steps routinely emit long derivations and explanations
@@ -844,6 +648,7 @@ class CoachAgentLoop:
                     active_stream_ceiling=(
                         self.MAX_ACTIVE_STREAM_SECONDS if can_suspend_step_timeout else None
                     ),
+                    wait_for_fn=asyncio.wait_for,
                 ):
                     if provider_final_received:
                         continue
@@ -1156,41 +961,36 @@ class CoachAgentLoop:
                     "agent_stream_failed" if require_native_stream else "agent_step_failed",
                     extra={"step": index},
                 )
+                accumulated_partial = ""
+                is_truncated = False
                 if continuation_prefix.strip():
-                    accumulated_reply, _ = stitch_continuation(continuation_prefix, assistant_text)
-                    reply = joined_reply(steered_prefix, accumulated_reply)
-                    summary, next_step = _build_completion_continuity(
-                        reply,
-                        context=self.context,
-                        response_language=self.context.response_language,
-                        previous_step=previous_step,
-                    )
-                    yield _with_turn_telemetry({
-                        "type": "final",
-                        "content": reply,
-                        "summary": summary,
-                        "next_step": next_step,
-                        "stop_reason": "completed",
-                        "truncated": True,
-                    })
-                    return
-                if reopened is not None and not assistant_text.strip():
+                    accumulated_partial, _ = stitch_continuation(continuation_prefix, assistant_text)
+                    is_truncated = True
+                if reopened is not None and not assistant_text.strip() and not accumulated_partial:
                     yield _with_turn_telemetry(self._reopened_answer_final(reopened))
                     return
                 redacted = redact_provider_error(exc)
+                partial_reply = (
+                    joined_reply(steered_prefix, accumulated_partial)
+                    if accumulated_partial
+                    else ""
+                )
                 if require_native_stream:
-                    yield {
+                    error_event: dict[str, Any] = {
                         "type": "error",
                         "detail": redacted,
                         "category": "provider_error",
                     }
+                    if partial_reply:
+                        error_event["partial_content"] = partial_reply
+                    yield error_event
                 summary, next_step = _build_runtime_failure_recovery(
                     "provider_error",
                     context=self.context,
                     response_language=self.context.response_language,
                     previous_step=previous_step,
                 )
-                visible = (
+                visible = partial_reply or (
                     joined_reply(steered_prefix, assistant_text)
                     if require_native_stream
                     else (
@@ -1199,14 +999,17 @@ class CoachAgentLoop:
                         else _visible_after_interjections(steered_prefix, steps, summary, next_step)
                     )
                 )
-                yield _with_turn_telemetry({
+                final_payload: dict[str, Any] = {
                     "type": "final",
                     "content": visible,
                     "summary": summary,
                     "next_step": next_step,
                     "stop_reason": "provider_error",
                     "error": redacted,
-                })
+                }
+                if is_truncated:
+                    final_payload["truncated"] = True
+                yield _with_turn_telemetry(final_payload)
                 return
 
             if flushed_ev := _flush_continuation_seam():
@@ -1706,551 +1509,17 @@ class CoachAgentLoop:
         cancel_event: asyncio.Event | None = None,
         outcome: dict[str, Any] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
-        if tool_calls and not truncated:
-            # A boundary in its own right: an interjection typed while the
-            # model chose these calls is read before any of them runs — the
-            # model hears it first, instead of the calls (a finalize among
-            # them) ending the reply without it.
-            steered = drain_steering_messages(self.context)
-            if steered:
-                # Every call gets its result first, so the model's turn with
-                # the calls is still answered on the wire — a message between
-                # a tool call and its result is a malformed request — and the
-                # interjection follows, as the next thing the model reads.
-                for call in tool_calls:
-                    skipped_name = str(call.get("name") or "")
-                    skipped_id = str(call.get("id") or skipped_name)
-                    skipped_result = {
-                        "ok": False,
-                        "skipped": True,
-                        "detail": "Skipped because the learner sent a steering message.",
-                    }
-                    yield {
-                        "type": "tool_call",
-                        "id": skipped_id,
-                        "name": skipped_name,
-                        "arguments": call.get("arguments"),
-                        "step": step.index,
-                    }
-                    yield {
-                        "type": "tool_result",
-                        "id": skipped_id,
-                        "name": skipped_name,
-                        "ok": False,
-                        "result": skipped_result,
-                        "step": step.index,
-                    }
-                    step.tool_results.append(
-                        {
-                            "id": skipped_id,
-                            "name": skipped_name,
-                            "arguments": call.get("arguments"),
-                            "result": skipped_result,
-                            "duration_ms": 0,
-                        }
-                    )
-                    history.append(_tool_message(skipped_id, skipped_name, skipped_result))
-                append_steering_messages(history, steered)
-                return
-        if truncated and tool_calls:
-            for call in tool_calls:
-                tool_name = str(call.get("name") or "")
-                tool_id = str(call.get("id") or tool_name)
-                tool_result = truncated_tool_failure(tool_name)
-                yield {
-                    "type": "tool_call",
-                    "id": tool_id,
-                    "name": tool_name,
-                    "arguments": call.get("arguments"),
-                    "step": step.index,
-                }
-                yield {
-                    "type": "tool_result",
-                    "id": tool_id,
-                    "name": tool_name,
-                    "ok": False,
-                    "result": tool_result,
-                    "step": step.index,
-                }
-                step.tool_results.append({"id": tool_id, "name": tool_name, "result": tool_result})
-                history.append(_tool_message(tool_id, tool_name, tool_result))
-            return
-
-        parallel = tools_are_read_only(tool_calls) and len(tool_calls) > 1
-        if parallel:
-            for call in tool_calls:
-                tool_name = str(call.get("name") or "")
-                tool_id = str(call.get("id") or tool_name)
-                yield {
-                    "type": "tool_call",
-                    "id": tool_id,
-                    "name": tool_name,
-                    "arguments": call.get("arguments"),
-                    "step": step.index,
-                }
-
-            async def _run_indexed(
-                pos: int, call: dict[str, Any]
-            ) -> tuple[int, str, str, Any, dict[str, Any], int]:
-                tid, tname, targs, tres, dur_ms = await self._invoke_one_tool(call, cancel_event)
-                return pos, tid, tname, targs, tres, dur_ms
-
-            tasks = [
-                asyncio.create_task(_run_indexed(pos, call))
-                for pos, call in enumerate(tool_calls)
-            ]
-            ordered_results: list[tuple[str, str, Any, Any, dict[str, Any], int] | None] = [
-                None
-            ] * len(tool_calls)
-            yielded_positions: set[int] = set()
-            steered_mid: list[str] = []
-            try:
-                for completed_fut in asyncio.as_completed(tasks):
-                    pos, tool_id, tool_name, arguments, tool_result, duration_ms = await completed_fut
-                    llm_content, ui_details = split_tool_result_channels(tool_name, tool_result)
-                    ordered_results[pos] = (
-                        tool_id,
-                        tool_name,
-                        arguments,
-                        llm_content,
-                        ui_details,
-                        duration_ms,
-                    )
-                    yielded_positions.add(pos)
-                    yield {
-                        "type": "tool_result",
-                        "id": tool_id,
-                        "name": tool_name,
-                        "ok": bool(ui_details.get("ok")) if isinstance(ui_details, dict) else True,
-                        "result": ui_details,
-                        "step": step.index,
-                        "duration_ms": duration_ms,
-                    }
-                    steered_mid = drain_steering_messages(self.context)
-                    if steered_mid:
-                        for task in tasks:
-                            if not task.done():
-                                task.cancel()
-                        await asyncio.gather(*tasks, return_exceptions=True)
-                        for idx_pos, task in enumerate(tasks):
-                            if ordered_results[idx_pos] is not None:
-                                continue
-                            if task.done() and not task.cancelled() and task.exception() is None:
-                                _p, tid, tname, targs, tres, dur = task.result()
-                                t_llm, t_ui = split_tool_result_channels(tname, tres)
-                                ordered_results[idx_pos] = (tid, tname, targs, t_llm, t_ui, dur)
-                                continue
-                            call_item = tool_calls[idx_pos]
-                            s_name = str(call_item.get("name") or "")
-                            s_id = str(call_item.get("id") or s_name)
-                            s_res = {
-                                "ok": False,
-                                "skipped": True,
-                                "detail": "Skipped because the learner sent a steering message.",
-                            }
-                            ordered_results[idx_pos] = (
-                                s_id,
-                                s_name,
-                                call_item.get("arguments"),
-                                s_res,
-                                s_res,
-                                0,
-                            )
-                        break
-            except BaseException:
-                for task in tasks:
-                    if not task.done():
-                        task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
-                raise
-            for idx_pos, entry in enumerate(ordered_results):
-                if entry is None:
-                    continue
-                tool_id, tool_name, arguments, llm_content, ui_details, duration_ms = entry
-                if idx_pos not in yielded_positions:
-                    yield {
-                        "type": "tool_result",
-                        "id": tool_id,
-                        "name": tool_name,
-                        "ok": bool(ui_details.get("ok")) if isinstance(ui_details, dict) else True,
-                        "result": ui_details,
-                        "step": step.index,
-                        "duration_ms": duration_ms,
-                    }
-                step.tool_results.append(
-                    {
-                        "id": tool_id,
-                        "name": tool_name,
-                        "arguments": arguments,
-                        "result": ui_details,
-                        "duration_ms": duration_ms,
-                    }
-                )
-                history.append(_tool_message(tool_id, tool_name, llm_content))
-            if steered_mid:
-                append_steering_messages(history, steered_mid)
-            return
-
-        for call_idx, call in enumerate(tool_calls):
-            tool_name = str(call.get("name") or "")
-            tool_id = str(call.get("id") or tool_name)
-            arguments = call.get("arguments")
-            yield {
-                "type": "tool_call",
-                "id": tool_id,
-                "name": tool_name,
-                "arguments": arguments,
-                "step": step.index,
-            }
-            _tool_id, _tool_name, _arguments, tool_result, duration_ms = await self._invoke_one_tool(
-                call, cancel_event
-            )
-            llm_content, ui_details = split_tool_result_channels(tool_name, tool_result)
-            yield {
-                "type": "tool_result",
-                "id": tool_id,
-                "name": tool_name,
-                "ok": bool(ui_details.get("ok")) if isinstance(ui_details, dict) else True,
-                "result": ui_details,
-                "step": step.index,
-                "duration_ms": duration_ms,
-            }
-            step.tool_results.append(
-                {
-                    "id": tool_id,
-                    "name": tool_name,
-                    "arguments": arguments,
-                    "result": ui_details,
-                    "duration_ms": duration_ms,
-                }
-            )
-            history.append(_tool_message(tool_id, tool_name, llm_content))
-            if tool_name == "coach_finalize" and isinstance(ui_details, dict) and ui_details.get("final"):
-                if outcome is not None:
-                    outcome["finalize_payload"] = ui_details
-                    outcome["finalize_arguments"] = arguments
-                for skipped in tool_calls[call_idx + 1 :]:
-                    skipped_name = str(skipped.get("name") or "")
-                    skipped_id = str(skipped.get("id") or skipped_name)
-                    skipped_result = {
-                        "ok": False,
-                        "skipped": True,
-                        "detail": "Skipped because coach_finalize ran earlier in the same batch.",
-                    }
-                    history.append(_tool_message(skipped_id, skipped_name, skipped_result))
-                break
-            mid_steered = drain_steering_messages(self.context)
-            if mid_steered:
-                for skipped in tool_calls[call_idx + 1 :]:
-                    skipped_name = str(skipped.get("name") or "")
-                    skipped_id = str(skipped.get("id") or skipped_name)
-                    skipped_result = {
-                        "ok": False,
-                        "skipped": True,
-                        "detail": "Skipped because the learner sent a steering message.",
-                    }
-                    yield {
-                        "type": "tool_result",
-                        "id": skipped_id,
-                        "name": skipped_name,
-                        "ok": False,
-                        "result": skipped_result,
-                        "step": step.index,
-                    }
-                    step.tool_results.append(
-                        {
-                            "id": skipped_id,
-                            "name": skipped_name,
-                            "arguments": skipped.get("arguments"),
-                            "result": skipped_result,
-                        }
-                    )
-                    history.append(_tool_message(skipped_id, skipped_name, skipped_result))
-                append_steering_messages(history, mid_steered)
-                break
-
-
-_UNFULFILLED_TOOL_PROMISE_RE = re.compile(
-    r"^(?:"
-    r"(?:好(?:的)?|行|可以|明白|收到|嗯+|对|是的)?[，,。!！\s]*"
-    r"(?:我(?:们)?|让我|现在|接下来|下面|先)(?:先|马上去|去|来|马上|直接)?(?:读取|读一下|读一读|查看|查一下|看一眼|看一下|检查|检索|搜索|查阅|打开|追踪|跑一下|运行|验证|整理|写入|保存)"
-    r"|"
-    r"(?:sure|ok(?:ay)?|alright|got it)?[,.\s!]*"
-    r"(?:let me|i(?:'ll| will| am going to)\s+(?:first\s+)?)(?:read|inspect|check|look\s+(?:at|up|into)|search|open|trace|run|verify|list|fetch|save|write)\b"
-    r")",
-    re.IGNORECASE,
-)
-
-
-def _looks_like_unfulfilled_tool_promise(text: str) -> bool:
-    """Detect a brief announcement like '我先读取 datasets.py...' emitted without a tool call."""
-    cleaned = str(text or "").strip()
-    if not cleaned or len(cleaned) > 240:
-        return False
-    if "```" in cleaned or "\n- " in cleaned or "\n1. " in cleaned or "\n##" in cleaned:
-        return False
-    if cleaned.endswith(("?", "？")):
-        return False
-    return bool(_UNFULFILLED_TOOL_PROMISE_RE.search(cleaned))
-
-
-def _clean_process_narration(raw: str) -> str:
-    """Extract a concise, safe learner-facing step note before a tool batch."""
-    text = re.sub(r"<think>.*?</think>", "", str(raw or ""), flags=re.DOTALL | re.IGNORECASE)
-    text = re.sub(r"</?(?:tool_call|function_calls|invoke|arg)[^>]*>", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"\s+", " ", text).strip()
-    if not text or text.startswith("{") or text.startswith("["):
-        return ""
-    if len(text) > 260:
-        clipped = text[:259].rstrip()
-        for sep in ("。", "！", "？", ". ", "! ", "? "):
-            idx = clipped.rfind(sep)
-            if idx >= 48:
-                return clipped[: idx + len(sep)].strip()
-        return f"{clipped}…"
-    return text
-
-
-def _assistant_message(
-    content: str,
-    tool_calls: list[dict[str, Any]],
-    *,
-    provider_reasoning: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Append an assistant turn to the history in canonical OpenAI format."""
-    message: dict[str, Any] = {"role": "assistant", "content": content or ""}
-    if tool_calls:
-        message["tool_calls"] = [
-            {
-                "id": str(call.get("id") or call.get("name") or ""),
-                "type": "function",
-                "function": {
-                    "name": str(call.get("name") or ""),
-                    "arguments": _ensure_string_args(call.get("arguments")),
-                },
-            }
-            for call in tool_calls
-        ]
-    if provider_reasoning:
-        message["_provider_reasoning"] = dict(provider_reasoning)
-    return message
-
-
-def _tool_message(call_id: str, name: str, result: Any) -> dict[str, Any]:
-    return {
-        "role": "tool",
-        "tool_call_id": call_id,
-        "name": name,
-        "content": format_tool_result_for_llm(name, result),
-    }
-
-
-def _shrink_older_tool_history(history: list[dict[str, Any]]) -> None:
-    """Pi/OpenCode within-turn prune: keep recent tool bodies, shrink then stub older ones."""
-
-    prune_older_tool_results(
-        history,
-        recent_keep=CoachAgentLoop.RECENT_TOOL_KEEP,
-        kept_chars=CoachAgentLoop.MAX_KEPT_TOOL_RESULT_CHARS,
-        history_char_budget=CoachAgentLoop.MAX_TURN_HISTORY_CHARS,
-    )
-
-
-def _visible_after_interjections(
-    prefix: str, steps: list[AgentStep], summary: str | None, next_step: str | None
-) -> str:
-    """What the learner keeps when a turn stops without a final reply.
-
-    An answer an interjection reopened was complete when it was shown: it
-    stays, in front of whatever the steps after it showed, instead of being
-    replaced by a failure notice.
-    """
-
-    later = [step for step in steps if step.stop_reason != "steered"]
-    return joined_reply(prefix, _visible_text_from_steps(later, summary, next_step))
-
-
-def _visible_text_from_steps(
-    steps: list[AgentStep],
-    summary: str | None = None,
-    next_step: str | None = None,
-) -> str:
-    """Keep a visible bubble when the loop stops without a natural final reply."""
-
-    for step in reversed(steps):
-        text = str(step.assistant_content or "").strip()
-        if text:
-            return text
-    for step in reversed(steps):
-        for item in reversed(step.tool_results):
-            if not isinstance(item, dict):
-                continue
-            payload = item.get("result")
-            if not isinstance(payload, dict):
-                continue
-            for key in ("summary", "content", "detail"):
-                value = str(payload.get(key) or "").strip()
-                if value:
-                    return value[:2000]
-    parts = [str(summary or "").strip(), str(next_step or "").strip()]
-    return "\n\n".join(part for part in parts if part)
-
-
-def _ensure_string_args(arguments: Any) -> str:
-    if isinstance(arguments, str):
-        return arguments
-    if arguments is None:
-        return ""
-    try:
-        return json.dumps(arguments, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    except (TypeError, ValueError):
-        return str(arguments)
-
-
-def _tool_calls_signature(tool_calls: list[dict[str, Any]]) -> tuple[tuple[str, str], ...]:
-    return tuple(
-        (
-            str(call.get("name") or ""),
-            _ensure_string_args(call.get("arguments")),
-        )
-        for call in tool_calls
-    )
-
-
-def _tool_results_signature(
-    tool_results: list[dict[str, Any]],
-) -> tuple[tuple[str, str], ...]:
-    return tuple(
-        (
-            str(result.get("name") or ""),
-            _ensure_string_args(result.get("result")),
-        )
-        for result in tool_results
-    )
-
-
-def _normalize_coach_finalize_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    def text(value: object | None, *, limit: int = 160) -> str:
-        if value is None:
-            return ""
-        return _compact_text(str(value), limit) or ""
-
-    summary = text(payload.get("summary"), limit=240)
-    decision = text(payload.get("decision"), limit=240)
-    next_step = text(payload.get("next_step"), limit=240)
-    blocker = text(payload.get("blocker"), limit=240)
-    teaching_note = text(payload.get("teaching_note"), limit=240)
-    resume_thread = text(payload.get("resume_thread"), limit=240)
-    confidence = text(payload.get("confidence"), limit=80)
-    evidence: list[str] = []
-    raw_evidence = payload.get("evidence")
-    if isinstance(raw_evidence, list):
-        for item in raw_evidence:
-            item_text = text(item, limit=240)
-            if item_text:
-                evidence.append(item_text)
-
-    return {
-        "summary": summary or decision or None,
-        "decision": decision or None,
-        "next_step": next_step or None,
-        "blocker": blocker or None,
-        "teaching_note": teaching_note or None,
-        "resume_thread": resume_thread or None,
-        "confidence": confidence or None,
-        "evidence": evidence or None,
-    }
-
-
-def _visible_coach_finalize_reply(
-    payload: dict[str, Any],
-    *,
-    response_language: str | None,
-) -> str:
-    """Turn verified finalize metadata into a compact learner-facing close.
-
-    The next step intentionally stays out of the body: it reaches the learner
-    through the reply's icon strip (agent_meta.next_step), keeping the reply
-    text to the coach's own words.
-    """
-    locale = _normalize_loop_locale(response_language)
-    blocker_label = _BLOCKER_PREFIX_BY_LOCALE.get(locale, _BLOCKER_PREFIX_BY_LOCALE["en-US"])
-    parts: list[str] = []
-
-    for key in ("summary", "decision", "teaching_note"):
-        value = str(payload.get(key) or "").strip()
-        if value and value not in parts:
-            parts.append(value)
-
-    blocker = str(payload.get("blocker") or "").strip()
-    if blocker:
-        parts.append(f"{blocker_label}{blocker}")
-
-    return "\n\n".join(parts)
-
-
-def _merge_coach_finalize_payload(
-    *,
-    arguments: dict[str, Any],
-    tool_result: dict[str, Any],
-) -> dict[str, Any]:
-    merged = dict(arguments)
-    merged.update(tool_result)
-    for key in (
-        "summary",
-        "next_step",
-        "decision",
-        "blocker",
-        "teaching_note",
-        "resume_thread",
-        "confidence",
-        "evidence",
-    ):
-        if key in merged and merged.get(key):
-            continue
-        if arguments.get(key):
-            merged[key] = arguments.get(key)
-    return merged
-
-
-__all__ = [
-    "AgentProvider",
-    "AgentRunResult",
-    "AgentStep",
-    "AgentLoopError",
-    "CoachAgentLoop",
-]
-
-
-# ---------------------------------------------------------------------------
-# Convenience: construct a non-streaming hook that calls back into a
-# ProviderService instance using the new tool-aware request paths.
-#
-# Importing here is a stub-friendly pattern: the actual binding lives next to
-# ProviderService (see ``ProviderService.build_agent_provider`` below) so this
-# module stays free of provider_service import cycles.
-# ---------------------------------------------------------------------------
-
-
-def merge_tool_arguments(arguments: Any) -> dict[str, Any]:
-    """Public helper for callers that need to parse tool-call arguments the
-    same way the registry does."""
-    if arguments is None:
-        return {}
-    if isinstance(arguments, dict):
-        return arguments
-    if isinstance(arguments, str):
-        text = arguments.strip()
-        if not text:
-            return {}
-        try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
-            return {"_raw_arguments": text}
-        if isinstance(parsed, dict):
-            return parsed
-        return {"_raw_arguments": parsed}
-    return {"_raw_arguments": arguments}
+        async for event in _run_stream_tool_batch(
+            self.context,
+            self._invoke_one_tool,
+            tool_calls,
+            history,
+            step,
+            truncated=truncated,
+            cancel_event=cancel_event,
+            outcome=outcome,
+        ):
+            yield event
 
 
 # Smoke-test entry-point used by automated tests to drive the loop with a
@@ -2287,8 +1556,12 @@ async def run_with_scripted_responses(
     return await loop.run(initial_messages)
 
 
-# Allow ``await`` users to keep the module importable in async contexts.
-async def _identity(value: Any) -> Any:  # pragma: no cover - convenience
-    if inspect.isawaitable(value):
-        return await value
-    return value
+__all__ = [
+    "AgentProvider",
+    "AgentRunResult",
+    "AgentStep",
+    "AgentLoopError",
+    "CoachAgentLoop",
+]
+
+

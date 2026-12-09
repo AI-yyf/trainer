@@ -7,6 +7,7 @@ primitive module stays a thin registry instead of a second handler home.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from pathlib import Path
@@ -320,18 +321,7 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
         except Exception as exc:
             logger.debug("Suppressed exception in tool_primitives: %s", exc)
             return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
-        trashed_rel = None
-        for trash_name in (".trash", "trash", ".trainer-trash"):
-            trash_dir = root / trash_name
-            if trash_dir.exists():
-                matches = sorted(
-                    trash_dir.rglob(Path(relative).name),
-                    key=lambda p: p.stat().st_mtime,
-                    reverse=True,
-                )
-                if matches:
-                    trashed_rel = matches[0].resolve().relative_to(root).as_posix()
-                    break
+        trashed_rel = _find_trashed_relative_path(root, relative)
         return {
             "ok": True,
             "domain": "library_sandbox",
@@ -373,13 +363,9 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
         # timestamped trash bucket path ("trash/<ts>-<id>/notes/attention.md").
         resolved_trash_rel = raw_rel
         if not (raw_root / raw_rel).exists() and not raw_rel.startswith(("trash/", ".trash/")):
-            trash_dir = raw_root / "trash"
-            if trash_dir.is_dir():
-                for bucket in sorted(trash_dir.iterdir(), key=lambda p: p.name, reverse=True):
-                    candidate = bucket / raw_rel
-                    if bucket.is_dir() and candidate.exists():
-                        resolved_trash_rel = candidate.relative_to(raw_root).as_posix()
-                        break
+            found_trashed = _find_trashed_relative_path(raw_root, raw_rel)
+            if found_trashed:
+                resolved_trash_rel = found_trashed
         try:
             restored_state = sandbox_service.restore(
                 context.workspace_id,
@@ -484,6 +470,31 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             "save_lecture_note, refresh_index."
         ),
     }
+
+
+def _compact_trashed_filename(relative: str) -> str:
+    """Mirror ``WorkspaceAuthority.trash_path`` compact name when path length >= 240."""
+    target = Path(relative)
+    suffix = "".join(target.suffixes)
+    stem = target.stem or target.name or "trashed-entry"
+    compact_stem = stem[:48].rstrip(" .-_") or "trashed-entry"
+    compact_hash = hashlib.sha1(Path(relative).as_posix().encode("utf-8")).hexdigest()[:10]
+    return f"{compact_stem}-{compact_hash}{suffix}"
+
+
+def _find_trashed_relative_path(root: Path, relative: str) -> str | None:
+    target_names = (Path(relative).name, _compact_trashed_filename(relative))
+    for trash_name in (".trash", "trash", ".trainer-trash"):
+        trash_dir = root / trash_name
+        if not trash_dir.exists():
+            continue
+        candidates: list[Path] = []
+        for candidate_name in target_names:
+            candidates.extend(trash_dir.rglob(candidate_name))
+        if candidates:
+            newest = max(candidates, key=lambda p: p.stat().st_mtime_ns)
+            return newest.resolve().relative_to(root.resolve()).as_posix()
+    return None
 
 
 def _stamp_library_result(result: dict[str, Any], action: str) -> dict[str, Any]:
