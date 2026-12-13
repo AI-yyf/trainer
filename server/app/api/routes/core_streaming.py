@@ -604,9 +604,12 @@ async def _serve_streaming_turn(
                         explicit_cancel = core.domain.stream_cancellation_requested(
                             stream_id, registered_cancel_event
                         )
+                        combined_streamed = (
+                            f"{st.streamed_reply_content}{st.pending_streamed_reply_content}"
+                        ).strip()
                         stopped_partial = (
-                            st.streamed_reply_content.strip()
-                            if (not st.stream_committed and explicit_cancel and st.streamed_reply_content.strip())
+                            combined_streamed
+                            if (not st.stream_committed and explicit_cancel and combined_streamed)
                             else None
                         )
                         finalize_stream_persistence(

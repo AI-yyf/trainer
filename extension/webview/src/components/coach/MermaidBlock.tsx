@@ -58,6 +58,8 @@ interface MermaidBlockProps {
   summaryLabel: string;
   errorLabel: string;
   loadingLabel: string;
+  /** True while the Mermaid fence is still open and streaming token-by-token. */
+  streaming?: boolean;
 }
 
 /**
@@ -65,7 +67,13 @@ interface MermaidBlockProps {
  * rendered, scrubbed and shadow-isolated by `lib/mermaidDiagram.ts`; a chart
  * that cannot be rendered falls back to its source.
  */
-export function MermaidBlock({ chart, summaryLabel, errorLabel, loadingLabel }: MermaidBlockProps) {
+export function MermaidBlock({
+  chart,
+  summaryLabel,
+  errorLabel,
+  loadingLabel,
+  streaming = false,
+}: MermaidBlockProps) {
   const [svg, setSvg] = useState<string>("");
   const [error, setError] = useState<string>("");
   const [theme, setTheme] = useState<MermaidThemeName>(() => resolveMermaidTheme());
@@ -85,6 +93,10 @@ export function MermaidBlock({ chart, summaryLabel, errorLabel, loadingLabel }: 
   }, []);
 
   useEffect(() => {
+    if (streaming) {
+      setError("");
+      return undefined;
+    }
     let cancelled = false;
 
     void renderMermaidDiagram(chart, { elementId, theme }).then(
@@ -105,7 +117,21 @@ export function MermaidBlock({ chart, summaryLabel, errorLabel, loadingLabel }: 
     return () => {
       cancelled = true;
     };
-  }, [chart, elementId, errorLabel, theme]);
+  }, [chart, elementId, errorLabel, streaming, theme]);
+
+  if (streaming) {
+    return (
+      <div className="message-mermaid message-mermaid--streaming" data-mermaid-streaming="true">
+        <span className="message-mermaid__label eyebrow" id={labelId}>
+          {summaryLabel}
+        </span>
+        <div className="message-mermaid__canvas">
+          <TrainerSpinner size="sm" label={loadingLabel} />
+        </div>
+        <ShikiCodeBlock code={chart} languageId="mermaid" streaming />
+      </div>
+    );
+  }
 
   if (error) {
     return (

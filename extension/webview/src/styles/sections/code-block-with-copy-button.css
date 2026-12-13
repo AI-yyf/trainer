@@ -85,7 +85,6 @@
 }
 
 .code-block-copy-btn:focus-visible,
-.code-block-copy-btn:focus-visible,
 .code-block-expand-btn:focus-visible,
 .code-block-wrap-btn:focus-visible {
   outline: 1.5px solid color-mix(in srgb, var(--accent) 72%, transparent);
@@ -115,7 +114,9 @@
 }
 
 .code-block-wrapper.is-wrapped .message-markdown__code-block,
-.code-block-wrapper.is-wrapped .message-markdown__code-block code {
+.code-block-wrapper.is-wrapped .message-markdown__code-block code,
+.code-block-wrapper.is-wrapped .message-markdown__code-block--shiki code {
+  min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;

@@ -1,13 +1,7 @@
 import { lazy, Suspense, useId, useState } from "react";
-import {
-  sanitizeErrorSurface,
-  sanitizeErrorSurfaceText,
-} from "../../../../../shared/src/errorSurfaceSanitizer";
+import { sanitizeErrorSurface, sanitizeErrorSurfaceText } from "../../../../../shared/src/errorSurfaceSanitizer";
 import { isDocxPreviewPath } from "../../../../../shared/src/resourceOpen";
-import {
-  type CitationPart,
-  type TrainerMessagePart
-} from "../../../../../shared/src/protocol";
+import { type CitationPart, type TrainerMessagePart } from "../../../../../shared/src/protocol";
 import { resolveCopy } from "../../lib/i18n/copy";
 import { statusNextStepPartIndex } from "../../lib/nextStepConfirmation";
 import type { ComposerLanguage,ResourceRecord } from "../../lib/types";
@@ -19,6 +13,7 @@ import { MermaidBlock } from "./MermaidBlock";
 import { MessageRichContent } from "./MessageRichContent";
 import { RichCodeBlock } from "./RichCodeBlock";
 import { CoachThinkingBlock } from "./CoachThinkingBlock";
+import { openCoachTrainingCard } from "./CoachInlineCardStrip";
 import { hasCoachToolResultFailure,resolveCoachToolResultCopy } from "./coachToolResultCopy";
 import { StructuredTable } from "./parts/StructuredTable";
 
@@ -668,7 +663,9 @@ function renderPart(
       const validationMethod = visibleTrainingCardText(part.validationMethod, language);
       return (
         <div key={`part-${index}`} className="message-part message-part--training-card">
-          <strong>{title || copy(language, "训练卡片")}</strong>
+          <button type="button" className="coach-inline-card__link" onClick={() => openCoachTrainingCard(part.cardId)}>
+            <strong>{title || copy(language, "训练卡片")}</strong>
+          </button>
           {whyNow ? <p>{whyNow}</p> : null}
           {deliverable ? <p>{deliverable}</p> : null}
           {validationMethod ? <p className="message-part__meta">{validationMethod}</p> : null}

@@ -20,6 +20,7 @@ import { currentTrainerStage, trainerStageLabel } from "../../lib/trainerStage";
 import type { ComposerLanguage, ResourceRecord } from "../../lib/types";
 import { postMessage } from "../../lib/vscode";
 import { CoachThinkingBlock } from "./CoachThinkingBlock";
+import { cardIdFromToolActivity, openCoachTrainingCard } from "./CoachInlineCardStrip";
 import { useOpenFileReference } from "./MessageRichContent";
 import { hasCoachToolResultFailure } from "./coachToolResultCopy";
 
@@ -187,6 +188,7 @@ function humanizeToolName(name: string): string {
 }
 
 function activityFailed(activity: TrainerToolActivity): boolean {
+  if (activity.status === "skipped") return false;
   return activity.status === "failed" || hasCoachToolResultFailure(undefined, activity.result);
 }
 
@@ -287,15 +289,9 @@ const LiveToolElapsedClock = memo(function LiveToolElapsedClock({
 });
 
 const ToolStepRow = memo(function ToolStepRow({
-  activity,
-  index,
-  language,
-  resources,
+  activity, index, language, resources, live,
 }: {
-  activity: TrainerToolActivity;
-  index: number;
-  language: ComposerLanguage;
-  resources?: ResourceRecord[];
+  activity: TrainerToolActivity; index: number; language: ComposerLanguage; resources?: ResourceRecord[]; live: boolean;
 }) {
   const copy = TURN_PROCESS_TIMELINE_COPY[language] ?? TURN_PROCESS_TIMELINE_COPY["en-US"];
   const openFile = useOpenFileReference();
@@ -311,18 +307,20 @@ const ToolStepRow = memo(function ToolStepRow({
   const libraryFileRef = libraryFileRefForActivity(activity);
   const fileRef = projectFileRef ?? libraryFileRef;
   const resourceId = libraryResourceIdForActivity(activity, resources);
+  const cardId = cardIdFromToolActivity(activity);
   const url = urlForActivity(activity);
   const openAction = resourceId
     ? () => postMessage({ type: "resource/open", payload: { resourceId } })
-    : fileRef && openFile
-      ? () => openFile(fileRef)
-      : undefined;
+    : cardId
+      ? () => openCoachTrainingCard(cardId)
+      : fileRef && openFile
+        ? () => openFile(fileRef)
+        : undefined;
 
   const preview = extractSafeToolResultPreview(activity, language);
-  const hasDetailContent = Boolean(
-    (preview.detailLines && preview.detailLines.length > 0) || preview.detailCode,
-  );
-  const running = activity.status === "running";
+  const hasDetailContent = Boolean((preview.detailLines && preview.detailLines.length > 0) || preview.detailCode);
+  const running = live && activity.status === "running";
+  const effectiveStatus = failed ? "failed" : running ? "running" : activity.status === "running" ? "skipped" : activity.status;
 
   const targetNode = target ? (
     openAction ? (
@@ -360,7 +358,7 @@ const ToolStepRow = memo(function ToolStepRow({
 
   return (
     <li
-      className={`turn-timeline__tool-row agent-timeline__step agent-timeline__step--${failed ? "failed" : activity.status}${detailOpen ? " is-detail-open" : ""}`}
+      className={`turn-timeline__tool-row agent-timeline__step agent-timeline__step--${effectiveStatus}${detailOpen ? " is-detail-open" : ""}`}
       style={{ "--step-index": index } as React.CSSProperties}
       data-testid="turn-timeline-tool-row"
     >
@@ -553,7 +551,7 @@ export const TurnProcessTimeline = memo(function TurnProcessTimeline({
   const allActivities = steps.flatMap((group) => group.activities);
   const hasTools = allActivities.length > 0;
   const hasNarration = steps.some((group) => Boolean(group.narration?.trim()));
-  const hasRunning = allActivities.some((item) => item.status === "running");
+  const hasRunning = live && allActivities.some((item) => item.status === "running");
   const hasFailure = allActivities.some(activityFailed);
   const isPreToolWaitingStage =
     !liveStageKind ||
@@ -713,6 +711,7 @@ export const TurnProcessTimeline = memo(function TurnProcessTimeline({
                           index={actIdx}
                           language={language}
                           resources={resources}
+                          live={live}
                         />
                       ))}
                     </ol>

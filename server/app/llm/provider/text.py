@@ -25,10 +25,10 @@ _LATIN1_MOJIBAKE_PATTERN = re.compile(
     r"\u00E2\u00E3\u00E4\u00E5\u00E6\u00E7\u00E8\u00E9\u00EF\u00F0]"
     r"[\u0080-\u00BF]{1,2}){2,}"
 )
-#: ``<think>…</think>`` and MiniMax's spelling ``<mm:think>…</mm:think>`` are the same thing.
-_THINK_TAG_NAME = r"(?:mm:)?think"
+#: ``<think>``, ``<thinking>``, ``<thought>``, and MiniMax's ``<mm:think>`` are reasoning blocks.
+_THINK_TAG_NAME = r"(?:mm:)?(?:think(?:ing)?|thought)"
 _THINK_BLOCK_PATTERN = re.compile(
-    rf"<{_THINK_TAG_NAME}\b[^>]*>.*?</{_THINK_TAG_NAME}\s*>", re.IGNORECASE | re.DOTALL
+    rf"<(?P<think_tag>{_THINK_TAG_NAME})\b[^>]*>.*?</(?P=think_tag)\s*>", re.IGNORECASE | re.DOTALL
 )
 # A stream cut mid-reasoning leaves the opening tag without its closing tag.
 # Dropping only the tag would publish the raw chain-of-thought as coaching
@@ -37,8 +37,8 @@ _OPEN_THINK_BLOCK_PATTERN = re.compile(
     rf"<{_THINK_TAG_NAME}\b[^>]*>.*\Z", re.IGNORECASE | re.DOTALL
 )
 _THINK_TAG_PATTERN = re.compile(rf"</?{_THINK_TAG_NAME}\b[^>]*>", re.IGNORECASE | re.DOTALL)
-_THINK_OPEN_TAG_PATTERN = re.compile(rf"<{_THINK_TAG_NAME}\b[^>]*>", re.IGNORECASE | re.DOTALL)
-_THINK_CLOSE_TAG_PATTERN = re.compile(rf"</{_THINK_TAG_NAME}\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_THINK_OPEN_TAG_PATTERN = re.compile(rf"<({_THINK_TAG_NAME})\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_THINK_CLOSE_TAG_PATTERN = re.compile(rf"</{_THINK_TAG_NAME}\s*>", re.IGNORECASE | re.DOTALL)
 # Provider-internal protocol that must never reach the learner. MiniMax models put
 # ``]<]minimax[>[`` in front of special tokens; when they try to call a tool on a request that
 # carries none, the attempt arrives as content (seen with a real model on 2026-11-28:
@@ -95,28 +95,17 @@ PROVIDER_EMPTY_CONTENT_SENTINEL = "[System: Empty message content sanitised to s
 _PROVIDER_SENTINEL_PATTERN = re.compile(re.escape(PROVIDER_EMPTY_CONTENT_SENTINEL), re.IGNORECASE)
 #: Canonical spellings whose beginning may be split across two stream chunks.
 _PROTOCOL_TOKEN_PREFIXES = (
-    "<think",
-    "</think",
-    "<mm:think",
-    "</mm:think",
-    "]<]minimax[>[",
-    "<tool_call",
-    "</tool_call",
-    "<\uff5cdsml",
-    "< \uff5c dsml",
-    "<|dsml",
-    "< | dsml",
-    "</\uff5cdsml",
-    "</ \uff5c dsml",
-    "</|dsml",
-    "</ | dsml",
+    "<think", "</think", "<thinking", "</thinking", "<thought", "</thought",
+    "<mm:think", "</mm:think", "<mm:thinking", "</mm:thinking", "<mm:thought", "</mm:thought",
+    "]<]minimax[>[", "<tool_call", "</tool_call",
+    "<\uff5cdsml", "< \uff5c dsml", "<|dsml", "< | dsml",
+    "</\uff5cdsml", "</ \uff5c dsml", "</|dsml", "</ | dsml",
     PROVIDER_EMPTY_CONTENT_SENTINEL,
 )
-_THINK_CLOSE_TAIL = len("</mm:think>") - 1
-_TOOL_CALL_CLOSE_TAIL = len("</tool_call>") - 1
+_CLOSE_TAG_TAIL_LIMIT = 32
 _DSML_CLOSE_TAIL = 36
 _UNCLOSED_PROTOCOL_OPEN_TAG_PATTERN = re.compile(
-    r"</?(?:(?:mm:)?think|tool_call|\s*[|\uff5c\u2502]\s*dsml\b)[^>]*$",
+    r"</?(?:(?:mm:)?(?:think(?:ing)?|thought)|tool_call|\s*[|\uff5c\u2502]\s*dsml\b)[^>]*$",
     re.IGNORECASE,
 )
 # Hold back any trailing partial DSML opener/closer regardless of arbitrary whitespace
@@ -335,6 +324,7 @@ class ReasoningBlockFilter:
     def __init__(self) -> None:
         self._buffer = ""
         self._inside_think = False
+        self._think_close_pattern: re.Pattern[str] = _THINK_CLOSE_TAG_PATTERN
         self._inside_tool_call = False
         self._inside_dsml: str | None = None
         self._reasoning_chunks: list[str] = []
@@ -368,6 +358,16 @@ class ReasoningBlockFilter:
     @staticmethod
     def _tail(text: str, length: int) -> str:
         return text[-length:] if len(text) > length else text
+
+    @staticmethod
+    def _close_tag_tail(text: str, max_len: int = _CLOSE_TAG_TAIL_LIMIT) -> str:
+        lt = text.rfind("<")
+        if lt < 0:
+            return ""
+        tail = text[lt:]
+        if len(tail) > max_len or ">" in tail:
+            return ""
+        return tail if len(tail) == 1 or tail.startswith("</") else ""
 
     def _drain(self, *, final: bool) -> str:
         emitted: list[str] = []
@@ -403,23 +403,24 @@ class ReasoningBlockFilter:
                     self._inside_tool_call = False
                     continue
                 # Still inside the block: keep only what could be the start of its closing tag.
-                self._buffer = "" if final else self._tail(self._buffer, _TOOL_CALL_CLOSE_TAIL)
+                self._buffer = "" if final else self._close_tag_tail(self._buffer)
                 break
 
             if self._inside_think:
-                close_match = _THINK_CLOSE_TAG_PATTERN.search(self._buffer)
+                close_match = self._think_close_pattern.search(self._buffer)
                 if close_match:
                     if close_match.start() > 0:
                         self._reasoning_chunks.append(self._buffer[: close_match.start()])
                     self._buffer = self._buffer[close_match.end() :]
                     self._inside_think = False
+                    self._think_close_pattern = _THINK_CLOSE_TAG_PATTERN
                     continue
                 if final:
                     if self._buffer:
                         self._reasoning_chunks.append(self._buffer)
                     self._buffer = ""
                 else:
-                    keep = self._tail(self._buffer, _THINK_CLOSE_TAIL)
+                    keep = self._close_tag_tail(self._buffer)
                     emit_len = len(self._buffer) - len(keep)
                     if emit_len > 0:
                         self._reasoning_chunks.append(self._buffer[:emit_len])
@@ -456,6 +457,10 @@ class ReasoningBlockFilter:
                 self._buffer = self._buffer[match.end() :]
                 if kind == "open":
                     self._inside_think = True
+                    opened_tag = match.group(1)
+                    self._think_close_pattern = re.compile(
+                        rf"</{re.escape(opened_tag)}\s*>", re.IGNORECASE | re.DOTALL
+                    )
                 elif kind == "tool":
                     self._inside_tool_call = True
                 elif kind == "dsml_calls":
@@ -479,16 +484,9 @@ class ReasoningBlockFilter:
 
 
 _REASONING_FIELD_NAMES = (
-    "reasoning_content",
-    "reasoningContent",
-    "reasoning",
-    "thinking",
-    "reasoning_summary",
-    "reasoningSummary",
-    "thought",
-    "thoughts",
-    "reasoning_details",
-    "reasoningDetails",
+    "reasoning_content", "reasoningContent", "reasoning", "thinking",
+    "reasoning_summary", "reasoningSummary", "thought", "thoughts",
+    "reasoning_details", "reasoningDetails",
 )
 
 

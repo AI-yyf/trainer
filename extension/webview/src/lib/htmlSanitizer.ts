@@ -213,7 +213,7 @@ function isSafeUrl(value: string): boolean {
     const url = new URL(trimmed, "https://trainer.local");
     return SAFE_URL_PROTOCOLS.has(url.protocol);
   } catch {
-    return !/^\s*(javascript|data|vbscript):/i.test(trimmed);
+    return false;
   }
 }
 
@@ -278,8 +278,12 @@ function sanitizeElement(node: Element): void {
   }
 
   if (tagName === "a") {
-    const target = node.getAttribute("target");
-    if (target === "_blank") {
+    const href = (node.getAttribute("href") ?? "").trim();
+    const isExternal = /^https?:\/\//i.test(href);
+    if (isExternal) {
+      node.setAttribute("target", "_blank");
+    }
+    if (isExternal || node.getAttribute("target") === "_blank") {
       node.setAttribute("rel", "noopener noreferrer");
     }
   }
