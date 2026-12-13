@@ -82,23 +82,27 @@ export function uriMatchesFolder(uri: vscode.Uri, folder: vscode.WorkspaceFolder
   if (uriScheme !== folderScheme || (uri.authority ?? '') !== (folder.uri.authority ?? '')) {
     return false;
   }
-  if (typeof uri.path === 'string' && typeof folder.uri.path === 'string') {
-    const rel = path.posix.relative(folder.uri.path, uri.path);
-    return !rel.startsWith('../') && rel !== '..' && !path.posix.isAbsolute(rel);
-  }
   const filePath = uri.fsPath;
   const folderPath = folder.uri.fsPath;
-  if (!filePath || !folderPath) {
-    return false;
+  if (uriScheme === 'file' && filePath && folderPath) {
+    const normFile = normalizeFsPath(filePath);
+    const normFolder = normalizeFsPath(folderPath);
+    if (looksLikeWindowsAbsolutePath(normFile) || looksLikeWindowsAbsolutePath(normFolder) || process.platform === 'win32') {
+      const f = normFile.toLowerCase();
+      const r = normFolder.toLowerCase();
+      return f === r || f.startsWith(`${r}\\`) || f.startsWith(`${r}/`);
+    }
+    return normFile === normFolder || normFile.startsWith(`${normFolder}${path.sep}`);
   }
-  const normFile = normalizeFsPath(filePath);
-  const normFolder = normalizeFsPath(folderPath);
-  if (looksLikeWindowsAbsolutePath(normFile) || looksLikeWindowsAbsolutePath(normFolder) || process.platform === 'win32') {
-    const f = normFile.toLowerCase();
-    const r = normFolder.toLowerCase();
-    return f === r || f.startsWith(`${r}\\`) || f.startsWith(`${r}/`);
+  if (typeof uri.path === 'string' && uri.path.length > 0 && typeof folder.uri.path === 'string' && folder.uri.path.length > 0) {
+    const isWinFilePath =
+      uriScheme === 'file' && (/^\/[a-zA-Z]:(?:\/|$)/.test(uri.path) || /^\/[a-zA-Z]:(?:\/|$)/.test(folder.uri.path));
+    const targetPath = isWinFilePath ? uri.path.toLowerCase() : uri.path;
+    const rootPath = isWinFilePath ? folder.uri.path.toLowerCase() : folder.uri.path;
+    const rel = path.posix.relative(rootPath, targetPath);
+    return !rel.startsWith('../') && rel !== '..' && !path.posix.isAbsolute(rel);
   }
-  return normFile === normFolder || normFile.startsWith(`${normFolder}${path.sep}`);
+  return false;
 }
 
 function matchFolderByRootCandidate(

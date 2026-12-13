@@ -381,7 +381,7 @@ export class WorkspaceTrustGuard {
     }
     const specifiers = extractRelativeImportSpecifiers(content, document.languageId);
     if (specifiers.length === 0) {
-      this.relatedFilesByPath.set(fsPath, []);
+      this.relatedFilesByPath.delete(fsPath);
       return [];
     }
     const cacheKey = `${fsPath}\0${document.languageId}\0${specifiers.join('\0')}`;
@@ -416,6 +416,10 @@ export class WorkspaceTrustGuard {
         if (oldest !== undefined) this.relatedFilesCache.delete(oldest);
       }
       this.relatedFilesCache.set(cacheKey, result);
+      if (this.relatedFilesByPath.size >= 64 && !this.relatedFilesByPath.has(fsPath)) {
+        const oldestPath = this.relatedFilesByPath.keys().next().value;
+        if (oldestPath !== undefined) this.relatedFilesByPath.delete(oldestPath);
+      }
       this.relatedFilesByPath.set(fsPath, result);
     } catch {
       // Best-effort background enrichment; never block or throw on the extension host main thread.

@@ -451,3 +451,59 @@ test('HostLanguageFeatures degrades safely when SymbolKind/getDiagnostics are ab
   );
   assert.deepEqual(degraded, {});
 });
+
+test('uriMatchesFolder matches Windows drive-letter case differences when both path and fsPath are populated, rejects empty path, and handles remote URIs', () => {
+  const { uriMatchesFolder } = loadWithVscodeMock(
+    path.join(distSrc, 'core', 'editorContextHelpers.js'),
+    {},
+  );
+
+  // Real VS Code on Windows populates BOTH uri.path ("/c:/...") and uri.fsPath ("c:\\...").
+  const winFolder = {
+    name: 'ProjB',
+    uri: { scheme: 'file', authority: '', path: '/C:/Users/Alice/ProjB', fsPath: 'C:\\Users\\Alice\\ProjB' },
+  };
+  const winFileLowerDrive = {
+    scheme: 'file',
+    authority: '',
+    path: '/c:/Users/Alice/ProjB/src/app.ts',
+    fsPath: 'c:\\Users\\Alice\\ProjB\\src\\app.ts',
+  };
+  const winSiblingPrefix = {
+    scheme: 'file',
+    authority: '',
+    path: '/c:/Users/Alice/ProjB2/src/app.ts',
+    fsPath: 'c:\\Users\\Alice\\ProjB2\\src\\app.ts',
+  };
+  assert.equal(uriMatchesFolder(winFileLowerDrive, winFolder), true);
+  assert.equal(uriMatchesFolder(winSiblingPrefix, winFolder), false);
+
+  // Empty paths without fsPath must never falsely match.
+  assert.equal(
+    uriMatchesFolder(
+      { scheme: 'file', authority: '', path: '', fsPath: '' },
+      { name: 'empty', uri: { scheme: 'file', authority: '', path: '', fsPath: '' } },
+    ),
+    false,
+  );
+
+  // Remote workspace URI matching uses POSIX path containment + exact scheme/authority.
+  const remoteFolder = {
+    name: 'repo',
+    uri: { scheme: 'vscode-remote', authority: 'ssh-remote+box', path: '/home/dev/repo', fsPath: '/home/dev/repo' },
+  };
+  assert.equal(
+    uriMatchesFolder(
+      { scheme: 'vscode-remote', authority: 'ssh-remote+box', path: '/home/dev/repo/main.py', fsPath: '/home/dev/repo/main.py' },
+      remoteFolder,
+    ),
+    true,
+  );
+  assert.equal(
+    uriMatchesFolder(
+      { scheme: 'vscode-remote', authority: 'ssh-remote+other', path: '/home/dev/repo/main.py', fsPath: '/home/dev/repo/main.py' },
+      remoteFolder,
+    ),
+    false,
+  );
+});
