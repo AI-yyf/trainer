@@ -56,6 +56,7 @@
     queue: 'trainerCapture.queue',
     draftQueue: 'trainerCapture.draftQueue',
     workspaceName: 'trainerCapture.workspaceName',
+    bindingSecret: 'trainerCapture.bindingSecret', bindingSecrets: 'trainerCapture.bindingSecrets',
     autoPairDisabled: 'trainerCapture.autoPairDisabled',
     pendingQuestion: 'trainerCapture.pendingQuestion',
     workspaceId: 'trainerCapture.workspaceId',
@@ -2263,9 +2264,8 @@
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const headers = { 'Content-Type': 'application/json' };
-      if (options.credential) {
-        headers.Authorization = `Bearer ${options.credential}`;
-      }
+      if (options.credential) headers.Authorization = `Bearer ${options.credential}`;
+      if (options.bindingSecret) headers['X-Trainer-Binding-Secret'] = options.bindingSecret;
       const response = await fetch(`${options.baseUrl}${options.path}`, {
         method: options.method || 'GET',
         headers,
@@ -2399,12 +2399,11 @@
       result.body && (result.body.runtime_mode || result.body.runtimeMode),
       { baseUrl: base, workspaceId }
     );
+    const bindingSecret = String((result.body && result.body.binding_secret) || '').trim();
     return {
-      ok: true,
-      credential,
-      baseUrl: base,
-      workspaceId,
+      ok: true, credential, baseUrl: base, workspaceId,
       workspaceName: String((result.body && result.body.workspace_name) || '').trim(),
+      ...(bindingSecret ? { bindingSecret } : {}),
       ...(sidecarVersion ? { sidecarVersion } : {}),
       ...(stagedExtensionVersion ? { stagedExtensionVersion } : {}),
       ...(stagedExtensionHash ? { stagedExtensionHash } : {}),
@@ -2417,15 +2416,11 @@
     if (!base) {
       return null;
     }
-    const existingAuth = (options && options.credential) ? null : await loadAuth().catch(() => ({}));
+    const existingAuth = (options && options.credential && options.bindingSecret) ? null : await loadAuth().catch(() => ({}));
     const credential = String((options && options.credential) || (existingAuth && existingAuth.credential) || '').trim();
+    const bindingSecret = String((options && options.bindingSecret) || (existingAuth && existingAuth.bindingSecrets && existingAuth.bindingSecrets[base]) || (existingAuth && existingAuth.bindingSecret) || '').trim();
     const result = await requestJson({
-      baseUrl: base,
-      path: API.autoPairCandidates,
-      method: 'POST',
-      credential,
-      body: {},
-      timeoutMs: SIDECAR.probeTimeoutMs
+      baseUrl: base, path: API.autoPairCandidates, method: 'POST', credential, bindingSecret, body: {}, timeoutMs: SIDECAR.probeTimeoutMs
     });
     if (!result.ok || !result.body || typeof result.body !== 'object') {
       return null;
@@ -2504,15 +2499,11 @@
     if (!base) {
       return { ok: false, reason: 'invalid_base_url', message: dict.pairTransport };
     }
-    const existingAuth = (options && options.credential) ? null : await loadAuth().catch(() => ({}));
+    const existingAuth = (options && options.credential && options.bindingSecret) ? null : await loadAuth().catch(() => ({}));
     const existingCredential = String((options && options.credential) || (existingAuth && existingAuth.credential) || '').trim();
+    const bindingSecret = String((options && options.bindingSecret) || (existingAuth && existingAuth.bindingSecrets && existingAuth.bindingSecrets[base]) || (existingAuth && existingAuth.bindingSecret) || '').trim();
     const result = await requestJson({
-      baseUrl: base,
-      path: API.autoPair,
-      method: 'POST',
-      credential: existingCredential,
-      body: {},
-      timeoutMs: PAIR_TIMEOUT_MS
+      baseUrl: base, path: API.autoPair, method: 'POST', credential: existingCredential, bindingSecret, body: {}, timeoutMs: PAIR_TIMEOUT_MS
     });
     if (!result.ok) {
       const detail = result.body && typeof result.body === 'object' ? result.body.detail : null;
@@ -2548,12 +2539,11 @@
       result.body && (result.body.runtime_mode || result.body.runtimeMode),
       { baseUrl: base, workspaceId }
     );
+    const returnedBindingSecret = String((result.body && result.body.binding_secret) || '').trim();
     return {
-      ok: true,
-      credential,
-      baseUrl: base,
-      workspaceId,
+      ok: true, credential, baseUrl: base, workspaceId,
       workspaceName: String((result.body && result.body.workspace_name) || '').trim(),
+      ...(returnedBindingSecret ? { bindingSecret: returnedBindingSecret } : {}),
       ...(sidecarVersion ? { sidecarVersion } : {}),
       ...(stagedExtensionVersion ? { stagedExtensionVersion } : {}),
       ...(stagedExtensionHash ? { stagedExtensionHash } : {}),
@@ -2688,36 +2678,32 @@
 
   async function loadAuth() {
     const stored = await chrome.storage.local.get({
-      [STORAGE_KEYS.baseUrl]: '',
-      [STORAGE_KEYS.credential]: '',
-      [STORAGE_KEYS.workspaceId]: '',
-      [STORAGE_KEYS.workspaceFocusAt]: 0
+      [STORAGE_KEYS.baseUrl]: '', [STORAGE_KEYS.credential]: '', [STORAGE_KEYS.bindingSecret]: '',
+      [STORAGE_KEYS.bindingSecrets]: {}, [STORAGE_KEYS.workspaceId]: '', [STORAGE_KEYS.workspaceFocusAt]: 0
     });
+    const rawMap = stored[STORAGE_KEYS.bindingSecrets];
     return {
       baseUrl: normalizeBaseUrl(stored[STORAGE_KEYS.baseUrl]),
       credential: String(stored[STORAGE_KEYS.credential] || '').trim(),
+      bindingSecret: String(stored[STORAGE_KEYS.bindingSecret] || '').trim(),
+      bindingSecrets: rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap) ? rawMap : {},
       workspaceId: String(stored[STORAGE_KEYS.workspaceId] || '').trim(),
       workspaceFocusAt: Number(stored[STORAGE_KEYS.workspaceFocusAt]) || 0
     };
   }
 
-  async function saveAuth(baseUrl, credential, workspaceId, workspaceFocusAt) {
+  async function saveAuth(baseUrl, credential, workspaceId, workspaceFocusAt, bindingSecret) {
     const normalized = normalizeBaseUrl(baseUrl);
     const token = String(credential || '').trim();
-    if (!normalized || !token) {
-      return loadAuth();
-    }
-    // Pin the paired workspace so in-flight/queued captures carry the identity
-    // they were accepted under (issue T-0008). Re-pairing replaces it.
-    const updates = {
-      [STORAGE_KEYS.baseUrl]: normalized,
-      [STORAGE_KEYS.credential]: token
-    };
-    if (workspaceId !== undefined) {
-      updates[STORAGE_KEYS.workspaceId] = String(workspaceId || '').trim();
-    }
-    if (workspaceFocusAt !== undefined) {
-      updates[STORAGE_KEYS.workspaceFocusAt] = Number(workspaceFocusAt) || 0;
+    if (!normalized || !token) return loadAuth();
+    const updates = { [STORAGE_KEYS.baseUrl]: normalized, [STORAGE_KEYS.credential]: token };
+    if (workspaceId !== undefined) updates[STORAGE_KEYS.workspaceId] = String(workspaceId || '').trim();
+    if (workspaceFocusAt !== undefined) updates[STORAGE_KEYS.workspaceFocusAt] = Number(workspaceFocusAt) || 0;
+    if (bindingSecret) {
+      const trimmed = String(bindingSecret).trim();
+      const prev = await loadAuth().catch(() => ({ bindingSecrets: {} }));
+      updates[STORAGE_KEYS.bindingSecret] = trimmed;
+      updates[STORAGE_KEYS.bindingSecrets] = { ...(prev.bindingSecrets || {}), [normalized]: trimmed };
     }
     await chrome.storage.local.set(updates);
     return loadAuth();
@@ -2725,12 +2711,8 @@
 
   async function clearAuth() {
     await chrome.storage.local.remove([
-      STORAGE_KEYS.baseUrl,
-      STORAGE_KEYS.credential,
-      STORAGE_KEYS.workspaceFocusAt,
-      STORAGE_KEYS.connection,
-      STORAGE_KEYS.statusCache,
-      STORAGE_KEYS.notice
+      STORAGE_KEYS.baseUrl, STORAGE_KEYS.credential, STORAGE_KEYS.bindingSecret, STORAGE_KEYS.bindingSecrets,
+      STORAGE_KEYS.workspaceFocusAt, STORAGE_KEYS.connection, STORAGE_KEYS.statusCache, STORAGE_KEYS.notice
     ]);
   }
 
@@ -2742,10 +2724,7 @@
    */
   async function clearStaleCredential() {
     await chrome.storage.local.remove([
-      STORAGE_KEYS.credential,
-      STORAGE_KEYS.connection,
-      STORAGE_KEYS.statusCache,
-      STORAGE_KEYS.notice
+      STORAGE_KEYS.credential, STORAGE_KEYS.connection, STORAGE_KEYS.statusCache, STORAGE_KEYS.notice
     ]);
   }
 
@@ -2985,7 +2964,6 @@
       /* ignore */
     }
   }
-
 
   global.TrainerCapture = {
     // pure

@@ -186,6 +186,7 @@ class CredentialsMixin(PairingMixin):
             self._remember_revoked_token_hashes_locked(removed)
             self._remember_revoked_extension_origins_locked(self._trusted_extension_origins)
             self._trusted_extension_origins = []
+            self._extension_binding_hashes.clear()
             changed = bool(removed or had_pending_code or had_trusted_origins)
             if changed:
                 self._write_state_locked()

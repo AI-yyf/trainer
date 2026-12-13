@@ -51,6 +51,7 @@ class SecurityStateMixin(PersistenceMixin):
         self._synced_stamp = stamp
         disk_credentials: dict[str, dict[str, object]] = {}
         disk_origins: list[str] = []
+        disk_bindings: dict[str, str] = {}
         disk_captures: dict[str, dict[str, object]] = {}
         disk_drafts: list[_PendingDraft] = []
         disk_epoch = 0
@@ -113,6 +114,16 @@ class SecurityStateMixin(PersistenceMixin):
                     for origin in (normalize_extension_origin(item) for item in origins)
                     if origin
                 ]
+            raw_bindings = payload.get("extension_binding_hashes")
+            disk_bindings: dict[str, str] = (
+                {
+                    origin: str(h).strip()
+                    for k, h in raw_bindings.items()
+                    if (origin := normalize_extension_origin(k)) and str(h or "").strip()
+                }
+                if isinstance(raw_bindings, dict)
+                else {}
+            )
             revoked_hashes = payload.get("revoked_token_hashes")
             if isinstance(revoked_hashes, list):
                 self._remember_revoked_token_hashes_locked(
@@ -163,6 +174,14 @@ class SecurityStateMixin(PersistenceMixin):
         self._trusted_extension_origins = [
             origin for origin in origins if origin not in revoked_origins
         ][-_MAX_TRUSTED_EXTENSION_ORIGINS:]
+        merged_bindings = dict(disk_bindings)
+        merged_bindings.update(self._extension_binding_hashes)
+        trusted_set = set(self._trusted_extension_origins)
+        self._extension_binding_hashes = {
+            origin: h
+            for origin, h in merged_bindings.items()
+            if origin in trusted_set and origin not in revoked_origins and h
+        }
         merged_captures = dict(disk_captures)
         merged_captures.update(self._captures)
         while len(merged_captures) > _MAX_REMEMBERED_CAPTURES:
@@ -233,6 +252,7 @@ class SecurityStateMixin(PersistenceMixin):
                     "pair_failed_attempts": self._pair_failed_attempts,
                     "pair_lockout_active": self._pair_lockout_active,
                     "trusted_extension_origins": list(self._trusted_extension_origins),
+                    "extension_binding_hashes": dict(self._extension_binding_hashes),
                     "revoked_token_hashes": list(self._revoked_token_hashes),
                     "revoked_extension_origins": list(self._revoked_extension_origins),
                     "pending_bootstrap_hashes": list(self._pending_bootstrap_hashes.values()),

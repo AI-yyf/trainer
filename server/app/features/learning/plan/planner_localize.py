@@ -103,7 +103,12 @@ class PlannerLocalize(PlannerLive):
 
     def _localize_plan_title(self, title: str, objective: str | None) -> str:
         if title.startswith("Trainer plan for "):
-            anchor = (objective or "")[:60].strip() or title.removeprefix("Trainer plan for ").strip()
+            title_anchor = title.removeprefix("Trainer plan for ").strip()
+            raw_obj = (objective or "").strip()
+            if raw_obj.startswith(("Move '", "Keep the plan for '", "Use the plan for '")):
+                anchor = title_anchor or raw_obj[:60].strip()
+            else:
+                anchor = raw_obj[:60].strip() or title_anchor
             return f"训练计划：{anchor}"
         return self._localize_plan_phase_title(title)
 

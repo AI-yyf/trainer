@@ -16,19 +16,13 @@ from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
 
-from ...core.models import (
-    SessionMessageRequest,
-    TurnRequest,
-)
+from ...core.models import SessionMessageRequest, TurnRequest
 from ...features.learning.memory.personal_memory import collect_turn_memory_updates
 from ...llm.provider_service import ProviderService, redact_provider_error
-from ..domains.common import (
-    describe_request_attachment_delivery,
-)
-from ..domains.guided_focus import (
-    resource_contract_stream_recovery_requested,
-)
+from ..domains.common import describe_request_attachment_delivery
+from ..domains.guided_focus import resource_contract_stream_recovery_requested
 from ..domains.provider_recovery import (
     build_coaching_service,
     ensure_agent_tools_ready,
@@ -36,10 +30,7 @@ from ..domains.provider_recovery import (
     provider_is_live_usable,
     reject_blank_coach_message,
 )
-from ..domains.session_turn import (
-    execute_turn,
-    prepare_request_defaults_and_profile,
-)
+from ..domains.session_turn import execute_turn, prepare_request_defaults_and_profile
 from ..domains.state import scoped_turn_memory_cache
 from ..domains.stream_ops import (
     ManagedStreamingResponse,
@@ -671,7 +662,10 @@ def register_core_stream_routes(
 
     @router.post("/session/message/stream")
     async def session_message_stream(payload: dict, http_request: Request) -> StreamingResponse:
-        request = SessionMessageRequest.model_validate(payload)
+        try:
+            request = SessionMessageRequest.model_validate(payload)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=exc.errors()) from exc
 
         async def _recover(req_payload: dict[str, Any], _req: SessionMessageRequest | TurnRequest) -> dict[str, object]:
             nested_payload = {**req_payload, "_skip_singleflight_claim": True}
@@ -694,7 +688,10 @@ def register_core_stream_routes(
 
     @router.post("/turn/stream")
     async def turn_stream(payload: dict, http_request: Request) -> StreamingResponse:
-        parsed_request = TurnRequest.model_validate(payload)
+        try:
+            parsed_request = TurnRequest.model_validate(payload)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=exc.errors()) from exc
         reject_blank_coach_message(parsed_request)
         normalized = _normalize_resource_turn_request(parsed_request)
 

@@ -129,6 +129,7 @@ async function main() {
 
     const extId = extensionId(extensionDir);
     const extOrigin = `chrome-extension://${extId}`;
+    const bindingSecrets = {};
     for (const [port, token, workspaceId, workspaceName] of [
       [portA, tokenA, 'workspace-a', 'Workspace A'],
       [portB, tokenB, 'workspace-b', 'Workspace B'],
@@ -147,6 +148,10 @@ async function main() {
       });
       if (!pairRes.ok) {
         throw new Error(`/browser/pair failed on port ${port}: HTTP ${pairRes.status} ${await pairRes.text()}`);
+      }
+      const pairBody = await pairRes.json();
+      if (pairBody && pairBody.binding_secret) {
+        bindingSecrets[`http://127.0.0.1:${port}`] = pairBody.binding_secret;
       }
     }
 
@@ -168,6 +173,16 @@ async function main() {
       if (!worker) worker = await context.waitForEvent('serviceworker', { timeout: 30000 });
       id = new URL(worker.url()).host;
       await page.goto(`chrome-extension://${id}/popup/popup.html`);
+    }
+    if (Object.keys(bindingSecrets).length > 0) {
+      await page.evaluate(
+        (secretsMap) =>
+          new Promise((resolve) => {
+            chrome.storage.local.set({ 'trainerCapture.bindingSecrets': secretsMap }, resolve);
+          }),
+        bindingSecrets,
+      );
+      await page.reload();
     }
     await page.locator('#capture-page').waitFor({ state: 'visible', timeout: 30000 });
     const readAuth = () =>
@@ -270,25 +285,39 @@ async function main() {
     if ((await reads()).length) throw new Error('Opening the side panel read the selection.');
     const stale = await panel.evaluate(async (url) => {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      return chrome.runtime.sendMessage({ type: 'trainer:send-tab-context', tabId: tab.id, url });
+      return chrome.runtime.sendMessage({ type: 'trainer:extract-tab-context', tabId: tab.id, url });
     }, sourceUrl + '-old');
     if (stale.status !== 'failed' || (await reads()).length) {
-      throw new Error('A changed page reached the selection reader.');
+      throw new Error('A changed page reached the selection reader: ' + JSON.stringify(stale));
     }
     if ((await article.evaluate(() => window.getSelection()?.toString())) !== selection) {
       throw new Error('The fixture lost its selected passage before sending context.');
     }
-    const queued = await panel.evaluate(async ({ url, question: learnerQuestion }) => {
+    const extracted = await panel.evaluate(async (url) => {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      return chrome.runtime.sendMessage({
-        type: 'trainer:send-tab-context', tabId: tab.id, url, question: learnerQuestion,
-      });
-    }, { url: sourceUrl, question });
-    if (queued.status !== 'sent' && queued.status !== 'queued') {
-      throw new Error('The page context did not reach the draft lane: ' + JSON.stringify(queued));
+      return chrome.runtime.sendMessage({ type: 'trainer:extract-tab-context', tabId: tab.id, url });
+    }, sourceUrl);
+    if (!extracted || extracted.ok !== true || !extracted.pageContext?.selection) {
+      throw new Error('The page context extraction failed: ' + JSON.stringify(extracted));
     }
     if (JSON.stringify(await reads()) !== JSON.stringify([sourceUrl])) {
       throw new Error('The page context did not read the displayed selection once.');
+    }
+    const queued = await worker.evaluate(
+      ({ pageContext, learnerQuestion }) =>
+        coachDraft(
+          {
+            selectionText: pageContext.selection,
+            pageUrl: pageContext.url,
+            question: learnerQuestion,
+            pageContext: true,
+          },
+          { url: pageContext.url, title: pageContext.title },
+        ),
+      { pageContext: extracted.pageContext, learnerQuestion: question },
+    );
+    if (queued.status !== 'sent' && queued.status !== 'queued') {
+      throw new Error('The page context did not reach the draft lane: ' + JSON.stringify(queued));
     }
     const send = (type) => page.evaluate((message) => chrome.runtime.sendMessage({ type: message }), type);
     const browserState = await send('trainer:state');
@@ -313,7 +342,7 @@ async function main() {
     };
     await post(portB, tokenB, '/browser/host-focus', { workspace_id: 'workspace-b' });
     await send('trainer:auto-pair');
-    await send('trainer:flush');
+    await send('trainer:flush-queue');
     if ((await pendingDrafts(portB, tokenB, 'workspace-b')).length !== 0) {
       throw new Error('Workspace B received the browser selection queued for A.');
     }
@@ -321,7 +350,7 @@ async function main() {
     await post(portA, tokenA, '/session/start', { workspace_id: 'workspace-a', workspace_name: 'Workspace A' });
     await post(portA, tokenA, '/browser/host-focus', { workspace_id: 'workspace-a' });
     await send('trainer:auto-pair');
-    await send('trainer:flush');
+    await send('trainer:flush-queue');
     const delivered = await pendingDrafts(portA, tokenA, 'workspace-a');
     if (delivered.length !== 1 || delivered[0].selection !== selection || delivered[0].url !== sourceUrl + '#scope' ||
       !delivered[0].text.includes(question)) {

@@ -42,6 +42,7 @@ class BridgeState:
 
     _credentials: dict[str, dict[str, object]]
     _trusted_extension_origins: list[str]
+    _extension_binding_hashes: dict[str, str]
     # Revocation tombstones. They only grow (bounded): a credential or an
     # origin retired in one sidecar process must stay retired in every other
     # process sharing this LibraryRoot, and no later write from a process that

@@ -2,6 +2,7 @@
 // provider, with mid-journey interruptions (sidecar restart, workspace
 // switch, model switch). Writes one JSON evidence file per step.
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,9 +32,11 @@ try {
 } catch {}
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "trainer-journey-"));
+const sidecarToken = crypto.randomBytes(24).toString("base64url");
+const sidecarEnv = { ...process.env, TRAINER_DATA_DIR: dataDir, TRAINER_ENABLE_NETWORK_FETCH: "1", TRAINER_SIDECAR_TOKEN: sidecarToken };
 let sidecar = spawn(python, ["run_sidecar.py", "--host", "127.0.0.1", "--port", "34978"], {
   cwd: serverDir,
-  env: { ...process.env, TRAINER_DATA_DIR: dataDir, TRAINER_ENABLE_NETWORK_FETCH: "1" },
+  env: sidecarEnv,
   stdio: ["ignore", "pipe", "pipe"],
 });
 let sidecarLog = "";
@@ -43,7 +46,7 @@ sidecar.stderr.on("data", (c) => (sidecarLog += c));
 async function waitForHealth() {
   for (let i = 0; i < 240; i++) {
     try {
-      const r = await fetch(`${baseUrl}/health`);
+      const r = await fetch(`${baseUrl}/health`, { headers: { "x-trainer-token": sidecarToken } });
       if (r.ok) return;
     } catch {}
     await new Promise((r) => setTimeout(r, 500));
@@ -54,7 +57,7 @@ async function waitForHealth() {
 function post(p, body) {
   return fetch(`${baseUrl}${p}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-trainer-token": sidecarToken },
     body: JSON.stringify(body),
   }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null), text: await r.text().catch(() => "") }));
 }
@@ -77,7 +80,7 @@ const providerPayload = {
 async function streamTurn(body) {
   const r = await fetch(`${baseUrl}/turn/stream`, {
     method: "POST",
-    headers: { accept: "text/event-stream", "content-type": "application/json" },
+    headers: { accept: "text/event-stream", "content-type": "application/json", "x-trainer-token": sidecarToken },
     body: JSON.stringify({ ...body, last_test_result: body.last_test_result ?? providerTestResult }),
   });
   const text = await r.text();
@@ -195,7 +198,7 @@ try {
   await new Promise((r) => setTimeout(r, 2500));
   sidecar = spawn(python, ["run_sidecar.py", "--host", "127.0.0.1", "--port", "34978"], {
     cwd: serverDir,
-    env: { ...process.env, TRAINER_DATA_DIR: dataDir, TRAINER_ENABLE_NETWORK_FETCH: "1" },
+    env: sidecarEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });
   sidecar.stdout.on("data", (c) => (sidecarLog += c));
@@ -296,7 +299,9 @@ try {
   step("08-model-switch", { status: switched.status, visible_chars: switched.visible.length, model: modelSwitch });
 
   // Step 9 — memory summary (review/evidence of the loop state)
-  const memory = await fetch(`${baseUrl}/memory/summary?workspace_id=journey-ws-a`);
+  const memory = await fetch(`${baseUrl}/memory/summary?workspace_id=journey-ws-a`, {
+    headers: { "x-trainer-token": sidecarToken },
+  });
   const memoryJson = await memory.json().catch(() => null);
   step("09-memory-summary", {
     status: memory.status,

@@ -219,7 +219,7 @@ async function coachDraft(info, tab) {
     TrainerCapture.isRetryableStatus(result.status);
   if (retryable) {
     if (result.unauthorized) {
-      await TrainerCapture.clearAuth();
+      await TrainerCapture.clearStaleCredential();
       resetAutoPairCache();
     }
     return queueCoachDraft(payload, auth.workspaceId);
@@ -381,7 +381,15 @@ async function extractTabSelectionOnDemand(tabId, expectedUrl) {
     });
     return injections && injections[0] ? injections[0].result || undefined : undefined;
   } catch (_error) {
-    // Restricted pages (PDF viewer, chrome://, Web Store) forbid script injection; URL still stages cleanly.
+    // When host_permissions omits <all_urls>, fall back to the already-loaded content script.
+    if (chrome.tabs && typeof chrome.tabs.sendMessage === 'function') {
+      try {
+        const res = await chrome.tabs.sendMessage(
+          tabId, { type: 'trainer:read-page-context', expectedUrl }, { frameId: 0 }
+        );
+        if (res && typeof res === 'object') return res;
+      } catch (_msgErr) { /* Restricted pages (PDF viewer, chrome://) have no content script. */ }
+    }
     return undefined;
   }
 }

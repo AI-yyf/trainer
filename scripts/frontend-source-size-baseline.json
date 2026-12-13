@@ -1,6 +1,6 @@
 {
   "legacyCeilings": {
-    "browser-extension/shared.js": 3116,
+    "browser-extension/shared.js": 3088,
     "extension/webview/src/app/appHelpers.tsx": 3281,
     "extension/webview/src/app/useWorkbenchState.ts": 2901,
     "extension/webview/src/components/resources/ResourcesWorkbenchView.tsx": 3038,

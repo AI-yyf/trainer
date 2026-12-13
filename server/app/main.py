@@ -408,6 +408,7 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
             "Authorization",
             "Content-Type",
             "X-Trainer-Token",
+            "X-Trainer-Binding-Secret",
             "X-Trainer-Request-Id",
             "Accept",
             "Last-Event-ID",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from typing import Any, TypeVar
@@ -17,6 +18,12 @@ logger = logging.getLogger("trainer.llm.binding")
 T = TypeVar("T")
 
 TRANSIENT_HTTP_STATUS_CODES = frozenset({429, 502, 503, 504, 529})
+_NON_RETRYABLE_QUOTA_MARKERS = (
+    "usage limit reached",
+    "insufficient_quota",
+    "exceeded your current quota",
+    "quota exceeded",
+)
 MAX_TRANSIENT_ATTEMPTS = 3
 TRANSIENT_RETRY_BASE_DELAY_SECONDS = 0.5
 TRANSIENT_RETRY_MAX_DELAY_SECONDS = 6.0
@@ -33,9 +40,24 @@ def _extract_status_code(exc: BaseException) -> int | None:
     return None
 
 
+def _is_hard_quota_exhaustion(exc: BaseException) -> bool:
+    raw_parts = [str(exc)]
+    body = getattr(exc, "body", None)
+    if body is not None:
+        raw_parts.append(str(body))
+    resp = getattr(exc, "response", None)
+    resp_text = getattr(resp, "text", None)
+    if isinstance(resp_text, str):
+        raw_parts.append(resp_text)
+    lowered = " ".join(raw_parts).lower()
+    return any(marker in lowered for marker in _NON_RETRYABLE_QUOTA_MARKERS)
+
+
 def is_transient_provider_error(exc: BaseException) -> bool:
     """Return True only for transient rate-limit / upstream / connection failures."""
     if isinstance(exc, asyncio.CancelledError):
+        return False
+    if _is_hard_quota_exhaustion(exc):
         return False
     if isinstance(exc, ProviderRuntimeResponseError):
         return bool(exc.provider_retryable) and exc.provider_error_category in {
@@ -100,6 +122,28 @@ async def run_with_transient_retry(
                 extra={"attempt": attempt + 1, "delay_s": round(delay, 2), "error": exc.__class__.__name__},
             )
             await sleep(delay)
+    raise RuntimeError("Unreachable retry exhaustion")
+
+
+def run_sync_with_transient_retry(
+    operation: Callable[[], T],
+    *,
+    max_attempts: int = 2,
+    sleep: Callable[[float], None] = time.sleep,
+) -> T:
+    attempts = max(1, int(max_attempts))
+    for attempt in range(attempts):
+        try:
+            return operation()
+        except Exception as exc:  # noqa: BLE001
+            if attempt + 1 >= attempts or not is_transient_provider_error(exc):
+                raise
+            delay = compute_backoff_seconds(attempt, exc)
+            logger.info(
+                "provider_transient_retry_sync",
+                extra={"attempt": attempt + 1, "delay_s": round(delay, 2), "error": exc.__class__.__name__},
+            )
+            sleep(delay)
     raise RuntimeError("Unreachable retry exhaustion")
 
 

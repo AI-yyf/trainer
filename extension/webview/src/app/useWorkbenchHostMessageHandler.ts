@@ -371,10 +371,10 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
     setResourceSearchBySession((scoped) => ({ ...scoped, [composerSessionKey]: query }));
   };
   useEffect(() => {
-    if (hasReceivedHostState && data.sessionLabel) {
+    if (hasReceivedHostState && (data.sessionLabel || (syncIdentity?.sessionId && syncIdentity.sessionId !== "offline"))) {
       useWorkbenchState.getState().selectComposerDraftScope(composerDraftScope);
     }
-  }, [composerDraftScope, data.sessionLabel, hasReceivedHostState]);
+  }, [composerDraftScope, data.sessionLabel, hasReceivedHostState, syncIdentity?.sessionId]);
   const normalizedDraft = draft.trim();
   useEffect(() => {
     if (activeView === "plan" && normalizedDraft) {

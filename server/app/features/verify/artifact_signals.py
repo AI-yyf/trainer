@@ -53,7 +53,35 @@ _DOCUMENT_MENTION_RE = re.compile(
     r"\breadme\b|\bdocs\b|\bdocumentation\b|\bscreenshots?\b|文档|截图", re.IGNORECASE
 )
 _RUNNER_TERM_RE = re.compile(r"^`?(?:py\.test|pytest|python3?|unittest)`?$", re.IGNORECASE)
+_INTERVAL_PHRASING_RE = re.compile(
+    r"裁剪到|限制在|范围|区间|上下界|\bclip(?:ped)?\s+(?:to|into|within)\b|"
+    r"\bclamp(?:ed)?\s+(?:to|into|within)\b|\binterval\b|\brange\b|\bbetween\b",
+    re.IGNORECASE,
+)
 _NO_CODE_SIGNAL = "a verifiable code symbol or explicit acceptance test"
+
+
+def _closed_interval_identifiers(value: str, criterion: str) -> list[str] | None:
+    """When a backticked 2-element ``[lo, hi]`` expresses a mathematical range
+    (e.g. ``[1-clip_eps, 1+clip_eps]``) rather than a literal Python list, return
+    the identifier names it references so code using ``min``/``max``/``clamp``
+    is not rejected for omitting a literal 2-item list."""
+    text = str(value or "").strip()
+    if not (text.startswith("[") and text.endswith("]") and "," in text):
+        return None
+    if not _INTERVAL_PHRASING_RE.search(criterion):
+        return None
+    try:
+        parsed = ast.parse(text, mode="eval").body
+    except SyntaxError:
+        return None
+    if not isinstance(parsed, ast.List) or len(parsed.elts) != 2:
+        return None
+    names: list[str] = []
+    for node in ast.walk(parsed):
+        if isinstance(node, ast.Name) and node.id not in names:
+            names.append(node.id)
+    return names
 
 
 class _ArtifactRequirement(NamedTuple):
@@ -198,6 +226,11 @@ def _criterion_code_signals(criterion: str, expected_symbols: list[str]) -> list
             # names used to illustrate the signature.
             if callable_name not in signals:
                 signals.append(callable_name)
+            return
+        interval_names = _closed_interval_identifiers(value, criterion)
+        if interval_names is not None:
+            for name in interval_names:
+                add(name)
             return
         normalized = _normalize_code_symbol(value) or (
             value.strip() if _python_expression_key(value) is not None else None

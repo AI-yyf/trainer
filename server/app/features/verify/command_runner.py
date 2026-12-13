@@ -118,7 +118,17 @@ class SubprocessCommandRunner:
             command.argv[1:3] == ["-m", command.name]
             and re.search(rf": No module named ['\"]?{re.escape(command.name)}['\"]?\s*$", stderr.strip())
         )
-        if missing_module or "uv trampoline failed" in combined or "failed to canonicalize script path" in combined:
+        pyright_nodeenv_unavailable = (
+            command.name == "pyright"
+            and returncode != 0
+            and ("nodeenv failed" in combined or "could not install node" in combined)
+        )
+        if (
+            missing_module
+            or pyright_nodeenv_unavailable
+            or "uv trampoline failed" in combined
+            or "failed to canonicalize script path" in combined
+        ):
             status = CheckStatus.SKIPPED
         elif command.name == "pytest" and _pytest_collected_no_tests(
             returncode,

@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ...core.models import ProviderCapabilityEvidence, ProviderConfig, ProviderTestResponse
+from ..agent_binding_retry import run_sync_with_transient_retry, run_with_transient_retry
 from ..provider_protocols import (
     _finish_reason_is_truncated,
     assess_provider_capabilities,
@@ -82,10 +83,7 @@ def negotiate_next_chat_payload(
 
 
 async def create_chat_completion_negotiated_async(
-    service: Any,
-    client: Any,
-    payload: dict[str, Any],
-    provider: ProviderConfig | None = None,
+    service: Any, client: Any, payload: dict[str, Any], provider: ProviderConfig | None = None
 ) -> Any:
     """Async ``chat.completions.create`` with bounded parameter and thinking repair."""
     scope = service._thinking_scope(provider)
@@ -94,7 +92,7 @@ async def create_chat_completion_negotiated_async(
     first_error: Exception | None = None
     for _ in range(4):
         try:
-            return await client.chat.completions.create(**current_payload)
+            return await run_with_transient_retry(lambda p=current_payload: client.chat.completions.create(**p), max_attempts=2)
         except Exception as exc:
             first_error = first_error or exc
             next_step = negotiate_next_chat_payload(service, exc, current_payload, first_error, scope, attempted)
@@ -118,7 +116,7 @@ def create_chat_completion_negotiated_sync(
     first_error: Exception | None = None
     for _ in range(4):
         try:
-            return client.chat.completions.create(**current_payload)
+            return run_sync_with_transient_retry(lambda p=current_payload: client.chat.completions.create(**p), max_attempts=2)
         except Exception as exc:
             first_error = first_error or exc
             next_step = negotiate_next_chat_payload(service, exc, current_payload, first_error, scope, attempted)

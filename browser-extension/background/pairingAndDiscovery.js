@@ -54,7 +54,8 @@ async function redeemBootstrapSeed(candidateUrls) {
         paired.baseUrl,
         paired.credential,
         workspaceId,
-        Date.now()
+        Date.now(),
+        paired.bindingSecret
       );
       if (workspaceName) {
         await TrainerCapture.saveWorkspaceName(workspaceName);
@@ -631,9 +632,12 @@ async function ensureAutoPair(options) {
         if (replacementUrls.length > 0) {
           candidateUrls = replacementUrls;
         } else if (!existingReachable) {
-          // Live VS Code closed: fall back cleanly to any remaining reachable sidecar (including standalone).
+          // Live VS Code closed: fall back cleanly to standalone only; another
+          // VS Code workspace with older focus must never steal offline drafts.
           candidateUrls = ranked
-            .filter((candidate) => candidate.baseUrl !== existing.baseUrl)
+            .filter((candidate) =>
+              candidate.baseUrl !== existing.baseUrl && TrainerCapture.isStandaloneCandidate(candidate)
+            )
             .map((candidate) => candidate.baseUrl);
         } else {
           candidateUrls = [];
@@ -838,22 +842,15 @@ async function pairWithCode(rawCode) {
   for (const baseUrl of candidateUrls) {
     const paired = await TrainerCapture.pairSidecar(baseUrl, secret);
     if (paired.ok) {
-      const saved = await TrainerCapture.saveAuth(
-        paired.baseUrl,
-        paired.credential,
-        paired.workspaceId,
-        Date.now()
-      );
-      if (paired.workspaceName) {
-        await TrainerCapture.saveWorkspaceName(paired.workspaceName);
-      }
+      if (paired.workspaceName) await TrainerCapture.saveWorkspaceName(paired.workspaceName);
       await persistPairedSidecarStatus(paired, paired.workspaceId, paired.workspaceName, '');
-      await chrome.storage.local.set({
-        [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false
-      });
+      await chrome.storage.local.set({ [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false });
       await recordConnection('ok');
       await rememberPairingNeededUrl('');
       resetAutoPairCache();
+      const saved = await TrainerCapture.saveAuth(
+        paired.baseUrl, paired.credential, paired.workspaceId, Date.now(), paired.bindingSecret
+      );
       return { ok: true, auth: saved, workspaceName: paired.workspaceName || '' };
     }
     if (paired.reason === 'rejected' && paired.status !== 404) {
@@ -864,11 +861,12 @@ async function pairWithCode(rawCode) {
   return { ok: false, reason: 'rejected', message: dict().pairCodeRejected };
 }
 
-async function buildState() {
+async function buildState(options) {
+  const skipAutoPair = Boolean(options && options.skipAutoPair);
   let auth = await TrainerCapture.loadAuth();
   const initialCached = await TrainerCapture.loadStatusCache();
   let auto = null;
-  if (!auth.credential || !auth.baseUrl || isStandaloneAuth(auth, initialCached)) {
+  if (!skipAutoPair && (!auth.credential || !auth.baseUrl || isStandaloneAuth(auth, initialCached))) {
     auto = await ensureAutoPair();
     if (auto.ok && auto.auth) {
       auth = auto.auth;

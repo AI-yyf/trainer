@@ -108,10 +108,19 @@ def redact_provider_error(
 ) -> str:
     """Return an error detail that is safe to include in diagnostics or SSE output."""
     if isinstance(value, BaseException):
-        status_code = getattr(value, "status_code", None)
-        response = getattr(value, "response", None)
-        if not isinstance(status_code, int):
-            status_code = getattr(response, "status_code", None)
+        status_code: int | None = None
+        seen: set[int] = set()
+        current: BaseException | None = value
+        while current is not None and id(current) not in seen and len(seen) < 8:
+            seen.add(id(current))
+            candidate = getattr(current, "status_code", None)
+            if not isinstance(candidate, int):
+                response = getattr(current, "response", None)
+                candidate = getattr(response, "status_code", None)
+            if isinstance(candidate, int):
+                status_code = candidate
+                break
+            current = current.__cause__ or current.__context__
         suffix = f" (HTTP {status_code})" if isinstance(status_code, int) else ""
         return f"{fallback}{suffix}."
 

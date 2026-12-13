@@ -58,9 +58,10 @@ let sidecar = null;
 let providerTestResult = null;
 let sidecarLog = "";
 let currentSidecarEnv = {};
+const sidecarToken = crypto.randomBytes(24).toString("base64url");
 
 function sidecarProc(extraEnv = {}) {
-  currentSidecarEnv = { ...process.env, TRAINER_DATA_DIR: dataDir, TRAINER_ENABLE_NETWORK_FETCH: "1", ...extraEnv };
+  currentSidecarEnv = { ...process.env, TRAINER_DATA_DIR: dataDir, TRAINER_ENABLE_NETWORK_FETCH: "1", TRAINER_SIDECAR_TOKEN: sidecarToken, ...extraEnv };
   return spawn(python, ["run_sidecar.py", "--host", "127.0.0.1", "--port", "34979"], {
     cwd: serverDir,
     env: currentSidecarEnv,
@@ -78,7 +79,7 @@ async function waitForHealth(timeoutMs = 60_000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
-      const r = await fetch(`${baseUrl}/health`);
+      const r = await fetch(`${baseUrl}/health`, { headers: { "x-trainer-token": sidecarToken } });
       if (r.ok) return;
     } catch {}
     await new Promise((r) => setTimeout(r, 500));
@@ -304,9 +305,13 @@ async function fetchWithRetry(url, options, { attempts = 3, backoffMs = 15_000 }
   // Network-level failures only (relay connection drops under long reasoning
   // requests). HTTP statuses are returned untouched for step-level handling.
   let lastError = null;
+  const reqOptions =
+    typeof url === "string" && url.startsWith(baseUrl)
+      ? { ...(options ?? {}), headers: { ...(options?.headers ?? {}), "x-trainer-token": sidecarToken } }
+      : options;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      return await fetch(url, options);
+      return await fetch(url, reqOptions);
     } catch (error) {
       lastError = error;
       if (attempt < attempts - 1) await new Promise((r) => setTimeout(r, backoffMs));

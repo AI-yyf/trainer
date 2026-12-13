@@ -150,8 +150,8 @@ def _language_instruction(response_language: str) -> str:
     lowered = response_language.lower()
     if lowered.startswith("zh"):
         return (
-            "Respond in natural, stable Simplified Chinese. Do not mix in English except for code, API names, file paths, "
-            "or literal identifiers that should remain unchanged. "
+            "Respond in natural, stable Simplified Chinese (including brief pre-tool narrations). Do not mix in English except for code, API names, file paths, "
+            "or literal identifiers. "
             "当回复以“下一步”收尾时，这一行必须以“下一步：”开头，写成纯文本："
             "不要用英文标签，不要给标签加反引号、引号或加粗。"
         )

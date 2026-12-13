@@ -14,6 +14,7 @@ from uuid import uuid4
 from .drafts import DraftsMixin
 from .models import (
     _MAX_TRUSTED_EXTENSION_ORIGINS,
+    BINDING_SECRET_PREFIX,
     BOOTSTRAP_PAIR_PREFIX,
     CREDENTIAL_PREFIX,
     PAIR_CODE_DEFAULT_TTL_SECONDS,
@@ -253,6 +254,33 @@ class PairingMixin(DraftsMixin):
         with self._lock:
             self._sync_security_state_locked()
             return list(self._trusted_extension_origins)
+
+    def issue_extension_binding_secret(self, origin: str) -> str:
+        """Mint a per-extension re-pair secret (only its SHA-256 hash is stored on disk)."""
+        normalized = normalize_extension_origin(origin)
+        if not normalized:
+            return ""
+        secret = f"{BINDING_SECRET_PREFIX}{secrets.token_urlsafe(32)}"
+        with self._lock:
+            self._sync_security_state_locked()
+            if normalized not in self._trusted_extension_origins:
+                return ""
+            self._extension_binding_hashes[normalized] = _hashed(secret)
+            self._write_state_locked()
+        return secret
+
+    def verify_extension_binding_secret(self, origin: str, secret: str) -> bool:
+        """Verify that ``secret`` matches the SHA-256 binding hash for trusted ``origin``."""
+        normalized = normalize_extension_origin(origin)
+        presented = str(secret or "").strip()
+        if not normalized or not presented:
+            return False
+        with self._lock:
+            self._sync_security_state_locked()
+            expected_hash = self._extension_binding_hashes.get(normalized, "")
+            if not expected_hash or normalized not in self._trusted_extension_origins:
+                return False
+            return secrets.compare_digest(_hashed(presented), expected_hash)
 
     # --------------------------------------------------------- host focus
 

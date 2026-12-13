@@ -395,18 +395,14 @@ async def run_chat_completion(
     if not service.has_usable_credential():
         raise RuntimeError("API key not configured. Please set up your provider API key in settings.")
     model = service._resolve_model(model)
-    effective_max_tokens = (
-        service.recommended_generation_max_tokens(max_tokens) if max_tokens is not None else None
-    )
+    effective_max_tokens = service.recommended_generation_max_tokens(max_tokens) if max_tokens is not None else None
     if effective_max_tokens is not None:
         _, configured_max_output = service._configured_token_limits(service._config, model)
         if configured_max_output is not None:
             effective_max_tokens = min(effective_max_tokens, configured_max_output)
     try:
         if service._plain_completion_uses_agent_binding():
-            return await service._completion_via_agent_binding(
-                cast(Any, messages), temperature=temperature, max_tokens=effective_max_tokens,
-            )
+            return await service._completion_via_agent_binding(cast(Any, messages), temperature=temperature, max_tokens=effective_max_tokens)
         client = service._get_client()
         response, _ = await service._create_chat_completion(
             client=client, model=model, messages=messages, temperature=temperature, max_tokens=effective_max_tokens,
@@ -416,6 +412,8 @@ async def run_chat_completion(
         except ProviderRuntimeResponseError as exc:
             if getattr(exc, "provider_error_category", None) != "truncated_or_empty":
                 raise
+            if hasattr(service, "_note_hidden_reasoning"):
+                service._note_hidden_reasoning(getattr(service, "_config", None))
             if (escalated := service._escalated_reply_budget(effective_max_tokens)) is None:
                 raise
             logger.warning("[provider] truncated reply; retrying once with max_tokens=%s", escalated)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -73,33 +74,71 @@ class CodeToolchainWebPlansMixin:
             if not request.verification_python
             else None
         )
-        python = request.verification_python or project_venv_python or (
-            (shutil.which("python3") or shutil.which("python") or "python3")
-            if getattr(sys, "frozen", False)
+        explicit_python = request.verification_python or project_venv_python
+        is_frozen = bool(getattr(sys, "frozen", False))
+        search_path: str | None = None
+        pyright_env: dict[str, str] = {}
+        if os.name != "nt":
+            current_path = os.environ.get("PATH", "")
+            path_parts = [p for p in current_path.split(os.pathsep) if p]
+            extra_dirs = (
+                str(Path.home() / ".local" / "bin"),
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+            )
+            node_parts = list(path_parts)
+            for d in extra_dirs:
+                if d not in path_parts and Path(d).is_dir():
+                    path_parts.append(d)
+                if d not in node_parts and (Path(d) / "node").is_file():
+                    node_parts.insert(0, d)
+            if path_parts:
+                search_path = os.pathsep.join(path_parts)
+            if node_parts:
+                pyright_env["PATH"] = os.pathsep.join(node_parts)
+        python = explicit_python or (
+            (
+                shutil.which("python3", path=search_path)
+                or shutil.which("python", path=search_path)
+                or "python3"
+            )
+            if is_frozen
             else sys.executable
         )
-        modules = bool(
-            request.verification_python
-            or project_venv_python
-            or getattr(sys, "frozen", False)
-        )
+
+        def _python_tool_argv(tool: str, args: list[str]) -> list[str]:
+            if explicit_python:
+                return [python, "-m", tool, *args]
+            if is_frozen:
+                standalone = shutil.which(tool, path=search_path)
+                if standalone:
+                    return [standalone, *args]
+                return [python, "-m", tool, *args]
+            if tool == "pytest":
+                return [python, "-m", "pytest", *args]
+            return [tool, *args]
+
+        tool_env = {"PATH": search_path} if (is_frozen and search_path) else {}
         commands = [
             CheckCommand(
                 name="ruff",
-                argv=[python, "-m", "ruff", "check", target] if modules else ["ruff", "check", target],
+                argv=_python_tool_argv("ruff", ["check", target]),
                 cwd=cwd,
+                env=tool_env,
                 project_root=project_root_str,
             ),
             CheckCommand(
                 name="pyright",
-                argv=[python, "-m", "pyright", target] if modules else ["pyright", target],
+                argv=_python_tool_argv("pyright", [target]),
                 cwd=cwd,
+                env=pyright_env,
                 project_root=project_root_str,
             ),
             CheckCommand(
                 name="pytest",
-                argv=[python, "-m", "pytest", *pytest_args],
+                argv=_python_tool_argv("pytest", pytest_args),
                 cwd=cwd,
+                env=tool_env,
                 project_root=project_root_str,
             ),
         ]
@@ -109,6 +148,7 @@ class CodeToolchainWebPlansMixin:
                     name="python-script",
                     argv=[python, "-B", target],
                     cwd=cwd,
+                    env=tool_env,
                     project_root=project_root_str,
                 )
             )

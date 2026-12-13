@@ -185,7 +185,7 @@ const MESSAGE_HANDLERS = {
       ok: result.ok,
       reason: result.reason || '',
       message: result.message || '',
-      state: await buildState()
+      state: await buildState({ skipAutoPair: result.ok })
     };
   },
   'trainer:refresh': async () => ({ ok: true, state: await refreshState() }),

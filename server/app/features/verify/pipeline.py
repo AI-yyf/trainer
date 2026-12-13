@@ -103,16 +103,24 @@ class EvaluationPipeline:
             if target_path_value is not None:
                 # Fail-close: never rewrite the learner project. Copy in-memory
                 # content (or the on-disk bytes) into the sandbox and run tools there.
-                if not code:
-                    code = Path(target_path_value).read_text(encoding="utf-8")
-                original_abs = str(Path(target_path_value).resolve())
-                original_target = Path(original_abs)
                 project_root_value = request.project_root
                 project_root = (
                     Path(project_root_value).resolve()
                     if project_root_value
                     else None
                 )
+                raw_target = Path(target_path_value)
+                if (
+                    not raw_target.is_absolute()
+                    and project_root is not None
+                    and project_root.is_dir()
+                ):
+                    original_target = (project_root / raw_target).resolve()
+                else:
+                    original_target = raw_target.resolve()
+                original_abs = str(original_target)
+                if not code:
+                    code = original_target.read_text(encoding="utf-8")
                 if (
                     project_root is not None
                     and project_root.is_dir()

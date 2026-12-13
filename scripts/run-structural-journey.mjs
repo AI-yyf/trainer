@@ -14,6 +14,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -32,6 +33,7 @@ const outDir = path.resolve(
     path.join(repoRoot, '.trainer-convergence', 'evidence', 'journey-structural-current'),
 );
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-structural-'));
+const sidecarToken = crypto.randomBytes(24).toString('base64url');
 const steps = [];
 let sidecar;
 let sidecarLog = '';
@@ -47,7 +49,7 @@ function record(id, status, detail) {
 async function request(method, pathName, body, headers = {}) {
   const response = await fetch(`${baseUrl}${pathName}`, {
     method,
-    headers: { 'content-type': 'application/json', ...headers },
+    headers: { 'content-type': 'application/json', 'x-trainer-token': sidecarToken, ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
@@ -59,7 +61,7 @@ async function request(method, pathName, body, headers = {}) {
 async function waitHealth() {
   for (let attempt = 0; attempt < 240; attempt += 1) {
     try {
-      const response = await fetch(`${baseUrl}/health`);
+      const response = await fetch(`${baseUrl}/health`, { headers: { 'x-trainer-token': sidecarToken } });
       if (response.ok) return;
     } catch { /* keep polling */ }
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -70,7 +72,7 @@ async function waitHealth() {
 function startSidecar() {
   sidecar = spawn(python, ['run_sidecar.py', '--host', '127.0.0.1', '--port', String(port)], {
     cwd: serverDir,
-    env: { ...process.env, TRAINER_DATA_DIR: dataDir, TRAINER_ENABLE_NETWORK_FETCH: '1' },
+    env: { ...process.env, TRAINER_DATA_DIR: dataDir, TRAINER_ENABLE_NETWORK_FETCH: '1', TRAINER_SIDECAR_TOKEN: sidecarToken },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   sidecar.stdout.on('data', (chunk) => { sidecarLog += chunk.toString(); });
@@ -359,6 +361,7 @@ try {
     });
     const pending = await fetch(
       `${baseUrl}/browser/pending-drafts?workspace_id=journey-structural-a`,
+      { headers: { 'x-trainer-token': sidecarToken } },
     );
     const pendingJson = await pending.json().catch(() => null);
     const pendingIds = (pendingJson?.drafts ?? []).map((item) => item.id ?? item.draft_id);
@@ -382,7 +385,7 @@ try {
     workspace_id: 'journey-structural-a',
     answer_draft: 'with lock: self._items.append(item)',
   });
-  const memory = await fetch(`${baseUrl}/memory/summary?workspace_id=journey-structural-a`);
+  const memory = await fetch(`${baseUrl}/memory/summary?workspace_id=journey-structural-a`, { headers: { 'x-trainer-token': sidecarToken } });
   const memoryJson = await memory.json().catch(() => null);
   record(memory.status === 200 ? '13-memory-summary' : '13-memory-summary', memory.status === 200 ? 'PASS' : 'FAIL', {
     status: memory.status,
@@ -412,7 +415,7 @@ try {
     workspace_id: 'journey-structural-b',
     query: 'threading Lock',
   });
-  const memoryB = await fetch(`${baseUrl}/memory/summary?workspace_id=journey-structural-b`);
+  const memoryB = await fetch(`${baseUrl}/memory/summary?workspace_id=journey-structural-b`, { headers: { 'x-trainer-token': sidecarToken } });
   const memoryBJson = await memoryB.json().catch(() => null);
   const bResourceIds = (memoryBJson?.memory?.resources ?? []).map((item) => item.id);
   record(searchB.status === 200 && !bResourceIds.includes(resourceId) ? '15-workspace-isolation' : '15-workspace-isolation', searchB.status === 200 && !bResourceIds.includes(resourceId) ? 'PASS' : 'FAIL', {

@@ -210,7 +210,7 @@ def _instance_token_proven(request: Request) -> bool:
 
 
 def _auto_pair_refusal(request: Request, bridge: BrowserBridgeService) -> tuple[str, str] | None:
-    """Require either host X-Trainer-Token OR trusted extension Origin + valid Bearer token."""
+    """Require host X-Trainer-Token OR trusted extension Origin + valid Bearer/binding secret."""
     if _instance_token_proven(request):
         return None
     origin = str(request.headers.get("origin") or "").strip()
@@ -219,7 +219,10 @@ def _auto_pair_refusal(request: Request, bridge: BrowserBridgeService) -> tuple[
     if not bridge.is_trusted_extension_origin(origin):
         return ("extension_not_paired", "Pair this browser once with a pairing code from Trainer; it reconnects on its own afterwards.")
     bearer = _bearer_token(request)
-    if not bearer or bridge.credential_for_token(bearer) is None:
+    binding_secret = str(request.headers.get("x-trainer-binding-secret") or "").strip()
+    has_bearer = bool(bearer and bridge.credential_for_token(bearer) is not None)
+    has_binding = bool(binding_secret and bridge.verify_extension_binding_secret(origin, binding_secret))
+    if not has_bearer and not has_binding:
         return ("extension_credential_required", "Re-authenticate with an active browser credential or a fresh pairing code from Trainer.")
     return None
 
@@ -363,10 +366,11 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
         body = payload if isinstance(payload, dict) else {}
         raw_code = str(body.get("code") or body.get("pairing_code") or "")
         bridge = _browser_bridge(runtime)
+        raw_origin = str(request.headers.get("origin") or "")
         try:
             credential, token = bridge.exchange_pair_code(
                 raw_code,
-                origin=str(request.headers.get("origin") or ""),
+                origin=raw_origin,
             )
         except BrowserPairingError as exc:
             raise HTTPException(
@@ -374,9 +378,11 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
                 detail={"code": exc.code, "message": exc.detail},
             ) from exc
         _cleanup_bootstrap_pair_file(raw_code)
-        # The raw token is returned exactly once (only its hash is persisted).
+        binding_secret = bridge.issue_extension_binding_secret(raw_origin)
+        # Raw token + binding_secret are returned once (only SHA-256 hashes are persisted).
         return {
             **credential.as_payload(credential=token),
+            **({"binding_secret": binding_secret} if binding_secret else {}),
             **sidecar_runtime_metadata(request.app),
         }
 

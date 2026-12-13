@@ -216,8 +216,8 @@ def _teaching_style_instruction(style: str | None) -> str:
     normalized = (style or "").strip().lower()
     if normalized == "auto" or not normalized:
         return (
-            "Adapt the teaching surface to the learner's evidence. Start guided, become more direct only after repeated effort "
-            "or clear frustration, and shift between concept-first and hands-on emphasis based on what would unblock the next proof step."
+            "Adapt the teaching surface to the learner's evidence. Start guided, get direct after frustration, "
+            "and balance concept-first vs hands-on to unblock the next step."
         )
     if normalized == "concept-first":
         return (
@@ -250,8 +250,8 @@ def _answer_policy_instruction(value: str | None) -> str:
     normalized = (value or "").strip().lower()
     if normalized == "auto" or not normalized:
         return (
-            "Choose the teaching surface per turn. Stay coach-first by default, move to balanced for live boundary work "
-            "such as remote, debug, or function guidance, and only go direct when the learner is blocked or explicitly asks for the fix."
+            "Choose the teaching surface per turn. Stay coach-first by default, use balanced for live debug/boundary work, "
+            "and go direct when blocked or explicitly asked."
         )
     if normalized == "coach-first":
         return (

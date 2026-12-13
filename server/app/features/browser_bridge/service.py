@@ -79,6 +79,7 @@ class BrowserBridgeService(CredentialsMixin):
         self._latest_pair_code_id = ""
         self._credentials = {}
         self._trusted_extension_origins = []
+        self._extension_binding_hashes = {}
         # Revocation tombstones. They only grow (bounded): a credential or an
         # origin retired in one sidecar process must stay retired in every
         # other process sharing this LibraryRoot, and no later write from a

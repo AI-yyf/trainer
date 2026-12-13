@@ -25,6 +25,7 @@ PAIR_CODE_DEFAULT_TTL_SECONDS = 600
 PAIR_CODE_MIN_TTL_SECONDS = 30
 PAIR_CODE_MAX_TTL_SECONDS = 3600
 CREDENTIAL_PREFIX = "trcb_"
+BINDING_SECRET_PREFIX = "trbs_"
 _STATE_FILE_NAME = "browser_bridge.json"
 _STATE_VERSION = 1
 # A browser sets the Origin of its own extension pages and refuses to let a

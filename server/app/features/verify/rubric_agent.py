@@ -29,6 +29,7 @@ TOutput = TypeVar("TOutput", bound=BaseModel)
 ChatFn = Callable[..., "Any | Awaitable[Any]"]
 
 _FENCED_JSON_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+_THINK_BLOCK_RE = re.compile(r"<think\b[^>]*>[\s\S]*?</think>", re.IGNORECASE)
 
 
 def tolerant_json_text(raw_text: str) -> str:
@@ -40,7 +41,7 @@ def tolerant_json_text(raw_text: str) -> str:
     found lets ``pydantic-ai`` raise a validation error, which becomes a repair
     retry rather than a silent downgrade.
     """
-    text = str(raw_text or "").strip()
+    text = _THINK_BLOCK_RE.sub("", str(raw_text or "")).strip()
     if not text:
         return text
     fenced = _FENCED_JSON_RE.search(text)

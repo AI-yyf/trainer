@@ -78,6 +78,13 @@ class PersistenceMixin(BridgeState):
                 for origin in (normalize_extension_origin(item) for item in raw_origins)
                 if origin
             ][:_MAX_TRUSTED_EXTENSION_ORIGINS]
+        raw_bindings = payload.get("extension_binding_hashes")
+        if isinstance(raw_bindings, dict):
+            self._extension_binding_hashes = {
+                origin: str(h).strip()
+                for k, h in raw_bindings.items()
+                if (origin := normalize_extension_origin(k)) and str(h or "").strip()
+            }
         # Accepted-but-undelivered drafts survive restarts (T-0009): they were
         # acknowledged to the browser as stored, so losing them on a sidecar
         # restart would break that promise.
