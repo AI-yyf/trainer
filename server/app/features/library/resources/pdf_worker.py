@@ -25,6 +25,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import IO, Any, cast
 
+from ....core.config import child_process_environment
 from .pdf_worker_base import PdfWorkerError
 from .pdf_worker_base import compute_safe_render_scale as compute_safe_render_scale
 from .pdf_worker_canonical import _filled_rect_is_empty as _filled_rect_is_empty
@@ -194,7 +195,8 @@ class _PdfWorkerClient:
 
         self._reset_process_locked()
         cmd, cwd = resolve_pdf_worker_command()
-        env = dict(os.environ)
+        # Strip sidecar tokens and ambient provider/cloud secrets before parsing untrusted PDFs.
+        env = child_process_environment()
         if cwd is not None:
             # CPython's Windows venv redirector spawns another process. Start
             # the interpreter directly so terminate/timeout owns the worker,
@@ -237,63 +239,79 @@ class _PdfWorkerClient:
         timeout_seconds: float = _DEFAULT_REQUEST_TIMEOUT_SECONDS,
     ) -> tuple[dict[str, Any], bytes]:
         effective_timeout = max(0.25, float(timeout_seconds))
+        header: dict[str, Any] = {}
+        binary = b""
         with self._lock:
             self._cancel_timer_locked()
-            proc = self._ensure_process_locked()
-            stdin = proc.stdin
-            stdout = proc.stdout
-            if stdin is None or stdout is None:
-                self._reset_process_locked()
-                raise PdfWorkerError(
-                    503,
-                    "pdf_worker_unavailable",
-                    "PDF worker pipes are unavailable.",
-                )
+            for attempt in range(2):
+                reused_existing = self._proc is not None and self._proc.poll() is None
+                proc = self._ensure_process_locked()
+                stdin = proc.stdin
+                stdout = proc.stdout
+                if stdin is None or stdout is None:
+                    self._reset_process_locked()
+                    raise PdfWorkerError(
+                        503,
+                        "pdf_worker_unavailable",
+                        "PDF worker pipes are unavailable.",
+                    )
 
-            timed_out = threading.Event()
+                timed_out = threading.Event()
 
-            def _on_timeout() -> None:
-                # Kill ONLY the child OS process from the watchdog thread so the kernel
-                # closes the child's pipe end and cleanly unblocks _read_response_frame
-                # without concurrently closing stdin/stdout file objects across threads.
-                timed_out.set()
+                def _on_timeout(
+                    target: subprocess.Popen[bytes] = proc,
+                    flag: threading.Event = timed_out,
+                ) -> None:
+                    # Kill ONLY the child OS process from the watchdog thread so the kernel
+                    # closes the child's pipe end and cleanly unblocks _read_response_frame
+                    # without concurrently closing stdin/stdout file objects across threads.
+                    flag.set()
+                    try:
+                        target.kill()
+                    except OSError as kill_exc:
+                        logger.debug("Ignoring PDF worker timeout kill error: %s", kill_exc)
+
+                watchdog = threading.Timer(effective_timeout, _on_timeout)
+                watchdog.daemon = True
+                watchdog.start()
                 try:
-                    proc.kill()
-                except OSError as kill_exc:
-                    logger.debug("Ignoring PDF worker timeout kill error: %s", kill_exc)
+                    _write_request_frame(stdin, {"op": op, "params": dict(params or {})})
+                    header, binary = _read_response_frame(stdout)
+                except PdfWorkerError:
+                    self._reset_process_locked()
+                    raise
+                except Exception as exc:
+                    self._reset_process_locked()
+                    if timed_out.is_set():
+                        raise PdfWorkerError(
+                            504,
+                            "pdf_worker_timeout",
+                            f"PDF operation '{op}' exceeded the {effective_timeout:.1f}s timeout.",
+                        ) from exc
+                    # If an already-running worker died between poll() and pipe I/O (e.g., OOM
+                    # kill or OS signal before the kernel reaped it), transparently respawn once.
+                    if (
+                        reused_existing
+                        and attempt == 0
+                        and isinstance(exc, (BrokenPipeError, EOFError, OSError))
+                    ):
+                        continue
+                    raise PdfWorkerError(
+                        503,
+                        "pdf_worker_crashed",
+                        f"PDF worker terminated unexpectedly during '{op}': {exc}",
+                    ) from exc
+                finally:
+                    watchdog.cancel()
 
-            watchdog = threading.Timer(effective_timeout, _on_timeout)
-            watchdog.daemon = True
-            watchdog.start()
-            try:
-                _write_request_frame(stdin, {"op": op, "params": dict(params or {})})
-                header, binary = _read_response_frame(stdout)
-            except PdfWorkerError:
-                self._reset_process_locked()
-                raise
-            except Exception as exc:
-                self._reset_process_locked()
                 if timed_out.is_set():
+                    self._reset_process_locked()
                     raise PdfWorkerError(
                         504,
                         "pdf_worker_timeout",
                         f"PDF operation '{op}' exceeded the {effective_timeout:.1f}s timeout.",
-                    ) from exc
-                raise PdfWorkerError(
-                    503,
-                    "pdf_worker_crashed",
-                    f"PDF worker terminated unexpectedly during '{op}': {exc}",
-                ) from exc
-            finally:
-                watchdog.cancel()
-
-            if timed_out.is_set():
-                self._reset_process_locked()
-                raise PdfWorkerError(
-                    504,
-                    "pdf_worker_timeout",
-                    f"PDF operation '{op}' exceeded the {effective_timeout:.1f}s timeout.",
-                )
+                    )
+                break
 
             self._arm_idle_timer_locked()
 

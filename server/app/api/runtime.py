@@ -51,6 +51,7 @@ from ..features.workspace.provisioning import ProjectProvisioningService
 from ..features.workspace.remote_identity import RemoteProjectIdentity
 from ..learner_state import LearnerStateService
 from ..llm.provider_service import ProviderService
+from ..platform.db_version import sqlite_state_token
 from . import runtime_provider_cache as _provider_cache
 from . import runtime_resource_organizer as _resource_organizer
 from .domains.state import turn_memory_snapshot
@@ -86,10 +87,6 @@ class _NoTask:
 
 
 _NO_TASK = _NoTask()
-
-
-
-
 DEFAULT_WORKSPACE_ID = "workspace-default"
 DEFAULT_WORKSPACE_NAME = "Trainer"
 
@@ -409,6 +406,9 @@ class TrainerRuntime:
     _workspace_admission_modes: dict[str, str | None] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
+    _workspace_admission_modes_token: tuple[int, int, int] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def set_workspace_admission_mode(self, workspace_id: str, mode: str) -> None:
         normalized_ws = str(workspace_id or "").strip()
@@ -416,20 +416,23 @@ class TrainerRuntime:
         if not normalized_ws or normalized_mode not in {"managed", "browse", "ignored"}:
             return
         canonical = self.repository.resolve_context_id(normalized_ws) or normalized_ws
-        self._workspace_admission_modes[normalized_ws] = normalized_mode
-        self._workspace_admission_modes[canonical] = normalized_mode
-        # SQLite is the authority, not this cache: a restarted sidecar must keep refusing
-        # writes to a workspace the learner opened read-only, before the host re-reports
-        # anything. Without persistence the admission state silently reset to "unknown"
-        # on every restart and the read-only gate stopped applying.
+        # Persist to SQLite first, then clear cached aliases (including prior None misses).
         self.repository.save_workspace_admission_mode(normalized_ws, normalized_mode)
         if canonical != normalized_ws:
             self.repository.save_workspace_admission_mode(canonical, normalized_mode)
+        self._workspace_admission_modes.clear()
+        self._workspace_admission_modes[normalized_ws] = normalized_mode
+        self._workspace_admission_modes[canonical] = normalized_mode
+        self._workspace_admission_modes_token = sqlite_state_token(self.repository)
 
     def get_workspace_admission_mode(self, workspace_id: str) -> str | None:
         normalized_ws = str(workspace_id or "").strip()
         if not normalized_ws:
             return None
+        db_token = sqlite_state_token(self.repository)
+        if self._workspace_admission_modes_token != db_token:
+            self._workspace_admission_modes.clear()
+            self._workspace_admission_modes_token = db_token
         if normalized_ws in self._workspace_admission_modes:
             return self._workspace_admission_modes[normalized_ws]
         canonical = self.repository.resolve_context_id(normalized_ws) or normalized_ws
@@ -439,18 +442,11 @@ class TrainerRuntime:
                 self._cache_workspace_admission_mode(normalized_ws, stored)
                 self._cache_workspace_admission_mode(candidate, stored)
                 return stored
-        # Cache the miss too: this runs on every gated request, and an unknown workspace
-        # would otherwise hit SQLite twice per request forever.
         self._cache_workspace_admission_mode(normalized_ws, None)
         return None
 
     def _cache_workspace_admission_mode(self, workspace_id: str, mode: str | None) -> None:
-        """Memoize one lookup, keeping the cache bounded against arbitrary caller ids.
-
-        The workspace id comes from a request header, so an unbounded cache would let a
-        caller grow it one entry per request. SQLite is the authority, so dropping the
-        whole cache is always safe — the next lookup simply reads it again.
-        """
+        """Memoize one bounded lookup; SQLite remains the authoritative source."""
         if len(self._workspace_admission_modes) >= _ADMISSION_MODE_CACHE_MAX_ENTRIES:
             self._workspace_admission_modes.clear()
         self._workspace_admission_modes[workspace_id] = mode

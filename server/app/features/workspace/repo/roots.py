@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ....core.models import (
@@ -12,6 +11,11 @@ from ....core.models import (
     TrainerProject,
     TrainerRoot,
     utc_now_iso,
+)
+from ..provisioning_paths import (
+    canonical_workspace_path_key,
+    workspace_path_is_within,
+    workspace_paths_equal,
 )
 
 ROOTS_SCHEMA: tuple[str, ...] = (
@@ -82,12 +86,48 @@ class WorkspaceRootRepository:
             ).fetchone()
         return TrainerRoot.model_validate_json(row["payload"]) if row else None
 
+    @staticmethod
+    def _find_root_row_by_path(connection: sqlite3.Connection, root_path: str) -> sqlite3.Row | None:
+        row = connection.execute(
+            "SELECT root_id, root_path, payload FROM trainer_roots WHERE root_path = ? LIMIT 1",
+            (root_path,),
+        ).fetchone()
+        if row is not None:
+            return row
+        target_key = canonical_workspace_path_key(root_path)
+        for candidate in connection.execute(
+            "SELECT root_id, root_path, payload FROM trainer_roots"
+        ).fetchall():
+            if canonical_workspace_path_key(str(candidate["root_path"])) == target_key:
+                return candidate
+        return None
+
+    @staticmethod
+    def _find_project_row_by_path(
+        connection: sqlite3.Connection, root_id: str, project_path: str
+    ) -> sqlite3.Row | None:
+        row = connection.execute(
+            """
+            SELECT project_id, project_path, payload FROM trainer_projects
+            WHERE root_id = ? AND project_path = ?
+            LIMIT 1
+            """,
+            (root_id, project_path),
+        ).fetchone()
+        if row is not None:
+            return row
+        target_key = canonical_workspace_path_key(project_path)
+        for candidate in connection.execute(
+            "SELECT project_id, project_path, payload FROM trainer_projects WHERE root_id = ?",
+            (root_id,),
+        ).fetchall():
+            if canonical_workspace_path_key(str(candidate["project_path"])) == target_key:
+                return candidate
+        return None
+
     def get_trainer_root_by_path(self, root_path: str) -> TrainerRoot | None:
         with self._connect() as connection:
-            row = connection.execute(
-                "SELECT payload FROM trainer_roots WHERE root_path = ? LIMIT 1",
-                (root_path,),
-            ).fetchone()
+            row = self._find_root_row_by_path(connection, root_path)
         return TrainerRoot.model_validate_json(row["payload"]) if row else None
 
     def list_trainer_roots(self) -> list[TrainerRoot]:
@@ -99,20 +139,19 @@ class WorkspaceRootRepository:
 
     def register_trainer_root(self, root: TrainerRoot) -> TrainerRoot:
         """Persist a selected root without creating a project or bypassing authority."""
-        with self._connect() as connection:
+        with self._connect(immediate=True) as connection:
             by_id = connection.execute(
                 "SELECT payload FROM trainer_roots WHERE root_id = ? LIMIT 1",
                 (root.root_id,),
             ).fetchone()
-            by_path = connection.execute(
-                "SELECT root_id, payload FROM trainer_roots WHERE root_path = ? LIMIT 1",
-                (root.root_path,),
-            ).fetchone()
+            by_path = self._find_root_row_by_path(connection, root.root_path)
             if by_id is not None:
                 current = TrainerRoot.model_validate_json(by_id["payload"])
                 if by_path is not None and str(by_path["root_id"]) != root.root_id:
                     raise ValueError("Another Trainer root already owns this path.")
-                return current if current.root_path == root.root_path else self.reconcile_trainer_root(root.root_id, root.root_path)
+                if workspace_paths_equal(current.root_path, root.root_path):
+                    return current
+                return self.reconcile_trainer_root(root.root_id, root.root_path)
             if by_path is not None:
                 return TrainerRoot.model_validate_json(by_path["payload"])
             connection.execute(
@@ -131,14 +170,7 @@ class WorkspaceRootRepository:
 
     def get_trainer_project_by_path(self, root_id: str, project_path: str) -> TrainerProject | None:
         with self._connect() as connection:
-            row = connection.execute(
-                """
-                SELECT payload FROM trainer_projects
-                WHERE root_id = ? AND project_path = ?
-                LIMIT 1
-                """,
-                (root_id, project_path),
-            ).fetchone()
+            row = self._find_project_row_by_path(connection, root_id, project_path)
         return TrainerProject.model_validate_json(row["payload"]) if row else None
 
     def list_trainer_projects(self, root_id: str) -> list[TrainerProject]:
@@ -239,7 +271,7 @@ class WorkspaceRootRepository:
         return mode or None
 
     def reconcile_trainer_root(self, root_id: str, root_path: str) -> TrainerRoot:
-        with self._connect() as connection:
+        with self._connect(immediate=True) as connection:
             row = connection.execute(
                 "SELECT payload FROM trainer_roots WHERE root_id = ? LIMIT 1",
                 (root_id,),
@@ -256,10 +288,7 @@ class WorkspaceRootRepository:
                     "updated_at": utc_now_iso(),
                 }
             )
-            conflict = connection.execute(
-                "SELECT root_id FROM trainer_roots WHERE root_path = ? LIMIT 1",
-                (root_path,),
-            ).fetchone()
+            conflict = self._find_root_row_by_path(connection, root_path)
             if conflict is not None and str(conflict["root_id"]) != root_id:
                 raise ValueError("Another Trainer root already owns this path.")
             connection.execute(
@@ -276,7 +305,7 @@ class WorkspaceRootRepository:
         project_path: str,
         project_name: str | None = None,
     ) -> TrainerProject:
-        with self._connect() as connection:
+        with self._connect(immediate=True) as connection:
             root_row = connection.execute(
                 "SELECT payload FROM trainer_roots WHERE root_id = ? LIMIT 1",
                 (root_id,),
@@ -284,10 +313,8 @@ class WorkspaceRootRepository:
             if root_row is None:
                 raise KeyError("Trainer root was not found.")
             root = TrainerRoot.model_validate_json(root_row["payload"])
-            try:
-                Path(project_path).relative_to(Path(root.root_path))
-            except ValueError as exc:
-                raise ValueError("Project location must stay inside its Trainer root.") from exc
+            if not workspace_path_is_within(project_path, root.root_path):
+                raise ValueError("Project location must stay inside its Trainer root.")
             row = connection.execute(
                 "SELECT payload FROM trainer_projects WHERE project_id = ? AND root_id = ? LIMIT 1",
                 (project_id, root_id),
@@ -305,14 +332,7 @@ class WorkspaceRootRepository:
                     "updated_at": utc_now_iso(),
                 }
             )
-            conflict = connection.execute(
-                """
-                SELECT project_id FROM trainer_projects
-                WHERE root_id = ? AND project_path = ?
-                LIMIT 1
-                """,
-                (root_id, project_path),
-            ).fetchone()
+            conflict = self._find_project_row_by_path(connection, root_id, project_path)
             if conflict is not None and str(conflict["project_id"]) != project_id:
                 raise ValueError("Another project already owns this path under the Trainer root.")
             connection.execute(

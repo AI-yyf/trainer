@@ -275,6 +275,13 @@ async def stream_tool_batch(
                     "detail": "Skipped because the learner sent a steering message.",
                 }
                 yield {
+                    "type": "tool_call",
+                    "id": skipped_id,
+                    "name": skipped_name,
+                    "arguments": skipped.get("arguments"),
+                    "step": step.index,
+                }
+                yield {
                     "type": "tool_result",
                     "id": skipped_id,
                     "name": skipped_name,
@@ -288,6 +295,7 @@ async def stream_tool_batch(
                         "name": skipped_name,
                         "arguments": skipped.get("arguments"),
                         "result": skipped_result,
+                        "duration_ms": 0,
                     }
                 )
                 history.append(_tool_message(skipped_id, skipped_name, skipped_result))

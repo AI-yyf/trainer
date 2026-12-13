@@ -36,11 +36,12 @@ def build_learning_v1_router(runtime: TrainerRuntime) -> APIRouter:
 
     @router.get("/plan", response_model=LearningPlanSummary)
     def get_learning_plan(workspace_id: str) -> LearningPlanSummary:
-        plan = runtime.repository.get_latest_plan(workspace_id)
+        canonical_ws = runtime.repository.resolve_context_id(workspace_id) or workspace_id
+        plan = runtime.repository.get_latest_plan(canonical_ws)
         if plan is None:
-            return LearningPlanSummary(workspace_id=workspace_id)
+            return LearningPlanSummary(workspace_id=canonical_ws)
         return LearningPlanSummary(
-            workspace_id=workspace_id,
+            workspace_id=canonical_ws,
             active_plan_id=plan.id or None,
             goal=str(plan.objective or plan.summary or plan.title),
             milestone_count=len(plan.stages),
@@ -48,7 +49,8 @@ def build_learning_v1_router(runtime: TrainerRuntime) -> APIRouter:
 
     @router.get("/reviews", response_model=LearningReviewQueueResponse)
     def get_due_reviews(workspace_id: str) -> LearningReviewQueueResponse:
-        snapshot = runtime.memory_service.snapshot(workspace_id)
+        canonical_ws = runtime.repository.resolve_context_id(workspace_id) or workspace_id
+        snapshot = runtime.memory_service.snapshot(canonical_ws)
         items = [
             LearningReviewItem(
                 concept=item.concept,
@@ -65,14 +67,15 @@ def build_learning_v1_router(runtime: TrainerRuntime) -> APIRouter:
             for item in snapshot.due_reviews
         ]
         return LearningReviewQueueResponse(
-            workspace_id=workspace_id,
+            workspace_id=canonical_ws,
             due_count=max(int(snapshot.due_review_count or 0), len(items)),
             items=items,
         )
 
     @router.get("/memory", response_model=LearningMemoryResponse)
     def get_isolated_memory(workspace_id: str) -> LearningMemoryResponse:
-        snapshot = runtime.memory_service.snapshot(workspace_id)
+        canonical_ws = runtime.repository.resolve_context_id(workspace_id) or workspace_id
+        snapshot = runtime.memory_service.snapshot(canonical_ws)
         raw = snapshot.model_dump(mode="json")
         workspace_payload = raw.get("workspace")
         scope = (
@@ -85,7 +88,7 @@ def build_learning_v1_router(runtime: TrainerRuntime) -> APIRouter:
             for leaked in _GLOBAL_MEMORY_FIELDS:
                 raw.pop(leaked, None)
         return LearningMemoryResponse(
-            workspace_id=workspace_id,
+            workspace_id=canonical_ws,
             memory_scope=scope,
             isolated=isolated,
             workspace_memory=raw,
@@ -95,8 +98,11 @@ def build_learning_v1_router(runtime: TrainerRuntime) -> APIRouter:
     def apply_learning_review_action(
         request: ReviewQueueActionRequest,
     ) -> LearningReviewActionResponse:
+        canonical_ws = (
+            runtime.repository.resolve_context_id(request.workspace_id) or request.workspace_id
+        )
         actions = runtime.memory_service.apply_review_queue_action(
-            request.workspace_id,
+            canonical_ws,
             concept=request.concept,
             action=request.action,
             scope=request.scope,
@@ -105,7 +111,7 @@ def build_learning_v1_router(runtime: TrainerRuntime) -> APIRouter:
             note=request.note,
             batch_limit=request.batch_limit,
         )
-        refresh_workspace_sessions(runtime, request.workspace_id)
+        refresh_workspace_sessions(runtime, canonical_ws)
         return LearningReviewActionResponse(
             ok=True,
             detail=f"Applied review queue action '{request.action}'.",

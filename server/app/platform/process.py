@@ -216,15 +216,19 @@ def windows_appcontainer_bin() -> str | None:
         candidates.append(Path(env_override))
     exe_dir = Path(sys.executable).resolve().parent
     candidates.append(exe_dir / "trainer-win-sandbox.exe")
-    repo_candidate = (
-        Path(__file__).resolve().parents[3]
-        / "tools"
-        / "trainer-win-sandbox"
-        / "target"
-        / "release"
-        / "trainer-win-sandbox.exe"
-    )
-    candidates.append(repo_candidate)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "trainer-win-sandbox.exe")
+    resolved_file = Path(__file__).resolve()
+    if len(resolved_file.parents) > 3:
+        candidates.append(
+            resolved_file.parents[3]
+            / "tools"
+            / "trainer-win-sandbox"
+            / "target"
+            / "release"
+            / "trainer-win-sandbox.exe"
+        )
     which_hit = shutil.which("trainer-win-sandbox.exe") or shutil.which("trainer-win-sandbox")
     if which_hit:
         candidates.append(Path(which_hit))

@@ -138,18 +138,15 @@ class LearningPlanRepository:
         lock makes activity appends and status transitions safe across
         concurrent windows.
         """
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._connect(immediate=True) as connection:
             row = connection.execute(
                 "SELECT payload FROM goal_sessions WHERE workspace_id = ? AND goal_id = ?",
                 (workspace_id, goal_id),
             ).fetchone()
             if row is None:
-                connection.rollback()
                 return None
             goal = GoalSession.model_validate_json(row["payload"])
             if not mutate(goal):
-                connection.rollback()
                 return goal
             goal.workspace_id = workspace_id
             connection.execute(
@@ -166,7 +163,6 @@ class LearningPlanRepository:
                     goal_id,
                 ),
             )
-            connection.commit()
         return goal
 
     @staticmethod
@@ -188,8 +184,7 @@ class LearningPlanRepository:
         existing = (getattr(plan, "workspace_id", None) or "").strip()
         if scope and not (existing and existing != scope):
             plan.workspace_id = existing or scope
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._connect(immediate=True) as connection:
             row = connection.execute(
                 "SELECT payload FROM learning_plan WHERE plan_id = ?",
                 (plan.id,),
@@ -216,7 +211,6 @@ class LearningPlanRepository:
             )
             if on_commit_in_tx is not None:
                 on_commit_in_tx(connection)
-            connection.commit()
 
     def get_plan_revision(self, workspace_id: str, plan_id: str) -> int:
         """Read the current plan revision for optimistic locking."""
@@ -245,21 +239,18 @@ class LearningPlanRepository:
         two windows cannot both pass the same expected revision.
         """
         scope = (workspace_id or "").strip()
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._connect(immediate=True) as connection:
             row = connection.execute(
                 "SELECT workspace_id, payload FROM learning_plan WHERE plan_id = ?",
                 (plan.id,),
             ).fetchone()
             if row is not None and str(row["workspace_id"]) != scope:
-                connection.rollback()
                 return None
             current = 0
             if row is not None:
                 payload = json.loads(row["payload"])
                 current = int(payload.get("_plan_revision", 0) or 0)
             if expected_revision != current:
-                connection.rollback()
                 return None
             new_revision = current + 1
             plan_payload = plan.model_dump()
@@ -277,7 +268,6 @@ class LearningPlanRepository:
             )
             if on_commit_in_tx is not None:
                 on_commit_in_tx(connection)
-            connection.commit()
         return {"revision": new_revision}
 
     def get_latest_plan(self, workspace_id: str) -> LearningPlan | None:

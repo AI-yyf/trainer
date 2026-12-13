@@ -15,6 +15,7 @@ Principles enforced here:
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -70,10 +71,25 @@ def builtin_profiles_dir() -> Path:
     only as a legacy fallback, for a checkout that still keeps them there:
     when the files lived only there, a packaged Trainer shipped none.
     """
-    packaged = Path(__file__).resolve().parent / BUILTIN_PROFILES_DIRNAME
+    resolved_file = Path(__file__).resolve()
+    packaged = resolved_file.parent / BUILTIN_PROFILES_DIRNAME
     if packaged.is_dir():
         return packaged
-    return Path(__file__).resolve().parents[5] / BUILTIN_PROFILES_DIRNAME
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        frozen_dir = (
+            Path(meipass)
+            / "app"
+            / "features"
+            / "learning"
+            / "training"
+            / BUILTIN_PROFILES_DIRNAME
+        )
+        if frozen_dir.is_dir():
+            return frozen_dir
+    if len(resolved_file.parents) > 5:
+        return resolved_file.parents[5] / BUILTIN_PROFILES_DIRNAME
+    return packaged
 
 
 # The built-in registry is read on every subject lookup; it only changes when

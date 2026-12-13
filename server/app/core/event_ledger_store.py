@@ -31,37 +31,33 @@ from .models import EventLedgerEntry, EventReversibility, utc_now_iso
 
 _EPOCH_BUMP_EVENT_TYPES = frozenset({"workspace_reset", "sandbox_workspace_cleared"})
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS event_ledger (
-    event_id TEXT PRIMARY KEY,
-    workspace_id TEXT NOT NULL DEFAULT '',
-    event_type TEXT NOT NULL,
-    occurred_at TEXT NOT NULL,
-    actor TEXT NOT NULL DEFAULT 'system',
-    scope TEXT NOT NULL DEFAULT '',
-    project_id TEXT NOT NULL DEFAULT '',
-    source_chain_json TEXT NOT NULL DEFAULT '[]',
-    payload_ref_json TEXT NOT NULL DEFAULT '{}',
-    before_state_ref_json TEXT NOT NULL DEFAULT '{}',
-    after_state_ref_json TEXT NOT NULL DEFAULT '{}',
-    reversibility TEXT NOT NULL DEFAULT 'irreversible',
-    audit_note TEXT NOT NULL DEFAULT '',
-    idempotency_key TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    workspace_epoch INTEGER NOT NULL DEFAULT 0,
-    seq INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS idx_event_ledger_workspace_time
-    ON event_ledger(workspace_id, occurred_at);
-CREATE INDEX IF NOT EXISTS idx_event_ledger_project_time
-    ON event_ledger(project_id, occurred_at);
-CREATE INDEX IF NOT EXISTS idx_event_ledger_reversed_event
-    ON event_ledger(event_type, json_extract(payload_ref_json, '$.reversed_event_id'))
-    WHERE event_type = 'event_reversed';
-CREATE UNIQUE INDEX IF NOT EXISTS idx_event_ledger_idempotency
-    ON event_ledger(workspace_id, idempotency_key)
-    WHERE idempotency_key <> '';
-"""
+_SCHEMA_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS event_ledger (
+        event_id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL DEFAULT '',
+        event_type TEXT NOT NULL,
+        occurred_at TEXT NOT NULL,
+        actor TEXT NOT NULL DEFAULT 'system',
+        scope TEXT NOT NULL DEFAULT '',
+        project_id TEXT NOT NULL DEFAULT '',
+        source_chain_json TEXT NOT NULL DEFAULT '[]',
+        payload_ref_json TEXT NOT NULL DEFAULT '{}',
+        before_state_ref_json TEXT NOT NULL DEFAULT '{}',
+        after_state_ref_json TEXT NOT NULL DEFAULT '{}',
+        reversibility TEXT NOT NULL DEFAULT 'irreversible',
+        audit_note TEXT NOT NULL DEFAULT '',
+        idempotency_key TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        workspace_epoch INTEGER NOT NULL DEFAULT 0,
+        seq INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_event_ledger_workspace_time ON event_ledger(workspace_id, occurred_at)",
+    "CREATE INDEX IF NOT EXISTS idx_event_ledger_project_time ON event_ledger(project_id, occurred_at)",
+    "CREATE INDEX IF NOT EXISTS idx_event_ledger_reversed_event ON event_ledger(event_type, json_extract(payload_ref_json, '$.reversed_event_id')) WHERE event_type = 'event_reversed'",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_event_ledger_idempotency ON event_ledger(workspace_id, idempotency_key) WHERE idempotency_key <> ''",
+)
 
 _INSERT_SQL = """
 INSERT INTO event_ledger (
@@ -139,14 +135,34 @@ class EventLedgerStore:
         return immediate_transaction(self._path) if immediate else managed_sqlite_connection(self._path)
 
     def _ensure_schema(self) -> None:
-        with self._connection_scope() as connection:
-            connection.executescript(_SCHEMA)
+        with self._connection_scope() as probe:
+            cols = {str(r[1]) for r in probe.execute("PRAGMA table_info(event_ledger)").fetchall()}
+            indexes = {
+                str(r[0])
+                for r in probe.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'event_ledger'"
+                ).fetchall()
+            }
+            if (
+                {"workspace_epoch", "seq"}.issubset(cols)
+                and "idx_event_ledger_workspace_seq_unique" in indexes
+                and "idx_event_ledger_idempotency" in indexes
+                and "idx_event_ledger_workspace_seq" not in indexes
+            ):
+                return
+        with self._connection_scope(immediate=True) as connection:
+            for statement in _SCHEMA_STATEMENTS:
+                connection.execute(statement)
             cols = {str(r[1]) for r in connection.execute("PRAGMA table_info(event_ledger)").fetchall()}
             if "workspace_epoch" not in cols:
                 connection.execute("ALTER TABLE event_ledger ADD COLUMN workspace_epoch INTEGER NOT NULL DEFAULT 0")
             if "seq" not in cols:
                 connection.execute("ALTER TABLE event_ledger ADD COLUMN seq INTEGER NOT NULL DEFAULT 0")
-            connection.execute("DROP INDEX IF EXISTS idx_event_ledger_workspace_seq")
+            legacy_idx = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_event_ledger_workspace_seq'"
+            ).fetchone()
+            if legacy_idx is not None:
+                connection.execute("DROP INDEX idx_event_ledger_workspace_seq")
             bad_workspaces = connection.execute(
                 """
                 SELECT DISTINCT workspace_id FROM (

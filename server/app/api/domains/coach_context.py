@@ -1321,7 +1321,7 @@ def resolve_coach_turn(domain: DomainState,
     if learner_state_service is not None:
         learner_state_projection = learner_state_service.snapshot(state.workspace_id)
         if learner_state_projection is not None:
-            seed_turn_memory_snapshot(state.workspace_id, learner_state_projection.memory_snapshot)
+            seed_turn_memory_snapshot(state.workspace_id, learner_state_projection.memory_snapshot, runtime=domain.runtime)
             if learner_state_projection.profile.value is not None:
                 profile = learner_state_projection.profile.value
     decision_memory = (

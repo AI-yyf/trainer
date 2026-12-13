@@ -53,6 +53,7 @@ BROWSE_SAFE_POST_PATHS = frozenset(
         "/provider/models",
         "/v1/library/search",
         "/v1/library/export/render",
+        "/v1/library/organization/cancel",
         "/browser/chat/resource/search",
         "/browser/chat/export/render",
         "/browser/chat/skills/generate-draft",

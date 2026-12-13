@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from ...platform.db import active_runtime_data_dir
 from ...platform.process import (
     linux_bwrap_bin as _linux_bwrap_bin,
 )
@@ -70,6 +71,10 @@ def _sensitive_host_dirs_to_isolate(
     if raw_data_dir:
         with contextlib.suppress(OSError):
             candidates.append(Path(raw_data_dir).expanduser().resolve())
+    runtime_data_dir = active_runtime_data_dir()
+    if runtime_data_dir is not None:
+        with contextlib.suppress(OSError):
+            candidates.append(runtime_data_dir.resolve())
     isolated: list[Path] = []
     seen: set[str] = set()
     for candidate in candidates:

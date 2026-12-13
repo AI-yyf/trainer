@@ -79,11 +79,6 @@ if TYPE_CHECKING:
     from .core import CoreRouteDeps
 
 logger = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    from .core import CoreRouteDeps
-
-logger = logging.getLogger(__name__)
 _STOCK_COACHING_REPLY_STREAM = ProviderService.coaching_reply_stream
 _MAX_TURN_REASONING_CHARS = 64_000
 _MAX_STEP_REASONING_CHARS = 10_000

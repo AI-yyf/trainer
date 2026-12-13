@@ -108,6 +108,7 @@ class MemoryServiceCore:
         self._structured_by_workspace: dict[str, StructuredMemoryService] = {}
         self._structured_revisions: dict[str, int] = {}
         self._structured_baselines: dict[str, dict[str, Any]] = {}
+        self._structured_db_tokens: dict[str, tuple[int, int, int]] = {}
         self._default_structured = structured
         self._review_scheduler = ReviewScheduler()
         self._resource_dedupe_hook: Callable[[list[ResourceRecord]], list[ResourceRecord]] | None = None
