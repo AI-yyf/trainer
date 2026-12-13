@@ -46,9 +46,7 @@ class LibraryResourceRepository:
         *,
         on_commit_in_tx: Callable[[sqlite3.Connection], None] | None = None,
     ) -> None:
-        with self._connect() as connection:
-            if on_commit_in_tx is not None and not connection.in_transaction:
-                connection.execute("BEGIN IMMEDIATE")
+        with self._connect(immediate=True) as connection:
             payload = resource.model_dump_json()
             updated = connection.execute(
                 """

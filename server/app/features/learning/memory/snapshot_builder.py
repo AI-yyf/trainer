@@ -16,6 +16,7 @@ from typing import Any
 from ....core.models import (
     MemorySnapshot,
 )
+from ....platform.db_version import sqlite_state_token
 from .snapshot_assemble import _assemble_snapshot, _finalize_snapshot
 from .snapshot_focus import _derive_snapshot_focus
 from .snapshot_inputs import _load_snapshot_inputs
@@ -35,7 +36,7 @@ def build_memory_snapshot(
     *,
     readonly: bool = False,
 ) -> MemorySnapshot:
-    repo_generation = getattr(service.repository, "write_generation", 0)
+    repo_generation = sqlite_state_token(service.repository)
     ledger = getattr(service, "_event_ledger", None)
     ledger_identity = id(ledger) if ledger is not None else 0
     ledger_generation = getattr(ledger, "write_generation", 0) if ledger is not None else 0

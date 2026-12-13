@@ -12,6 +12,8 @@ from pathlib import Path
 from threading import RLock
 from typing import Literal
 
+from .db_version import close_pool_version_probe
+
 DEFAULT_SQLITE_TIMEOUT_SECONDS = 5.0
 DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5000
 _RUNTIME_DIR_LOCK = RLock()
@@ -318,10 +320,8 @@ class SqliteConnectionPool:
     def _discard_thread_connection(self, connection: sqlite3.Connection | None = None) -> None:
         conn = connection or getattr(self._local, "connection", None)
         if getattr(self._local, "connection", None) is conn:
-            self._local.connection = None
-            self._local.database_path = None
-            self._local.depth = 0
-            self._local.in_write_tx = False
+            self._local.connection = self._local.database_path = None
+            self._local.depth, self._local.in_write_tx = 0, False
         if conn is not None:
             with self._connections_lock:
                 self._open_connections = [
@@ -332,10 +332,9 @@ class SqliteConnectionPool:
 
     def close(self) -> None:
         """Close all pooled thread-local SQLite connections for clean shutdown."""
-        self._local.connection = None
-        self._local.database_path = None
-        self._local.depth = 0
-        self._local.in_write_tx = False
+        close_pool_version_probe(self)
+        self._local.connection = self._local.database_path = None
+        self._local.depth, self._local.in_write_tx = 0, False
         with self._connections_lock:
             conns = [conn for _, conn in self._open_connections]
             self._open_connections.clear()

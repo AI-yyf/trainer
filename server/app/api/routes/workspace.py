@@ -4,7 +4,6 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass, replace
-from pathlib import Path
 from threading import Lock
 from typing import cast
 from uuid import uuid4
@@ -26,6 +25,10 @@ from ...features.workspace.provisioning import (
     ProjectProvisioningIntegrityError,
     canonical_study_project_uri,
     is_virtual_study_project_path,
+)
+from ...features.workspace.provisioning_paths import (
+    workspace_path_is_within,
+    workspace_paths_equal,
 )
 from ...features.workspace.remote_identity import validate_remote_project_identity
 from ...features.workspace.subject_scan import normalize_subject_family
@@ -92,17 +95,12 @@ def build_workspace_router(runtime: TrainerRuntime) -> APIRouter:
             stored_root = runtime.repository.get_trainer_root(requested_root_id)
             if stored_root is None:
                 raise ProjectProvisioningConflictError("The selected Trainer workspace root is unavailable.")
-            if requested_root_path:
-                try:
-                    normalized_requested_path = str(Path(requested_root_path).expanduser().resolve(strict=False))
-                except (OSError, RuntimeError) as exc:
-                    raise ProjectProvisioningConflictError(
-                        "The selected Trainer workspace root cannot be normalized."
-                    ) from exc
-                if normalized_requested_path != str(Path(stored_root.root_path).resolve(strict=False)):
-                    raise ProjectProvisioningConflictError(
-                        "The selected Trainer workspace root ID does not match its path."
-                    )
+            if requested_root_path and not workspace_paths_equal(
+                requested_root_path, stored_root.root_path
+            ):
+                raise ProjectProvisioningConflictError(
+                    "The selected Trainer workspace root ID does not match its path."
+                )
             return TrainerRootSelection(
                 root_id=stored_root.root_id,
                 root_path=normalize_trainer_root_path(stored_root.root_path),
@@ -144,7 +142,7 @@ def build_workspace_router(runtime: TrainerRuntime) -> APIRouter:
             return None
 
     def root_selections_match(left: TrainerRootSelection, right: TrainerRootSelection) -> bool:
-        return left.root_id == right.root_id and left.root_path == right.root_path
+        return left.root_id == right.root_id and workspace_paths_equal(left.root_path, right.root_path)
 
     def project_adoption_job_response(
         job: ProjectAdoptionJobRecord,
@@ -425,7 +423,9 @@ def build_workspace_router(runtime: TrainerRuntime) -> APIRouter:
                     status_code=409,
                     detail="The managed project needs repair before it can be resumed.",
                 ) from exc
-            if provisioning is None or provisioning.project_path != discovery.project_path:
+            if provisioning is None or not workspace_paths_equal(
+                provisioning.project_path, discovery.project_path
+            ):
                 raise HTTPException(
                     status_code=409,
                     detail="The managed project record is unavailable for this discovery.",
@@ -483,9 +483,9 @@ def build_workspace_router(runtime: TrainerRuntime) -> APIRouter:
                 project_discoveries[discovery_id] = (workspace_id, resolved, root_selection)
             return {"project_discovery": resolved.to_payload()}
 
-        if root_selection.root_path and Path(root_selection.root_path).resolve(strict=False) == Path(
-            resolved.project_path
-        ).resolve(strict=False):
+        if root_selection.root_path and workspace_paths_equal(
+            root_selection.root_path, resolved.project_path
+        ):
             raise HTTPException(
                 status_code=409,
                 detail="This workspace is already associated with a different managed project.",
@@ -520,7 +520,8 @@ def build_workspace_router(runtime: TrainerRuntime) -> APIRouter:
                     provisioning,
                     idempotency=(
                         "reused"
-                        if existing is not None and existing.project_path == provisioning.project_path
+                        if existing is not None
+                        and workspace_paths_equal(existing.project_path, provisioning.project_path)
                         else "created"
                     ),
                 ),
@@ -658,9 +659,7 @@ def build_workspace_router(runtime: TrainerRuntime) -> APIRouter:
             raise HTTPException(status_code=409, detail="Trainer root cannot be reconciled.") from exc
         pending_project_ids: list[str] = []
         for project in runtime.repository.list_trainer_projects(root.root_id):
-            try:
-                Path(project.project_path).relative_to(Path(root.root_path))
-            except ValueError:
+            if not workspace_path_is_within(project.project_path, root.root_path):
                 pending_project_ids.append(project.project_id)
         pending = bool(pending_project_ids)
         return {

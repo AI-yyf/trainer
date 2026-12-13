@@ -38,13 +38,14 @@ def _load_snapshot_inputs(state: Any, service: Any, workspace_id: str) -> None:
     global_memory = service.global_memory()
     personal_memory_items = service.list_personal_memories(limit=60)
     identity_files = service.identity_files(workspace_id, include_content=False)
-    plan = service.repository.get_latest_plan(workspace_id)
+    canonical_workspace_id = context_id or workspace_id
+    plan = service.repository.get_latest_plan(canonical_workspace_id)
     plan_id = (plan.id or plan.plan_id) if plan else ""
     subplans = service.repository.list_subplans(plan_id) if plan_id else []
-    resources = service.repository.list_resources(workspace_id)
+    resources = service.repository.list_resources(canonical_workspace_id)
     if callable(service._resource_dedupe_hook):
         resources = service._resource_dedupe_hook(resources)
-    resources = select_resources_for_scope(resources, workspace_id)
+    resources = select_resources_for_scope(resources, canonical_workspace_id)
     structured_service = service._structured_for(workspace_id)
     lane_snapshot = structured_service.snapshot()
     workspace = lane_snapshot.workspace if isinstance(lane_snapshot.workspace, dict) else {}

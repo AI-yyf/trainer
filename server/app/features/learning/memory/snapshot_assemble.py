@@ -13,6 +13,7 @@ from ....core.workspace_scope_runtime import (
     PLAN_RUNTIME_KEY,
 )
 from ....core.workspace_snapshot_overlay import live_memory_snapshot_overlay
+from ....platform.db_version import sqlite_state_token
 from .snapshot_support import _readonly_snapshot_view
 
 
@@ -196,7 +197,7 @@ def _finalize_snapshot(state: Any, service: Any, workspace_id: str, *, readonly:
         ]
     service._persist_structured(workspace_id, skip_if_unchanged=True)
     cache_entry: list[Any] = [
-        getattr(service.repository, "write_generation", 0),
+        sqlite_state_token(service.repository),
         service._persist_generation,
         ledger_identity,
         ledger_generation,

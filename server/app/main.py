@@ -335,7 +335,9 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
                     logging.getLogger(__name__).warning(
                         "Sidecar teardown step %s failed.", step_name, exc_info=True
                     )
+            from .features.library.resources.pdf_worker import shutdown_pdf_worker
             for step_name, step in (
+                ("shutdown_pdf_worker", shutdown_pdf_worker),
                 ("resource_service.close", runtime.resource_service.close),
                 ("repository.close", runtime.repository.close),
             ):
@@ -405,13 +407,10 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=[
-            "Authorization",
-            "Content-Type",
-            "X-Trainer-Token",
-            "X-Trainer-Binding-Secret",
-            "X-Trainer-Request-Id",
-            "Accept",
-            "Last-Event-ID",
+            "Authorization", "Content-Type", "X-Trainer-Token",
+            "X-Trainer-Binding-Secret", "X-Trainer-Request-Id",
+            "X-Trainer-Admission-Mode", "X-Trainer-Workspace-Id",
+            "Accept", "Last-Event-ID",
         ],
         expose_headers=["X-PDF-Page-Width", "X-PDF-Page-Height", "Content-Disposition"],
     )
@@ -426,8 +425,6 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
     app.state.runtime = runtime
     app.state.settings = settings
     return app
-
-
 
 
 class _LazyApplication:

@@ -17,6 +17,7 @@ from ....core.workspace_runtime_records import normalize_latest_current_task
 from ....core.workspace_scope_runtime import PLAN_RUNTIME_KEY, select_plan_runtime_for_scope
 from ....core.workspace_snapshot_overlay import live_training_persist_chrome
 from ....features.learning.training.handoff import TrainingHandoffGenerator
+from ....platform.db_version import sqlite_state_token
 from .memory_service_identity import MemoryServiceIdentity
 from .structured_memory_service import StructuredMemoryService as StructuredMemoryService
 
@@ -53,11 +54,41 @@ class MemoryServiceStructured(MemoryServiceIdentity):
         structured.__dict__.clear()
         structured.__dict__.update(reloaded.__dict__)
 
+    def _refresh_structured_if_stale(
+        self,
+        workspace_id: str,
+        existing: StructuredMemoryService,
+        token: tuple[int, int, int],
+    ) -> None:
+        self._structured_db_tokens[workspace_id] = token
+        get_rev = getattr(self.repository, "get_structured_memory_revision", None)
+        if not callable(get_rev):
+            return
+        db_rev = get_rev(workspace_id)
+        if db_rev is not None and not isinstance(db_rev, int):
+            return
+        effective_rev = db_rev if isinstance(db_rev, int) else 0
+        if effective_rev == self._structured_revisions.get(workspace_id, 0):
+            return
+        entry = self.repository.load_structured_memory_entry(workspace_id)
+        if entry is None:
+            payload, revision = {}, 0
+        else:
+            payload, revision = entry
+        self._reload_structured_in_place(existing, payload)
+        self._structured_revisions[workspace_id] = revision
+        self._structured_baselines[workspace_id] = deepcopy(payload)
+        self._invalidate_snapshot_cache()
+
     def _structured_for(self, workspace_id: str) -> StructuredMemoryService:
         workspace_id = self._canonical_workspace_id(workspace_id)
         with self._structured_lock(workspace_id):
             existing = self._structured_by_workspace.get(workspace_id)
             if existing is not None:
+                if self._deferred_write_depth.get(workspace_id, 0) == 0:
+                    token = sqlite_state_token(self.repository)
+                    if self._structured_db_tokens.get(workspace_id) != token:
+                        self._refresh_structured_if_stale(workspace_id, existing, token)
                 return existing
             if self._default_structured is not None and not self._structured_by_workspace:
                 structured = self._default_structured
@@ -71,6 +102,7 @@ class MemoryServiceStructured(MemoryServiceIdentity):
                 self._structured_baselines[workspace_id] = deepcopy(
                     payload if payload is not None else structured.export_state()
                 )
+            self._structured_db_tokens[workspace_id] = sqlite_state_token(self.repository)
             self._structured_by_workspace[workspace_id] = structured
             return structured
 
@@ -175,6 +207,7 @@ class MemoryServiceStructured(MemoryServiceIdentity):
                 )
             self._structured_revisions[workspace_id] = revision
             self._structured_baselines[workspace_id] = deepcopy(stored)
+            self._structured_db_tokens[workspace_id] = sqlite_state_token(self.repository)
             if stored != state:
                 self._reload_structured_in_place(structured, stored)
                 self._invalidate_snapshot_cache()

@@ -155,11 +155,10 @@ class LearningGlobalStateRepository:
         read and the write happen in one immediate transaction, so two sidecars
         cannot interleave between them. The revision advances on every write.
         """
-        with self._connect() as connection:
+        with self._connect(immediate=True) as connection:
             # The SELECT and the upsert must see and update one consistent row;
-            # BEGIN IMMEDIATE takes the write lock before the read so a second
+            # immediate=True takes the write lock before the read so a second
             # process waits here instead of writing between read and update.
-            connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT payload, revision FROM structured_memory WHERE workspace_id = ?",
                 (workspace_id,),
@@ -183,6 +182,15 @@ class LearningGlobalStateRepository:
             if on_commit_in_tx is not None:
                 on_commit_in_tx(connection)
         return revision, merged
+
+    def get_structured_memory_revision(self, workspace_id: str) -> int | None:
+        """Return only the current structured-memory revision for ``workspace_id``."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT revision FROM structured_memory WHERE workspace_id = ?",
+                (workspace_id,),
+            ).fetchone()
+        return int(row["revision"]) if row is not None else None
 
     def load_structured_memory_entry(
         self, workspace_id: str

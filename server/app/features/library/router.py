@@ -56,11 +56,12 @@ def build_library_v1_router(runtime: TrainerRuntime) -> APIRouter:
 
     @router.get("/resources", response_model=LibraryResourcesResponse)
     def list_library_resources(workspace_id: str) -> LibraryResourcesResponse:
-        rows = runtime.repository.list_resources(workspace_id)
+        canonical_ws = runtime.repository.resolve_context_id(workspace_id) or workspace_id
+        rows = runtime.repository.list_resources(canonical_ws)
         items = [
             LibraryResourceItem(
                 resource_id=row.id,
-                workspace_id=workspace_id,
+                workspace_id=canonical_ws,
                 name=row.name,
                 kind=row.kind,
                 index_status=row.index_status,
@@ -68,7 +69,7 @@ def build_library_v1_router(runtime: TrainerRuntime) -> APIRouter:
             )
             for row in rows
         ]
-        return LibraryResourcesResponse(workspace_id=workspace_id, resources=items)
+        return LibraryResourcesResponse(workspace_id=canonical_ws, resources=items)
 
     @router.post("/search", response_model=LibrarySearchResponse)
     def search_library(payload: ResourceSearchRequest) -> LibrarySearchResponse:

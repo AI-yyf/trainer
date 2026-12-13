@@ -49,7 +49,8 @@ def build_coach_v1_router(runtime: TrainerRuntime) -> APIRouter:
 
     @router.get("/sessions", response_model=CoachSessionsResponse)
     def list_coach_sessions(workspace_id: str) -> CoachSessionsResponse:
-        payloads = runtime.repository.list_sessions_for_workspace(workspace_id)
+        canonical_ws = runtime.repository.resolve_context_id(workspace_id) or workspace_id
+        payloads = runtime.repository.list_sessions_for_workspace(canonical_ws)
         sessions: list[CoachSessionSummary] = []
         for payload in payloads:
             summarized = summarize_session_list_payload(payload)
@@ -59,7 +60,7 @@ def build_coach_v1_router(runtime: TrainerRuntime) -> APIRouter:
             sessions.append(
                 CoachSessionSummary(
                     session_id=_as_str(summarized.get("session_id")),
-                    workspace_id=_as_str(summarized.get("workspace_id")) or workspace_id,
+                    workspace_id=_as_str(summarized.get("workspace_id")) or canonical_ws,
                     workspace_name=_as_str(summarized.get("workspace_name")),
                     title=_as_str(summarized.get("title")),
                     summary=_as_str(summarized.get("summary")),
@@ -67,7 +68,7 @@ def build_coach_v1_router(runtime: TrainerRuntime) -> APIRouter:
                     updated_at=updated_at if isinstance(updated_at, str) else None,
                 )
             )
-        return CoachSessionsResponse(workspace_id=workspace_id, sessions=sessions)
+        return CoachSessionsResponse(workspace_id=canonical_ws, sessions=sessions)
 
     @router.patch("/sessions/{session_id}", response_model=CoachSessionRenameResponse)
     async def rename_coach_session(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 from ....core.models import (
@@ -16,6 +17,7 @@ from ....core.models import (
     TrainerRoot,
     UserProfile,
 )
+from ..provisioning_paths import canonical_workspace_path_key
 
 CONTEXTS_SCHEMA: tuple[str, ...] = (
     """
@@ -65,7 +67,17 @@ class WorkspaceContextRepository:
         normalized = alias.strip()
         if not WINDOWS_WORKSPACE_ALIAS_PATTERN.match(normalized):
             return None
-        return normalized.casefold()
+        return str(PureWindowsPath(normalized.replace("/", "\\"))).casefold()
+
+    @staticmethod
+    def _posix_workspace_alias_key(alias: str) -> str | None:
+        normalized = alias.strip()
+        if not normalized or not (normalized.startswith("/") or normalized.startswith("~")):
+            return None
+        try:
+            return str(Path(normalized).expanduser().resolve(strict=False))
+        except (OSError, RuntimeError):
+            return None
 
     @classmethod
     def _resolve_workspace_alias_context(
@@ -79,7 +91,29 @@ class WorkspaceContextRepository:
                 "SELECT context_id FROM workspace_context_aliases WHERE alias = ? LIMIT 1",
                 (alias,),
             ).fetchone()
-            return str(row["context_id"]) if row is not None else None
+            if row is not None:
+                return str(row["context_id"])
+            posix_key = cls._posix_workspace_alias_key(alias)
+            if posix_key is None:
+                return None
+            if posix_key != alias:
+                row = connection.execute(
+                    "SELECT context_id FROM workspace_context_aliases WHERE alias = ? LIMIT 1",
+                    (posix_key,),
+                ).fetchone()
+                if row is not None:
+                    return str(row["context_id"])
+            posix_matches = {
+                str(r["context_id"])
+                for r in connection.execute(
+                    "SELECT alias, context_id FROM workspace_context_aliases "
+                    "WHERE alias LIKE '/%' OR alias LIKE '~%'"
+                ).fetchall()
+                if cls._posix_workspace_alias_key(str(r["alias"])) == posix_key
+            }
+            if len(posix_matches) > 1:
+                raise ValueError("Conflicting POSIX symlink workspace aliases.")
+            return next(iter(posix_matches), None)
 
         matches = {
             str(row["context_id"])
@@ -187,7 +221,7 @@ class WorkspaceContextRepository:
         session_serialized = json.dumps(session_payload)
         link_payload = global_plan_link.model_dump_json() if global_plan_link is not None else None
 
-        with self._connect() as connection:
+        with self._connect(immediate=True) as connection:
             existing = connection.execute(
                 "SELECT context_id FROM project_contexts WHERE project_id = ? LIMIT 1",
                 (project.project_id,),
@@ -200,10 +234,16 @@ class WorkspaceContextRepository:
                     raise ValueError("Project identity conflicts with an existing context.")
                 return loaded
 
+            target_root_key = canonical_workspace_path_key(root.root_path)
             root_path_conflict = connection.execute(
                 "SELECT root_id FROM trainer_roots WHERE root_path = ? LIMIT 1",
                 (root.root_path,),
             ).fetchone()
+            if root_path_conflict is None:
+                for row in connection.execute("SELECT root_id, root_path FROM trainer_roots").fetchall():
+                    if canonical_workspace_path_key(str(row["root_path"])) == target_root_key:
+                        root_path_conflict = row
+                        break
             if root_path_conflict is not None and str(root_path_conflict["root_id"]) != root.root_id:
                 raise ValueError("A different Trainer root already owns this path.")
             connection.execute(
@@ -214,6 +254,7 @@ class WorkspaceContextRepository:
                 """,
                 (root.root_id, root.root_path, root_payload),
             )
+            target_project_key = canonical_workspace_path_key(project.project_path)
             project_path_conflict = connection.execute(
                 """
                 SELECT project_id FROM trainer_projects
@@ -222,6 +263,14 @@ class WorkspaceContextRepository:
                 """,
                 (project.root_id, project.project_path),
             ).fetchone()
+            if project_path_conflict is None:
+                for row in connection.execute(
+                    "SELECT project_id, project_path FROM trainer_projects WHERE root_id = ?",
+                    (project.root_id,),
+                ).fetchall():
+                    if canonical_workspace_path_key(str(row["project_path"])) == target_project_key:
+                        project_path_conflict = row
+                        break
             if project_path_conflict is not None and str(project_path_conflict["project_id"]) != project.project_id:
                 raise ValueError("A different project already owns this path under the Trainer root.")
             connection.execute(

@@ -24,7 +24,6 @@ from ...llm.provider_service import ProviderService, redact_provider_error
 from ..domains.common import describe_request_attachment_delivery
 from ..domains.guided_focus import resource_contract_stream_recovery_requested
 from ..domains.provider_recovery import (
-    build_coaching_service,
     ensure_agent_tools_ready,
     ensure_streaming_ready,
     provider_is_live_usable,
@@ -529,7 +528,6 @@ async def _serve_streaming_turn(
                         session_id=request.session_id,
                         workspace_id=request.workspace_id,
                     )
-                    lane_service = cast(ProviderService, build_coaching_service(runtime, payload))
                     resolved_service = lane_service
                     lane_delivery = describe_request_attachment_delivery(
                         request, lane_service, use_agent_loop=use_agent_stream

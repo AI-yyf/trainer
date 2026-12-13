@@ -28,14 +28,20 @@ def build_workspace_v1_router(runtime: TrainerRuntime) -> APIRouter:
     def list_workspace_roots(workspace_id: str = "") -> WorkspaceRootsResponse:
         if not workspace_id:
             return WorkspaceRootsResponse(roots=[])
-        resolved_path = runtime.resolve_workspace_path(workspace_id) or ""
-        authority = str(runtime.workspace_authority(workspace_id) or "managed")
+        canonical_ws = runtime.repository.resolve_context_id(workspace_id) or workspace_id
+        resolved_path = runtime.resolve_workspace_path(canonical_ws) or ""
+        authority_obj = runtime.workspace_authority(canonical_ws)
+        authority_mode = (
+            authority_obj.authority_mode
+            if authority_obj is not None
+            else (runtime.get_workspace_admission_mode(canonical_ws) or "managed")
+        )
         return WorkspaceRootsResponse(
             roots=[
                 WorkspaceRootInfo(
-                    workspace_id=workspace_id,
+                    workspace_id=canonical_ws,
                     workspace_path=str(resolved_path),
-                    authority_mode=authority,
+                    authority_mode=authority_mode,
                 )
             ]
         )

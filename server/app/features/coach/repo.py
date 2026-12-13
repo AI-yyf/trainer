@@ -96,8 +96,7 @@ class CoachRepository:
             return
         serialized = json.dumps(payload, ensure_ascii=False, default=str)
         now = utc_now_iso()
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._connect(immediate=True) as connection:
             connection.execute(
                 """
                 INSERT INTO request_idempotency_cache (
@@ -122,7 +121,6 @@ class CoachRepository:
                 """,
                 (ws, ws, keep),
             )
-            connection.commit()
 
     def save_session(self, session_id: str, workspace_id: str, payload: dict[str, Any]) -> None:
         updated_at = utc_now_iso()
@@ -273,9 +271,7 @@ class CoachRepository:
         on_commit_in_tx: Callable[[sqlite3.Connection], None] | None = None,
     ) -> None:
         """Append a durable agent trace. Checkpoints are intentionally immutable."""
-        with self._connect() as connection:
-            if on_commit_in_tx is not None and not connection.in_transaction:
-                connection.execute("BEGIN IMMEDIATE")
+        with self._connect(immediate=on_commit_in_tx is not None) as connection:
             connection.execute(
                 """
                 INSERT INTO agent_turn_checkpoints (

@@ -29,13 +29,14 @@ def current_workspace_id(
 
 
 def refresh_workspace_sessions(runtime: TrainerRuntime, workspace_id: str) -> None:
+    resolved_ws = runtime.repository.resolve_context_id(workspace_id) or workspace_id
     for state in runtime.sessions.values():
-        if state.workspace_id != workspace_id:
+        if state.workspace_id != resolved_ws:
             continue
-        state.snapshot.context_id = workspace_id
-        state.snapshot.memory = runtime.memory_service.snapshot(workspace_id)
-        state.snapshot.profile = runtime.memory_service.effective_profile(workspace_id)
-        runtime.hydrate_plan_context(state.snapshot, workspace_id)
+        state.snapshot.context_id = resolved_ws
+        state.snapshot.memory = runtime.memory_service.snapshot(resolved_ws)
+        state.snapshot.profile = runtime.memory_service.effective_profile(resolved_ws)
+        runtime.hydrate_plan_context(state.snapshot, resolved_ws)
         runtime.save_session_state(state.session_id)
 
 

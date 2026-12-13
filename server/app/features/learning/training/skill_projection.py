@@ -234,9 +234,13 @@ def evidence_is_current_for_hash(
     evidence: dict[str, Any],
     current_artifact_hash: str | None,
 ) -> bool:
-    """TR-059: an evidence record is only current if its artifact hash
-    matches the current artifact AND it has not been superseded."""
-    if evidence.get("superseded_by_evidence_id"):
+    """TR-059: an evidence record is only current if its artifact hash matches
+    the current artifact and it has not been superseded, deleted, or staled."""
+    if (
+        evidence.get("superseded_by_evidence_id")
+        or evidence.get("source_deleted")
+        or evidence.get("source_stale")
+    ):
         return False
     return bool(
         current_artifact_hash
