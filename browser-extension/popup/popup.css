@@ -77,7 +77,22 @@ button:hover:not(:disabled), .preference:hover { background: var(--hover); }
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-#capture-destination { padding: 0 7px 2px 30px; }
+#capture-destination {
+  padding: 0 7px 2px 30px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#capture-destination::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+#capture-destination[data-connection="ok"]::before { background: var(--ok); }
+#capture-destination[data-connection="offline"]::before { background: var(--warn); }
 .feedback--warn { color: var(--warn); }
 .feedback--error { color: var(--error); }
 .feedback--success { color: var(--ok); }

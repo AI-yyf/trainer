@@ -724,13 +724,18 @@ async function flushQueueLocked(options) {
       continue;
     }
     if (result.unauthorized) {
-      await TrainerCapture.clearAuth();
+      const recoveredBaseUrl = await findPairedBaseUrl(auth);
+      if (recoveredBaseUrl && recoveredBaseUrl !== auth.baseUrl) {
+        await TrainerCapture.saveAuth(recoveredBaseUrl, auth.credential, auth.workspaceId);
+        auth = { ...auth, baseUrl: recoveredBaseUrl };
+        drafts = TrainerCapture.markDraftAttempt(drafts, draft.clientDraftId, result.message);
+        continue;
+      }
+      await TrainerCapture.saveNotice(result.message || copy.errUnauthorized);
+      await TrainerCapture.clearStaleCredential();
       resetAutoPairCache();
-      drafts = TrainerCapture.markDraftAttempt(
-        drafts,
-        draft.clientDraftId,
-        result.message
-      );
+      await recordConnection('offline');
+      drafts = TrainerCapture.markDraftAttempt(drafts, draft.clientDraftId, result.message);
       lastError = result.message;
       lastStatus = 0;
       stop = true;
@@ -740,24 +745,11 @@ async function flushQueueLocked(options) {
       drafts = TrainerCapture.dequeueDraft(drafts, draft.clientDraftId);
       const message = TrainerCapture.formatCopy(copy.coachFailed, { message: result.message });
       await TrainerCapture.recordHistory(
-        buildHistoryEntry(
-          {
-            url: draft.url,
-            kind: 'web',
-            title: draft.title || draft.selection.slice(0, 60)
-          },
-          'failed',
-          message,
-          null
-        )
+        buildHistoryEntry({ url: draft.url, kind: 'web', title: draft.title || draft.selection.slice(0, 60) }, 'failed', message, null)
       );
       continue;
     }
-    drafts = TrainerCapture.markDraftAttempt(
-      drafts,
-      draft.clientDraftId,
-      result.message
-    );
+    drafts = TrainerCapture.markDraftAttempt(drafts, draft.clientDraftId, result.message);
     lastError = result.message;
     lastStatus = Number(result.status) || 0;
     drafts = TrainerCapture.rotateDraft(drafts, draft.clientDraftId);

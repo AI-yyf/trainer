@@ -258,3 +258,17 @@ class DraftsMixin(SecurityStateMixin):
         if not normalized:
             return
         self._publish_event(normalized, "coach_turn", session_id=str(session_id or "").strip())
+
+    def notify_staged_extension_updated(
+        self,
+        *,
+        staged_extension_version: str = "",
+        staged_extension_hash: str = "",
+    ) -> dict[str, object]:
+        """Broadcast a staged browser-extension update to all connected SSE clients."""
+        return self._publish_event(
+            "*",
+            "staged_extension_updated",
+            staged_extension_version=str(staged_extension_version or "").strip(),
+            staged_extension_hash=str(staged_extension_hash or "").strip(),
+        )

@@ -19,6 +19,22 @@
 
   let timer = null;
   let lastSentKey = '';
+  let hasSentNonEmpty = false;
+  let tornDown = false;
+
+  function teardownListeners() {
+    if (tornDown) return;
+    tornDown = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (typeof document.removeEventListener === 'function') {
+      document.removeEventListener('selectionchange', scheduleFlush);
+      document.removeEventListener('mouseup', scheduleFlush);
+      document.removeEventListener('keyup', scheduleFlush);
+    }
+  }
 
   function isEditableTarget(node) {
     if (!node || typeof node !== 'object') {
@@ -44,25 +60,25 @@
   }
 
   function readSelectionSnapshot() {
-    if (isEditableTarget(document.activeElement)) {
-      return { selection: '', anchor: '' };
-    }
     let sel = null;
     try {
       sel = window.getSelection();
     } catch (_err) {
-      return { selection: '', anchor: '' };
+      return { selection: '', anchor: '', editableRedacted: false };
     }
     const raw = sel ? String(sel.toString() || '').trim() : '';
+    if (isEditableTarget(document.activeElement)) {
+      return { selection: '', anchor: '', editableRedacted: Boolean(raw) };
+    }
     if (!raw) {
-      return { selection: '', anchor: '' };
+      return { selection: '', anchor: '', editableRedacted: false };
     }
     let anchor = '';
     try {
       if (sel.rangeCount >= 1) {
         const common = sel.getRangeAt(0).commonAncestorContainer;
         if (isEditableTarget(common)) {
-          return { selection: '', anchor: '' };
+          return { selection: '', anchor: '', editableRedacted: true };
         }
         const el = common instanceof Element ? common : common ? common.parentElement : null;
         const anchorEl = el && typeof el.closest === 'function' ? el.closest('[id]') : null;
@@ -76,6 +92,7 @@
     return {
       selection: raw.slice(0, 4000),
       anchor,
+      editableRedacted: false,
     };
   }
 
@@ -89,11 +106,15 @@
       return;
     }
     const snap = readSelectionSnapshot();
+    if (!snap.selection && !hasSentNonEmpty && !snap.editableRedacted) {
+      return;
+    }
     const dedupKey = `${href}|${snap.anchor}|${snap.selection}`;
     if (dedupKey === lastSentKey) {
       return;
     }
     lastSentKey = dedupKey;
+    hasSentNonEmpty = Boolean(snap.selection);
     try {
       chrome.runtime.sendMessage(
         {
@@ -108,7 +129,8 @@
         },
       );
     } catch (_err) {
-      // Extension context invalidated on reload; stay silent.
+      // Extension context invalidated on reload; stop listening cleanly.
+      teardownListeners();
     }
   }
 

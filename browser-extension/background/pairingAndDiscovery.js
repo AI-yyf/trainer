@@ -50,6 +50,12 @@ async function redeemBootstrapSeed(candidateUrls) {
       await TrainerCapture.markBootstrapSeedConsumed(seed.code);
       const workspaceId = paired.workspaceId || seed.workspaceId;
       const workspaceName = paired.workspaceName || seed.workspaceName;
+      if (workspaceName) {
+        await TrainerCapture.saveWorkspaceName(workspaceName);
+      }
+      await chrome.storage.local.set({ [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false });
+      await recordConnection('ok');
+      await rememberPairingNeededUrl('');
       const saved = await TrainerCapture.saveAuth(
         paired.baseUrl,
         paired.credential,
@@ -57,19 +63,9 @@ async function redeemBootstrapSeed(candidateUrls) {
         Date.now(),
         paired.bindingSecret
       );
-      if (workspaceName) {
-        await TrainerCapture.saveWorkspaceName(workspaceName);
-      }
       await persistPairedSidecarStatus(paired, workspaceId, workspaceName, '');
-      await chrome.storage.local.set({
-        [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false
-      });
-      await recordConnection('ok');
-      await rememberPairingNeededUrl('');
-      return {
-        ok: true,
-        auth: Object.assign({}, saved, { workspaceName: workspaceName || '' })
-      };
+      void ensureBackgroundEventStream({ forceRestart: true });
+      return { ok: true, auth: Object.assign({}, saved, { workspaceName: workspaceName || '' }) };
     }
     if (paired.reason === 'rejected' && paired.status !== 404) {
       await TrainerCapture.markBootstrapSeedConsumed(seed.code);
@@ -236,6 +232,11 @@ async function listProjects() {
 
 
 async function hasOpenExtensionUi() {
+  if (typeof hasVisibleOrBusyUiPort === 'function' && hasVisibleOrBusyUiPort()) {
+    return true;
+  }
+  const hiddenIdleOnly =
+    typeof hasHiddenIdleSidePanelOnly === 'function' && hasHiddenIdleSidePanelOnly();
   try {
     if (
       typeof chrome === 'undefined' ||
@@ -245,7 +246,7 @@ async function hasOpenExtensionUi() {
       return false;
     }
     const contexts = await chrome.runtime.getContexts({
-      contextTypes: ['SIDE_PANEL', 'POPUP']
+      contextTypes: hiddenIdleOnly ? ['POPUP'] : ['SIDE_PANEL', 'POPUP']
     });
     return Array.isArray(contexts) && contexts.length > 0;
   } catch (_error) {
@@ -255,31 +256,27 @@ async function hasOpenExtensionUi() {
 
 async function inspectPendingUnpackedUpdate(status) {
   if (!status) {
-    return { pending: false, targetVersion: '', reason: 'no_status' };
+    return { pending: false, targetVersion: '', targetHash: '', reason: 'no_status' };
   }
   const stagedVersion = String(status.stagedExtensionVersion || '').trim();
   const stagedHash = String(status.stagedExtensionHash || '').trim();
   if (!stagedVersion) {
-    return { pending: false, targetVersion: '', reason: 'missing_staged' };
+    return { pending: false, targetVersion: '', targetHash: '', reason: 'missing_staged' };
   }
   const currentVersion = TrainerCapture.extensionVersion();
   const [installType, ownMarker, lastAttempt] = await Promise.all([
     TrainerCapture.getExtensionInstallType(),
-    TrainerCapture.readOwnBundleMarker(),
+    captureLoadedBundleMarker(),
     TrainerCapture.loadAutoReloadAttempt()
   ]);
   const currentHash = String((ownMarker && ownMarker.contentHash) || '').trim();
   const decision = TrainerCapture.evaluateUnpackedAutoReload({
-    installType,
-    currentVersion,
-    currentHash,
-    stagedVersion,
-    stagedHash,
-    lastAttempt
+    installType, currentVersion, currentHash, stagedVersion, stagedHash, lastAttempt
   });
   return {
     pending: Boolean(decision.shouldReload),
     targetVersion: decision.targetVersion || stagedVersion,
+    targetHash: decision.targetHash || stagedHash,
     reason: decision.reason
   };
 }
@@ -296,57 +293,51 @@ async function maybeAutoReloadUnpackedExtension(status, options) {
   const currentVersion = TrainerCapture.extensionVersion();
   const [installType, ownMarker, lastAttempt] = await Promise.all([
     TrainerCapture.getExtensionInstallType(),
-    TrainerCapture.readOwnBundleMarker(),
+    captureLoadedBundleMarker(),
     TrainerCapture.loadAutoReloadAttempt()
   ]);
   const currentHash = String((ownMarker && ownMarker.contentHash) || '').trim();
+  const nowMs = Date.now();
   const decision = TrainerCapture.evaluateUnpackedAutoReload({
-    installType,
-    currentVersion,
-    currentHash,
-    stagedVersion,
-    stagedHash,
-    lastAttempt
+    installType, currentVersion, currentHash, stagedVersion, stagedHash, lastAttempt, nowMs
   });
-  if (decision.reason === 'up_to_date' && lastAttempt) {
-    await TrainerCapture.clearAutoReloadAttempt();
+  if (decision.reason === 'up_to_date') {
+    if (lastAttempt) await TrainerCapture.clearAutoReloadAttempt();
+    if (typeof notifyUiPortsUpdateState === 'function') notifyUiPortsUpdateState(null);
   }
   if (!decision.shouldReload) {
     return { reloaded: false, reason: decision.reason };
   }
   if (options && options.deferIfUiOpen && (await hasOpenExtensionUi())) {
-    return {
-      reloaded: false,
-      reason: 'deferred_ui_open',
-      targetVersion: decision.targetVersion
-    };
+    if (typeof notifyUiPortsUpdateState === 'function') {
+      notifyUiPortsUpdateState({
+        pending: true, targetVersion: decision.targetVersion, targetHash: decision.targetHash
+      });
+    }
+    return { reloaded: false, reason: 'deferred_ui_open', targetVersion: decision.targetVersion };
   }
-  if (
-    typeof chrome === 'undefined' ||
-    !chrome.runtime ||
-    typeof chrome.runtime.reload !== 'function'
-  ) {
+  if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.reload !== 'function') {
     return { reloaded: false, reason: 'reload_unavailable' };
   }
   autoReloadInFlight = true;
   try {
+    const recentAttempt =
+      lastAttempt && Number(lastAttempt.attemptedAt || 0) > 0 && nowMs - Number(lastAttempt.attemptedAt) < 60000;
     const persisted = await TrainerCapture.saveAutoReloadAttempt({
       fromVersion: currentVersion,
       fromHash: currentHash,
       targetVersion: decision.targetVersion,
       targetHash: decision.targetHash,
-      attemptedAt: Date.now()
+      attemptedAt: nowMs,
+      attemptCount: recentAttempt ? Number(lastAttempt.attemptCount || 1) + 1 : 1
     });
     if (!persisted) {
       autoReloadInFlight = false;
       return { reloaded: false, reason: 'attempt_persist_failed' };
     }
+    if (typeof stopBackgroundEventStream === 'function') stopBackgroundEventStream();
     chrome.runtime.reload();
-    return {
-      reloaded: true,
-      reason: decision.reason,
-      targetVersion: decision.targetVersion
-    };
+    return { reloaded: true, reason: decision.reason, targetVersion: decision.targetVersion };
   } catch (_error) {
     autoReloadInFlight = false;
     return { reloaded: false, reason: 'reload_failed' };
@@ -526,10 +517,13 @@ async function ensureAutoPair(options) {
         await recordConnection('offline');
         return { ok: false, needsPairing: paired.needsPairing || paired.reason === 'rejected', message: paired.message };
       }
-      const saved = await TrainerCapture.saveAuth(home.baseUrl, paired.credential, home.workspaceId);
       await TrainerCapture.saveWorkspaceName(home.workspaceName);
-      await persistPairedSidecarStatus(paired, home.workspaceId, home.workspaceName, 'standalone');
       await recordConnection('ok');
+      const saved = await TrainerCapture.saveAuth(
+        home.baseUrl, paired.credential, home.workspaceId, 0, paired.bindingSecret
+      );
+      await persistPairedSidecarStatus(paired, home.workspaceId, home.workspaceName, 'standalone');
+      void ensureBackgroundEventStream({ forceRestart: true });
       return { ok: true, auth: { ...saved, workspaceName: home.workspaceName } };
     }
     const pinnedWorkspaceId = liveVsCodeAvailable
@@ -696,29 +690,19 @@ async function ensureAutoPair(options) {
         const matchedCandidate = ranked.find(
           (candidate) => candidate.baseUrl === baseUrl && candidate.workspaceId === paired.workspaceId
         );
-        const saved = await TrainerCapture.saveAuth(
-          paired.baseUrl,
-          paired.credential,
-          paired.workspaceId,
-          matchedCandidate?.focusAt || 0
-        );
         await TrainerCapture.saveWorkspaceName(paired.workspaceName);
-        await persistPairedSidecarStatus(
-          paired,
-          paired.workspaceId,
-          paired.workspaceName,
-          matchedCandidate?.runtimeMode || ''
-        );
-        await chrome.storage.local.set({
-          [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false
-        });
+        await chrome.storage.local.set({ [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false });
         await recordConnection('ok');
         await rememberPairingNeededUrl('');
         pairingNeededUrl = '';
-        return {
-          ok: true,
-          auth: { ...saved, workspaceName: paired.workspaceName }
-        };
+        const saved = await TrainerCapture.saveAuth(
+          paired.baseUrl, paired.credential, paired.workspaceId, matchedCandidate?.focusAt || 0, paired.bindingSecret
+        );
+        await persistPairedSidecarStatus(
+          paired, paired.workspaceId, paired.workspaceName, matchedCandidate?.runtimeMode || ''
+        );
+        void ensureBackgroundEventStream({ forceRestart: true });
+        return { ok: true, auth: { ...saved, workspaceName: paired.workspaceName } };
       }
       if (paired.needsPairing) {
         // Trainer is running and is waiting for the learner to authorise this
@@ -843,7 +827,6 @@ async function pairWithCode(rawCode) {
     const paired = await TrainerCapture.pairSidecar(baseUrl, secret);
     if (paired.ok) {
       if (paired.workspaceName) await TrainerCapture.saveWorkspaceName(paired.workspaceName);
-      await persistPairedSidecarStatus(paired, paired.workspaceId, paired.workspaceName, '');
       await chrome.storage.local.set({ [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false });
       await recordConnection('ok');
       await rememberPairingNeededUrl('');
@@ -851,6 +834,8 @@ async function pairWithCode(rawCode) {
       const saved = await TrainerCapture.saveAuth(
         paired.baseUrl, paired.credential, paired.workspaceId, Date.now(), paired.bindingSecret
       );
+      await persistPairedSidecarStatus(paired, paired.workspaceId, paired.workspaceName, '');
+      void ensureBackgroundEventStream({ forceRestart: true });
       return { ok: true, auth: saved, workspaceName: paired.workspaceName || '' };
     }
     if (paired.reason === 'rejected' && paired.status !== 404) {
@@ -1117,6 +1102,7 @@ async function revokePairing() {
   if (auth.baseUrl && auth.credential) {
     remote = await TrainerCapture.revokePairing(auth.baseUrl, auth.credential);
   }
+  if (typeof stopBackgroundEventStream === 'function') stopBackgroundEventStream();
   await TrainerCapture.clearAuth();
   resetAutoPairCache();
   await chrome.storage.local.set({

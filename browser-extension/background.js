@@ -22,6 +22,7 @@ importScripts(
   'shared.js',
   'background/queueAndCapture.js',
   'background/pairingAndDiscovery.js',
+  'background/autoSync.js',
   'background/pageAndCookies.js',
   'background/relayAndCommands.js'
 );
@@ -36,7 +37,7 @@ const MENU_IDS = {
 };
 
 const FLUSH_ALARM = 'trainer-capture-flush';
-const FLUSH_PERIOD_MINUTES = 1;
+const FLUSH_PERIOD_MINUTES = 0.5;
 const RESULT_NOTIFICATION_ID = 'trainer-capture-result';
 const NOTIFICATION_LINKS_KEY = 'trainerCapture.notificationLinks';
 const BADGE_BACKGROUND = '#4338CA';
@@ -189,26 +190,10 @@ const MESSAGE_HANDLERS = {
     };
   },
   'trainer:refresh': async () => ({ ok: true, state: await refreshState() }),
-  'trainer:reload-extension': async () => {
-    let status = await TrainerCapture.loadStatusCache();
-    const auth = await TrainerCapture.loadAuth();
-    if (auth.credential && auth.baseUrl) {
-      const fresh = await TrainerCapture.fetchStatus(auth.baseUrl, auth.credential);
-      if (fresh.ok && fresh.status) {
-        status = TrainerCapture.normalizeStatusPayload({
-          ...fresh.status,
-          runtimeMode: effectiveRuntimeMode(auth, fresh.status)
-        });
-        await TrainerCapture.saveStatusCache(status);
-      }
-    }
-    const result = await maybeAutoReloadUnpackedExtension(status, { deferIfUiOpen: false });
-    return {
-      ok: Boolean(result && result.reloaded),
-      reason: (result && result.reason) || '',
-      targetVersion: (result && result.targetVersion) || ''
-    };
-  },
+  'trainer:reload-extension': async () => applyPendingExtensionUpdate(),
+  'trainer:apply-update': async () => applyPendingExtensionUpdate(),
+  'trainer:staged-update-hint': async (message) => handleStagedExtensionSignal(message),
+  'trainer:panel-activity': async () => ({ ok: true }),
   // Explicit user action: bind & deliver items queued while unpaired to the
   // currently active paired project so they never stay permanently trapped.
   'trainer:deliver-unscoped': async () => {
@@ -557,15 +542,18 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 chrome.runtime.onInstalled.addListener(() => {
+  void captureLoadedBundleMarker({ force: true });
   void ensureMenus();
   void ensureSidePanelDefaults();
   void ensureAlarm();
   void ensureAutoPair({ force: true })
     .then(() => flushQueue({ notify: true }))
+    .then(() => ensureBackgroundEventStream())
     .then(() => updateBadge());
 });
 
 chrome.runtime.onStartup.addListener(() => {
+  void captureLoadedBundleMarker({ force: true });
   void ensureMenus();
   void ensureSidePanelDefaults();
   void ensureAlarm();
@@ -573,13 +561,20 @@ chrome.runtime.onStartup.addListener(() => {
   // should not wait for the first alarm tick when Trainer is already open.
   void ensureAutoPair({ force: true })
     .then(() => flushQueue({ notify: true }))
+    .then(() => pollStagedExtensionUpdate())
+    .then(() => ensureBackgroundEventStream())
     .then(() => updateBadge());
 });
 
+chrome.runtime.onConnect?.addListener((port) => registerAutoSyncPort(port));
+chrome.windows?.onFocusChanged?.addListener((windowId) => handleBrowserWindowFocused(windowId));
+
 // Cold-start safety: a service worker can spin up long after profile startup,
-// so make sure the periodic flush and the badge state exist either way.
+// so lock the loaded bundle marker and resume background auto-sync cleanly.
+void captureLoadedBundleMarker();
 void ensureSidePanelDefaults();
 void ensureAlarm();
+void ensureBackgroundEventStream();
 void updateBadge();
 
 

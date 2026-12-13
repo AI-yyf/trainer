@@ -223,43 +223,54 @@
       if (busy || saveBtn.disabled) return;
       busy = true;
       saveBtn.textContent = labels.working;
-      chrome.runtime.sendMessage(
-        { type: 'trainer:pdf-capture', url: location.href, title: document.title || '' },
-        (response) => {
-          busy = false;
-          if (chrome.runtime.lastError) {
+      try {
+        chrome.runtime.sendMessage(
+          { type: 'trainer:pdf-capture', url: location.href, title: document.title || '' },
+          (response) => {
+            busy = false;
+            if (chrome.runtime.lastError) {
+              settle(labels.failed, false);
+              return;
+            }
+            const status = response && response.status ? String(response.status) : 'failed';
+            if (status === 'ok') return settle(labels.done, true);
+            if (status === 'duplicated' || status === 'duplicate-local') return settle(labels.duplicate, true);
+            if (status === 'queued') return settle(labels.queued, false);
+            if (status === 'unpaired') return settle(labels.needsPair, false);
             settle(labels.failed, false);
-            return;
-          }
-          const status = response && response.status ? String(response.status) : 'failed';
-          if (status === 'ok') return settle(labels.done, true);
-          if (status === 'duplicated' || status === 'duplicate-local') return settle(labels.duplicate, true);
-          if (status === 'queued') return settle(labels.queued, false);
-          if (status === 'unpaired') return settle(labels.needsPair, false);
-          settle(labels.failed, false);
-        },
-      );
+          },
+        );
+      } catch (_err) {
+        busy = false;
+        settle(labels.failed, false);
+      }
     });
 
     let askResetTimer = null;
+    const showAskFallback = () => {
+      askBtn.textContent = labels.askFallback;
+      if (askResetTimer !== null) {
+        clearTimeout(askResetTimer);
+      }
+      askResetTimer = setTimeout(() => {
+        askBtn.textContent = labels.ask;
+        askResetTimer = null;
+      }, 2600);
+    };
     askBtn.addEventListener('click', () => {
-      chrome.runtime.sendMessage(
-        { type: 'trainer:open-ask-panel', url: location.href, title: document.title || '' },
-        (response) => {
-          const failed = Boolean(chrome.runtime.lastError) || !response || response.ok !== true;
-          if (!failed) {
-            return;
-          }
-          askBtn.textContent = labels.askFallback;
-          if (askResetTimer !== null) {
-            clearTimeout(askResetTimer);
-          }
-          askResetTimer = setTimeout(() => {
-            askBtn.textContent = labels.ask;
-            askResetTimer = null;
-          }, 2600);
-        },
-      );
+      try {
+        chrome.runtime.sendMessage(
+          { type: 'trainer:open-ask-panel', url: location.href, title: document.title || '' },
+          (response) => {
+            const failed = Boolean(chrome.runtime.lastError) || !response || response.ok !== true;
+            if (failed) {
+              showAskFallback();
+            }
+          },
+        );
+      } catch (_err) {
+        showAskFallback();
+      }
     });
 
     bar.appendChild(saveBtn);

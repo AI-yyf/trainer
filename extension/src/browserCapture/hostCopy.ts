@@ -84,7 +84,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installReady: '{label} 安装包已就绪。',
     installStepExtensions: '1. 打开浏览器的扩展页：chrome://extensions、edge://extensions、brave://extensions、opera://extensions、vivaldi://extensions（Arc 用 arc://extensions）。',
     installStepDeveloperMode: '2. 开启右上角“开发者模式”。',
-    installStepLoadUnpacked: '3. 选择“加载已解压的扩展程序”，选中 {dir}。',
+    installStepLoadUnpacked: '3. 选择“加载已解压的扩展程序”，选中 {dir}（仅需加载一次，今后 Trainer 升级会自动同步）。',
     installStepDragZip: '3. 直接将文件管理器中已选中的 {zip} 拖入浏览器扩展页完成安装（也可点“加载已解压的扩展程序”选择 {dir}）。',
     installStepPair: '4. 安装后扩展将凭预置单次握手自动连接，无需配对码。',
     installFolderFallback: 'Trainer 无法自动打开该文件夹。请在文件管理器中手动打开：{dir}',
@@ -100,7 +100,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       '当前 Trainer 构建未内置浏览器采集拓展。请安装包含 browser-capture/ 的 Trainer VSIX。',
     installFailed: 'Trainer 无法安装浏览器采集拓展：{reason}',
     installSucceeded:
-      '{label} 已安装到 {dir}。请在浏览器的扩展页中以“加载已解压的扩展程序”方式加载。',
+      '{label} 已就绪（{dir}）。在浏览器扩展页以“加载已解压的扩展程序”加载一次，今后升级会自动静默同步。',
     installZipSucceeded:
       '{label} 扩展安装包已生成（{zip}）。请在浏览器扩展页开启“开发者模式”后直接拖入该 .zip 安装。',
     sidecarUnavailable: 'Trainer 暂时不可用。',
@@ -114,8 +114,8 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     deepLinkIgnoredLog: '已忽略无法识别的深链：{uri}',
     deepLinkUnconfirmedLog: '资源 {resourceId} 的深链在 {attempts} 次尝试后仍无法确认工作台可见',
     deepLinkOpenedLog: '深链已打开资源 {resourceId}（投递尝试 {attempts} 次）',
-    onboardingPrompt: '想在浏览器中使用 Trainer 学习侧边栏与一键网页/PDF 采集吗？点击生成 .zip 扩展安装包，在浏览器扩展页开启开发者模式后直接拖入即可安装（Edge 用户也可通过免费商店安装）。',
-    onboardingInstall: '生成扩展安装包 (.zip)',
+    onboardingPrompt: '想在浏览器中使用 Trainer 学习侧边栏与一键网页/PDF 采集吗？在浏览器扩展页加载一次 ~/.trainer/browser-capture，今后 Trainer 升级会自动同步，无需重装。',
+    onboardingInstall: '准备浏览器扩展',
     onboardingNotNow: '暂不',
     pickBrowserPlaceholder: '选择要打开扩展页的浏览器',
     installForBrowserDone: '已打开 {browser} 的扩展页并定位扩展安装包（{zip}）。开启“开发者模式”后直接拖入该 .zip 即可自动安装并连接，无需配对码。',
@@ -152,7 +152,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installReady: '{label} is ready.',
     installStepExtensions: '1. Open your browser\'s extensions page: chrome://extensions, edge://extensions, brave://extensions, opera://extensions, vivaldi://extensions (Arc: arc://extensions).',
     installStepDeveloperMode: '2. Turn on Developer mode.',
-    installStepLoadUnpacked: '3. Choose "Load unpacked" and select {dir}.',
+    installStepLoadUnpacked: '3. Choose "Load unpacked" and select {dir} (load once — future Trainer updates sync automatically).',
     installStepDragZip: '3. Drag {zip} directly onto the browser extensions page to install (or choose "Load unpacked" and select {dir}).',
     installStepPair: '4. Once loaded, it connects automatically with a pre-seeded handshake — no pairing code.',
     installFolderFallback:
@@ -169,7 +169,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installBundleMissing:
       'This Trainer build does not bundle the browser capture extension. Install a Trainer VSIX that ships browser-capture/.',
     installFailed: 'Trainer could not install the browser capture extension: {reason}',
-    installSucceeded: '{label} installed to {dir}. Load it unpacked from your browser\'s extensions page.',
+    installSucceeded: '{label} is ready in {dir}. Load it unpacked once from your browser\'s extensions page — future updates sync automatically.',
     installZipSucceeded: '{label} package created at {zip}. Turn on Developer mode on your browser\'s extensions page and drag the .zip file directly onto it to install.',
     sidecarUnavailable: 'Trainer is unavailable.',
     pairingCodeSummaryOne:
@@ -187,8 +187,8 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'deep link for {resourceId} could not confirm a visible workbench after {attempts} attempts',
     deepLinkOpenedLog:
       'deep link opened resource {resourceId} (delivery attempts: {attempts})',
-    onboardingPrompt: 'Want the Trainer side panel and 1-click web/PDF capture in your browser? Generate the .zip package and drag it onto your browser\'s extensions page with Developer mode enabled.',
-    onboardingInstall: 'Generate Extension Package (.zip)',
+    onboardingPrompt: 'Want the Trainer side panel and 1-click web/PDF capture in your browser? Load ~/.trainer/browser-capture once in your browser — future Trainer updates sync automatically.',
+    onboardingInstall: 'Set Up Browser Extension',
     onboardingNotNow: 'Not now',
     pickBrowserPlaceholder: 'Pick a browser to open its extensions page',
     installForBrowserDone: 'Opened the {browser} extensions page and revealed {zip}. Turn on Developer mode and drag that .zip onto the page — it installs and connects automatically with zero pairing code.',
@@ -225,7 +225,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installReady: '{label} está listo.',
     installStepExtensions: '1. Abre la página de extensiones de tu navegador: chrome://extensions, edge://extensions, brave://extensions, opera://extensions o vivaldi://extensions (Arc: arc://extensions).',
     installStepDeveloperMode: '2. Activa el modo de desarrollador.',
-    installStepLoadUnpacked: '3. Elige «Cargar descomprimida» y selecciona {dir}.',
+    installStepLoadUnpacked: '3. Elige «Cargar descomprimida» y selecciona {dir} (cárgala una sola vez: futuras actualizaciones se sincronizan solas).',
     installStepDragZip: '3. Arrastra {zip} directamente a la página de extensiones para instalarlo (o elige «Cargar descomprimida» y selecciona {dir}).',
     installStepPair: '4. Al cargarse se conecta automáticamente sin código.',
     installFolderFallback:
@@ -243,7 +243,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'Esta versión de Trainer no incluye la extensión de captura. Instala un VSIX de Trainer que incluya browser-capture/.',
     installFailed: 'Trainer no pudo instalar la extensión de captura: {reason}',
     installSucceeded:
-      '{label} se instaló en {dir}. Cárgala como extensión descomprimida desde la página de extensiones de tu navegador.',
+      '{label} está listo en {dir}. Cárgala una vez como extensión descomprimida: las próximas actualizaciones se sincronizan solas.',
     installZipSucceeded:
       'Paquete {label} creado en {zip}. Activa el modo desarrollador en la página de extensiones y arrastra el .zip para instalarlo.',
     sidecarUnavailable: 'Trainer no está disponible.',
@@ -264,8 +264,8 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'el enlace profundo de {resourceId} no pudo confirmar un área de trabajo visible tras {attempts} intentos',
     deepLinkOpenedLog:
       'el enlace profundo abrió el recurso {resourceId} (intentos de entrega: {attempts})',
-    onboardingPrompt: '¿Quieres el panel lateral de Trainer y la captura web/PDF con un clic en tu navegador? Genera el paquete .zip y arrástralo a la página de extensiones con el modo desarrollador activado.',
-    onboardingInstall: 'Generar paquete de extensión (.zip)',
+    onboardingPrompt: '¿Quieres el panel lateral de Trainer y la captura web/PDF con un clic en tu navegador? Carga ~/.trainer/browser-capture una sola vez y las futuras actualizaciones se sincronizarán automáticamente.',
+    onboardingInstall: 'Configurar extensión del navegador',
     onboardingNotNow: 'Ahora no',
     pickBrowserPlaceholder: 'Elige un navegador para abrir su página de extensiones',
     installForBrowserDone: 'Se abrió la página de extensiones de {browser} y se mostró {zip}. Activa el modo desarrollador y arrastra ese .zip a la página: se instalará y conectará automáticamente sin código.',
@@ -302,7 +302,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installReady: '{label} est prêt.',
     installStepExtensions: '1. Ouvrez la page des extensions de votre navigateur : chrome://extensions, edge://extensions, brave://extensions, opera://extensions ou vivaldi://extensions (Arc : arc://extensions).',
     installStepDeveloperMode: '2. Activez le mode développeur.',
-    installStepLoadUnpacked: '3. Choisissez « Charger l’extension non empaquetée » et sélectionnez {dir}.',
+    installStepLoadUnpacked: '3. Choisissez « Charger l’extension non empaquetée » et sélectionnez {dir} (une seule fois : les mises à jour suivantes se synchronisent automatiquement).',
     installStepDragZip: '3. Glissez-déposez {zip} directement sur la page des extensions pour l’installer (ou choisissez « Charger l’extension non empaquetée » sur {dir}).',
     installStepPair: '4. Une fois chargée, l’extension se connecte automatiquement sans code.',
     installFolderFallback:
@@ -320,7 +320,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'Cette version de Trainer n’inclut pas l’extension de capture. Installez un VSIX Trainer contenant browser-capture/.',
     installFailed: 'Trainer n’a pas pu installer l’extension de capture : {reason}',
     installSucceeded:
-      '{label} a été installé dans {dir}. Chargez-le comme extension non empaquetée depuis la page des extensions de votre navigateur.',
+      '{label} est prêt dans {dir}. Chargez-le une fois comme extension non empaquetée : les futures mises à jour se synchroniseront automatiquement.',
     installZipSucceeded:
       'Paquet {label} généré dans {zip}. Activez le mode développeur sur la page des extensions et glissez-y ce fichier .zip pour l’installer.',
     sidecarUnavailable: 'Trainer est indisponible.',
@@ -341,8 +341,8 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'le lien profond de {resourceId} n’a pas pu confirmer un espace de travail visible après {attempts} tentatives',
     deepLinkOpenedLog:
       'le lien profond a ouvert la ressource {resourceId} (tentatives de livraison : {attempts})',
-    onboardingPrompt: 'Vous voulez le panneau latéral Trainer et la capture web/PDF en un clic dans votre navigateur ? Générez le paquet .zip et glissez-le sur la page des extensions en mode développeur.',
-    onboardingInstall: 'Générer le paquet d’extension (.zip)',
+    onboardingPrompt: 'Vous voulez le panneau latéral Trainer et la capture web/PDF en un clic dans votre navigateur ? Chargez ~/.trainer/browser-capture une seule fois : les prochaines mises à jour se synchroniseront automatiquement.',
+    onboardingInstall: 'Configurer l’extension navigateur',
     onboardingNotNow: 'Plus tard',
     pickBrowserPlaceholder: 'Choisissez un navigateur pour ouvrir sa page d’extensions',
     installForBrowserDone: 'La page d’extensions de {browser} est ouverte et {zip} est sélectionné. Activez le mode développeur et glissez ce .zip sur la page : installation et connexion automatiques sans code.',
@@ -379,7 +379,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installReady: '{label} ist bereit.',
     installStepExtensions: '1. Öffne die Erweiterungsseite deines Browsers: chrome://extensions, edge://extensions, brave://extensions, opera://extensions oder vivaldi://extensions (Arc: arc://extensions).',
     installStepDeveloperMode: '2. Aktiviere den Entwicklermodus.',
-    installStepLoadUnpacked: '3. Wähle „Entpackte Erweiterung laden“ und dann {dir}.',
+    installStepLoadUnpacked: '3. Wähle „Entpackte Erweiterung laden“ und dann {dir} (einmal laden – künftige Trainer-Updates synchronisieren automatisch).',
     installStepDragZip: '3. Ziehe {zip} direkt auf die Erweiterungsseite des Browsers (alternativ „Entpackte Erweiterung laden“ mit {dir}).',
     installStepPair: '4. Nach dem Laden verbindet sich die Erweiterung automatisch – ohne Code.',
     installFolderFallback:
@@ -397,7 +397,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'Diese Trainer-Version enthält die Browser-Erweiterung nicht. Installiere ein Trainer-VSIX mit browser-capture/.',
     installFailed: 'Trainer konnte die Browser-Erweiterung nicht installieren: {reason}',
     installSucceeded:
-      '{label} wurde nach {dir} installiert. Lade sie über die Erweiterungsseite deines Browsers als entpackte Erweiterung.',
+      '{label} ist in {dir} bereit. Lade sie einmal entpackt im Browser – künftige Updates werden automatisch synchronisiert.',
     installZipSucceeded:
       '{label}-Paket erstellt unter {zip}. Aktiviere den Entwicklermodus auf der Erweiterungsseite und ziehe die .zip-Datei direkt hinein.',
     sidecarUnavailable: 'Trainer ist nicht verfügbar.',
@@ -418,8 +418,8 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'Deep-Link für {resourceId} konnte nach {attempts} Versuchen kein sichtbares Workbench-Fenster bestätigen',
     deepLinkOpenedLog:
       'Deep-Link hat Ressource {resourceId} geöffnet (Zustellversuche: {attempts})',
-    onboardingPrompt: 'Trainer-Seitenleiste und Ein-Klick-Web-/PDF-Erfassung im Browser nutzen? Erzeuge das .zip-Paket und ziehe es bei aktiviertem Entwicklermodus auf die Erweiterungsseite.',
-    onboardingInstall: 'Erweiterungspaket erzeugen (.zip)',
+    onboardingPrompt: 'Trainer-Seitenleiste und Ein-Klick-Web-/PDF-Erfassung im Browser nutzen? Lade ~/.trainer/browser-capture einmalig – künftige Trainer-Updates synchronisieren sich automatisch.',
+    onboardingInstall: 'Browser-Erweiterung einrichten',
     onboardingNotNow: 'Später',
     pickBrowserPlaceholder: 'Browser wählen, um dessen Erweiterungsseite zu öffnen',
     installForBrowserDone: 'Die Erweiterungsseite von {browser} wurde geöffnet und {zip} markiert. Aktiviere den Entwicklermodus und ziehe die .zip-Datei hinein – Installation und Verbindung erfolgen automatisch ohne Code.',
@@ -457,7 +457,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installStepExtensions: '1. ブラウザーの拡張機能ページを開きます：chrome://extensions、edge://extensions、brave://extensions、opera://extensions、vivaldi://extensions（Arc は arc://extensions）。',
     installStepDeveloperMode: '2. 右上のデベロッパーモードをオンにします。',
     installStepLoadUnpacked:
-      '3.「パッケージ化されていない拡張機能を読み込む」を選び、{dir} を指定します。',
+      '3.「パッケージ化されていない拡張機能を読み込む」を選び、{dir} を指定します（1 回だけで以後の更新は自動同期されます）。',
     installStepDragZip:
       '3. 選択された {zip} を拡張機能ページへそのままドラッグ＆ドロップしてインストールします（または「パッケージ化されていない拡張機能を読み込む」で {dir} を選択）。',
     installStepPair: '4. 読み込み後、事前ハンドシェイクによりコード不要で自動接続されます。',
@@ -476,7 +476,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'この Trainer ビルドにはブラウザーキャプチャ拡張機能が含まれていません。browser-capture/ を含む Trainer VSIX をインストールしてください。',
     installFailed: 'Trainer はブラウザーキャプチャ拡張機能をインストールできませんでした：{reason}',
     installSucceeded:
-      '{label} を {dir} にインストールしました。ブラウザーの拡張機能ページから「パッケージ化されていない拡張機能」として読み込んでください。',
+      '{label} を {dir} に準備しました。拡張機能ページから 1 回読み込むと、以後のアップデートは自動同期されます。',
     installZipSucceeded:
       '{label} パッケージを {zip} に作成しました。拡張機能ページでデベロッパーモードをオンにし、この .zip をドラッグ＆ドロップしてインストールしてください。',
     sidecarUnavailable: 'Trainer を利用できません。',
@@ -497,8 +497,8 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       '{resourceId} のディープリンクは {attempts} 回試行してもワークベンチの表示を確認できませんでした',
     deepLinkOpenedLog:
       'ディープリンクでリソース {resourceId} を開きました（配信試行: {attempts} 回）',
-    onboardingPrompt: 'ブラウザーで Trainer 学習サイドパネルやワンクリック Web/PDF 取り込みを使いますか？.zip パッケージを作成し、拡張機能ページ（デベロッパーモード）へドラッグ＆ドロップするだけで導入できます。',
-    onboardingInstall: '拡張パッケージを生成 (.zip)',
+    onboardingPrompt: 'ブラウザーで Trainer 学習サイドパネルやワンクリック Web/PDF 取り込みを使いますか？~/.trainer/browser-capture を 1 回読み込むだけで、以後の更新は自動同期されます。',
+    onboardingInstall: 'ブラウザー拡張を設定',
     onboardingNotNow: '今はしない',
     pickBrowserPlaceholder: '拡張機能ページを開くブラウザーを選択',
     installForBrowserDone: '{browser} の拡張機能ページを開き、{zip} を表示しました。デベロッパーモードをオンにして .zip をドラッグ＆ドロップすると、インストールと自動接続が完了します。',
@@ -535,7 +535,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installReady: '{label} 설치 패키지가 준비되었습니다.',
     installStepExtensions: '1. 브라우저의 확장 프로그램 페이지를 엽니다: chrome://extensions, edge://extensions, brave://extensions, opera://extensions, vivaldi://extensions (Arc: arc://extensions).',
     installStepDeveloperMode: '2. 오른쪽 상단 개발자 모드를 켭니다.',
-    installStepLoadUnpacked: '3. "압축해제된 확장 프로그램을 로드"를 선택하고 {dir}을(를) 지정합니다.',
+    installStepLoadUnpacked: '3. "압축해제된 확장 프로그램을 로드"를 선택하고 {dir}을(를) 지정합니다(1회만 로드하면 이후 업데이트가 자동 동기화됩니다).',
     installStepDragZip: '3. 선택된 {zip} 파일을 브라우저 확장 프로그램 페이지로 바로 끌어다 놓아 설치합니다(또는 "압축해제된 확장 프로그램을 로드"에서 {dir} 선택).',
     installStepPair: '4. 설치 후 사전 핸드셰이크로 코드 없이 자동 연결됩니다.',
     installFolderFallback:
@@ -553,7 +553,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       '이 Trainer 빌드에는 브라우저 캡처 확장이 포함되어 있지 않습니다. browser-capture/가 포함된 Trainer VSIX를 설치하세요.',
     installFailed: 'Trainer가 브라우저 캡처 확장을 설치하지 못했습니다: {reason}',
     installSucceeded:
-      '{label}을(를) {dir}에 설치했습니다. 브라우저의 확장 프로그램 페이지에서 "압축해제된 확장 프로그램"으로 로드하세요.',
+      '{label}이(가) {dir}에 준비되었습니다. 브라우저 확장 프로그램 페이지에서 한 번만 로드하면 이후 업데이트가 자동 동기화됩니다.',
     installZipSucceeded:
       '{label} 패키지를 생성했습니다({zip}). 브라우저 확장 페이지에서 개발자 모드를 켜고 .zip 파일을 끌어다 놓아 설치하세요.',
     sidecarUnavailable: 'Trainer를 사용할 수 없습니다.',
@@ -571,8 +571,8 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       '{resourceId} 딥링크가 {attempts}회 시도 후에도 워크벤치 표시를 확인하지 못했습니다',
     deepLinkOpenedLog:
       '딥링크로 리소스 {resourceId}을(를) 열었습니다(전달 시도: {attempts}회)',
-    onboardingPrompt: '브라우저에서 Trainer 학습 사이드 패널과 원클릭 웹/PDF 수집을 사용하시겠습니까? .zip 패키지를 생성해 확장 프로그램 페이지(개발자 모드)로 끌어다 놓기만 하면 설치됩니다.',
-    onboardingInstall: '확장 패키지 생성 (.zip)',
+    onboardingPrompt: '브라우저에서 Trainer 학습 사이드 패널과 원클릭 웹/PDF 수집을 사용하시겠습니까? ~/.trainer/browser-capture 폴더를 한 번만 로드하면 이후 Trainer 업데이트가 자동 동기화됩니다.',
+    onboardingInstall: '브라우저 확장 설정',
     onboardingNotNow: '나중에',
     pickBrowserPlaceholder: '확장 프로그램 페이지를 열 브라우저 선택',
     installForBrowserDone: '{browser} 확장 페이지를 열고 {zip} 파일을 표시했습니다. 개발자 모드를 켜고 해당 .zip을 끌어다 놓으면 코드 없이 자동 설치 및 연결됩니다.',
@@ -609,7 +609,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installReady: '{label} está pronto.',
     installStepExtensions: '1. Abra a página de extensões do seu navegador: chrome://extensions, edge://extensions, brave://extensions, opera://extensions ou vivaldi://extensions (Arc: arc://extensions).',
     installStepDeveloperMode: '2. Ative o modo de desenvolvedor.',
-    installStepLoadUnpacked: '3. Escolha "Carregar sem compactação" e selecione {dir}.',
+    installStepLoadUnpacked: '3. Escolha "Carregar sem compactação" e selecione {dir} (carregue uma vez — futuras atualizações sincronizam automaticamente).',
     installStepDragZip: '3. Arraste {zip} diretamente para a página de extensões para instalar (ou escolha "Carregar sem compactação" em {dir}).',
     installStepPair: '4. Após carregar, a conexão é automática sem código.',
     installFolderFallback:
@@ -627,7 +627,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'Esta versão do Trainer não inclui a extensão de captura. Instale um VSIX do Trainer que inclua browser-capture/.',
     installFailed: 'O Trainer não conseguiu instalar a extensão de captura: {reason}',
     installSucceeded:
-      '{label} foi instalado em {dir}. Carregue-o sem compactação na página de extensões do seu navegador.',
+      '{label} está pronto em {dir}. Carregue-o uma vez sem compactação no navegador — futuras atualizações sincronizam automaticamente.',
     installZipSucceeded:
       'Pacote {label} gerado em {zip}. Ative o modo desenvolvedor na página de extensões e arraste o .zip para instalar.',
     sidecarUnavailable: 'O Trainer está indisponível.',
@@ -650,8 +650,8 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'o link profundo de {resourceId} não conseguiu confirmar um workbench visível após {attempts} tentativas',
     deepLinkOpenedLog:
       'o link profundo abriu o recurso {resourceId} (tentativas de entrega: {attempts})',
-    onboardingPrompt: 'Quer usar o painel lateral do Trainer e a captura web/PDF em 1 clique no navegador? Gere o pacote .zip e arraste-o para a página de extensões com o modo desenvolvedor ativado.',
-    onboardingInstall: 'Gerar pacote da extensão (.zip)',
+    onboardingPrompt: 'Quer usar o painel lateral do Trainer e a captura web/PDF em 1 clique no navegador? Carregue ~/.trainer/browser-capture uma única vez — futuras atualizações do Trainer sincronizam automaticamente.',
+    onboardingInstall: 'Configurar extensão do navegador',
     onboardingNotNow: 'Agora não',
     pickBrowserPlaceholder: 'Escolha um navegador para abrir a página de extensões',
     installForBrowserDone: 'A página de extensões do {browser} foi aberta e {zip} foi destacado. Ative o modo desenvolvedor e arraste esse .zip para a página: a instalação e a conexão são automáticas, sem código.',

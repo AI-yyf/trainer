@@ -44,6 +44,23 @@ export function runVerifyBrowserExtension({
     : verifyBrowserExtensionArtifacts({ sourceDir });
   const errors = [...sourceReport.errors];
 
+  // Verify every script loaded via importScripts(...) in the MV3 service worker exists.
+  const serviceWorkerRel = sourceReport.manifest?.background?.service_worker;
+  if (typeof serviceWorkerRel === "string" && serviceWorkerRel.trim()) {
+    const swAbs = path.join(sourceDir, serviceWorkerRel);
+    if (fs.existsSync(swAbs)) {
+      const swCode = fs.readFileSync(swAbs, "utf8");
+      for (const callMatch of swCode.matchAll(/importScripts\s*\(([^)]*)\)/g)) {
+        for (const argMatch of callMatch[1].matchAll(/['"]([^'"]+)['"]/g)) {
+          const importedRel = argMatch[1].replace(/\\/g, "/").replace(/^\.\//, "");
+          if (!fs.existsSync(path.join(sourceDir, importedRel))) {
+            errors.push(`${serviceWorkerRel} imports missing script via importScripts(): ${importedRel}`);
+          }
+        }
+      }
+    }
+  }
+
   if (sourceReport.generatedFiles.length > 0) {
     for (const relProducer of SIDEPANEL_PRODUCER_FILES) {
       const absProducer = path.join(root, relProducer);

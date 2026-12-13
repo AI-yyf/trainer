@@ -60,6 +60,40 @@ export interface BrowserCaptureRuntime {
   dispose(): void;
 }
 
+export const STAGED_EXTENSION_SIGNAL_PATH = '/browser/extension-staged';
+
+/**
+ * Notify a running sidecar that `~/.trainer/browser-capture` was atomically
+ * updated so connected browser extensions learn immediately over SSE instead of
+ * waiting for the disk watcher or periodic alarm fallback.
+ */
+export async function notifySidecarStagedExtension(deps: {
+  sidecarClient: Pick<SidecarHttpClient, 'postJson'>;
+  port: number | undefined;
+  version?: string;
+  contentHash?: string;
+  onError?: (message: string) => void;
+}): Promise<boolean> {
+  if (deps.port === undefined) {
+    return false;
+  }
+  try {
+    await deps.sidecarClient.postJson(
+      deps.port,
+      STAGED_EXTENSION_SIGNAL_PATH,
+      {
+        ...(deps.version ? { staged_extension_version: deps.version } : {}),
+        ...(deps.contentHash ? { staged_extension_hash: deps.contentHash } : {}),
+      },
+      { timeoutMs: 2_000 },
+    );
+    return true;
+  } catch (error) {
+    deps.onError?.(error instanceof Error ? error.message : String(error));
+    return false;
+  }
+}
+
 export function createSidecarPairingTransport(deps: {
   sidecarClient: Pick<SidecarHttpClient, 'postJson' | 'deleteJson'>;
   ensureSidecarPort: () => Promise<number>;
