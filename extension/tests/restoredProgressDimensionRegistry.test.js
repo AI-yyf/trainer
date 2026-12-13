@@ -72,6 +72,8 @@ test('literature labels match the subject profile data (zh/en/anchor languages)'
     '..',
     'server',
     'app',
+    'features',
+    'learning',
     'training',
     'profiles',
     'literature.profile.json',

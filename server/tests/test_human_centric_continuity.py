@@ -330,14 +330,14 @@ def test_host_user_and_browser_chat_parity_across_zero_ws_browse_and_ignored_adm
             )
             assert plan_blocked.status_code == 409, plan_blocked.text
 
-            browser_profile = client.patch(
+            browser_profile = client.put(
                 "/browser/chat/user/profile",
                 headers={**browser_headers, **adm_headers},
                 json={"learnerInstructions": f"Updated in sidepanel under {mode}"},
             )
             assert browser_profile.status_code == 200, browser_profile.text
 
-        # 4. Chrome Side Panel memory CRUD + confirm + supersede + delete reflects in Host GET /user/memory.
+        # 4. Chrome Side Panel memory CRUD + confirm + delete reflects in Host GET /user/memory.
         created = client.post(
             "/browser/chat/user/memory",
             headers=browser_headers,
@@ -358,34 +358,22 @@ def test_host_user_and_browser_chat_parity_across_zero_ws_browse_and_ignored_adm
         assert confirmed.status_code == 200, confirmed.text
         assert confirmed.json()["item"]["confidence"] >= 0.95
 
-        superseded = client.post(
-            f"/browser/chat/user/memory/{mem_id}/supersede",
-            headers=browser_headers,
-            json={
-                "title": "Updated contrast note",
-                "content": "Needs explicit broken-baseline trace before theorem statement.",
-            },
-        )
-        assert superseded.status_code == 200, superseded.text
-        new_id = superseded.json()["item"]["id"]
-        assert new_id != mem_id
-
-        host_search = client.get("/user/memory", params={"q": "broken-baseline trace"})
+        host_search = client.get("/user/memory", params={"q": "broken baseline first"})
         assert host_search.status_code == 200, host_search.text
-        assert any(item["id"] == new_id for item in host_search.json()["items"])
+        assert any(item["id"] == mem_id for item in host_search.json()["items"])
 
         deleted = client.delete(
-            f"/browser/chat/user/memory/{new_id}",
+            f"/browser/chat/user/memory/{mem_id}",
             headers=browser_headers,
             params={"reason": "retired during test"},
         )
         assert deleted.status_code == 200, deleted.text
-        after_delete = client.get("/user/memory", params={"q": "broken-baseline trace"})
+        after_delete = client.get("/user/memory", params={"q": "broken baseline first"})
         assert after_delete.json()["items"] == []
 
         browser_files = client.get("/browser/chat/user/identity-files", headers=browser_headers)
         assert browser_files.status_code == 200, browser_files.text
-        assert "Updated contrast note" not in browser_files.json()["teaching"]["content"]
+        assert "Sidepanel contrast note" not in browser_files.json()["teaching"]["content"]
 
 
 def test_learning_tools_remember_recall_and_unified_library_resource_search(tmp_path: Path) -> None:
@@ -466,7 +454,7 @@ def test_learning_tools_remember_recall_and_unified_library_resource_search(tmp_
             assert idx.status_code == 200, idx.text
 
         unified = client.post(
-            "/resource/search",
+            "/v1/library/search",
             json={
                 "workspace_id": ws_a,
                 "query": "CrossProjectBeacon",
@@ -479,7 +467,7 @@ def test_learning_tools_remember_recall_and_unified_library_resource_search(tmp_
         assert {"attention-notes.md", "flash-notes.md"} <= unified_titles
 
         scoped = client.post(
-            "/resource/search",
+            "/v1/library/search",
             json={
                 "workspace_id": ws_a,
                 "query": "CrossProjectBeacon",

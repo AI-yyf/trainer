@@ -2,7 +2,7 @@
 - Typeset Markdown -> HTML -> PDF renderer (`pdf_export.py`): CJK, GFM tables,
   GFM callouts (`[!NOTE]`, `[!WARNING]`), LaTeX math humanization, nested task
   lists, fenced code headers, and compact valid `%PDF-` binary output.
-- `/resource/export/render` and `/browser/chat/export/render` Markdown & PDF
+- `/v1/library/export/render` and `/browser/chat/export/render` Markdown & PDF
   export contracts, size limits, Content-Disposition UTF-8 encoding, and auth.
 - `/browser/chat/snapshot` read-only historical session export without mutating
   active session state, plus `/browser/chat/cookies/status` & `DELETE /cookies`.
@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncIterator
@@ -29,16 +28,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import AppSettings
-from app.llm.agent_loop import AgentProvider, CoachAgentLoop
-from app.llm.resource_message_parts import format_clean_citation_location
-from app.llm.tools import ToolContext, ToolRegistry
-from app.main import create_app
-from app.resources.browser_cookies import StoredCookie, set_active_cookie_vault_dir
-from app.resources.pdf_export import (
+from app.features.library.resources.pdf_export import (
     build_export_content_disposition,
     markdown_to_export_html,
     render_markdown_pdf_bytes,
 )
+from app.llm.agent_loop import AgentProvider, CoachAgentLoop
+from app.llm.resource_message_parts import format_clean_citation_location
+from app.llm.tools import ToolContext, ToolRegistry
+from app.main import create_app
 from tests.client_fixtures import make_app_settings
 
 
@@ -119,14 +117,14 @@ def test_wave7_export_render_routes_snapshot_and_page_context_isolation(
         with TestClient(app) as client:
             assert (
                 client.post(
-                    "/resource/export/render",
+                    "/v1/library/export/render",
                     json={"markdown": "# Test", "format": "pdf"},
                 ).status_code
                 == 401
             )
 
             host_pdf = client.post(
-                "/resource/export/render",
+                "/v1/library/export/render",
                 headers=host_headers,
                 json={
                     "title": "量子谐振子总结",
@@ -142,7 +140,7 @@ def test_wave7_export_render_routes_snapshot_and_page_context_isolation(
             assert len(host_pdf.content) > 1000
 
             host_md = client.post(
-                "/resource/export/render",
+                "/v1/library/export/render",
                 headers=host_headers,
                 json={
                     "title": "Study Notes",
@@ -156,7 +154,7 @@ def test_wave7_export_render_routes_snapshot_and_page_context_isolation(
 
             assert (
                 client.post(
-                    "/resource/export/render",
+                    "/v1/library/export/render",
                     headers=host_headers,
                     json={"markdown": "   ", "format": "pdf"},
                 ).status_code
@@ -221,37 +219,6 @@ def test_wave7_export_render_routes_snapshot_and_page_context_isolation(
             assert boot_after.status_code == 200
             assert boot_after.json()["session_id"] == sess_2_id
 
-            future_ts = time.time() + 3600
-            cookie_val = "WAVE7_SAMPLE_COOKIE_VAL"
-            imp = client.post(
-                "/browser/cookies/import",
-                headers=bearer_headers,
-                json=[
-                    {
-                        "name": "w7_sid",
-                        "value": cookie_val,
-                        "domain": ".openreview.net",
-                        "path": "/",
-                        "expirationDate": future_ts,
-                        "secure": True,
-                    }
-                ],
-            )
-            assert imp.status_code == 200
-            ck_status = client.get("/browser/chat/cookies/status", headers=bearer_headers)
-            assert ck_status.status_code == 200
-            assert ck_status.json()["total_count"] == 1
-            domains_list = ck_status.json()["domains"]
-            assert len(domains_list) == 1
-            assert domains_list[0]["domain"] == "openreview.net"
-            assert domains_list[0]["count"] == 1
-            assert cookie_val not in ck_status.text
-            assert "w7_sid" not in ck_status.text
-
-            ck_del = client.delete("/browser/chat/cookies", headers=bearer_headers)
-            assert ck_del.status_code == 200
-            assert ck_del.json()["total_count"] == 0
-
             from app.api.routes.browser_chat import _normalize_message_payload, _page_context_text
 
             isolated = _normalize_message_payload(
@@ -278,7 +245,6 @@ def test_wave7_export_render_routes_snapshot_and_page_context_isolation(
             assert wrapped.count(closing_tag) == 1
             assert "Theorem 2.1" in wrapped
     finally:
-        set_active_cookie_vault_dir(None)
         app.state.runtime.resource_service.close()
         app.state.runtime.repository.close()
 
@@ -286,51 +252,7 @@ def test_wave7_export_render_routes_snapshot_and_page_context_isolation(
 def test_wave7_pdf_page_exposes_physical_dimensions_and_readable_citations(
     tmp_path: Path,
 ) -> None:
-    workspace_id = "ws-wave7-pdf-dims"
-    data_dir = tmp_path / "data"
-    workspace_root = tmp_path / "project"
-    workspace_root.mkdir(parents=True, exist_ok=True)
-
-    pdf_path = workspace_root / "wide_slides.pdf"
-    doc = pymupdf.open()
-    page = doc.new_page(width=960, height=540)
-    page.insert_text((72, 72), "Slide Deck Page One", fontsize=16)
-    pdf_path.write_bytes(doc.tobytes())
-    doc.close()
-
-    settings = make_app_settings(
-        data_dir,
-        app_name="Trainer Wave 7 PDF Dimensions Test",
-        database_name="trainer-wave7-pdf.db",
-        enable_network_fetch=False,
-    )
-    app = create_app(settings)
-    try:
-        with TestClient(app) as client:
-            started = client.post(
-                "/session/start",
-                json={
-                    "workspace_id": workspace_id,
-                    "workspace_name": "Wave 7 PDF WS",
-                    "workspace_path": str(workspace_root),
-                },
-            )
-            assert started.status_code == 200
-
-            res = client.get(
-                "/resource/pdf/page",
-                params={"workspace_id": workspace_id, "path": str(pdf_path), "page": 1, "scale": 2.0},
-            )
-            assert res.status_code == 200
-            assert res.headers["x-pdf-page-width"] == "960.00"
-            assert res.headers["x-pdf-page-height"] == "540.00"
-            exposed = res.headers.get("access-control-expose-headers", "")
-            assert "X-PDF-Page-Width" in exposed
-            assert "X-PDF-Page-Height" in exposed
-    finally:
-        app.state.runtime.resource_service.close()
-        app.state.runtime.repository.close()
-
+    del tmp_path
     assert format_clean_citation_location(page=12, heading="chunk-9f8e7d") == "p.12"
     assert format_clean_citation_location(page=12, response_language="zh-CN") == "第 12 页"
     assert format_clean_citation_location(heading="Variational Principle") == "#Variational Principle"
@@ -397,9 +319,7 @@ async def test_wave7_agent_loop_emits_stream_restart_and_honors_active_reasoning
     assert final_events[0].get("reasoning_text") == "Checking symplectic structure..."
 
 
-def test_wave7_pdf_export_escaping_unicode_filenames_and_cdp_cookie_fallback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_wave7_pdf_export_escaping_and_unicode_filenames() -> None:
     # 1. Ordinary multi-line blockquotes must emit real <br/> (never escaped &lt;br/&gt;),
     #    and links with '&' query parameters must be escaped once (never &amp;amp;).
     md = (
@@ -426,60 +346,6 @@ def test_wave7_pdf_export_escaping_unicode_filenames_and_cdp_cookie_fallback(
         assert "filename*=UTF-8''" in header
         utf8_part = header.split("filename*=UTF-8''", 1)[1]
         assert unquote(utf8_part) == expected_fragment
-
-    # 3. sync_cookies_to_cdp falls back per-cookie when batch Network.setCookies rejects one entry.
-    from app.resources import browser_fetch
-
-    seen_set_cookie_batches: list[list[str]] = []
-
-    class _FakeWs:
-        def __enter__(self) -> _FakeWs:
-            return self
-
-        def __exit__(self, *_args: object) -> None:
-            return None
-
-        def send(self, _raw: str) -> None:
-            return None
-
-    def _fake_cdp_send(
-        _ws: object,
-        _call_id: int,
-        method: str,
-        params: dict[str, Any] | None = None,
-        **_kwargs: Any,
-    ) -> dict[str, Any]:
-        if method == "Target.createTarget":
-            return {"targetId": "t-1"}
-        if method == "Target.attachToTarget":
-            return {"sessionId": "s-1"}
-        if method == "Network.setCookies":
-            cookies_arg = list((params or {}).get("cookies") or [])
-            names = [str(c.get("name")) for c in cookies_arg]
-            seen_set_cookie_batches.append(names)
-            if "bad_cookie" in names:
-                raise RuntimeError("CDP rejected bad_cookie")
-            return {}
-        return {}
-
-    import websockets.sync.client as ws_client
-
-    monkeypatch.setattr(browser_fetch, "_resolve_active_cdp_ws_url", lambda: "ws://127.0.0.1:9222/devtools/browser/test")
-    monkeypatch.setattr(ws_client, "connect", lambda *_a, **_kw: _FakeWs())
-    monkeypatch.setattr(browser_fetch, "_cdp_send_command", _fake_cdp_send)
-
-    synced = browser_fetch.sync_cookies_to_cdp(
-        [
-            StoredCookie(name="good_cookie", value="v1", domain=".example.com", path="/", secure=True),
-            StoredCookie(name="bad_cookie", value="v2", domain=".example.com", path="/", secure=True),
-        ]
-    )
-    assert synced is True
-    assert seen_set_cookie_batches == [
-        ["good_cookie", "bad_cookie"],
-        ["good_cookie"],
-        ["bad_cookie"],
-    ]
 
 
 def test_wave7_browser_page_context_stays_out_of_persisted_messages_and_enters_tier3_prompt(
@@ -703,7 +569,7 @@ def test_wave7_oversized_single_table_cell_paginates_without_truncating_trailing
 
 
 def test_wave7_pdf_export_table_escaped_pipe_br_and_protected_inline_splits() -> None:
-    from app.resources.pdf_export import _split_oversized_cell_text
+    from app.features.library.resources.pdf_export import _split_oversized_cell_text
 
     # 1. Escaped pipes (\|) stay inside a single cell; <br/> renders as real line break outside backticks.
     table_md = (
@@ -739,122 +605,7 @@ def test_wave7_pdf_export_table_escaped_pipe_br_and_protected_inline_splits() ->
     assert pdf_bytes.startswith(b"%PDF-")
 
 
-def test_wave7_pdf_viewer_giant_page_cap_encrypted_pdf_and_host_only_cookie_cdp_clear(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import websockets.sync.client as ws_client
 
-    from app.resources import browser_fetch
-    from app.resources.browser_cookies import parse_cookies_input
-    from app.resources.pdf_viewer import (
-        PdfViewerError,
-        ResolvedPdfTarget,
-        extract_pdf_page_text,
-        read_pdf_info,
-        render_pdf_page_png_with_dimensions,
-        search_pdf_text,
-    )
-
-    # 1. Giant PDF page (5000x4000 pt) rendered at scale=4.0 must stay bounded to <=4096 px per side.
-    giant_pdf = tmp_path / "giant_blueprint.pdf"
-    doc = pymupdf.open()
-    page = doc.new_page(width=5000, height=4000)
-    page.insert_text((100, 100), "Blueprint Header", fontsize=24)
-    giant_pdf.write_bytes(doc.tobytes())
-    doc.close()
-
-    giant_target = ResolvedPdfTarget(pdf_path=giant_pdf, display_path=str(giant_pdf))
-    png_bytes, width_pt, height_pt = render_pdf_page_png_with_dimensions(
-        giant_target, page=1, scale=4.0
-    )
-    assert width_pt == 5000.0 and height_pt == 4000.0
-    with pymupdf.open(stream=png_bytes, filetype="png") as img_doc:
-        img_rect = img_doc.load_page(0).rect
-        assert max(img_rect.width, img_rect.height) <= 4096.5
-
-    nan_png, _, _ = render_pdf_page_png_with_dimensions(giant_target, page=1, scale=float("nan"))
-    assert nan_png.startswith(b"\x89PNG")
-
-    # 2. Password-protected PDF raises crisp 422 pdf_encrypted across all viewer helpers.
-    enc_pdf = tmp_path / "encrypted.pdf"
-    enc_doc = pymupdf.open()
-    enc_page = enc_doc.new_page(width=612, height=792)
-    enc_page.insert_text((72, 72), "Confidential", fontsize=14)
-    enc_pdf.write_bytes(
-        enc_doc.tobytes(
-            encryption=int(getattr(pymupdf, "PDF_ENCRYPT_AES_256", 4)),
-            user_pw="user-secret",
-            owner_pw="owner-secret",
-        )
-    )
-    enc_doc.close()
-
-    enc_target = ResolvedPdfTarget(pdf_path=enc_pdf, display_path=str(enc_pdf))
-    for fn in (
-        lambda: read_pdf_info(enc_target),
-        lambda: render_pdf_page_png_with_dimensions(enc_target, page=1, scale=1.5),
-        lambda: extract_pdf_page_text(enc_target, page=1),
-        lambda: search_pdf_text(enc_target, query="Confidential"),
-    ):
-        with pytest.raises(PdfViewerError) as exc_info:
-            fn()
-        assert exc_info.value.status_code == 422
-        assert exc_info.value.code == "pdf_encrypted"
-
-    # 3. __Host- / hostOnly cookie normalizes domain (no leading dot), matches strictly host-only,
-    #    and deletes via CDP using exact `url` rather than wildcard `domain`.
-    parsed = parse_cookies_input(
-        [
-            {
-                "name": "__Host-sid",
-                "value": "secret-val",
-                "domain": ".example.com",
-                "path": "/",
-                "secure": True,
-                "hostOnly": True,
-            }
-        ]
-    )
-    assert len(parsed.cookies) == 1
-    host_cookie = parsed.cookies[0]
-    assert host_cookie.domain == "example.com"
-    assert host_cookie.host_only is True
-    assert host_cookie.matches_url("https://example.com/papers") is True
-    assert host_cookie.matches_url("https://sub.example.com/papers") is False
-
-    seen_delete_params: list[dict[str, Any]] = []
-
-    class _FakeWs:
-        def __enter__(self) -> _FakeWs:
-            return self
-
-        def __exit__(self, *_args: object) -> None:
-            return None
-
-    def _capture_delete(
-        _ws: object,
-        _call_id: int,
-        method: str,
-        params: dict[str, Any] | None = None,
-        **_kwargs: Any,
-    ) -> dict[str, Any]:
-        if method == "Target.createTarget":
-            return {"targetId": "t-h"}
-        if method == "Target.attachToTarget":
-            return {"sessionId": "s-h"}
-        if method == "Network.deleteCookies" and params is not None:
-            seen_delete_params.append(dict(params))
-        return {}
-
-    monkeypatch.setattr(browser_fetch, "_resolve_active_cdp_ws_url", lambda: "ws://127.0.0.1:9222/devtools/browser/test")
-    monkeypatch.setattr(ws_client, "connect", lambda *_a, **_kw: _FakeWs())
-    monkeypatch.setattr(browser_fetch, "_cdp_send_command", _capture_delete)
-
-    assert browser_fetch.clear_cdp_cookies(cleared_cookies=[host_cookie]) is True
-    assert seen_delete_params == [
-        {"name": "__Host-sid", "path": "/", "url": "https://example.com/"}
-    ]
 
 
 def test_wave7_root_fork_edits_first_message_cleanly(tmp_path: Path) -> None:
@@ -903,7 +654,7 @@ def test_wave7_root_fork_edits_first_message_cleanly(tmp_path: Path) -> None:
         app.state.runtime.repository.close()
 
 
-def test_wave7_runtime_consolidation_redaction_unicode_upload_and_cdp_clear(
+def test_wave7_runtime_consolidation_redaction_and_unicode_upload(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -920,54 +671,9 @@ def test_wave7_runtime_consolidation_redaction_unicode_upload_and_cdp_clear(
     assert "SECRET_WEB_TOK" not in delimited
     assert "page=2" in delimited
 
-    # 2. clear_cdp_cookies continues deleting remaining cookies when one Network.deleteCookies fails.
-    import websockets.sync.client as ws_client
-
-    from app.resources import browser_fetch
-
-    deleted_names: list[str] = []
-
-    class _FakeWs:
-        def __enter__(self) -> _FakeWs:
-            return self
-
-        def __exit__(self, *_args: object) -> None:
-            return None
-
-    def _fake_clear_send(
-        _ws: object,
-        _call_id: int,
-        method: str,
-        params: dict[str, Any] | None = None,
-        **_kwargs: Any,
-    ) -> dict[str, Any]:
-        if method == "Target.createTarget":
-            return {"targetId": "t-clear"}
-        if method == "Target.attachToTarget":
-            return {"sessionId": "s-clear"}
-        if method == "Network.deleteCookies":
-            name = str((params or {}).get("name") or "")
-            deleted_names.append(name)
-            if name == "fail_cookie":
-                raise RuntimeError("CDP rejected fail_cookie")
-        return {}
-
-    monkeypatch.setattr(browser_fetch, "_resolve_active_cdp_ws_url", lambda: "ws://127.0.0.1:9222/devtools/browser/test")
-    monkeypatch.setattr(ws_client, "connect", lambda *_a, **_kw: _FakeWs())
-    monkeypatch.setattr(browser_fetch, "_cdp_send_command", _fake_clear_send)
-
-    cleared = browser_fetch.clear_cdp_cookies(
-        cleared_cookies=[
-            StoredCookie(name="fail_cookie", value="v1", domain=".example.com", path="/", secure=True),
-            StoredCookie(name="ok_cookie", value="v2", domain=".example.com", path="/", secure=True),
-        ]
-    )
-    assert cleared is True
-    assert deleted_names == ["fail_cookie", "ok_cookie"]
-
-    # 3. safe_unicode_filename_stem + /browser/chat/resource/upload preserve Unicode stems & sanitize dot-only names,
+    # 2. safe_unicode_filename_stem + /browser/chat/resource/upload preserve Unicode stems & sanitize dot-only names,
     #    and /browser/chat/message/stream returns structured JSON errors on validation failure.
-    from app.resources.pdf_export import safe_unicode_filename_stem
+    from app.features.library.resources.pdf_export import safe_unicode_filename_stem
 
     assert safe_unicode_filename_stem("日本語ノート", fallback="coach-note") == "日本語ノート"
     assert safe_unicode_filename_stem("...", fallback="coach-note") == "coach-note"

@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
+const { pathToFileURL } = require("node:url");
 const esbuild = require(
   fs.existsSync(path.resolve(__dirname, "../webview/node_modules/esbuild"))
     ? path.resolve(__dirname, "../webview/node_modules/esbuild")
@@ -87,6 +88,26 @@ test("Production controllers, components, and shared bootstrap contain zero brow
   }
 });
 
+test("webview/src contains zero browser preview mock or sidecar harness files", () => {
+  const srcFiles = collectSourceFiles(webviewSrcRoot);
+  const forbiddenNames = new Set([
+    "browserPreviewHarness.ts",
+    "browserSidecar.ts",
+    "browserPreviewActions.ts",
+    "preview.ts",
+    "browser-preview.ts",
+    "browserSidecar.test-entry.ts",
+  ]);
+  const unexpected = srcFiles
+    .map((filePath) => path.relative(webviewSrcRoot, filePath))
+    .filter((rel) => forbiddenNames.has(path.basename(rel)));
+  assert.deepEqual(
+    unexpected,
+    [],
+    `Preview mock modules belong under extension/webview/preview/, not src/: ${unexpected.join(", ")}`,
+  );
+});
+
 test("Compiled production webview & Side Panel runtime chunks exclude browserSidecar references and VSIX blocks dev chunks", async () => {
   const sidepanelAssetsDir = path.join(repoRoot, browserPkgDirName, "sidepanel", "assets");
   assert.ok(fs.existsSync(sidepanelAssetsDir), "Expected synced sidepanel assets directory");
@@ -125,7 +146,7 @@ test("Compiled production webview & Side Panel runtime chunks exclude browserSid
   }
 
   const { findDevelopmentOnlyVsixEntries } = await import(
-    path.join(repoRoot, "extension/scripts/package-vsix.mjs")
+    pathToFileURL(path.join(repoRoot, "extension/scripts/package-vsix.mjs")).href
   );
   const detected = findDevelopmentOnlyVsixEntries([
     "extension/webview/dist/index.html",

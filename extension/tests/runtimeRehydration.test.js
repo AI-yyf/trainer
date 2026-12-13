@@ -288,7 +288,7 @@ test('runtime rehydration restores durable Trash with the sovereign workspace be
       },
       async getJson(port, requestPath) {
         requests.push({ port, requestPath });
-        if (requestPath.startsWith('/resource/trash')) {
+        if (requestPath.startsWith('/v1/library/trash')) {
           return {
             workspace_id: workspaceRoot,
             items: [
@@ -334,7 +334,7 @@ test('runtime rehydration restores durable Trash with the sovereign workspace be
     },
     {
       port: 34891,
-      requestPath: '/resource/trash?workspace_id=F%3A%5Ctrainer%5Cworkspace-a',
+      requestPath: '/v1/library/trash?workspace_id=F%3A%5Ctrainer%5Cworkspace-a',
     },
   ]);
   assert.deepEqual(userRequestPaths, [
@@ -600,10 +600,10 @@ test('a workspace change waits out an older rehydration and hydrates the new wor
     [
       '/session/activate',
       `/memory/summary?workspace_id=${encodeURIComponent(workspaceA)}&session_id=session-a`,
-      `/resource/trash?workspace_id=${encodeURIComponent(workspaceA)}`,
+      `/v1/library/trash?workspace_id=${encodeURIComponent(workspaceA)}`,
       '/session/activate',
       `/memory/summary?workspace_id=${encodeURIComponent(workspaceB)}&session_id=session-b`,
-      `/resource/trash?workspace_id=${encodeURIComponent(workspaceB)}`,
+      `/v1/library/trash?workspace_id=${encodeURIComponent(workspaceB)}`,
     ],
   );
   assert.ok(requests.some(({ requestPath }) => requestPath === '/user/profile'));

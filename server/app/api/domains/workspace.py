@@ -32,7 +32,7 @@ from ...core.workspace_scope_runtime import (
     select_plan_runtime_for_scope,
 )
 from ...core.workspace_snapshot_overlay import live_plan_snapshot_persist_chrome
-from ...workspace.provisioning import (
+from ...features.workspace.provisioning import (
     ProjectProvisioningConflictError,
     ProjectProvisioningIntegrityError,
 )
@@ -517,8 +517,8 @@ def routing_learner_state(runtime: TrainerRuntime, workspace_id: str) -> dict[st
         str(workspace.get("latest_learning_blocker") or "").strip()
         or str(workspace.get("latest_flashcard_recovery_mode") or "").strip()
     )
-    from ...memory.transfer_skills import normalize_transfer_skill_state_record
-    from ...pedagogy.evidence_controls import controls_from_profile, routing_learner_overrides
+    from ...features.learning.memory.transfer_skills import normalize_transfer_skill_state_record
+    from ...features.learning.pedagogy import controls_from_profile, routing_learner_overrides
 
     overrides = routing_learner_overrides(controls_from_profile(memory.coaching_adaptation))
     transfer = normalize_transfer_skill_state_record(workspace.get("latest_transfer_state"))
@@ -737,7 +737,7 @@ def streak_without_live_object_blocks_mint(runtime: TrainerRuntime,
     current_task: TaskSpec | None = None,
     current_plan: LearningPlan | None = None,
 ) -> bool:
-    from ...pedagogy.evidence_controls import streak_adapts_without_inventing_live_objects
+    from ...features.learning.pedagogy import streak_adapts_without_inventing_live_objects
 
     leftover_plan, leftover_runtime = leftover_runtime_for_workspace(runtime, workspace_id)
     plan = current_plan or leftover_plan
@@ -803,7 +803,7 @@ def pressure_without_live_object_blocks_mint(runtime: TrainerRuntime,
     current_plan: LearningPlan | None = None,
     message: str | None = None,
 ) -> bool:
-    from ...pedagogy.context_pressure import (
+    from ...features.learning.pedagogy.context_pressure import (
         normalize_project_complexity,
         normalize_task_urgency,
         normalize_time_budget,
@@ -910,7 +910,7 @@ def pressure_without_live_object_blocks_mint(runtime: TrainerRuntime,
         or ""
     ).strip()
     if not user_preference:
-        from ...pedagogy.context_pressure import preference_equivalent_from_strategy_bias
+        from ...features.learning.pedagogy import preference_equivalent_from_strategy_bias
 
         user_preference = preference_equivalent_from_strategy_bias(
             challenge_level=(
@@ -934,7 +934,7 @@ def pressure_without_live_object_blocks_mint(runtime: TrainerRuntime,
                 or ""
             ),
         )
-    from ...pedagogy.evidence_controls import (
+    from ...features.learning.pedagogy.evidence_controls import (
         analyze_learning_evidence,
         pedagogy_evidence_confidence,
     )

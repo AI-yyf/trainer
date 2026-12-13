@@ -12,9 +12,9 @@ from datetime import datetime, timezone
 from typing import cast
 
 from app.core.models import TrainingCardCandidateSnapshot
-from app.memory.service import MemoryService
-from app.training.card_lifecycle import _LEARNING_PHASE_ORDER, CardLifecycleCoordinator
-from app.training.handoff import TrainingPhase
+from app.features.learning.memory.service import MemoryService
+from app.features.learning.training import _LEARNING_PHASE_ORDER, CardLifecycleCoordinator
+from app.features.learning.training.handoff import TrainingPhase
 
 
 class _StubStructured:

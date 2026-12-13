@@ -21,7 +21,15 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
+from urllib.parse import unquote, urljoin, urlsplit
+
+from .platform.http_safe import (
+    HttpValidationError,
+    is_fake_ip_address,
+    is_non_public_ip,
+    parse_literal_ip,
+    validate_public_url_components,
+)
 
 DEFAULT_TIMEOUT_SECONDS = 12.0
 DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -29,8 +37,6 @@ DEFAULT_MAX_REDIRECTS = 4
 DEFAULT_MAX_RESOLVED_ADDRESSES = 8
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _CROSS_ORIGIN_STRIPPED_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
-_FAKE_IP_NETWORK = ipaddress.ip_network("198.18.0.0/15")
-_BLOCKED_HOST_SUFFIXES = (".localhost", ".local", ".internal")
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
 _MAX_CONNECT_HEADER_BYTES = 16 * 1024
 
@@ -119,111 +125,22 @@ def _create_tls_context() -> ssl.SSLContext:
 
 
 def _parse_literal_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    cleaned = host.strip()
-    if not cleaned:
-        return None
-    try:
-        return ipaddress.ip_address(cleaned)
-    except ValueError:
-        pass
-    # Catch non-canonical IPv4 literals accepted by OS resolvers (e.g. 127.1, 0x7f000001, 2130706433).
-    if all(ch in "0123456789abcdefABCDEFxX." for ch in cleaned):
-        try:
-            packed = socket.inet_aton(cleaned)
-            return ipaddress.IPv4Address(packed)
-        except OSError:
-            return None
-    return None
+    return parse_literal_ip(host)
 
 
 def _is_fake_ip_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    mapped = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
-    if mapped is not None:
-        return mapped in _FAKE_IP_NETWORK
-    return isinstance(address, ipaddress.IPv4Address) and address in _FAKE_IP_NETWORK
+    return is_fake_ip_address(address)
 
 
 def _is_non_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(address, ipaddress.IPv6Address):
-        # A literal that carries an IPv4 address reaches the same private space
-        # through the IPv6 stack, so it is judged as that address. `ipv4_mapped`
-        # covers ::ffff:0:0/96; `sixtofour` covers 2002::/16, which nothing else
-        # here flags — 2002:a9fe:a9fe:: is 169.254.169.254 over 6to4 and is
-        # otherwise reported as a global address.
-        for embedded in (address.ipv4_mapped, address.sixtofour):
-            if embedded is not None:
-                return _is_non_public_address(embedded)
-    return bool(
-        address.is_loopback
-        or address.is_private
-        or address.is_link_local
-        or address.is_reserved
-        or address.is_multicast
-        or address.is_unspecified
-        or _is_fake_ip_address(address)
-        or not address.is_global
-    )
-
-
-def _is_blocked_literal_host(host: str) -> bool:
-    lowered = host.strip().rstrip(".").lower()
-    if not lowered:
-        return True
-    if lowered == "localhost" or lowered.endswith(_BLOCKED_HOST_SUFFIXES):
-        return True
-    if "%" in lowered:
-        return True
-    literal_ip = _parse_literal_ip(lowered)
-    if literal_ip is not None:
-        return _is_non_public_address(literal_ip)
-    return False
+    return is_non_public_ip(address)
 
 
 def _parse_public_http_url(url: str) -> tuple[str, str, str, int, str]:
     try:
-        parsed = urlsplit(str(url or "").strip())
-    except ValueError as exc:
-        raise ControlledFetchError("invalid_url", "URL is invalid.") from exc
-    scheme = parsed.scheme.lower()
-    if scheme not in {"http", "https"}:
-        raise ControlledFetchError("unsupported_scheme", "Only http and https URLs are allowed.")
-    if parsed.username is not None or parsed.password is not None:
-        raise ControlledFetchError("userinfo_not_allowed", "URL userinfo is not allowed.")
-
-    raw_host = (parsed.hostname or "").strip().rstrip(".")
-    if not raw_host:
-        raise ControlledFetchError("missing_host", "URL host is missing.")
-    if "%" in raw_host:
-        raise ControlledFetchError("blocked_address", "URL host is a non-public address.")
-    if ":" in raw_host:
-        host = raw_host.lower()
-    else:
-        try:
-            host = raw_host.encode("idna").decode("ascii").lower()
-        except UnicodeError as exc:
-            raise ControlledFetchError("invalid_host", "URL host is invalid.") from exc
-
-    default_port = 443 if scheme == "https" else 80
-    try:
-        port = parsed.port or default_port
-    except ValueError as exc:
-        raise ControlledFetchError("invalid_port", "URL port is invalid.") from exc
-    if not 1 <= port <= 65535:
-        raise ControlledFetchError("invalid_port", "URL port is invalid.")
-    if port != default_port:
-        raise ControlledFetchError(
-            "non_standard_port",
-            "Only standard HTTP and HTTPS ports are allowed.",
-        )
-
-    if _is_blocked_literal_host(host):
-        raise ControlledFetchError("blocked_address", "URL host resolved to a non-public address.")
-
-    host_for_url = f"[{host}]" if ":" in host else host
-    path = parsed.path or "/"
-    normalized_url = urlunsplit((scheme, host_for_url, path, parsed.query, ""))
-    request_target = urlunsplit(("", "", path, parsed.query, ""))
-    return normalized_url, scheme, host, port, request_target
+        return validate_public_url_components(url)
+    except HttpValidationError as exc:
+        raise ControlledFetchError(exc.code, exc.detail) from exc
 
 
 def validate_public_http_url(url: str) -> str:
@@ -264,16 +181,8 @@ def validate_public_http_target(
         use_system_proxy=use_system_proxy,
         allow_fake_ip_dns=allow_fake_ip_dns,
     )
-    try:
-        target = fetcher._resolve_target(url)
-        return target.url
-    except ControlledFetchError as exc:
-        if exc.code != "dns_resolution_failed":
-            raise
-        normalized_url, scheme, host, _port, _request_target = _parse_public_http_url(url)
-        if fetcher._resolve_proxy(scheme, host) is None:
-            raise
-        return normalized_url
+    target = fetcher._resolve_target(url)
+    return target.url
 
 
 def _host_matches_no_proxy(host: str) -> bool:
@@ -490,25 +399,7 @@ class ControlledHttpFetcher:
         deadline = time.monotonic() + self.timeout_seconds
         for redirect_count in range(self.max_redirects + 1):
             self._remaining_timeout(deadline)
-            try:
-                target = self._resolve_target(current_url)
-            except ControlledFetchError as exc:
-                if exc.code != "dns_resolution_failed":
-                    raise
-                normalized_url, scheme, host, port, request_target = _parse_public_http_url(current_url)
-                if "." not in host and ":" not in host:
-                    raise
-                if self._resolve_proxy(scheme, host) is None:
-                    raise
-                # Corporate/VPN environments may leave public DNS resolution solely to the HTTP proxy.
-                target = _ResolvedTarget(
-                    url=normalized_url,
-                    scheme=scheme,
-                    host=host,
-                    port=port,
-                    request_target=request_target,
-                    addresses=(),
-                )
+            target = self._resolve_target(current_url)
             current_origin = _target_origin(target)
             if previous_origin is not None and current_origin != previous_origin:
                 scheme_downgrade = previous_origin[0] == "https" and current_origin[0] == "http"

@@ -19,25 +19,25 @@ from ...core.models import (
 from ...core.workspace_plan_chrome import live_plan_update_persist_chrome
 from ...core.workspace_runtime_checkpoints import coach_focus_runtime_from_snapshot
 from ...core.workspace_runtime_records import accept_plan_runtime_resume_request
-from ...llm.provider_service import (
-    ProviderService,
-)
-from ...memory.proactive_review import (
+from ...features.learning.memory.proactive_review import (
     decide_proactive_timing,
     derive_review_budget,
     match_diagnostic_to_weakness,
 )
-from ...memory.turn_memory import (
+from ...features.learning.memory.turn_memory import (
     explanation_feedback,
     message_requests_explicit_learning_note,
     message_requests_lecture_note_save,
 )
-from ...pedagogy.productivity import (
+from ...features.learning.pedagogy.productivity import (
     assess_conversation_productivity,
     recent_ledger_learning_output,
     trailing_unproductive_streak_start,
 )
-from ...training.card_request import message_requests_explicit_training_card
+from ...features.learning.training.card_request import message_requests_explicit_training_card
+from ...llm.provider_service import (
+    ProviderService,
+)
 from .._helpers import (
     localized_text,
 )
@@ -1260,11 +1260,23 @@ def resolve_coach_turn(domain: DomainState,
             current_file=request.current_file,
             responseLanguage=request.response_language,
             answer_mode=request.answer_mode,
+            intentSource=getattr(request, "intent_source", "explicit"),
+            closedBookAssessment=getattr(request, "closed_book_assessment", None),
+            assessmentRevealedAnswer=getattr(request, "assessment_revealed_answer", None),
             intent="coach",
         )
     )
     state.snapshot.memory = turn_memory_snapshot(domain.runtime, state.workspace_id)
     state.snapshot.profile = profile
+    initial_workspace = getattr(state.snapshot.memory, "workspace", None)
+    if (
+        force_scenario is None
+        and scenario == "general"
+        and isinstance(initial_workspace, dict)
+        and initial_workspace.get("is_remote_workspace") is True
+    ):
+        requested_scenario = "remote_workspace"
+        scenario = "remote_workspace"
     completed_return = bool(
         current_evaluation is not None and current_evaluation.passed
         and completed_return_feedback(domain.runtime, state.workspace_id, request)

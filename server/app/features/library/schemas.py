@@ -1,0 +1,70 @@
+"""Pydantic v2 contract schemas for `/v1/library/*`."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class LibraryResourceItem(BaseModel):
+    resource_id: str
+    workspace_id: str
+    name: str
+    kind: str = "markdown"
+    index_status: str = "pending"
+    source: str = ""
+
+
+class LibraryResourcesResponse(BaseModel):
+    workspace_id: str
+    resources: list[LibraryResourceItem] = Field(default_factory=list)
+
+
+class LibrarySearchHit(BaseModel):
+    """One hit, projected 1:1 from what the search index and serializer produce.
+
+    Fields the serializer coerces (``str``/``float``/``bool``) are typed precisely; the
+    three it passes through untouched (``location``, ``rank_reasons``,
+    ``matched_fields``, ``updated_at``) stay permissive so the converged route can never
+    reject a hit the legacy route would have returned.
+    """
+
+    id: str
+    resource_id: str
+    trust_score: float = 0.0
+    location: dict[str, Any] = Field(default_factory=dict)
+    can_inject_training_card: bool = False
+    rank_score: float = 0.0
+    rank_reasons: list[Any] = Field(default_factory=list)
+    matched_fields: list[Any] = Field(default_factory=list)
+    updated_at: Any = None
+    title: str = ""
+    source: str = ""
+    source_type: str = ""
+    summary: str = ""
+    trust_state: str = ""
+    freshness: str = ""
+    file_type: str = ""
+    project_scope: str = ""
+    workspace_id: str = ""
+    project_id: str = ""
+    kind: str = ""
+    index_state: str = ""
+    citation_id: str = ""
+    preview_tier: str = ""
+    preview_kind: str = ""
+    match_summary: str = ""
+    version_id: str | None = None
+    content_hash: str | None = None
+    collection_path: str | None = None
+    collection_root: str | None = None
+
+
+class LibrarySearchResponse(BaseModel):
+    workspace_id: str
+    query: str
+    total: int = 0
+    ranking_strategy: str = "lexical_first"
+    filters: dict[str, str] = Field(default_factory=dict)
+    hits: list[LibrarySearchHit] = Field(default_factory=list)

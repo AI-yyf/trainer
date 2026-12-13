@@ -1,6 +1,6 @@
 'use strict';
 
-// Coach drafts, cookie import, active page context & on-demand selection extraction.
+// Coach drafts, active page context & on-demand selection extraction.
 
 async function queueCoachDraft(payload, workspaceId) {
   const copy = dict();
@@ -48,11 +48,13 @@ async function askCoach(info, tab) {
     return { status: 'failed', message: copy.coachEmptySelection };
   }
   const tabId = tab && Number.isInteger(tab.id) ? tab.id : undefined;
+  const windowId = tab && Number.isInteger(tab.windowId) ? tab.windowId : undefined;
   const opened = await stageQuestionAndOpenPanel({
     selection,
     url: pageUrl,
     title: tab && tab.title ? String(tab.title) : '',
-    tabId
+    tabId,
+    windowId
   });
   if (opened) {
     return { status: 'staged' };
@@ -105,158 +107,6 @@ async function setPanelBehaviorOnActionClick(enabled) {
   return { ok: true, openPanelOnActionClick: value };
 }
 
-function collectCookieDomainCandidates(targetUrl) {
-  let hostname = '';
-  try {
-    hostname = String(new URL(targetUrl).hostname || '').trim().toLowerCase();
-  } catch (_error) {
-    return { hostname: '', domains: [] };
-  }
-  if (!hostname) {
-    return { hostname: '', domains: [] };
-  }
-  const domains = [hostname];
-  // Include the apex when browsing a www.* host so path-scoped root cookies
-  // are captured cleanly without broadening to a public suffix.
-  if (hostname.startsWith('www.')) {
-    const parent = hostname.slice(4);
-    if (parent.includes('.')) {
-      domains.push(parent);
-    }
-  }
-  return { hostname, domains };
-}
-
-async function importSiteCookies(options = {}) {
-  const copy = dict();
-  let targetUrl = typeof options.url === 'string' ? options.url.trim() : '';
-  if (!targetUrl && Number.isInteger(options.tabId) && chrome.tabs && typeof chrome.tabs.get === 'function') {
-    const requestedTab = await chrome.tabs.get(options.tabId).catch(() => undefined);
-    targetUrl = requestedTab && requestedTab.url ? String(requestedTab.url).trim() : '';
-  }
-  if (!targetUrl) {
-    const tab = await activeTab();
-    targetUrl = tab && tab.url ? String(tab.url).trim() : '';
-  }
-  if (!TrainerCapture.httpUrlOnly(targetUrl) || !TrainerCapture.isPublicHttpUrl(targetUrl)) {
-    return { ok: false, status: 'invalid_url', message: copy.importSiteCookiesNoUrl };
-  }
-
-  let auth = await usableAuth(await TrainerCapture.loadAuth());
-  if (!auth.baseUrl || !auth.credential) {
-    const auto = await ensureAutoPair({ force: true });
-    if (auto.ok && auto.auth) {
-      auth = auto.auth;
-    }
-  }
-  if (!auth.baseUrl || !auth.credential) {
-    return { ok: false, status: 'unpaired', message: copy.importSiteCookiesUnpaired };
-  }
-
-  if (!chrome.cookies || typeof chrome.cookies.getAll !== 'function') {
-    return {
-      ok: false,
-      status: 'failed',
-      message: TrainerCapture.formatCopy(copy.importSiteCookiesFailed, { message: 'cookies API unavailable' })
-    };
-  }
-
-  const { hostname, domains } = collectCookieDomainCandidates(targetUrl);
-  const queries = [chrome.cookies.getAll({ url: targetUrl })];
-  for (const domain of domains) {
-    queries.push(chrome.cookies.getAll({ domain }));
-  }
-  const settled = await Promise.allSettled(queries);
-  const deduped = new Map();
-  for (const item of settled) {
-    if (item.status !== 'fulfilled' || !Array.isArray(item.value)) {
-      continue;
-    }
-    for (const cookie of item.value) {
-      if (!cookie || !cookie.name || !cookie.domain) {
-        continue;
-      }
-      const key = `${cookie.domain}|${cookie.path || '/'}|${cookie.name}`;
-      if (!deduped.has(key)) {
-        const serialized = {
-          name: String(cookie.name),
-          value: String(cookie.value || ''),
-          domain: String(cookie.domain),
-          path: String(cookie.path || '/'),
-          httpOnly: Boolean(cookie.httpOnly),
-          secure: Boolean(cookie.secure),
-          hostOnly: Boolean(cookie.hostOnly)
-        };
-        if (typeof cookie.expirationDate === 'number' && Number.isFinite(cookie.expirationDate)) {
-          serialized.expirationDate = cookie.expirationDate;
-        }
-        if (typeof cookie.sameSite === 'string' && cookie.sameSite) {
-          serialized.sameSite = cookie.sameSite;
-        }
-        deduped.set(key, serialized);
-      }
-    }
-  }
-
-  const cookies = Array.from(deduped.values());
-  if (!cookies.length) {
-    return {
-      ok: false,
-      status: 'empty',
-      domain: hostname,
-      importedCount: 0,
-      message: copy.importSiteCookiesEmpty
-    };
-  }
-
-  const result = await TrainerCapture.importSiteCookies(auth.baseUrl, auth.credential, {
-    cookies,
-    format: 'chrome'
-  });
-  if (result.unauthorized) {
-    await TrainerCapture.clearStaleCredential();
-    resetAutoPairCache();
-    return { ok: false, status: 'unpaired', message: copy.importSiteCookiesUnpaired };
-  }
-  if (!result.ok) {
-    const detailMessage =
-      (result.body && result.body.detail && result.body.detail.message) ||
-      result.transportError ||
-      String(result.status || 'failed');
-    return {
-      ok: false,
-      status: 'failed',
-      message: TrainerCapture.formatCopy(copy.importSiteCookiesFailed, { message: detailMessage })
-    };
-  }
-
-  const domainCounts = {};
-  for (const c of cookies) {
-    const normalizedDom = String(c.domain || '').replace(/^\.+/, '').trim().toLowerCase();
-    if (normalizedDom) {
-      domainCounts[normalizedDom] = (domainCounts[normalizedDom] || 0) + 1;
-    }
-  }
-  const body = result.body && typeof result.body === 'object' ? result.body : {};
-  const importedCount = Number.isFinite(Number(body.imported_count))
-    ? Number(body.imported_count)
-    : cookies.length;
-  return {
-    ok: true,
-    status: 'ok',
-    domain: hostname,
-    importedCount,
-    totalCount: Number(body.total_count) || importedCount,
-    domains: Array.isArray(body.domains) ? body.domains : Object.keys(domainCounts),
-    domainCounts,
-    cdpSynced: Boolean(body.cdp_synced),
-    message: TrainerCapture.formatCopy(copy.importSiteCookiesDone, {
-      count: String(importedCount),
-      domain: hostname
-    })
-  };
-}
-
 async function stageQuestionAndOpenPanel(question) {
   // Every tab keeps its own staged question: two windows asking at the same
   // time must not hand one window the other's selection.
@@ -275,7 +125,10 @@ async function stageQuestionAndOpenPanel(question) {
   // storage IPC so Chrome MV3 does not drop transient user activation.
   let openPromise;
   try {
-    openPromise = chrome.sidePanel.open({ tabId: question.tabId });
+    const openTarget = Number.isInteger(question.windowId)
+      ? { tabId: question.tabId, windowId: question.windowId }
+      : { tabId: question.tabId };
+    openPromise = chrome.sidePanel.open(openTarget);
   } catch (_error) {
     await chrome.storage.local.set(stagedEntry);
     return false;
@@ -290,7 +143,7 @@ async function stageQuestionAndOpenPanel(question) {
         enabled: true
       });
     }
-    await rememberSidePanelTab(question.tabId);
+    await rememberSidePanelTab(question.tabId, question.windowId);
     return true;
   } catch (_error) {
     // sidePanel.open needs a user gesture; a stale tab or a scripted call

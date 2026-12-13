@@ -456,7 +456,11 @@ def test_coach_routes_keep_resolved_scenario_available_to_streaming_paths(tmp_pa
     ):
         start = client.post(
             "/session/start",
-            json={"workspace_id": "workspace-stream-scenarios", "workspace_name": "Stream scenarios"},
+            json={
+                "workspace_id": "workspace-stream-scenarios",
+                "workspace_name": "Stream scenarios",
+                "remote_name": "ssh-remote+lab",
+            },
         )
         assert start.status_code == 200
         session_id = start.json()["session_id"]

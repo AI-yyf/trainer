@@ -21,8 +21,6 @@ const elements = {
   revoke: document.getElementById('revoke'),
   openTrainer: document.getElementById('open-trainer'),
   panelActionToggle: document.getElementById('panel-action-toggle'),
-  importCookies: document.getElementById('import-cookies'),
-  cookiesResult: document.getElementById('cookies-result'),
   queuePanel: document.getElementById('queue-panel'),
   queueSummary: document.getElementById('queue-summary'),
   queueDeliver: document.getElementById('queue-deliver'),
@@ -244,9 +242,6 @@ async function renderTabLine() {
   elements.pageLine.hidden = Boolean(http);
   elements.capturePage.title = elements.pageLine.textContent;
   elements.capturePage.disabled = !http;
-  if (elements.importCookies) {
-    elements.importCookies.disabled = !http;
-  }
 
   // Download is an additional action for sources that map to files/folders.
   const downloadable = http && TrainerCapture.supportsDownload(currentTab.kind);
@@ -297,27 +292,6 @@ async function downloadToProject() {
   setFeedback(elements.downloadFeedback, result.message || '', failed ? 'error' : 'success');
   await refreshStateFromHost();
   await renderTabLine();
-}
-
-async function importCurrentSiteCookies() {
-  if (!elements.importCookies || !elements.cookiesResult) {
-    return;
-  }
-  elements.importCookies.disabled = true;
-  setFeedback(elements.cookiesResult, t('importSiteCookiesBusy'), '');
-  const result = await send({
-    type: 'trainer:import-site-cookies',
-    tabId: currentTab.id,
-    url: currentTab.url
-  });
-  const tone =
-    result && result.ok
-      ? 'success'
-      : result && result.status === 'empty'
-        ? 'warn'
-        : 'error';
-  setFeedback(elements.cookiesResult, (result && result.message) || '', tone);
-  elements.importCookies.disabled = !TrainerCapture.httpUrlOnly(currentTab.url);
 }
 
 async function deliverUnscopedQueue() {
@@ -534,12 +508,6 @@ if (elements.panelActionToggle) {
       type: 'trainer:set-panel-behavior',
       openPanelOnActionClick: enabled
     });
-  });
-}
-
-if (elements.importCookies) {
-  elements.importCookies.addEventListener('click', () => {
-    void importCurrentSiteCookies();
   });
 }
 

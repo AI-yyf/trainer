@@ -1,10 +1,10 @@
-"""P2 project import routes: GitHub clone → Source registration → symbol index.
+"""Project overview / summary routes for already-registered code resources.
 
-Cloned repositories live under the workspace's managed sandbox lane
-(``data_root/sandboxes/<workspace>/projects``) so the existing source-governance
-lane accepts them, and the deterministic symbol-index artifact lands under
-``data_root/project-artifacts`` — durable managed storage, never the user's
-workspace.
+The repo root is resolved from a library ``resource_id`` or from a path inside
+the workspace's managed sandbox lane
+(``data_root/sandboxes/<workspace>/projects``); the deterministic overview
+artifact lands under ``data_root/project-artifacts`` — durable managed storage,
+never the user's workspace.
 """
 
 from __future__ import annotations
@@ -37,106 +37,6 @@ def build_project_router(runtime: TrainerRuntime) -> APIRouter:
 
     def artifact_root() -> Any:
         return data_root() / "project-artifacts"
-
-    def register_source(workspace_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        from ...core.models import ResourceUploadRequest
-
-        # The cloned repo lives inside Trainer's managed sandbox lane, so it
-        # becomes its own containment root for this registration — the same
-        # contract as sandbox-file imports, never the user's workspace.
-        upload = runtime.resource_service.upload(
-            workspace_id,
-            ResourceUploadRequest(**body),
-            workspace_path=str(projects_root(workspace_id)),
-        )
-        return upload.model_dump(mode="json", by_alias=True)
-
-    def _run_import(payload: dict[str, Any], repo_url: str) -> dict[str, Any]:
-        from ...project.importer import import_repository
-
-        workspace_id = str(payload.get("workspace_id") or "").strip()
-        if not workspace_id:
-            raise HTTPException(status_code=400, detail="workspace_id is required.")
-        local_path = str(payload.get("path") or "").strip()
-        url = str(payload.get("url") or payload.get("repo_url") or "").strip()
-        if repo_url and not url:
-            raise HTTPException(status_code=400, detail="url is required.")
-        if not repo_url and not local_path:
-            raise HTTPException(status_code=400, detail="path is required.")
-        try:
-            result = import_repository(
-                repo_url=repo_url,
-                repo_root=local_path,
-                clone_root=projects_root(workspace_id),
-                artifact_root=artifact_root(),
-                register_source=lambda body: register_source(workspace_id, body),
-            )
-        except RuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-
-        # P2 contract: an imported project is searchable immediately — the
-        # follow-up question must work without a second call.
-        index_status = "not_indexed"
-        if result.resource_id:
-            from ...core.models import ResourceIndexRequest
-
-            try:
-                indexed = runtime.resource_service.index(
-                    workspace_id,
-                    ResourceIndexRequest(
-                        session_id=payload.get("session_id"),
-                        workspace_id=workspace_id,
-                        resource_id=result.resource_id,
-                    ),
-                )
-                index_status = indexed.index_status
-            except (KeyError, ValueError, PermissionError, RuntimeError):
-                index_status = "failed"
-
-        knowledge_skill: dict[str, object] | None = None
-        if result.resource_id and index_status == "indexed":
-            try:
-                from ...project.knowledge_distill import distill_project_knowledge
-
-                knowledge_skill = distill_project_knowledge(
-                    runtime, workspace_id, result.resource_id
-                )
-            except (KeyError, ValueError, RuntimeError, OSError):
-                # Distillation is additive: an import never fails because the
-                # derived skill could not be built (the explicit endpoint retries).
-                knowledge_skill = None
-
-        return {
-            "ok": True,
-            "knowledge_skill": knowledge_skill,
-            "resource_id": result.resource_id,
-            "resource_name": result.resource_name,
-            "repo_root": str(result.repo_root),
-            "commit_sha": result.commit_sha,
-            "branch": result.branch,
-            "file_count": result.file_count,
-            "symbol_count": result.symbol_count,
-            "source_item_count": result.source_item_count,
-            "symbol_artifact_path": (
-                result.symbol_artifact_path.as_posix()
-                if result.symbol_artifact_path
-                else None
-            ),
-            "index_status": index_status,
-            "warnings": result.warnings,
-        }
-
-    @router.post("/project/import/github")
-    def project_import_github(payload: dict) -> dict[str, object]:
-        return _run_import(payload, repo_url=str(payload.get("url") or "").strip())
-
-    @router.post("/project/import/local")
-    def project_import_local(payload: dict) -> dict[str, object]:
-        return _run_import(payload, repo_url="")
 
     def _resolve_project_repo_root(
         workspace_id: str,
@@ -188,13 +88,13 @@ def build_project_router(runtime: TrainerRuntime) -> APIRouter:
     def project_overview(payload: dict) -> dict[str, object]:
         """项目概览 Artifact (架构图/模块依赖图) — deterministic, Git-SHA-pinned."""
 
-        from ...project.overview import (
-            build_project_overview,
+        from ...features.workspace.project.overview import build_project_overview
+        from ...features.workspace.project.overview_artifact import (
             evidence_git_snapshot,
             write_overview_artifact,
         )
-        from ...project.symbols import build_repo_index
-        from ...workspace.provisioning import is_virtual_study_project_path
+        from ...features.workspace.project.symbols import build_repo_index
+        from ...features.workspace.provisioning import is_virtual_study_project_path
 
         workspace_id = str(payload.get("workspace_id") or "").strip()
         if not workspace_id:
@@ -272,10 +172,10 @@ def build_project_router(runtime: TrainerRuntime) -> APIRouter:
     ) -> dict[str, object]:
         """项目详情单次取数: 结构/入口/调用边/分析提供者 — 有界且诚实标注局限。"""
 
-        from ...project.analysis_adapter import run_analysis_adapters
-        from ...project.callgraph import build_call_graph
-        from ...project.overview import build_project_overview, evidence_git_snapshot
-        from ...project.symbols import build_repo_index
+        from ...features.workspace.project.callgraph import build_call_graph
+        from ...features.workspace.project.overview import build_project_overview
+        from ...features.workspace.project.overview_artifact import evidence_git_snapshot
+        from ...features.workspace.project.symbols import build_repo_index
 
         if not workspace_id.strip():
             raise HTTPException(status_code=400, detail="workspace_id is required.")
@@ -296,7 +196,6 @@ def build_project_router(runtime: TrainerRuntime) -> APIRouter:
             branch=str(snapshot.get("branch") or ""),
         )
         graph = build_call_graph(repo_root, repo_index)
-        analysis = run_analysis_adapters(repo_root, repo_index)
         top_modules = sorted(
             overview.modules, key=lambda item: (-item["symbol_count"], item["module"])
         )[:8]
@@ -305,7 +204,6 @@ def build_project_router(runtime: TrainerRuntime) -> APIRouter:
             limitations.append("Call graph truncated at the provider edge cap.")
         if repo_index.truncated_files:
             limitations.append("Repository walk hit the file cap; counts are partial.")
-        limitations.extend(str(line) for line in analysis.get("limitation_summary", [])[:6])
         return {
             "ok": True,
             "resource_id": resource_id.strip() or None,
@@ -324,13 +222,19 @@ def build_project_router(runtime: TrainerRuntime) -> APIRouter:
             },
             "analysis": [
                 {
-                    "provider": item["provider"],
-                    "available": item["available"],
-                    "reason": item["reason"],
-                    "confidence": item["confidence"],
-                    "edge_count": item["edge_count"],
-                }
-                for item in analysis.get("providers", [])
+                    "provider": "ast_callgraph",
+                    "available": True,
+                    "reason": "",
+                    "confidence": "ast_structural",
+                    "edge_count": len(graph.edges),
+                },
+                {
+                    "provider": "vscode_host_lsp",
+                    "available": True,
+                    "reason": "IDE-native diagnostics/symbols/references/definitions served by VS Code host.",
+                    "confidence": "host_lsp",
+                    "edge_count": 0,
+                },
             ],
             "limitations": limitations,
         }

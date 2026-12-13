@@ -163,8 +163,21 @@ async def _handle_restore_resource(context: ToolContext, args: dict[str, Any]) -
 
 async def _handle_refresh_resource_index(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     resource_id, resource_service, err = _require_resource_op(context, args, "refresh_resource_index")
-    if err is not None:
-        return err
+    if err is not None or resource_service is None:
+        return err or {"ok": False, "error": "resource_service_unavailable", "detail": "Resource service is not available."}
+    if args.get("title"):
+        repo = getattr(context.runtime, "repository", None)
+        get_res = getattr(repo, "get_resource", None) if repo is not None else None
+        save_res = getattr(repo, "save_resource", None) if repo is not None else None
+        if callable(get_res) and callable(save_res):
+            try:
+                existing_res = get_res(context.workspace_id, resource_id)
+                new_title = " ".join(str(args.get("title") or "").split()).strip()[:200]
+                copy_fn = getattr(existing_res, "model_copy", None) if existing_res is not None else None
+                if callable(copy_fn) and new_title:
+                    save_res(context.workspace_id, copy_fn(update={"name": new_title}))
+            except Exception as exc:
+                logger.debug("Title update skipped during refresh_index: %s", exc)
     try:
         indexed = resource_service.index(
             context.workspace_id,
@@ -670,55 +683,61 @@ async def _handle_organize_resources(context: ToolContext, args: dict[str, Any])
         validate_library_target_path,
     )
 
-    sandbox_root_for_org = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
-    for operation in normalized_operations:
-        op_name = str(operation.get("op") or "").strip().lower()
-        for field_name in ("path", "source", "target"):
-            candidate = str(operation.get(field_name) or "").strip()
-            if not candidate:
-                continue
-            allow_trash_src = op_name == "restore" and field_name == "path"
-            protected_reason = protected_library_relpath_reason(
-                candidate, allow_trash=allow_trash_src
-            )
-            if protected_reason is not None:
-                return {
-                    "ok": False,
-                    "error": "protected_path",
-                    "detail": protected_reason,
-                    "committed": False,
-                }
-            _resolved, err_code, err_detail = validate_library_target_path(
-                sandbox_root_for_org,
-                candidate,
-                mode="write",
-                allow_trash=allow_trash_src,
-            )
-            if err_code is not None:
-                return {
-                    "ok": False,
-                    "error": err_code,
-                    "detail": err_detail or "Protected or invalid library path.",
-                    "committed": False,
-                }
-            if allow_trash_src:
-                inferred_dst = infer_trash_restore_relative_path(candidate)
-                if inferred_dst is not None:
-                    _dst_resolved, dst_err_code, dst_err_detail = validate_library_target_path(
-                        sandbox_root_for_org,
-                        inferred_dst,
-                        mode="write",
-                        allow_trash=False,
-                    )
-                    if dst_err_code is not None:
-                        return {
-                            "ok": False,
-                            "error": dst_err_code,
-                            "detail": dst_err_detail or "Protected or invalid restore destination path.",
-                            "committed": False,
-                        }
+    entered_execution = False
+    try:
+        sandbox_root_for_org = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
+        for operation in normalized_operations:
+            op_name = str(operation.get("op") or "").strip().lower()
+            for field_name in ("path", "source", "target"):
+                candidate = str(operation.get(field_name) or "").strip()
+                if not candidate:
+                    continue
+                allow_trash_src = op_name == "restore" and field_name == "path"
+                protected_reason = protected_library_relpath_reason(
+                    candidate, allow_trash=allow_trash_src
+                )
+                if protected_reason is not None:
+                    return {
+                        "ok": False,
+                        "error": "protected_path",
+                        "detail": protected_reason,
+                        "committed": False,
+                    }
+                _resolved, err_code, err_detail = validate_library_target_path(
+                    sandbox_root_for_org,
+                    candidate,
+                    mode="write",
+                    allow_trash=allow_trash_src,
+                )
+                if err_code is not None:
+                    return {
+                        "ok": False,
+                        "error": err_code,
+                        "detail": err_detail or "Protected or invalid library path.",
+                        "committed": False,
+                    }
+                if allow_trash_src:
+                    inferred_dst = infer_trash_restore_relative_path(candidate)
+                    if inferred_dst is not None:
+                        _dst_resolved, dst_err_code, dst_err_detail = validate_library_target_path(
+                            sandbox_root_for_org,
+                            inferred_dst,
+                            mode="write",
+                            allow_trash=False,
+                        )
+                        if dst_err_code is not None:
+                            return {
+                                "ok": False,
+                                "error": dst_err_code,
+                                "detail": dst_err_detail or "Protected or invalid restore destination path.",
+                                "committed": False,
+                            }
 
-    resource_updates = _collect_organization_resource_updates(context, normalized_operations)
+        resource_updates = _collect_organization_resource_updates(context, normalized_operations)
+        entered_execution = True
+    finally:
+        if not entered_execution:
+            _org_flag(runtime, _ORG_IN_FLIGHT_ATTR, context.workspace_id, "clear")
 
     created_directories: list[str] = []
     try:
@@ -1064,12 +1083,49 @@ async def _handle_list_sandbox(context: ToolContext, args: dict[str, Any]) -> di
         return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
     items: list[dict[str, Any]] = []
     state_root = str(getattr(state, "sandbox_root_path", "") or getattr(state, "root_path", "") or "")
+    filter_prefix = str(args.get("path") or "").strip().replace("\\", "/").strip("/")
+    include_trash = args.get("include_trash") is True
     _flatten_sandbox_nodes(
         getattr(state, "nodes", None) or [],
-        limit=limit,
+        limit=limit if not filter_prefix else 200,
         items=items,
         root=Path(state_root) if state_root else None,
     )
+    if filter_prefix:
+        items = [
+            entry
+            for entry in items
+            if str(entry.get("path") or "") == filter_prefix
+            or str(entry.get("path") or "").startswith(f"{filter_prefix}/")
+        ][:limit]
+    if include_trash and state_root:
+        trash_items: list[dict[str, Any]] = []
+        root_path = Path(state_root)
+        for trash_dir_name in (".trash", "trash", ".trainer-trash"):
+            trash_dir = root_path / trash_dir_name
+            if not trash_dir.is_dir():
+                continue
+            for entry_path in sorted(trash_dir.rglob("*")):
+                if len(trash_items) >= 40:
+                    break
+                if not entry_path.is_file():
+                    continue
+                try:
+                    rel_trash = entry_path.relative_to(root_path).as_posix()
+                except ValueError:
+                    continue
+                if filter_prefix and not rel_trash.startswith(filter_prefix) and filter_prefix not in rel_trash:
+                    continue
+                trash_items.append(
+                    {
+                        "path": rel_trash,
+                        "name": entry_path.name,
+                        "kind": "file",
+                        "trashed": True,
+                        "size_bytes": int(entry_path.stat().st_size),
+                    }
+                )
+        items = [*items, *trash_items][:limit]
     return {
         "ok": True,
         "root": state_root,
@@ -1429,12 +1485,7 @@ _INDEXABLE_LIBRARY_EXTENSIONS: frozenset[str] = frozenset(
 
 
 def _path_after_index(existing: object, *, requested: str) -> str:
-    """The library-relative path of a file once auto-indexing is done.
-
-    Indexing canonicalises a non-Markdown file in place (``notes/a.py`` becomes
-    ``notes/a.md``) and removes the requested one. Callers must hand back the path
-    that exists, or the next read, edit or delete on it answers "not found".
-    """
+    """Return the surviving library-relative path after auto-indexing."""
     return existing if isinstance(existing, str) and existing.strip() else requested
 
 

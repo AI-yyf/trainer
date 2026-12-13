@@ -569,7 +569,7 @@ export async function refreshWorkbenchResourceTrash(
     const params = new URLSearchParams({ workspace_id: workspaceId });
     const trash = await context.sidecarClient.getJson<unknown>(
       port,
-      `/resource/trash?${params.toString()}`,
+      `/v1/library/trash?${params.toString()}`,
     );
     if (getRehydrationWorkspaceId(context) !== workspaceId) {
       context.outputChannel.appendLine(

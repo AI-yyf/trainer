@@ -612,6 +612,51 @@ export const TOOL_LABELS: Record<string, Record<ComposerLanguage, string>> = {
     "fr-FR": "Générer une figure", "de-DE": "Abbildung erstellen",
     "ja-JP": "図解を生成", "ko-KR": "도해 생성", "pt-BR": "Gerar figura",
   },
+  library_organize: {
+    "zh-CN": "整理资料库", "en-US": "Organize library", "es-ES": "Organizar biblioteca",
+    "fr-FR": "Organiser la bibliothèque", "de-DE": "Bibliothek organisieren",
+    "ja-JP": "ライブラリ整理", "ko-KR": "라이브러리 정리", "pt-BR": "Organizar biblioteca",
+  },
+  "library_organize:import_workspace": {
+    "zh-CN": "导入项目文件到资料库", "en-US": "Import to library", "es-ES": "Importar a biblioteca",
+    "fr-FR": "Importer vers la bibliothèque", "de-DE": "In Bibliothek importieren",
+    "ja-JP": "ライブラリに取込", "ko-KR": "라이브러리로 가져오기", "pt-BR": "Importar para biblioteca",
+  },
+  "library_organize:organize": {
+    "zh-CN": "整理资料库结构", "en-US": "Organize library", "es-ES": "Organizar biblioteca",
+    "fr-FR": "Organiser la bibliothèque", "de-DE": "Bibliothek organisieren",
+    "ja-JP": "ライブラリ整理", "ko-KR": "라이브러리 정리", "pt-BR": "Organizar biblioteca",
+  },
+  "library_organize:curate": {
+    "zh-CN": "编目整理资料", "en-US": "Curate library", "es-ES": "Catalogar biblioteca",
+    "fr-FR": "Classer les ressources", "de-DE": "Bibliothek ordnen",
+    "ja-JP": "資料を整理", "ko-KR": "자료실 정리", "pt-BR": "Catalogar biblioteca",
+  },
+  "library_organize:refresh_index": {
+    "zh-CN": "刷新资料库索引", "en-US": "Refresh index", "es-ES": "Actualizar índice",
+    "fr-FR": "Actualiser l'index", "de-DE": "Index aktualisieren",
+    "ja-JP": "インデックス更新", "ko-KR": "색인 새로 고침", "pt-BR": "Atualizar índice",
+  },
+  remember_personal_memory: {
+    "zh-CN": "记录学习偏好与习惯", "en-US": "Save learner memory", "es-ES": "Guardar preferencia",
+    "fr-FR": "Mémoriser le profil", "de-DE": "Lernpräferenz merken",
+    "ja-JP": "学習記憶を保存", "ko-KR": "학습 기억 저장", "pt-BR": "Salvar preferência",
+  },
+  manage_learning_task: {
+    "zh-CN": "安排练习任务", "en-US": "Manage practice task", "es-ES": "Gestionar tarea",
+    "fr-FR": "Gérer la tâche", "de-DE": "Aufgabe verwalten",
+    "ja-JP": "課題を管理", "ko-KR": "과제 관리", "pt-BR": "Gerenciar tarefa",
+  },
+  "manage_learning_task:specify_task": {
+    "zh-CN": "明确练习目标", "en-US": "Specify task", "es-ES": "Definir tarea",
+    "fr-FR": "Préciser la tâche", "de-DE": "Aufgabe festlegen",
+    "ja-JP": "課題を明確化", "ko-KR": "과제 정의", "pt-BR": "Especificar tarefa",
+  },
+  "manage_learning_task:next_task": {
+    "zh-CN": "推进下一步练习", "en-US": "Next task", "es-ES": "Siguiente tarea",
+    "fr-FR": "Tâche suivante", "de-DE": "Nächste Aufgabe",
+    "ja-JP": "次の課題へ", "ko-KR": "다음 과제", "pt-BR": "Próxima tarefa",
+  },
 };
 
 export function resolveToolActivityLabel(

@@ -158,6 +158,8 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     goalMode: turnGoalMode,
     goalText: turnGoalText,
     answerMode: answerModeOverride,
+    closedBookAssessment,
+    assessmentRevealedAnswer,
   }: {
     text: string;
     intent: "coach" | "next_task" | "review" | "plan" | "task";
@@ -179,6 +181,8 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     attachments?: MessageAttachment[];
     goalMode?: boolean;
     goalText?: string;
+    closedBookAssessment?: boolean;
+    assessmentRevealedAnswer?: boolean;
   }) => {
     if (workspaceSessionBlocked && !canConverseBeforeAdmission(trainerWorkspaceAdmission?.status, {
       text, intent, formalPlanMutation, goalMode: turnGoalMode,
@@ -273,6 +277,9 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
       contextDetail: contextDetail ?? layout.contextDetail,
       responseLanguage: layout.composerLanguage,
       answerMode: answerModeOverride ?? layout.composerAnswerMode,
+      closedBookAssessment:
+        typeof closedBookAssessment === "boolean" ? closedBookAssessment : undefined,
+      assessmentRevealedAnswer: assessmentRevealedAnswer === true ? true : undefined,
       goalMode: turnGoalMode === true,
       goalText:
         turnGoalMode === true
@@ -753,10 +760,11 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     handleVerifyCurrentFileFromCard,
     trainingHintLadderForCard,
     runLearningPrimaryAction,
+    closedBookOverride,
   } = ctx;
   const handleSubmit = async (
     confirmedActionKey?: string,
-    overrideSubmission?: { text: string; attachments?: MessageAttachment[] },
+    overrideSubmission?: { text: string; attachments?: MessageAttachment[]; closedBookAssessment?: boolean },
     options?: { steer?: boolean },
   ) => {
     // A question sent from the editor (`steer: false`) is a turn of its own,
@@ -1742,6 +1750,10 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     if (startsGoal && browserPreviewFixture) {
       startGoal(instruction.slice(0, 240));
     }
+    const effectiveClosedBookAssessment =
+      typeof overrideSubmission?.closedBookAssessment === "boolean"
+        ? overrideSubmission.closedBookAssessment
+        : closedBookOverride;
     sendTurn({
       text: capturedContext ? messageText + "\n\n" + capturedContext : messageText,
       intent,
@@ -1761,6 +1773,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       includeDiagnostics: intent === "review" ? true : undefined,
       contextDetail: intent === "review" ? "full" : undefined,
       attachments: submissionAttachments,
+      closedBookAssessment: effectiveClosedBookAssessment,
       goalMode: (turnView === "coach" || turnView === "resources") && intent === "coach" ? startsGoal || (goalMode && !goalPaused) : undefined,
       goalText: startsGoal ? instruction : undefined,
     });

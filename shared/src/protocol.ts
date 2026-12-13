@@ -133,6 +133,8 @@ export type SessionMessageRequest = {
   };
   responseLanguage?: string;
   answerMode?: "auto" | "coach-first" | "guided" | "balanced" | "direct";
+  closedBookAssessment?: boolean;
+  assessmentRevealedAnswer?: boolean;
   coachDefaults?: {
     memoryScope?: "project" | "personal" | "session";
     workingSetMode?: "focused" | "balanced" | "broad";

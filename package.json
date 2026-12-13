@@ -13,7 +13,7 @@
     "smoke": "node ./scripts/lifecycle.mjs smoke",
     "smoke:strict": "node ./scripts/lifecycle.mjs smoke --strict",
     "build": "npm run build --prefix extension/webview && node ./scripts/sync-browser-sidepanel.mjs && npm run build --prefix extension && npm run bundle:browser-capture --prefix extension && npm run verify:browser-extension:artifacts && npm run build:remote-companion --prefix extension",
-    "check": "node ./scripts/verify-no-stale-source-artifacts.mjs && node ./scripts/verify-script-syntax.mjs && node ./scripts/verify-frontend-source-size.mjs && node ./scripts/verify-webview-visible-copy.mjs && node ./scripts/verify-zh-keyed-copy-tables.mjs && node extension/scripts/verify-css-sections.mjs && node ./scripts/verify-browser-extension.mjs --source && npm run check --prefix extension/webview && npm run check --prefix extension",
+    "check": "node ./scripts/verify-no-stale-source-artifacts.mjs && node ./scripts/verify-script-syntax.mjs && node ./scripts/verify-architecture-guardrails.mjs && node ./scripts/verify-new-code-file-size.mjs && node ./scripts/verify-contract-drift.mjs && node ./scripts/verify-frontend-source-size.mjs && node ./scripts/verify-webview-visible-copy.mjs && node ./scripts/verify-zh-keyed-copy-tables.mjs && node extension/scripts/verify-css-sections.mjs && node ./scripts/verify-browser-extension.mjs --source && npm run check --prefix extension/webview && npm run check --prefix extension",
     "lint": "npm run lint --prefix extension/webview && npm run lint --prefix extension",
     "smoke:provider": "node ./scripts/provider-smoke.mjs",
     "smoke:trainer-turn": "node ./scripts/trainer-turn-smoke.mjs",
@@ -51,6 +51,8 @@
     "verify:copy-vocabulary": "node ./scripts/verify-copy-vocabulary.mjs",
     "verify:source-artifacts": "node ./scripts/verify-no-stale-source-artifacts.mjs",
     "verify:script-syntax": "node ./scripts/verify-script-syntax.mjs",
+    "verify:architecture": "node ./scripts/verify-architecture-guardrails.mjs && node ./scripts/verify-new-code-file-size.mjs",
+    "verify:contract-drift": "node ./scripts/verify-contract-drift.mjs",
     "verify:frontend-source-size": "node ./scripts/verify-frontend-source-size.mjs",
     "verify:webview-visible-copy": "node ./scripts/verify-webview-visible-copy.mjs",
     "verify:zh-keyed-copy": "node ./scripts/verify-zh-keyed-copy-tables.mjs",
@@ -68,6 +70,8 @@
   "author": "ai-yyf",
   "license": "MIT",
   "devDependencies": {
+    "openapi-fetch": "^0.17.0",
+    "openapi-typescript": "^7.13.0",
     "playwright": "1.62.1"
   }
 }

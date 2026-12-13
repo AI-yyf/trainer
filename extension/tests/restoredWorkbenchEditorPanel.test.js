@@ -22,8 +22,8 @@ const panelModulePath = path.resolve(
   'dist',
   'extension',
   'src',
-  'core',
-  'workbenchPanel.js',
+  'host',
+  'webviewHostController.js',
 );
 const fixtureHtmlPath = path.resolve(__dirname, 'fixtures', 'webview-index.html');
 

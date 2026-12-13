@@ -14,7 +14,6 @@ from ...core.models import (
     GlobalMemory,
     GlobalMemoryUpdateRequest,
     TransferPromotionScopeRequest,
-    UserProfile,
     WorkbenchSnapshot,
 )
 from ...core.telemetry import (
@@ -32,8 +31,11 @@ from ...core.usage_insights import (
 from ...core.usage_insights import (
     build_local_usage_insights,
 )
+from ...features.learning.memory.proactive_review import (
+    decide_proactive_timing,
+    evaluate_proactive_opportunity,
+)
 from ...learner_state import collect_unified_evidence
-from ...memory.proactive_review import decide_proactive_timing, evaluate_proactive_opportunity
 from ..domains.session_snapshot import current_snapshot
 from ..domains.state import DomainState, turn_memory_snapshot
 from ..domains.training import effective_response_language
@@ -102,13 +104,6 @@ def build_memory_router(runtime: TrainerRuntime, domain: DomainState) -> APIRout
             workspace_ids.append(request.workspace_id.strip())
         included = runtime.memory_service.include_workspaces_in_transfer_promotion(workspace_ids)
         return {"ok": True, "workspace_ids": included}
-
-    @router.get("/memory/profile", response_model=UserProfile | None)
-    def memory_profile(session_id: str | None = None, workspace_id: str | None = None) -> UserProfile | None:
-        resolved_workspace_id = current_workspace_id(
-            runtime, session_id=session_id, workspace_id=workspace_id
-        )
-        return runtime.memory_service.effective_profile(resolved_workspace_id)
 
     @router.get("/evidence/queue", response_model=EvidenceQueueSnapshot)
     def evidence_queue(session_id: str | None = None, workspace_id: str | None = None) -> EvidenceQueueSnapshot:

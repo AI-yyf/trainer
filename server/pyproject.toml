@@ -11,28 +11,35 @@ requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115.0",
   "uvicorn>=0.34.0",
+  "starlette>=0.40.0",
   "websockets>=14.0",
   "PyYAML>=6.0",
   "pydantic>=2.10.0",
   "pydantic-settings>=2.8.0",
   "openai>=1.79.0",
   "httpx>=0.28.1",
+  "certifi>=2024.7.4",
   "PyMuPDF>=1.25.5",
   "Pillow>=12.0.0",
   "fsrs>=6.3.1",
   "trafilatura>=2.0.0",
   "markitdown>=0.1.6",
+  "beautifulsoup4>=4.12.0",
   "tree-sitter>=0.22.0",
-  "tree-sitter-python>=0.23.0"
+  "tree-sitter-python>=0.23.0",
+  "tree-sitter-language-pack>=2.1.0",
+  "psutil>=7.0",
+  "filelock>=3.16",
+  "anyio>=4.0",
+  "yarl>=1.18",
+  "pydantic-ai-slim>=2.0.0,<2.9.0",
+  "tenacity>=9.0",
+  "tiktoken>=0.12",
 ]
 
 [project.optional-dependencies]
 build = ["pyinstaller==6.22.2"]
-# Real LSP references for the Analysis Adapter (optional: providers report
-# available=false with the reason when absent).
-analysis = ["python-lsp-server>=1.11.0"]
 dev = [
-  "python-lsp-server>=1.11.0",
   "pytest>=8.3.5",
   "pytest-asyncio>=0.24.0",
   "hypothesis>=6.131.0",
@@ -48,7 +55,7 @@ include = ["app*"]
 [tool.setuptools.package-data]
 # Package data: the subject profiles must ship with the sidecar in every
 # layout (source checkout, bundled server/app, frozen binary).
-"app.training" = ["guided_training_scenario_packs.json", "profiles/*.profile.json"]
+"app.features.learning.training" = ["guided_training_scenario_packs.json", "profiles/*.profile.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

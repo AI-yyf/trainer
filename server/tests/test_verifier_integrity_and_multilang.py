@@ -4,15 +4,15 @@ from pathlib import Path
 
 import pytest
 
-from app.evaluator.models import CheckStatus, EvaluationRequest
-from app.evaluator.service import EvaluationPipeline, SubprocessCommandRunner
-from app.evaluator.verifiers import (
+from app.features.learning.training.specs import TaskSpec
+from app.features.verify.models import CheckStatus, EvaluationRequest
+from app.features.verify.service import EvaluationPipeline, SubprocessCommandRunner
+from app.features.verify.verifiers import (
     CodeToolchainPlanner,
     LocalRubricReviewer,
     RubricItem,
     RubricSpec,
 )
-from app.training.specs import TaskSpec
 
 
 def _task_spec() -> TaskSpec:
@@ -103,22 +103,36 @@ def test_code_toolchain_planner_routes_typescript_javascript_go_rust_c_cpp(tmp_p
     assert [c.name for c in rs_cmds] == ["cargo-check", "cargo-test"]
     assert rs_cmds[0].env["CARGO_TARGET_DIR"].startswith(str(sandbox.resolve()))
 
-    # C & C++
-    c_file = sandbox / "prog.c"
-    c_file.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    # C & C++ (library files run syntax checks; files with int main() compile & run)
+    c_file = sandbox / "lib.c"
+    c_file.write_text("int add_c(int a, int b) { return a + b; }\n", encoding="utf-8")
     c_cmds = planner.plan(
         EvaluationRequest(spec=_task_spec(), target_path=str(c_file), workspace=str(sandbox))
     )
     assert [c.name for c in c_cmds] == ["c-syntax"]
     assert "-fsyntax-only" in c_cmds[0].argv
 
-    cpp_file = sandbox / "prog.cpp"
-    cpp_file.write_text("int main() { return 0; }\n", encoding="utf-8")
+    cpp_file = sandbox / "lib.cpp"
+    cpp_file.write_text("int add_cpp(int a, int b) { return a + b; }\n", encoding="utf-8")
     cpp_cmds = planner.plan(
         EvaluationRequest(spec=_task_spec(), target_path=str(cpp_file), workspace=str(sandbox))
     )
     assert [c.name for c in cpp_cmds] == ["cpp-syntax"]
     assert "-std=c++17" in cpp_cmds[0].argv
+
+    c_main = sandbox / "main.c"
+    c_main.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    c_main_cmds = planner.plan(
+        EvaluationRequest(spec=_task_spec(), target_path=str(c_main), workspace=str(sandbox))
+    )
+    assert [c.name for c in c_main_cmds] == ["c-compile", "c-run"]
+
+    cpp_main = sandbox / "main.cpp"
+    cpp_main.write_text("int main() { return 0; }\n", encoding="utf-8")
+    cpp_main_cmds = planner.plan(
+        EvaluationRequest(spec=_task_spec(), target_path=str(cpp_main), workspace=str(sandbox))
+    )
+    assert [c.name for c in cpp_main_cmds] == ["cpp-compile", "cpp-run"]
 
 
 def test_code_toolchain_planner_still_requires_sandbox_cwd(tmp_path: Path) -> None:
@@ -170,9 +184,9 @@ def test_evaluation_pipeline_executes_real_javascript_check_without_polluting_pr
 
 
 def test_default_semantic_reviewer_does_not_false_fail_when_tests_pass() -> None:
-    from app.evaluator.models import CheckResult
-    from app.evaluator.service import DefaultSemanticReviewer
-    from app.training.specs import RequirementItem
+    from app.features.learning.training.specs import RequirementItem
+    from app.features.verify.models import CheckResult
+    from app.features.verify.service import DefaultSemanticReviewer
 
     spec = TaskSpec(
         id="spec-test-1",
@@ -221,9 +235,9 @@ def test_typescript_planner_discovers_project_local_tsc(tmp_path: Path) -> None:
 
 
 def test_default_semantic_reviewer_passes_when_static_compiler_checks_pass_standalone() -> None:
-    from app.evaluator.models import CheckResult
-    from app.evaluator.service import DefaultSemanticReviewer
-    from app.training.specs import RequirementItem
+    from app.features.learning.training.specs import RequirementItem
+    from app.features.verify.models import CheckResult
+    from app.features.verify.service import DefaultSemanticReviewer
 
     spec = TaskSpec(
         id="spec-standalone-1",
@@ -260,8 +274,8 @@ def test_evaluation_pipeline_preserves_project_root_so_local_tsc_runs_in_sandbox
 ) -> None:
     import json
 
-    from app.evaluator.service import EvaluationPipeline, SubprocessCommandRunner
-    from app.training.specs import RequirementItem
+    from app.features.learning.training.specs import RequirementItem
+    from app.features.verify.service import EvaluationPipeline, SubprocessCommandRunner
 
     repo_ext_nm = Path(__file__).resolve().parents[2] / "extension" / "node_modules"
     tsc_bin = repo_ext_nm / ".bin" / "tsc"
@@ -317,5 +331,88 @@ def test_evaluation_pipeline_preserves_project_root_so_local_tsc_runs_in_sandbox
     assert bad_report.overall_status is CheckStatus.FAILED
     # Project file on disk was never modified during evaluation.
     assert good_file.read_text(encoding="utf-8") == good_code
+
+
+def test_code_toolchain_planner_discovers_native_tests_cmake_and_persistent_cache(
+    tmp_path: Path,
+) -> None:
+    planner = CodeToolchainPlanner()
+    sandbox = tmp_path / "sandbox"
+    cache_dir = tmp_path / "verifier-cache"
+
+    # Python source file discovers matching tests/test_<stem>.py
+    py_proj = sandbox / "pyproj"
+    (py_proj / "src").mkdir(parents=True)
+    (py_proj / "tests").mkdir(parents=True)
+    src_py = py_proj / "src" / "calc.py"
+    src_py.write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    test_py = py_proj / "tests" / "test_calc.py"
+    test_py.write_text("from src.calc import add\ndef test_add(): assert add(1, 2) == 3\n", encoding="utf-8")
+    py_cmds = planner.plan(
+        EvaluationRequest(spec=_task_spec(), target_path=str(src_py), workspace=str(py_proj))
+    )
+    pytest_cmd = next(c for c in py_cmds if c.name == "pytest")
+    assert str(test_py.resolve()) in pytest_cmd.argv
+
+    # JS source file discovers matching .test.mjs and package.json runner
+    js_proj = sandbox / "jsproj"
+    js_proj.mkdir(parents=True)
+    (js_proj / "package.json").write_text('{"name":"demo","scripts":{"test":"node --test"}}', encoding="utf-8")
+    src_js = js_proj / "math.mjs"
+    src_js.write_text("export const mul = (a, b) => a * b;\n", encoding="utf-8")
+    test_js = js_proj / "math.test.mjs"
+    test_js.write_text("import test from 'node:test';\n", encoding="utf-8")
+    js_cmds = planner.plan(
+        EvaluationRequest(spec=_task_spec(), target_path=str(src_js), workspace=str(js_proj))
+    )
+    assert [c.name for c in js_cmds] == ["node-check", "node-test"]
+    assert str(test_js.resolve()) in js_cmds[1].argv
+
+    # Go & Rust honor persistent cache_dir
+    go_dir = sandbox / "goapp"
+    go_dir.mkdir(parents=True)
+    (go_dir / "go.mod").write_text("module example.com/goapp\n\ngo 1.22\n", encoding="utf-8")
+    go_file = go_dir / "main.go"
+    go_file.write_text("package main\nfunc main() {}\n", encoding="utf-8")
+    go_cmds = planner.plan(
+        EvaluationRequest(
+            spec=_task_spec(),
+            target_path=str(go_file),
+            workspace=str(sandbox),
+            cache_dir=str(cache_dir),
+        )
+    )
+    assert go_cmds[0].env["GOCACHE"].startswith(str(cache_dir.resolve()))
+
+    rs_dir = sandbox / "rsapp"
+    (rs_dir / "src").mkdir(parents=True)
+    (rs_dir / "Cargo.toml").write_text("[package]\nname='r'\nversion='0.1.0'\n", encoding="utf-8")
+    (rs_dir / "src" / "lib.rs").write_text("#[test]\nfn t() {}\n", encoding="utf-8")
+    rs_main = rs_dir / "src" / "main.rs"
+    rs_main.write_text("fn main() {}\n", encoding="utf-8")
+    rs_cmds = planner.plan(
+        EvaluationRequest(
+            spec=_task_spec(),
+            target_path=str(rs_main),
+            workspace=str(sandbox),
+            cache_dir=str(cache_dir),
+        )
+    )
+    assert [c.name for c in rs_cmds] == ["cargo-check", "cargo-test"]
+    assert rs_cmds[0].env["CARGO_TARGET_DIR"].startswith(str(cache_dir.resolve()))
+
+    # CMakeLists.txt sets C++20 standard and include dir
+    cpp_dir = sandbox / "cppproj"
+    (cpp_dir / "include").mkdir(parents=True)
+    (cpp_dir / "CMakeLists.txt").write_text("set(CMAKE_CXX_STANDARD 20)\n", encoding="utf-8")
+    cpp_main = cpp_dir / "app.cpp"
+    cpp_main.write_text("int main() { return 0; }\n", encoding="utf-8")
+    cpp_cmds = planner.plan(
+        EvaluationRequest(spec=_task_spec(), target_path=str(cpp_main), workspace=str(cpp_dir))
+    )
+    assert [c.name for c in cpp_cmds] == ["cpp-compile", "cpp-run"]
+    assert "-std=c++20" in cpp_cmds[0].argv
+    assert str((cpp_dir / "include").resolve()) in cpp_cmds[0].argv
+
 
 

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import anyio.to_thread
 from fastapi import APIRouter
 
 from ...core.models import (
@@ -32,8 +34,8 @@ from ...core.workspace_scope_runtime import (
 from ...core.workspace_snapshot_overlay import (
     live_task_clean_step_candidates,
 )
-from ...training.assistance import is_independent_mastery_eligible, normalize_assistance_level
-from ...training.reliability import busy_marker
+from ...features.learning.training import assistance
+from ...features.learning.training.reliability import busy_marker
 from .._helpers import (
     contains_cjk_text,
     localized_text,
@@ -290,7 +292,7 @@ def _resolve_active_assistance_level(
     attempt = store.find_active_attempt(workspace_id, cleaned_card)
     if attempt is None:
         return "independent"
-    return normalize_assistance_level(attempt.get("assistance_level"))
+    return assistance.normalize_assistance_level(attempt.get("assistance_level"))
 
 
 def record_training_practice_evaluation(
@@ -385,7 +387,7 @@ def persist_evaluation_learning_loop(
     task = state.snapshot.current_task
     bound_to_task = bool(task and report.task_spec_id and report.task_spec_id == task.id)
     resolved_assistance = (
-        normalize_assistance_level(assistance_level)
+        assistance.normalize_assistance_level(assistance_level)
         if assistance_level is not None
         else _resolve_active_assistance_level(runtime, workspace_id, training_card_id)
     )
@@ -566,11 +568,11 @@ def advance_plan_after_evaluation(
         existing_outcomes, focus_area, failed_checks, missing_requirements
     ) + (0 if report.passed else 1)
     resolved_assistance = (
-        normalize_assistance_level(assistance_level)
+        assistance.normalize_assistance_level(assistance_level)
         if assistance_level is not None
         else _resolve_active_assistance_level(runtime, workspace_id, training_card_id)
     )
-    if report.passed and not is_independent_mastery_eligible(resolved_assistance):
+    if report.passed and not assistance.is_independent_mastery_eligible(resolved_assistance):
         stamp_verify_plan_advance(
             advanced=False,
             what="Engineering check passed with coaching assistance",
@@ -901,8 +903,74 @@ def register_core_evaluation_routes(
         runtime.save_session_state(state.session_id)
         return task
 
+    def _safe_rubric_items(raw_items: object) -> tuple[Any, ...]:
+        from ...features.verify.verifiers import RubricItem
+
+        if not isinstance(raw_items, (list, tuple)):
+            return ()
+        parsed: list[RubricItem] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            statement = str(item.get("statement") or item.get("text") or "").strip()
+            anchor = str(item.get("anchor") or "").strip()
+            if not statement or not anchor:
+                continue
+            raw_criteria = item.get("criteria")
+            if isinstance(raw_criteria, str):
+                criteria = tuple(c.strip() for c in (raw_criteria,) if c.strip())[:3]
+            elif isinstance(raw_criteria, (list, tuple)):
+                criteria = tuple(str(c).strip() for c in raw_criteria if str(c).strip())[:3]
+            else:
+                criteria = ()
+            try:
+                parsed.append(RubricItem(statement=statement, anchor=anchor, criteria=criteria))
+            except ValueError:
+                continue
+        return tuple(parsed)
+
+    async def _apply_rubric_review_to_report(
+        runtime_obj: TrainerRuntime,
+        *,
+        workspace_id: str,
+        request: EvaluateCurrentFileRequest | EvaluateSnippetRequest,
+        report: EvaluationReport,
+    ) -> EvaluationReport:
+        parsed_items = _safe_rubric_items(getattr(request, "rubric_items", None))
+        if not parsed_items:
+            return report
+        from ...features.verify.llm_judge import StructuredLLMRubricReviewer
+        from ...features.verify.models import CheckStatus
+        from ...features.verify.verifiers import RubricSpec
+
+        judge_svc = runtime_obj.workspace_provider_service(workspace_id)
+        judge_cfg = getattr(judge_svc, "_config", None) if judge_svc is not None else None
+        judge_model = str(getattr(judge_cfg, "judge_model", "") or "").strip() or None
+        rubric_review = await StructuredLLMRubricReviewer(
+            judge_svc, model=judge_model
+        ).review_async(
+            RubricSpec(
+                items=parsed_items,
+                anchor_text=str(getattr(request, "anchor_text", "") or ""),
+            ),
+            str(getattr(request, "content", "") or ""),
+        )
+        return report.model_copy(
+            update={
+                "recommendations": [
+                    *list(getattr(report, "recommendations", []) or []),
+                    f"Rubric ({rubric_review.source}): {rubric_review.summary}",
+                ],
+                **(
+                    {"passed": False}
+                    if rubric_review.status == CheckStatus.FAILED
+                    else {}
+                ),
+            }
+        )
+
     @router.post("/evaluate/current-file")
-    def evaluate_current_file(request: EvaluateCurrentFileRequest):
+    async def evaluate_current_file(request: EvaluateCurrentFileRequest):
         with scoped_turn_memory_cache():
             workspace_id = current_workspace_id(
                 runtime,
@@ -912,33 +980,48 @@ def register_core_evaluation_routes(
             state = runtime.ensure_session(request.session_id, workspace_id=workspace_id)
             request = prepare_training_file_evaluation(runtime, workspace_id, request)
             training_verification_live = True
-            training_project_root: str | None = None
             if str(request.evaluation_source or "").strip().lower() == "training":
                 training_verification_live = training_card_is_live_for_verify(
                     runtime, workspace_id, str(request.training_card_id or "")
                 )
-                workspace_payload = turn_memory_snapshot(runtime, workspace_id).workspace
-                training_project_root = (
-                    str(
-                        workspace_payload.get("canonical_project_path")
-                        or workspace_payload.get("project_path")
-                        or ""
-                    ).strip()
-                    or None
-                )
+            workspace_payload = turn_memory_snapshot(runtime, workspace_id).workspace
+            resolved_project_root = (
+                str(
+                    workspace_payload.get("canonical_project_path")
+                    or workspace_payload.get("project_path")
+                    or (runtime.resolve_workspace_path(workspace_id) or "")
+                ).strip()
+                or None
+            )
             leftover = leftover_plan_state_fields(runtime, workspace_id)
             leftover_runtime = leftover.get("leftover_runtime")
+            lib_carrier = runtime.resolve_library_carrier_root(workspace_id)
+            verifier_cache_dir = (
+                str(Path(lib_carrier) / ".trainer" / "runtime" / "verifier-cache")
+                if lib_carrier
+                else str(runtime.repository.database_path.parent / "verifier-cache")
+            )
             report = stamp_produced_workspace_record(
-                runtime.evaluator_service.evaluate_current_file(
-                    request,
-                    state.snapshot.current_task,
-                    leftover_plan=leftover.get("leftover_plan"),
-                    leftover_runtime=leftover_runtime if isinstance(leftover_runtime, dict) else {},
-                    leftover_task_title=str(leftover.get("leftover_task_title") or ""),
-                    response_language=workspace_response_language(runtime, workspace_id),
-                    project_root=training_project_root,
+                await anyio.to_thread.run_sync(
+                    partial(
+                        runtime.evaluator_service.evaluate_current_file,
+                        request,
+                        state.snapshot.current_task,
+                        leftover_plan=leftover.get("leftover_plan"),
+                        leftover_runtime=leftover_runtime if isinstance(leftover_runtime, dict) else {},
+                        leftover_task_title=str(leftover.get("leftover_task_title") or ""),
+                        response_language=workspace_response_language(runtime, workspace_id),
+                        project_root=resolved_project_root,
+                        cache_dir=verifier_cache_dir,
+                    )
                 ),
                 workspace_id,
+            )
+            report = await _apply_rubric_review_to_report(
+                runtime,
+                workspace_id=workspace_id,
+                request=request,
+                report=report,
             )
             state.snapshot.evaluation = report
             if not training_verification_live:
@@ -959,7 +1042,7 @@ def register_core_evaluation_routes(
             )
 
     @router.post("/evaluate/snippet")
-    def evaluate_snippet(request: EvaluateSnippetRequest):
+    async def evaluate_snippet(request: EvaluateSnippetRequest):
         with scoped_turn_memory_cache():
             workspace_id = current_workspace_id(
                 runtime,
@@ -991,16 +1074,32 @@ def register_core_evaluation_routes(
                 )
             leftover = leftover_plan_state_fields(runtime, workspace_id)
             leftover_runtime = leftover.get("leftover_runtime")
+            lib_carrier = runtime.resolve_library_carrier_root(workspace_id)
+            verifier_cache_dir = (
+                str(Path(lib_carrier) / ".trainer" / "runtime" / "verifier-cache")
+                if lib_carrier
+                else str(runtime.repository.database_path.parent / "verifier-cache")
+            )
             report = stamp_produced_workspace_record(
-                runtime.evaluator_service.evaluate_snippet(
-                    request,
-                    state.snapshot.current_task,
-                    leftover_plan=leftover.get("leftover_plan"),
-                    leftover_runtime=leftover_runtime if isinstance(leftover_runtime, dict) else {},
-                    leftover_task_title=str(leftover.get("leftover_task_title") or ""),
-                    response_language=workspace_response_language(runtime, workspace_id),
+                await anyio.to_thread.run_sync(
+                    partial(
+                        runtime.evaluator_service.evaluate_snippet,
+                        request,
+                        state.snapshot.current_task,
+                        leftover_plan=leftover.get("leftover_plan"),
+                        leftover_runtime=leftover_runtime if isinstance(leftover_runtime, dict) else {},
+                        leftover_task_title=str(leftover.get("leftover_task_title") or ""),
+                        response_language=workspace_response_language(runtime, workspace_id),
+                        cache_dir=verifier_cache_dir,
+                    )
                 ),
                 workspace_id,
+            )
+            report = await _apply_rubric_review_to_report(
+                runtime,
+                workspace_id=workspace_id,
+                request=request,
+                report=report,
             )
             return _finalize_evaluation_report(
                 runtime,

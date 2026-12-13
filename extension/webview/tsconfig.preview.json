@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "references": [],
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "preview",
+    "src/vite-env.d.ts"
+  ]
+}

@@ -33,9 +33,9 @@ import pytest
 from canonical_doc_fixtures import _docx_bytes, _pdf_bytes, _pptx_bytes
 from fastapi.testclient import TestClient
 
+from app.features.library.resources.canonical import read_front_matter
+from app.features.library.resources.canonical_store import managed_workspace_root
 from app.main import create_app
-from app.resources.canonical import read_front_matter
-from app.resources.canonical_store import managed_workspace_root
 from tests.client_fixtures import make_app_settings
 from tests.client_fixtures import runtime_of as _runtime
 
@@ -160,7 +160,7 @@ def test_docx_becomes_canonical_markdown_and_is_searchable(tmp_path: Path, bound
         assert not originals.exists() or not any(originals.rglob("*"))
 
         search = client.post(
-            "/resource/search",
+            "/v1/library/search",
             json={
                 "workspace_id": workspace_id,
                 "session_id": session_id,
@@ -222,7 +222,7 @@ def test_pptx_citations_point_to_slide_anchors(tmp_path: Path, bound: bool) -> N
         assert any("Slide 2 is hidden" in warning for warning in indexed["warnings"])
 
         search = client.post(
-            "/resource/search",
+            "/v1/library/search",
             json={
                 "workspace_id": workspace_id,
                 "session_id": session_id,
@@ -262,7 +262,7 @@ def test_pdf_citations_point_to_page_anchors(tmp_path: Path) -> None:
         assert indexed["page_count"] == 2
 
         search = client.post(
-            "/resource/search",
+            "/v1/library/search",
             json={
                 "workspace_id": workspace_id,
                 "session_id": session_id,
@@ -360,7 +360,7 @@ def test_import_stages_analyze_materialize_index_do_real_work(
         resource_id = upload.json()["id"]
 
         analyzed = client.post(
-            "/resource/canonicalize/analyze",
+            "/v1/library/canonicalize/analyze",
             json={"workspace_id": workspace_id, "resource_ids": [resource_id]},
         )
         assert analyzed.status_code == 200, analyzed.text
@@ -372,7 +372,7 @@ def test_import_stages_analyze_materialize_index_do_real_work(
         assert analyze_item["table_count"] == 1
 
         materialized = client.post(
-            "/resource/canonicalize/materialize",
+            "/v1/library/canonicalize/materialize",
             json={"workspace_id": workspace_id, "resource_ids": [resource_id]},
         )
         assert materialized.status_code == 200, materialized.text
@@ -455,3 +455,201 @@ def test_pdf_with_image_syncs_only_markdown_and_images_into_sandbox(
 
     # The workspace folder is the learner's code project: no library was created in it.
     assert not (workspace_root / "Trainer Library").exists()
+
+
+def _group_paths(nodes: list[dict[str, Any]]) -> set[str]:
+    """Every folder path in a ``/v1/library/groups`` tree, at any depth."""
+
+    found: set[str] = set()
+    for node in nodes:
+        found.add(str(node["path"]))
+        found |= _group_paths(list(node.get("children") or []))
+    return found
+
+
+@LAYOUTS
+def test_library_folder_groups_and_trash_run_on_the_converged_routes(
+    tmp_path: Path,
+    bound: bool,
+) -> None:
+    """Folder groups and Trash live on `/v1/library/*`; the retired legacy paths must 404."""
+
+    workspace_root = tmp_path / "workspace"
+    workspace_id = "workspace-groups"
+    workspace_root.mkdir(parents=True, exist_ok=True)
+
+    with build_client(tmp_path, bound=bound) as client:
+        started = client.post(
+            "/session/start",
+            json={
+                "workspace_id": workspace_id,
+                "workspace_name": workspace_id,
+                "workspace_path": str(workspace_root),
+                "workspace_trusted": True,
+            },
+        )
+        assert started.status_code == 200, started.text
+
+        trash = client.get("/v1/library/trash", params={"workspace_id": workspace_id})
+        assert trash.status_code == 200, trash.text
+        assert trash.json()["workspace_id"] == workspace_id
+        assert isinstance(trash.json()["items"], list)
+
+        if not bound:
+            # No library root is bound on a cold start, so folder operations must fail closed
+            # with the localized 409 instead of writing into the learner's code project.
+            unavailable = client.post(
+                "/v1/library/groups",
+                json={"workspace_id": workspace_id, "path": "course/basics"},
+            )
+            assert unavailable.status_code == 409, unavailable.text
+            assert unavailable.json()["detail"]["code"] == "library_root_unavailable"
+        else:
+            created = client.post(
+                "/v1/library/groups",
+                json={"workspace_id": workspace_id, "path": "course/basics"},
+            )
+            assert created.status_code == 200, created.text
+            assert created.json()["created"] is True
+            assert created.json()["group"]["path"] == "course/basics"
+
+            listed = client.get("/v1/library/groups", params={"workspace_id": workspace_id})
+            assert listed.status_code == 200, listed.text
+            assert "course/basics" in _group_paths(listed.json()["groups"])
+
+            renamed = client.post(
+                "/v1/library/groups/rename",
+                json={
+                    "workspace_id": workspace_id,
+                    "from": "course/basics",
+                    "to": "course/advanced",
+                },
+            )
+            assert renamed.status_code == 200, renamed.text
+            assert renamed.json()["to"] == "course/advanced"
+
+            trashed = client.request(
+                "DELETE",
+                "/v1/library/groups",
+                json={"workspace_id": workspace_id, "path": "course/advanced"},
+            )
+            assert trashed.status_code == 200, trashed.text
+
+            after = client.get("/v1/library/groups", params={"workspace_id": workspace_id})
+            assert after.status_code == 200, after.text
+            assert "course/advanced" not in _group_paths(after.json()["groups"])
+
+        # The retired legacy routes must fail loudly instead of answering from a stale copy.
+        assert client.get("/library/groups", params={"workspace_id": workspace_id}).status_code == 404
+        assert client.get("/resource/trash", params={"workspace_id": workspace_id}).status_code == 404
+
+
+@LAYOUTS
+def test_library_write_routes_run_on_the_converged_v1_paths(
+    tmp_path: Path,
+    bound: bool,
+) -> None:
+    """Organize/canonicalize/export/migration/cancel/delete/restore live on `/v1/library/*`."""
+
+    workspace_root = tmp_path / "workspace"
+    workspace_id = "workspace-library-writes"
+
+    with build_client(tmp_path, bound=bound) as client:
+        start_session(client, workspace_root, workspace_id)
+        source = workspace_root / "notes.docx"
+        source.write_bytes(_docx_bytes())
+        indexed = upload_and_index(
+            client,
+            workspace_id=workspace_id,
+            kind="docx",
+            name="Notes",
+            source=source,
+        )
+        resource_id = str(indexed["id"])
+
+        organized = client.post(
+            "/v1/library/resources/organize",
+            json={
+                "workspace_id": workspace_id,
+                "resource_id": resource_id,
+                "action": "rename",
+                "title": "Renamed Notes",
+            },
+        )
+        assert organized.status_code == 200, organized.text
+        assert organized.json()["name"] == "Renamed Notes"
+
+        analyzed = client.post(
+            "/v1/library/canonicalize/analyze",
+            json={"workspace_id": workspace_id, "resource_ids": [resource_id]},
+        )
+        assert analyzed.status_code == 200, analyzed.text
+        assert analyzed.json()["ok"] is True
+
+        materialized = client.post(
+            "/v1/library/canonicalize/materialize",
+            json={"workspace_id": workspace_id, "resource_ids": [resource_id]},
+        )
+        assert materialized.status_code == 200, materialized.text
+        assert materialized.json()["ok"] is True
+
+        rendered = client.post(
+            "/v1/library/export/render",
+            json={
+                "title": "Reply",
+                "markdown": "# hello",
+                "format": "markdown",
+                "filename": "reply.md",
+            },
+        )
+        assert rendered.status_code == 200, rendered.text
+        assert "hello" in rendered.text
+
+        exported = client.get(
+            "/v1/library/resources/export",
+            params={"workspace_id": workspace_id, "resource_id": resource_id, "format": "markdown"},
+        )
+        assert exported.status_code == 200, exported.text
+        assert exported.headers["content-type"].startswith("text/markdown")
+
+        migration = client.post(
+            "/v1/library/migration/markdown-only",
+            json={"workspace_id": workspace_id, "dry_run": True},
+        )
+        assert migration.status_code == 200, migration.text
+        assert migration.json()["dry_run"] is True
+
+        cancelled = client.post(
+            "/v1/library/organization/cancel",
+            json={"workspace_id": workspace_id},
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["workspace_id"] == workspace_id
+
+        deleted = client.post(
+            "/v1/library/resources/delete",
+            json={"workspace_id": workspace_id, "resource_id": resource_id},
+        )
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json()["removed"] is True
+
+        restored = client.post(
+            "/v1/library/resources/restore",
+            json={"workspace_id": workspace_id, "resource_id": resource_id},
+        )
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["restored"] is True
+
+        # The retired legacy routes must fail loudly instead of answering from a stale copy.
+        for legacy in (
+            "/resource/organize",
+            "/resource/canonicalize/analyze",
+            "/resource/canonicalize/materialize",
+            "/resource/export/render",
+            "/resource/md-only/migrate",
+            "/resource/organization/cancel",
+            "/resource/delete",
+            "/resource/restore",
+        ):
+            assert client.post(legacy, json={}).status_code == 404, legacy
+        assert client.get("/resource/export", params={"resource_id": resource_id}).status_code == 404

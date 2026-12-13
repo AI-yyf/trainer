@@ -33,17 +33,15 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from ...resources.browser_cookies import (
-    get_cookie_vault,
-    redact_url_secrets,
-    wrap_untrusted_web_page_context,
-)
-from ...resources.browser_fetch import clear_cdp_cookies
-from ...resources.pdf_export import (
+from ...features.library.resources.pdf_export import (
     ExportRenderError,
     parse_export_render_payload,
     render_export_bytes_async,
     safe_unicode_filename_stem,
+)
+from ...platform.http_safe import (
+    redact_url_secrets,
+    wrap_untrusted_web_page_context,
 )
 from ..runtime import TrainerRuntime
 from .browser import _browser_bridge, _require_browser_credential, sidecar_runtime_metadata
@@ -51,8 +49,9 @@ from .provider import generate_skill_draft
 
 logger = logging.getLogger(__name__)
 
-# Kept as documentation of the invariant the allowlist enforces: these never
-# travel on the browser lane, whatever a caller puts in the body.
+# Kept as documentation of the invariant the allowlist enforces: sensitive
+# host/filesystem/provider/evaluator fields (including ``intent="review"``)
+# never travel on the browser lane, whatever a caller puts in the body.
 _BROWSER_FORBIDDEN_FIELDS = frozenset(
     {
         "provider",
@@ -60,7 +59,6 @@ _BROWSER_FORBIDDEN_FIELDS = frozenset(
         "providerConfig",
         "api_key",
         "apiKey",
-        "intent",
         "current_file",
         "currentFile",
         "workspace_path",
@@ -80,9 +78,10 @@ _MAX_ID_CHARS = 200
 _MAX_NESTING_DEPTH = 4
 _MAX_LIST_ITEMS = 50
 _MAX_STRING_CHARS = 32_000
+_MAX_IMAGE_BASE64_CHARS = 240_000
+_MAX_IMAGE_DECODED_BYTES = 180_000
 _LANGUAGE_TAG_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
 _SAFE_RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,127}$")
-_SAFE_SKILL_ID_RE = re.compile(r"^\$?[A-Za-z0-9][A-Za-z0-9._:@+-]{0,127}$")
 _PAGE_CONTEXT_LIMITS = {
     "url": 2048,
     "title": 240,
@@ -91,7 +90,8 @@ _PAGE_CONTEXT_LIMITS = {
     "text": 24_000,
 }
 _ALLOWED_RESOURCE_MODES = frozenset({"locate", "analyze", "download", "organize", "cards"})
-_ALLOWED_ANSWER_MODES = frozenset({"auto", "guided", "direct"})
+_ALLOWED_ANSWER_MODES = frozenset({"auto", "guided", "balanced", "direct"})
+_ALLOWED_BROWSER_INTENTS = frozenset({"coach", "plan", "task", "next_task"})
 _ALLOWED_IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"})
 
 # Exactly what the side panel sends on each lane route. Anything else in the
@@ -99,65 +99,10 @@ _ALLOWED_IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/jpg", "image
 _MESSAGE_FIELDS = ("session_id", "message", "response_language", "stream_id", "request_id")
 _CANCEL_FIELDS = ("session_id", "stream_id", "request_id")
 _STEER_FIELDS = ("session_id", "stream_id", "request_id", "message")
-_TRAINING_FIELDS: dict[str, tuple[str, ...]] = {
-    "/training/attempt/start": ("card_id", "session_id"),
-    "/training/attempt/update": (
-        "attempt_id",
-        "card_id",
-        "answer_draft",
-        "assistance_level",
-        "assistanceLevel",
-    ),
-    "/training/attempt/evidence": (
-        "attempt_id",
-        "artifact_hash",
-        "result",
-        "runner_version",
-        "execution_location",
-        "limitations",
-    ),
-    "/training/flashcard/answer": (
-        "card_id",
-        "learner_answer",
-        "selected_option_index",
-        "selectedOptionIndex",
-        "selected_option_indices",
-        "selectedOptionIndices",
-        "fill_blank_answers",
-        "fillBlankAnswers",
-        "sort_order",
-        "sortOrder",
-        "assistance_level",
-        "assistanceLevel",
-    ),
-    "/training/practice-return": (
-        "card_id",
-        "passed",
-        "summary",
-        "next_step",
-        "focus_area",
-        "evidence_source",
-        "assistance_level",
-        "assistanceLevel",
-    ),
-    # Starting a card is what turns a freshly minted candidate into the
-    # practice in front of the learner. Without this lane the browser panel
-    # could generate a card that it then has no way to show.
-    "/training/card/library": (
-        "card_id",
-        "action",
-        "prompt",
-        "acceptance_criteria",
-    ),
-}
-
 _RESOURCE_SEARCH_FIELDS = (
     "session_id",
     "query",
     "top_k",
-    "project_scope",
-    "project_id",
-    "workspace_only",
     "trust_state",
     "file_type",
     "source_type",
@@ -187,19 +132,6 @@ _USER_PROFILE_FIELDS = (
     "customSkills",
 )
 _USER_SKILL_LIST_FIELDS = ("session_id", "sessionId", "skills", "customSkills", "custom_skills")
-_USER_SKILL_UPSERT_FIELDS = (
-    "session_id",
-    "sessionId",
-    "skill",
-    "id",
-    "trigger",
-    "title",
-    "detail",
-    "prompt",
-    "keywords",
-    "created_at",
-    "createdAt",
-)
 _USER_MEMORY_CREATE_FIELDS = (
     "kind",
     "scope",
@@ -233,22 +165,7 @@ _USER_MEMORY_CONFIRM_FIELDS = (
     "session_id",
     "sessionId",
 )
-_USER_MEMORY_SUPERSEDE_FIELDS = (
-    "content",
-    "kind",
-    "title",
-    "scope",
-    "evidence_summary",
-    "evidenceSummary",
-    "provenance",
-    "confidence",
-    "source_workspace_id",
-    "sourceWorkspaceId",
-    "source_session_id",
-    "sourceSessionId",
-)
 _USER_SOUL_FIELDS = ("content", "session_id", "sessionId")
-_GLOBAL_MEMORY_FIELDS = ("session_id", "sessionId", "preferences", "long_term_goals", "longTermGoals")
 _COACH_SETTINGS_FIELDS = (
     "session_id",
     "sessionId",
@@ -291,16 +208,30 @@ _GENERATE_CARD_FIELDS = (
     "response_language",
     "request_id",
 )
-_CARD_STATUS_FIELDS = (
-    "card_id",
-    "new_status",
-    "reason",
-    "request_id",
-    "idempotency_key",
-    "revision",
-)
 _RESOURCE_ORGANIZE_FIELDS = ("session_id", "resource_id", "action", "title", "tags", "group")
 _RESOURCE_ID_ONLY_FIELDS = ("session_id", "resource_id")
+# `op` -> (upstream path, the fields that op may send). One allowlist per op: a
+# union would let a caller hand `attempt_id` to `start`. `op` is in no allowlist,
+# so `_browser_payload` drops it before the in-process proxy hop.
+_TRAINING_ATTEMPT_OPS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "start": ("/training/attempt/start", ("card_id", "session_id")),
+    "update": ("/training/attempt/update", ("attempt_id", "card_id", "answer_draft", "assistance_level", "assistanceLevel")),
+    "evidence": ("/training/attempt/evidence", ("attempt_id", "artifact_hash", "result", "runner_version", "execution_location", "limitations")),
+}
+# `library` starts a card, which is what turns a freshly minted candidate into the
+# practice in front of the learner; without it the browser panel could generate a
+# card that it then has no way to show.
+_TRAINING_CARD_OPS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "library": ("/training/card/library", ("card_id", "action", "prompt", "acceptance_criteria")),
+    "generate": ("/training/generate-card", _GENERATE_CARD_FIELDS),
+    "flashcard_answer": ("/training/flashcard/answer", ("card_id", "learner_answer", "selected_option_index", "selectedOptionIndex", "selected_option_indices", "selectedOptionIndices", "fill_blank_answers", "fillBlankAnswers", "sort_order", "sortOrder", "assistance_level", "assistanceLevel")),
+    "practice_return": ("/training/practice-return", ("card_id", "passed", "summary", "next_step", "focus_area", "evidence_source", "assistance_level", "assistanceLevel")),
+}
+_RESOURCE_WRITE_OPS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "delete": ("/v1/library/resources/delete", _RESOURCE_ID_ONLY_FIELDS),
+    "restore": ("/v1/library/resources/restore", _RESOURCE_ID_ONLY_FIELDS),
+    "organize": ("/v1/library/resources/organize", _RESOURCE_ORGANIZE_FIELDS),
+}
 
 
 def _redacted_workspace_provider(runtime: TrainerRuntime, workspace_id: str) -> dict[str, Any]:
@@ -382,7 +313,7 @@ def _build_inprocess_scope(
 ) -> dict[str, Any]:
     """Construct a minimal in-process ASGI HTTP scope for direct app dispatch
     (zero httpx.AsyncClient / ASGITransport self-proxy overhead)."""
-    headers: list[tuple[bytes, bytes]] = []
+    headers: list[tuple[bytes, bytes]] = [(b"host", b"127.0.0.1")]
     if include_content_type:
         headers.append((b"content-type", b"application/json"))
         headers.append((b"content-length", str(len(body)).encode("ascii")))
@@ -406,16 +337,39 @@ def _build_inprocess_scope(
     }
 
 
+async def _read_bounded_body(
+    request: Request,
+    max_bytes: int,
+    *,
+    code: str,
+    message: str,
+) -> bytes:
+    raw_content_length = request.headers.get("content-length")
+    if raw_content_length:
+        try:
+            if int(raw_content_length) > max_bytes:
+                raise HTTPException(status_code=413, detail={"code": code, "message": message})
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail={"code": code, "message": message})
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 async def _read_json_object(request: Request) -> dict[str, Any]:
-    raw = await request.body()
-    if len(raw) > _MAX_BODY_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail={
-                "code": "browser_payload_too_large",
-                "message": "The browser request body is too large.",
-            },
-        )
+    raw = await _read_bounded_body(
+        request,
+        _MAX_BODY_BYTES,
+        code="browser_payload_too_large",
+        message="The browser request body is too large.",
+    )
     try:
         body = json.loads(raw)
     except (ValueError, UnicodeDecodeError):
@@ -526,7 +480,12 @@ def _clean_safe_resource_ids(raw: Any, *, limit: int = 12) -> list[str]:
     return cleaned
 
 
-def _apply_browser_coaching_fields(payload: dict[str, Any], body: dict[str, Any]) -> None:
+def _apply_browser_coaching_fields(
+    payload: dict[str, Any],
+    body: dict[str, Any],
+    *,
+    strict_attachments: bool = False,
+) -> None:
     """Attach strictly validated coaching & library-grounding fields onto a
     browser chat message without permitting ``review`` evaluator execution or
     local filesystem references."""
@@ -560,14 +519,19 @@ def _apply_browser_coaching_fields(payload: dict[str, Any], body: dict[str, Any]
     if raw_answer_mode in _ALLOWED_ANSWER_MODES:
         payload["answer_mode"] = raw_answer_mode
 
+    raw_chat_intent = str(body.get("intent") or "").strip().lower()
+    if raw_chat_intent in _ALLOWED_BROWSER_INTENTS:
+        payload["intent"] = raw_chat_intent
+
     if body.get("goal_mode") is True or body.get("goalMode") is True:
         payload["goal_mode"] = True
         goal_text = str(body.get("goal_text") or body.get("goalText") or "").strip()[:300]
         if goal_text:
             payload["goal_text"] = goal_text
 
-    if body.get("closed_book_assessment") is True or body.get("closedBookAssessment") is True:
-        payload["closed_book_assessment"] = True
+    raw_closed_book = body.get("closed_book_assessment") if "closed_book_assessment" in body else body.get("closedBookAssessment")
+    if isinstance(raw_closed_book, bool):
+        payload["closed_book_assessment"] = raw_closed_book
     if body.get("assessment_revealed_answer") is True or body.get("assessmentRevealedAnswer") is True:
         payload["assessment_revealed_answer"] = True
 
@@ -582,13 +546,25 @@ def _apply_browser_coaching_fields(payload: dict[str, Any], body: dict[str, Any]
             data_b64 = str(item.get("data_base64") or item.get("dataBase64") or "").strip()
             if kind != "image" or mime_type not in _ALLOWED_IMAGE_MIMES or not data_b64:
                 continue
-            if len(data_b64) > 240_000:
+            if len(data_b64) > _MAX_IMAGE_BASE64_CHARS:
+                if strict_attachments:
+                    raise HTTPException(
+                        status_code=413,
+                        detail={"code": "attachment_too_large", "message": "Image attachment exceeds the 180 KB browser limit."},
+                    )
                 continue
             try:
                 decoded = base64.b64decode(data_b64, validate=True)
             except (ValueError, binascii.Error):
                 continue
-            if not decoded or len(decoded) > 180_000:
+            if not decoded:
+                continue
+            if len(decoded) > _MAX_IMAGE_DECODED_BYTES:
+                if strict_attachments:
+                    raise HTTPException(
+                        status_code=413,
+                        detail={"code": "attachment_too_large", "message": "Image attachment exceeds the 180 KB browser limit."},
+                    )
                 continue
             att: dict[str, str] = {
                 "id": str(item.get("id") or f"img-{idx + 1}").strip()[:64],
@@ -763,7 +739,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         payload = _normalize_message_payload(
             _browser_payload(workspace_id, body, _MESSAGE_FIELDS + ("page_context", "pageContext"))
         )
-        _apply_browser_coaching_fields(payload, body)
+        _apply_browser_coaching_fields(payload, body, strict_attachments=True)
         if stream:
             payload["stream"] = True
         if "use_agent_loop" not in payload:
@@ -806,10 +782,42 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             credential = _require_browser_credential(runtime, request)
             body = await _read_json_object(request)
             payload = _browser_payload(credential.workspace_id, body, allowed)
-            upstream_method = "POST" if upstream_path == "/memory/global" else request.method.upper()
-            return await dispatch_json(request, method=upstream_method, path=upstream_path, payload=payload)
+            return await dispatch_json(
+                request, method=request.method.upper(), path=upstream_path, payload=payload
+            )
 
         add_routes(browser_path, handler, methods, name)
+
+    def register_action_body(
+        browser_path: str,
+        operations: dict[str, tuple[str, tuple[str, ...]]],
+        *,
+        name: str,
+    ) -> None:
+        """One POST route that dispatches on a body ``op`` to a per-op upstream lane.
+
+        The credential is checked before ``op``, so an unauthenticated call is a
+        401 rather than a 422 about the op. An unknown ``op`` is rejected here
+        instead of being forwarded, and every op keeps its own field allowlist.
+        """
+
+        async def handler(request: Request) -> JSONResponse:
+            credential = _require_browser_credential(runtime, request)
+            body = await _read_json_object(request)
+            op = str(body.get("op") or "").strip() if isinstance(body, dict) else ""
+            target = operations.get(op)
+            if target is None:
+                detail = {"code": "unknown_op", "message": f"Unknown op for {browser_path}."}
+                return JSONResponse({"detail": detail}, status_code=422)
+            upstream_path, allowed = target
+            payload = _browser_payload(credential.workspace_id, body, allowed)
+            return await dispatch_json(request, method="POST", path=upstream_path, payload=payload)
+
+        router.add_api_route(browser_path, handler, methods=["POST"], name=name)
+
+    register_action_body("/training/attempts", _TRAINING_ATTEMPT_OPS, name="browser_chat_training_attempts")
+    register_action_body("/training/cards", _TRAINING_CARD_OPS, name="browser_chat_training_cards")
+    register_action_body("/resource/write", _RESOURCE_WRITE_OPS, name="browser_chat_resource_write")
 
     @router.get("/bootstrap")
     async def browser_chat_bootstrap(
@@ -976,13 +984,9 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         )
 
     for browser_path, upstream_path, pass_ws, name in (
-        ("/library/groups", "/library/groups", True, "browser_chat_library_groups"),
-        ("/resource/trash", "/resource/trash", True, "browser_chat_resource_trash"),
+        ("/library/groups", "/v1/library/groups", True, "browser_chat_library_groups"),
         ("/sessions", "/session/list", True, "browser_chat_sessions"),
         ("/user/profile", "/user/profile", False, "browser_chat_user_profile"),
-        ("/user/skills", "/user/skills", False, "browser_chat_user_skills"),
-        ("/user/soul", "/user/soul", True, "browser_chat_user_soul"),
-        ("/memory/global", "/memory/global", False, "browser_chat_memory_global"),
     ):
         register_simple_get(
             browser_path,
@@ -991,76 +995,42 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             name=name,
         )
 
+    @router.post("/resource/search")
+    async def browser_chat_resource_search(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        payload = _browser_payload(credential.workspace_id, body, _RESOURCE_SEARCH_FIELDS)
+        payload["workspace_only"] = True
+        return await dispatch_json(request, method="POST", path="/v1/library/search", payload=payload)
+
     for browser_path, methods, upstream_path, allowed, name in (
         ("/goal/action", ["POST"], "/goal/action", _GOAL_ACTION_FIELDS, "browser_chat_goal_action"),
         (
-            "/resource/search",
-            ["POST"],
-            "/resource/search",
-            _RESOURCE_SEARCH_FIELDS,
-            "browser_chat_resource_search",
-        ),
-        (
             "/library/groups",
             ["POST"],
-            "/library/groups",
+            "/v1/library/groups",
             ("session_id", "path"),
             "browser_chat_library_create_group",
         ),
         (
             "/library/groups/rename",
             ["POST"],
-            "/library/groups/rename",
+            "/v1/library/groups/rename",
             ("session_id", "path", "new_path", "newPath", "from", "to"),
             "browser_chat_library_rename_group",
         ),
         (
             "/library/groups",
             ["DELETE"],
-            "/library/groups",
+            "/v1/library/groups",
             ("session_id", "path"),
             "browser_chat_library_delete_group",
-        ),
-        (
-            "/resource/organize",
-            ["POST"],
-            "/resource/organize",
-            _RESOURCE_ORGANIZE_FIELDS,
-            "browser_chat_resource_organize",
-        ),
-        (
-            "/resource/delete",
-            ["POST"],
-            "/resource/delete",
-            _RESOURCE_ID_ONLY_FIELDS,
-            "browser_chat_resource_delete",
-        ),
-        (
-            "/resource/restore",
-            ["POST"],
-            "/resource/restore",
-            _RESOURCE_ID_ONLY_FIELDS,
-            "browser_chat_resource_restore",
-        ),
-        (
-            "/training/generate-card",
-            ["POST"],
-            "/training/generate-card",
-            _GENERATE_CARD_FIELDS,
-            "browser_chat_generate_card",
-        ),
-        (
-            "/training/card-status",
-            ["POST"],
-            "/training/card-status",
-            _CARD_STATUS_FIELDS,
-            "browser_chat_card_status",
         ),
         ("/cancel", ["POST"], "/stream/cancel", _CANCEL_FIELDS, "browser_chat_cancel"),
         ("/steer", ["POST"], "/session/steer", _STEER_FIELDS, "browser_chat_steer"),
         (
             "/user/profile",
-            ["PUT", "PATCH"],
+            ["PUT"],
             "/user/profile",
             _USER_PROFILE_FIELDS,
             "browser_chat_update_user_profile",
@@ -1072,21 +1042,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             _USER_SKILL_LIST_FIELDS,
             "browser_chat_put_user_skills",
         ),
-        (
-            "/user/skills",
-            ["POST"],
-            "/user/skills",
-            _USER_SKILL_UPSERT_FIELDS,
-            "browser_chat_upsert_user_skill",
-        ),
         ("/user/soul", ["PUT"], "/user/soul", _USER_SOUL_FIELDS, "browser_chat_update_user_soul"),
-        (
-            "/memory/global",
-            ["POST", "PUT"],
-            "/memory/global",
-            _GLOBAL_MEMORY_FIELDS,
-            "browser_chat_update_memory_global",
-        ),
         (
             "/memory/settings",
             ["POST"],
@@ -1094,10 +1050,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             _COACH_SETTINGS_FIELDS,
             "browser_chat_memory_settings",
         ),
-        *[
-            (lane_path, ["POST"], lane_path, lane_allowed, None)
-            for lane_path, lane_allowed in _TRAINING_FIELDS.items()
-        ],
     ):
         register_simple_body(
             browser_path,
@@ -1169,16 +1121,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             },
         )
 
-    @router.get("/history")
-    async def browser_chat_history(request: Request, session_id: str) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        return await dispatch_json(
-            request,
-            method="GET",
-            path="/session/history",
-            params={"workspace_id": credential.workspace_id, "session_id": session_id},
-        )
-
     @router.post("/message")
     async def browser_chat_message(request: Request) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
@@ -1240,43 +1182,47 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
                     logger.debug("Browser chat upstream task cleanup failed: %s", exc)
 
         status_code = 500
-        first = await queue.get()
-        if isinstance(first, Exception):
-            await _cleanup_upstream()
-            return JSONResponse({"detail": "Browser chat stream failed."}, status_code=500)
-        if isinstance(first, dict) and first.get("type") == "http.response.start":
-            status_code = int(first.get("status", 200))
-        elif first is None:
-            await _cleanup_upstream()
-            return JSONResponse({"detail": "Browser chat stream ended unexpectedly."}, status_code=502)
-
-        if status_code >= 400:
-            error_chunks: list[bytes] = []
-            try:
-                while True:
-                    item = await queue.get()
-                    if item is None or isinstance(item, Exception):
-                        break
-                    if item.get("type") == "http.response.body":
-                        chunk = item.get("body") or b""
-                        if chunk:
-                            error_chunks.append(bytes(chunk))
-                        if not item.get("more_body", False):
-                            break
-            finally:
+        try:
+            first = await queue.get()
+            if isinstance(first, Exception):
                 await _cleanup_upstream()
-            raw_error_text = b"".join(error_chunks).decode("utf-8", errors="replace").strip()
-            if raw_error_text:
+                return JSONResponse({"detail": "Browser chat stream failed."}, status_code=500)
+            if isinstance(first, dict) and first.get("type") == "http.response.start":
+                status_code = int(first.get("status", 200))
+            elif first is None:
+                await _cleanup_upstream()
+                return JSONResponse({"detail": "Browser chat stream ended unexpectedly."}, status_code=502)
+
+            if status_code >= 400:
+                error_chunks: list[bytes] = []
                 try:
-                    parsed_error = json.loads(raw_error_text)
-                    if isinstance(parsed_error, dict):
-                        return JSONResponse(parsed_error, status_code=status_code)
-                except ValueError:
-                    pass
-            return JSONResponse(
-                {"detail": raw_error_text or "Browser chat stream failed."},
-                status_code=status_code,
-            )
+                    while True:
+                        item = await queue.get()
+                        if item is None or isinstance(item, Exception):
+                            break
+                        if item.get("type") == "http.response.body":
+                            chunk = item.get("body") or b""
+                            if chunk:
+                                error_chunks.append(bytes(chunk))
+                            if not item.get("more_body", False):
+                                break
+                finally:
+                    await _cleanup_upstream()
+                raw_error_text = b"".join(error_chunks).decode("utf-8", errors="replace").strip()
+                if raw_error_text:
+                    try:
+                        parsed_error = json.loads(raw_error_text)
+                        if isinstance(parsed_error, dict):
+                            return JSONResponse(parsed_error, status_code=status_code)
+                    except ValueError:
+                        pass
+                return JSONResponse(
+                    {"detail": raw_error_text or "Browser chat stream failed."},
+                    status_code=status_code,
+                )
+        except BaseException:
+            await _cleanup_upstream()
+            raise
 
         async def body_stream():
             try:
@@ -1323,17 +1269,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
 
         add_routes(browser_path, handler, methods, name)
 
-    @router.delete("/user/skills/{skill_id}")
-    async def browser_chat_delete_user_skill(request: Request, skill_id: str) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        safe_skill_id = _safe_opaque_path_id(skill_id, "skill_id", pattern=_SAFE_SKILL_ID_RE)
-        return await dispatch_json(
-            request,
-            method="DELETE",
-            path=f"/user/skills/{safe_skill_id}",
-            params={"workspace_id": credential.workspace_id},
-        )
-
     @router.get("/user/memory")
     async def browser_chat_list_user_memory(
         request: Request,
@@ -1368,9 +1303,8 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         return await dispatch_json(request, method="POST", path="/user/memory", payload=payload)
 
     for b_path, b_methods, suffix, allowed, b_name in (
-        ("/user/memory/{memory_id}", ["PATCH", "PUT"], "", _USER_MEMORY_UPDATE_FIELDS, "browser_chat_update_user_memory"),
+        ("/user/memory/{memory_id}", ["PATCH"], "", _USER_MEMORY_UPDATE_FIELDS, "browser_chat_update_user_memory"),
         ("/user/memory/{memory_id}/confirm", ["POST"], "/confirm", _USER_MEMORY_CONFIRM_FIELDS, "browser_chat_confirm_user_memory"),
-        ("/user/memory/{memory_id}/supersede", ["POST"], "/supersede", _USER_MEMORY_SUPERSEDE_FIELDS, "browser_chat_supersede_user_memory"),
     ):
         register_memory_id_body(b_path, b_methods, suffix, allowed, name=b_name)
 
@@ -1412,36 +1346,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         params: dict[str, Any] = {"limit": limit, **({"domain": domain} if domain is not None else {})}
         return await dispatch_json(request, method="GET", path="/user/capability", params=params)
 
-    @router.get("/cookies/status")
-    async def browser_chat_cookies_status(request: Request) -> JSONResponse:
-        """Return cookie domain summary (never secret values or names) to the paired Side Panel."""
-        _require_browser_credential(runtime, request)
-        return JSONResponse(dict(get_cookie_vault().status()))
-
-    @router.delete("/cookies")
-    async def browser_chat_clear_cookies(
-        request: Request,
-        domain: str | None = None,
-    ) -> JSONResponse:
-        """Clear imported login cookies from the paired Side Panel."""
-        _require_browser_credential(runtime, request)
-        clean_domain = str(domain or "").strip() or None
-        vault = get_cookie_vault()
-        summary, _cleared, cdp_cleared = await asyncio.to_thread(
-            vault.clear_and_sync_cdp,
-            domain=clean_domain,
-            clear_fn=clear_cdp_cookies,
-        )
-        latest_status = vault.status()
-        return JSONResponse(
-            {
-                **summary,
-                "cdp_cleared": bool(cdp_cleared),
-                "total_count": latest_status.get("total_count", 0),
-                "domains": latest_status.get("domains", []),
-            }
-        )
-
     @router.get("/resource/export")
     async def browser_chat_resource_export(
         request: Request,
@@ -1480,12 +1384,12 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
     async def browser_chat_export_render(request: Request) -> Response:
         """Render a coach reply or conversation session to Markdown or PDF for the paired Side Panel."""
         _require_browser_credential(runtime, request)
-        raw = await request.body()
-        if len(raw) > 2 * 1024 * 1024:
-            raise HTTPException(
-                status_code=413,
-                detail={"code": "browser_payload_too_large", "message": "Export payload exceeds 2 MiB."},
-            )
+        raw = await _read_bounded_body(
+            request,
+            2 * 1024 * 1024,
+            code="browser_payload_too_large",
+            message="Export payload exceeds 2 MiB.",
+        )
         try:
             body = json.loads(raw.decode("utf-8"))
         except ValueError as exc:
@@ -1559,15 +1463,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
                 detail="Skill generation failed. Try again.",
             ) from exc
         return JSONResponse(draft, status_code=200)
-
-    @router.post("/open-login-profile")
-    async def browser_chat_open_login_profile(request: Request) -> JSONResponse:
-        """Open the dedicated local Trainer browser login window for the paired workspace."""
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        url = str(body.get("url") or "").strip()[:2048]
-        payload: dict[str, Any] = {"workspace_id": credential.workspace_id, **({"url": url} if url else {})}
-        return await dispatch_json(request, method="POST", path="/browser/profile/open", payload=payload)
 
     return router
 

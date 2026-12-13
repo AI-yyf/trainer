@@ -20,7 +20,7 @@ const path = require('node:path');
 const { loadWithVscodeMock } = require('./helpers/loadWithVscodeMock');
 
 const extensionRoot = path.resolve(__dirname, '..');
-const bridgePath = path.join(extensionRoot, 'dist', 'extension', 'src', 'core', 'webviewBridge.js');
+const bridgePath = path.join(extensionRoot, 'dist', 'extension', 'src', 'host', 'webviewHostController.js');
 const registryPath = path.join(extensionRoot, 'dist', 'extension', 'src', 'core', 'commandRegistry.js');
 const sessionPath = path.join(extensionRoot, 'dist', 'extension', 'src', 'commands', 'sessionCommands.js');
 const { patchHostState } = require(path.join(extensionRoot, 'dist', 'extension', 'src', 'core', 'workbenchData.js'));

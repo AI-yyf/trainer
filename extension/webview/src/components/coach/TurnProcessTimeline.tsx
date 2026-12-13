@@ -64,7 +64,11 @@ function projectFileRefForActivity(activity: TrainerToolActivity): FileReference
 }
 
 function libraryFileRefForActivity(activity: TrainerToolActivity): FileReference | undefined {
-  if (activity.name !== "library_write" && activity.name !== "library_read") {
+  if (
+    activity.name !== "library_write" &&
+    activity.name !== "library_read" &&
+    activity.name !== "save_lecture_note"
+  ) {
     return undefined;
   }
   const result =
@@ -236,7 +240,13 @@ function ToolInlineKindGlyph({
       </span>
     );
   }
-  if (/\.[a-z0-9]{1,6}$/i.test(target) || activity.name === "project_read" || activity.name === "library_read" || activity.name === "library_write") {
+  if (
+    /\.[a-z0-9]{1,6}$/i.test(target) ||
+    activity.name === "project_read" ||
+    activity.name === "library_read" ||
+    activity.name === "library_write" ||
+    activity.name === "save_lecture_note"
+  ) {
     return (
       <span className="turn-timeline__kind-icon" aria-hidden="true">
         <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">

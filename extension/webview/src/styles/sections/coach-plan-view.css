@@ -324,13 +324,6 @@
   font-weight: 400;
 }
 
-@media (max-width: 380px) {
-  .resources-library-hero {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-}
-
 @media (max-width: 420px) {
   .coach-plan-view__now-card,
 .coach-plan-view__read-rail-item {
@@ -687,7 +680,6 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-
 
 /* r1-g1-0: the demoted evidence-review action renders as a quiet secondary
    link directly under the 下一步 primary action. */

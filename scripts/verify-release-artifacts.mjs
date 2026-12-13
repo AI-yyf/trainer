@@ -41,9 +41,9 @@ export function verifyReleaseArtifacts({ directory, ref, commit }) {
     const entries = readZipEntries(archive);
     const browserCaptureReport = inspectBrowserCaptureVsixContents({
       entryNames: [...entries.keys()],
-      bundleEntries: BROWSER_CAPTURE_REQUIRED_ENTRIES.map(
-        (relative) => `browser-capture/${relative}`,
-      ),
+      bundleEntries: BROWSER_CAPTURE_REQUIRED_ENTRIES
+        .filter((relative) => !relative.startsWith("sidepanel/"))
+        .map((relative) => `browser-capture/${relative}`),
     });
     if (browserCaptureReport.errors.length) {
       throw new Error(browserCaptureReport.errors.join("\n"));

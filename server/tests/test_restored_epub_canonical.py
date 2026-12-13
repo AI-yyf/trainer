@@ -108,7 +108,7 @@ def test_epub_becomes_canonical_markdown_with_tables_images_and_math(
         assert (markdown_path.parent / "assets").is_dir()
 
         search = client.post(
-            "/resource/search",
+            "/v1/library/search",
             json={
                 "workspace_id": workspace_id,
                 "session_id": session_id,

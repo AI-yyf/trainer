@@ -17,11 +17,19 @@ export function resolveWebviewCommand(
   message: TrainerWebviewMessage,
 ): ResolvedWebviewCommand | undefined {
   switch (message.type) {
-    case 'command/execute':
+        case 'command/execute': {
+      const cmdPayload = message.payload.payload;
+      if (message.payload.commandId === COMMAND_IDS.uploadResource) {
+        return {
+          commandId: message.payload.commandId,
+          payload: stripWebviewFilePaths(cmdPayload),
+        };
+      }
       return {
         commandId: message.payload.commandId,
-        payload: message.payload.payload,
+        payload: cmdPayload,
       };
+    }
     case 'settings/primeProviderModels':
       return { commandId: COMMAND_IDS.primeProviderModels };
     case 'session/sendMessage':
@@ -48,7 +56,10 @@ export function resolveWebviewCommand(
     case 'task/next':
       return { commandId: COMMAND_IDS.nextTask };
     case 'resource/upload':
-      return { commandId: COMMAND_IDS.uploadResource, payload: message.payload };
+      return {
+        commandId: COMMAND_IDS.uploadResource,
+        payload: stripWebviewFilePaths(message.payload),
+      };
     case 'resource/open':
       return {
         commandId: COMMAND_IDS.openResource,
@@ -61,4 +72,13 @@ export function resolveWebviewCommand(
     default:
       return undefined;
   }
+}
+
+function stripWebviewFilePaths(payload: unknown): Record<string, unknown> {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { __fromWebview: true };
+  }
+  const rest = { ...(payload as Record<string, unknown>) };
+  delete rest.filePaths;
+  return { ...rest, __fromWebview: true };
 }

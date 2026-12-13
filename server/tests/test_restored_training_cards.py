@@ -42,10 +42,10 @@ from app.core.workspace_scope_runtime import (
     apply_live_training_mint_to_card,
     leftover_formal_training_labels,
 )
-from app.memory.models import MasteryRecord, WeaknessRecord, utc_now
-from app.memory.review_scheduler import ReviewRating, ReviewScheduler
-from app.memory.service import StructuredMemoryService
-from app.training.card_generator import (
+from app.features.learning.memory.models import MasteryRecord, WeaknessRecord, utc_now
+from app.features.learning.memory.review_scheduler import ReviewRating, ReviewScheduler
+from app.features.learning.memory.service import StructuredMemoryService
+from app.features.learning.training.card_generator import (
     CardGenerationProviderFailure,
     CardGenerationService,
     CardGenerationStreamError,
@@ -54,7 +54,7 @@ from app.training.card_generator import (
     _has_expected_card_language,
     _parse_llm_json,
 )
-from app.training.fsrs_scheduler import FSRSTrainerCardScheduler, TrainingRating
+from app.features.learning.training.fsrs_scheduler import FSRSTrainerCardScheduler, TrainingRating
 
 # ---------------------------------------------------------------------------
 # Restored from test_card_generator.py (commit df0a3e2a^)
@@ -1350,7 +1350,7 @@ class TestCardGenerationStreamingTruth(unittest.TestCase):
         self.assertTrue(failures[0].payload_ref["recoverable"])
         self.assertTrue(failures[0].payload_ref["retryable"])
 
-    def test_guided_pack_stream_does_not_call_the_provider(self) -> None:
+    def test_unverified_resource_stream_fails_closed_while_conversation_gap_uses_llm(self) -> None:
         ledger = EventLedgerService()
         provider = _StreamingMockProviderService(
             [],
@@ -1361,7 +1361,28 @@ class TestCardGenerationStreamingTruth(unittest.TestCase):
             event_ledger=ledger,
         )
 
-        async def collect() -> list[CardGenerationStreamEvent]:
+        # Unverified resource_knowledge still fails closed deterministically without calling the provider.
+        async def collect_unverified_resource() -> list[CardGenerationStreamEvent]:
+            return [
+                event
+                async for event in service.generate_card_stream(
+                    "resource_knowledge",
+                    _ctx(
+                        workspace_id="ws-stream-guided-pack",
+                        focus_area="httpx timeout behavior",
+                        resource_id="res-unverified",
+                    ),
+                )
+            ]
+
+        resource_events = asyncio.run(collect_unverified_resource())
+        resource_cards = [event.card for event in resource_events if event.card is not None]
+        self.assertEqual(len(resource_cards), 1)
+        self.assertEqual(resource_cards[0].scenario_pack, "resource_knowledge")
+        self.assertEqual(resource_cards[0].status, "needs_primer")
+
+        # Conversation gap with debug keywords streams through the live LLM instead of template hijack.
+        async def collect_gap() -> list[CardGenerationStreamEvent]:
             return [
                 event
                 async for event in service.generate_card_stream(
@@ -1374,61 +1395,19 @@ class TestCardGenerationStreamingTruth(unittest.TestCase):
                 )
             ]
 
-        events = asyncio.run(collect())
-        card_events = [event.card for event in events if event.card is not None]
-        self.assertEqual(len(card_events), 1)
-        self.assertEqual(card_events[0].scenario_pack, "debug_loop")
-        self.assertEqual(
-            ledger.count(
-                event_type="card_candidate_created",
-                project_id="ws-stream-guided-pack",
-            ),
-            1,
-        )
+        with self.assertRaises(CardGenerationStreamError):
+            asyncio.run(collect_gap())
 
 
 class TestGuidedScenarioFactGate(unittest.TestCase):
     """Guided scenario packs are deterministic and must be grounded before any LLM call."""
 
-    def test_legacy_keyword_packs_keep_priority_over_governed_source_fallbacks(self) -> None:
-        provider = _RecordingMockProviderService(_complete_llm_response())
-        service = CardGenerationService(provider_service=provider)
-        cases = (
-            (
-                "resource_knowledge",
-                _ctx(
-                    focus_area="debug a launch.json failure",
-                    resource_id="resource-unverified-debug-note",
-                    card_type="practice",
-                ),
-                "debug_loop",
-            ),
-            (
-                "dependency_mastery",
-                _ctx(target_skill="signature help and hover", card_type="flash"),
-                "function_guidance",
-            ),
-        )
-
-        for source, context, expected_pack in cases:
-            with self.subTest(source=source):
-                card = service.generate_card(source, context)
-                self.assertEqual(card.scenario_pack, expected_pack)
-                self.assertEqual(card.status, "needs_primer")
-                self.assertEqual(card.files_to_touch, [])
-
-        self.assertEqual(provider.calls, 0)
-
-    def test_guided_sources_bypass_a_successful_provider_before_generation(self) -> None:
-        provider = _RecordingMockProviderService(_complete_llm_response())
-        service = CardGenerationService(provider_service=provider)
+    def test_offline_guided_packs_keep_missing_fact_gate_and_priority(self) -> None:
+        service = CardGenerationService(provider_service=None)
         cases = (
             (
                 "conversation_gap",
-                _ctx(
-                    focus_area="debugging a launch.json failure",
-                    card_type="practice",
-                ),
+                _ctx(focus_area="debugging a launch.json failure", card_type="practice"),
                 "debug_loop",
             ),
             (
@@ -1442,36 +1421,18 @@ class TestGuidedScenarioFactGate(unittest.TestCase):
             ),
             (
                 "practice_feedback",
-                _ctx(
-                    focus_area="debugging a breakpoint that never hits",
-                    card_type="practice",
-                ),
+                _ctx(focus_area="debugging a breakpoint that never hits", card_type="practice"),
                 "debug_loop",
             ),
             (
                 "dependency_mastery",
-                _ctx(
-                    target_skill="signature help and hover",
-                    card_type="flash",
-                ),
+                _ctx(target_skill="signature help and hover", card_type="flash"),
                 "function_guidance",
             ),
             (
                 "review_due",
-                _ctx(
-                    focus_area="VS Code remote workspace boundary",
-                    card_type="flash",
-                ),
+                _ctx(focus_area="VS Code remote workspace boundary", card_type="flash"),
                 "remote_workspace",
-            ),
-            (
-                "conversation",
-                _ctx(
-                    focus_area="function hint recovery",
-                    context_hint="Use Hover before editing one unfamiliar call site.",
-                    card_type="practice",
-                ),
-                "function_guidance",
             ),
         )
 
@@ -1484,7 +1445,50 @@ class TestGuidedScenarioFactGate(unittest.TestCase):
                 if source == "plan_requirement":
                     self.assertEqual(card.plan_links, ["stage-guided"])
 
-        self.assertEqual(provider.calls, 0)
+    def test_usable_provider_prefers_llm_over_keyword_guided_packs(self) -> None:
+        practice_cases = (
+            (
+                "conversation_gap",
+                _ctx(focus_area="debugging a launch.json failure", card_type="practice"),
+            ),
+            (
+                "practice_feedback",
+                _ctx(focus_area="debugging a breakpoint that never hits", card_type="practice"),
+            ),
+        )
+        for source, context in practice_cases:
+            with self.subTest(source=source):
+                provider = _RecordingMockProviderService(_complete_llm_response())
+                card = CardGenerationService(provider_service=provider).generate_card(source, context)
+                self.assertEqual(provider.calls, 1)
+                self.assertEqual(card.card_type, "practice")
+
+        flash_cases = (
+            (
+                "plan_requirement",
+                _ctx(
+                    focus_area="VS Code Remote SSH credential mode",
+                    card_type="flash",
+                    plan_stage_id="stage-guided",
+                ),
+            ),
+            (
+                "dependency_mastery",
+                _ctx(target_skill="signature help and hover", card_type="flash"),
+            ),
+            (
+                "review_due",
+                _ctx(focus_area="VS Code remote workspace boundary", card_type="flash"),
+            ),
+        )
+        for source, context in flash_cases:
+            with self.subTest(source=source):
+                provider = _RecordingMockProviderService(_flash_llm_response())
+                card = CardGenerationService(provider_service=provider).generate_card(source, context)
+                self.assertEqual(provider.calls, 1)
+                self.assertEqual(card.card_type, "flash")
+                if source == "plan_requirement":
+                    self.assertEqual(card.plan_links, ["stage-guided"])
 
     def test_catalog_fallback_applies_missing_fact_gate_to_every_pack(self) -> None:
         cases = (
@@ -1494,7 +1498,7 @@ class TestGuidedScenarioFactGate(unittest.TestCase):
         )
 
         with patch(
-            "app.training.card_generator._load_guided_scenario_pack_catalog", return_value={}
+            "app.features.learning.training.card_generator_card_fields._load_guided_scenario_pack_catalog", return_value={}
         ):
             for focus_area, expected_pack in cases:
                 with self.subTest(pack=expected_pack):
@@ -1521,7 +1525,7 @@ class TestGuidedScenarioFactGate(unittest.TestCase):
         )
 
         with patch(
-            "app.training.card_generator._load_guided_scenario_pack_catalog", return_value={}
+            "app.features.learning.training.card_generator_card_fields._load_guided_scenario_pack_catalog", return_value={}
         ):
             card = CardGenerationService().generate_card(
                 "dependency_mastery",
@@ -1606,9 +1610,8 @@ class TestGuidedScenarioFactGate(unittest.TestCase):
         self.assertIn("trusted indexed resource fragment", card.return_with)
         self.assertEqual(provider.calls, 0)
 
-    def test_dependency_mastery_pack_uses_real_context_before_llm(self) -> None:
-        provider = _RecordingMockProviderService(_complete_llm_response())
-        card = CardGenerationService(provider_service=provider).generate_card(
+    def test_offline_dependency_mastery_pack_uses_real_context(self) -> None:
+        card = CardGenerationService(provider_service=None).generate_card(
             "dependency_mastery",
             _ctx(
                 target_skill="httpx.Client.get API",
@@ -1626,11 +1629,9 @@ class TestGuidedScenarioFactGate(unittest.TestCase):
         self.assertIn("Dependency/API: httpx.Client.get API", card.source_chain)
         self.assertIn("Verified import: import httpx in src/client.py", card.source_chain)
         self.assertIn("Verification target: one real output", card.source_chain)
-        self.assertEqual(provider.calls, 0)
 
-    def test_dependency_mastery_pack_needs_primer_without_verified_usage(self) -> None:
-        provider = _RecordingMockProviderService(_complete_llm_response())
-        card = CardGenerationService(provider_service=provider).generate_card(
+    def test_offline_dependency_mastery_pack_needs_primer_without_verified_usage(self) -> None:
+        card = CardGenerationService(provider_service=None).generate_card(
             "dependency_mastery",
             _ctx(target_skill="httpx.Client API", card_type="flash"),
         )
@@ -1639,11 +1640,9 @@ class TestGuidedScenarioFactGate(unittest.TestCase):
         self.assertEqual(card.status, "needs_primer")
         self.assertEqual(card.files_to_touch, [])
         self.assertIn("verified import, call, or declaration", card.return_with)
-        self.assertEqual(provider.calls, 0)
 
-    def test_dependency_mastery_rejects_raw_hint_path_and_unmatched_evidence(self) -> None:
-        provider = _RecordingMockProviderService(_complete_llm_response())
-        service = CardGenerationService(provider_service=provider)
+    def test_offline_dependency_mastery_rejects_raw_hint_path_and_unmatched_evidence(self) -> None:
+        service = CardGenerationService(provider_service=None)
         cases = (
             _ctx(
                 target_skill="httpx.Client API",
@@ -1667,11 +1666,9 @@ class TestGuidedScenarioFactGate(unittest.TestCase):
                 self.assertEqual(card.files_to_touch, [])
                 self.assertIn("verified import, call, or declaration", card.return_with)
 
-        self.assertEqual(provider.calls, 0)
-
     def test_new_pack_catalog_fallback_stays_deterministic_and_bilingual(self) -> None:
         with patch(
-            "app.training.card_generator._load_guided_scenario_pack_catalog", return_value={}
+            "app.features.learning.training.card_generator_card_fields._load_guided_scenario_pack_catalog", return_value={}
         ):
             resource_card = CardGenerationService().generate_card(
                 "resource_knowledge",
@@ -1909,9 +1906,9 @@ class TestLLMPracticeFeedback(unittest.TestCase):
 
 
 class TestGovernedDependencyMastery(unittest.TestCase):
-    """dependency_mastery remains deterministic and evidence-gated even with a provider."""
+    """dependency_mastery uses LLM first when usable and keeps deterministic offline fallbacks."""
 
-    def test_dependency_flash_card_bypasses_a_successful_provider(self) -> None:
+    def test_dependency_flash_card_uses_a_usable_provider_first(self) -> None:
         provider = _RecordingMockProviderService(_flash_llm_response())
         card = CardGenerationService(provider_service=provider).generate_card(
             "dependency_mastery",
@@ -1921,17 +1918,17 @@ class TestGovernedDependencyMastery(unittest.TestCase):
                 card_type="flash",
             ),
         )
+        self.assertEqual(provider.calls, 1)
         self.assertEqual(card.card_type, "flash")
         self.assertEqual(card.status, "candidate")
         self.assertTrue(card.knowledge_type)
         self.assertTrue(card.question)
         self.assertTrue(card.hint_ladder)
         self.assertTrue(card.feedback)
-        self.assertEqual(provider.calls, 0)
 
     def test_dependency_catalog_fallback_uses_verified_usage(self) -> None:
         with patch(
-            "app.training.card_generator._load_guided_scenario_pack_catalog", return_value={}
+            "app.features.learning.training.card_generator_card_fields._load_guided_scenario_pack_catalog", return_value={}
         ):
             card = CardGenerationService().generate_card(
                 "dependency_mastery",
@@ -2077,7 +2074,7 @@ class TestCardGenerationStreamIdleFallback(unittest.TestCase):
             ]
 
         with patch(
-            "app.training.card_generator._CARD_STREAM_IDLE_TIMEOUT_SECONDS",
+            "app.features.learning.training.card_generator._CARD_STREAM_IDLE_TIMEOUT_SECONDS",
             0.01,
         ):
             events = asyncio.run(collect())

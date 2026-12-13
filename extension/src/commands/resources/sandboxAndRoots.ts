@@ -610,6 +610,25 @@ export async function revealSandboxPathCommand(
     return { ok: false, message: hostCommandCopy(lang, 'sandboxNoPathAvailableToOpen') };
   }
 
+  const stateFolder = context.getHostState().workspace.workspaceFolder ?? '';
+  const candidateRoots = [
+    current.memory.sandboxState?.sandboxRootPath,
+    current.memory.sandboxState?.rootPath,
+    current.memory.sandboxState?.workspaceRootPath,
+    current.memory.sandboxState?.activeWorkspaceRoot,
+    stateFolder,
+  ]
+    .map((entry) => String(entry ?? '').trim())
+    .filter(Boolean);
+
+  const resolvedAllowedRoots = await resolveRealPaths(candidateRoots);
+  const resolvedTarget = await resolveTargetRealPath(targetPath);
+  const normalizedTarget = resolvedTarget || normalizeFsPath(targetPath);
+  const allowed = resolvedAllowedRoots.some((root) => isPathContained(normalizedTarget, root));
+  if (!allowed) {
+    return { ok: false, message: hostCommandCopy(lang, 'sandboxPathUnavailable', { path: targetPath }) };
+  }
+
   try {
     await fs.access(targetPath);
   } catch {
@@ -628,6 +647,51 @@ export async function revealSandboxPathCommand(
     ok: true,
     message: hostCommandCopy(lang, 'sandboxRevealDone', { target: targetLabel }),
   };
+}
+
+async function resolveRealPaths(paths: string[]): Promise<string[]> {
+  const results: string[] = [];
+  for (const raw of paths) {
+    const resolved = await resolveTargetRealPath(raw);
+    if (resolved) {
+      results.push(resolved);
+    } else {
+      const normalized = normalizeFsPath(raw);
+      if (normalized) {
+        results.push(normalized);
+      }
+    }
+  }
+  return results;
+}
+
+async function resolveTargetRealPath(target: string): Promise<string> {
+  try {
+    return normalizeFsPath(await fs.realpath(target));
+  } catch {
+    const parent = path.dirname(target);
+    if (!parent || parent === target) {
+      return '';
+    }
+    try {
+      const realParent = normalizeFsPath(await fs.realpath(parent));
+      return path.join(realParent, path.basename(target));
+    } catch {
+      return '';
+    }
+  }
+}
+
+function isPathContained(candidate: string, root: string): boolean {
+  if (!candidate || !root) {
+    return false;
+  }
+  if (process.platform === 'win32') {
+    const c = candidate.toLowerCase();
+    const r = root.toLowerCase();
+    return c === r || c.startsWith(`${r}\\`) || c.startsWith(`${r}/`);
+  }
+  return candidate === root || candidate.startsWith(`${root}${path.sep}`);
 }
 
 function buildSandboxStateRequestPath(

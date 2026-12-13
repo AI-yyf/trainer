@@ -7,18 +7,17 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException
 
 from ...core.models import TeachingKnowledgeAsset
-from ...pedagogy.stage_material_composer import (
+from ...features.learning.pedagogy.stage_material_composer import (
     StageMaterialComposer,
     collect_research_hints,
     stage_material_payload,
-    stage_material_state,
 )
-from ...training.evidence import pinned_card_resource
-from ...training.reliability import busy_marker
-from ...workspace.remote_identity import validate_remote_verification_artifact
+from ...features.learning.training.evidence import pinned_card_resource
+from ...features.learning.training.reliability import busy_marker
+from ...features.workspace.remote_identity import validate_remote_verification_artifact
 from ..domains.session_snapshot import current_snapshot
 from ..domains.state import DomainState, turn_memory_snapshot
-from ..domains.workspace import current_workspace_id, trusted_write_workspace_id
+from ..domains.workspace import trusted_write_workspace_id
 from ..provider_payload import provider_api_key_from_payload, provider_config_from_payload
 from ..runtime import TrainerRuntime
 from .core_shared import session_messages_for_workspace, trigger_memory_distillation
@@ -40,26 +39,6 @@ def build_learning_router(runtime: TrainerRuntime, domain: DomainState) -> APIRo
         if stage is None:
             raise HTTPException(status_code=404, detail="Plan stage not found.")
         return plan, stage
-
-    @router.get("/plan/{plan_id}/stages/{stage_id}/materials")
-    def list_stage_materials(
-        plan_id: str,
-        stage_id: str,
-        session_id: str | None = None,
-        workspace_id: str | None = None,
-    ) -> dict[str, object]:
-        resolved_workspace_id = current_workspace_id(
-            runtime, session_id=session_id, workspace_id=workspace_id
-        )
-        plan, _ = _resolve_stage(resolved_workspace_id, plan_id, stage_id)
-        materials = stage_material_state(plan, runtime.memory_service.list_teaching_assets(
-            resolved_workspace_id, scope=None, limit=10000,
-        )).get(stage_id, [])
-        return {
-            "plan_id": plan_id,
-            "stage_id": stage_id,
-            "materials": [item.model_dump(by_alias=True) for item in materials],
-        }
 
     @router.post("/plan/{plan_id}/stages/{stage_id}/material/generate")
     async def generate_stage_materials(
@@ -241,12 +220,12 @@ def build_learning_router(runtime: TrainerRuntime, domain: DomainState) -> APIRo
                         },
                     )
 
-        from ...training.assistance import (
+        from ...features.learning.training.assistance import (
             is_independent_mastery_eligible,
             merge_assistance_level,
             normalize_assistance_level,
         )
-        from ...training.attempt_store import content_hash as _content_hash
+        from ...features.learning.training.attempt_store import content_hash as _content_hash
 
         raw_assistance = payload.get("assistance_level") or payload.get("assistanceLevel")
         store = getattr(runtime, "attempt_store", None)

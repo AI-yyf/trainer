@@ -63,7 +63,7 @@ def test_eight_orthogonal_primitives_across_protocols() -> None:
             for item in schemas
         ]
         assert names == list(ORTHOGONAL_PRIMITIVE_NAMES)
-        assert len(names) == 8
+        assert len(names) == 15
 
 
 def test_dynamic_per_turn_mounting_mounts_minimal_orthogonal_subset() -> None:
@@ -96,7 +96,7 @@ def test_dynamic_per_turn_mounting_mounts_minimal_orthogonal_subset() -> None:
     )
     assert set(project_extra["allowed_tool_names"]) == expected_open
 
-    assert len(select_orthogonal_tools_for_turn({}, "请帮我梳理一下")) == 8
+    assert len(select_orthogonal_tools_for_turn({}, "请帮我梳理一下")) == 15
 
     # Closed-book recall turns strictly keep the minimal read-only tool subset.
     closed_book_extra = _build_agent_tool_context_extra(
@@ -229,12 +229,11 @@ def test_prompts_and_harness_have_zero_legacy_tool_disconnects() -> None:
         agent_loop_enabled=True,
     )
     plan_prompt = f"{plan_messages[0]['content']}\n\n{plan_messages[-1]['content']}"
-    assert "learning_action(action='save_formal_plan'" in plan_prompt
+    assert "save_formal_plan(" in plan_prompt
     assert "web_fetch(action='learning_materials'" in plan_prompt
     assert "web_fetch(action='assess_evidence'" in plan_prompt
     assert "library_read(action='search'" in plan_prompt
     assert "Call `search_resources`" not in plan_prompt
-    assert "Call `save_formal_plan`" not in plan_prompt
 
     training_messages = build_coaching_messages(
         profile,
@@ -245,7 +244,8 @@ def test_prompts_and_harness_have_zero_legacy_tool_disconnects() -> None:
     training_prompt = f"{training_messages[0]['content']}\n\n{training_messages[-1]['content']}"
     assert "project_verify(action='verify_practice'" in training_prompt
     assert "save_lecture_note" in training_prompt
-    assert "library_write(" in training_prompt
+    assert "`library_write`" in training_prompt
+    assert "`library_organize`" in training_prompt
     assert "verify_practice_current_file" not in training_prompt
 
     assert tool_output_limit("project_read") == 100_000
@@ -300,7 +300,8 @@ async def test_formal_plan_research_synthesis_and_loop_repair_via_orthogonal_pri
         "formal_plan_mutation": True,
         "allowed_tool_names": [
             "learning_inspect",
-            "learning_action",
+            "save_formal_plan",
+            "manage_learning_task",
             "project_read",
             "library_read",
             "web_fetch",
@@ -390,9 +391,9 @@ async def test_formal_plan_research_synthesis_and_loop_repair_via_orthogonal_pri
         },
     )
     assert assess_res["ok"] is True
-    assert ctx.extra["allowed_tool_names"] == ["learning_action"]
+    assert ctx.extra["allowed_tool_names"] == ["save_formal_plan"]
 
-    # Test CoachAgentLoop repair turn when model forgets to call learning_action(save_formal_plan) first:
+    # Test CoachAgentLoop repair turn when model forgets to call save_formal_plan first:
     calls = {"n": 0}
 
     async def _provider_call(
@@ -401,21 +402,20 @@ async def test_formal_plan_research_synthesis_and_loop_repair_via_orthogonal_pri
     ) -> dict[str, Any]:
         calls["n"] += 1
         assert tools and any(
-            (t.get("function", {}).get("name") or t.get("name")) == "learning_action"
+            (t.get("function", {}).get("name") or t.get("name")) == "save_formal_plan"
             for t in tools
         )
         if calls["n"] == 1:
             return {"content": "Drafting your Raft plan without calling the save tool yet.", "tool_calls": []}
         if calls["n"] == 2:
-            assert "learning_action(action='save_formal_plan'" in str(messages[-1].get("content"))
+            assert "save_formal_plan(" in str(messages[-1].get("content"))
             return {
                 "content": "",
                 "tool_calls": [
                     {
                         "id": "plan-save-1",
-                        "name": "learning_action",
+                        "name": "save_formal_plan",
                         "arguments": {
-                            "action": "save_formal_plan",
                             "title": "Raft 领导者选举实战计划",
                             "summary": "掌握随机超时与任期号单调性不变量。",
                             "stages": [
@@ -1056,11 +1056,11 @@ def test_progressive_tool_exposure_trims_greetings_and_pure_concept_lectures() -
     assert select_orthogonal_tools_for_turn({}, "谢谢") == []
 
     # Multi-turn confirmations and follow-ups must NEVER lose tool access.
-    assert len(select_orthogonal_tools_for_turn({}, "好的")) == 8
-    assert len(select_orthogonal_tools_for_turn({}, "ok")) == 8
-    assert len(select_orthogonal_tools_for_turn({}, "收到")) == 8
-    assert len(select_orthogonal_tools_for_turn({"has_prior_turns": True}, "你好")) == 8
-    assert len(select_orthogonal_tools_for_turn({"has_prior_turns": True}, "谢谢")) == 8
+    assert len(select_orthogonal_tools_for_turn({}, "好的")) == 15
+    assert len(select_orthogonal_tools_for_turn({}, "ok")) == 15
+    assert len(select_orthogonal_tools_for_turn({}, "收到")) == 15
+    assert len(select_orthogonal_tools_for_turn({"has_prior_turns": True}, "你好")) == 15
+    assert len(select_orthogonal_tools_for_turn({"has_prior_turns": True}, "谢谢")) == 15
 
     # Pure conceptual / RethinkFun lecture turns without file/action/web cues mount only read-only tools.
     assert select_orthogonal_tools_for_turn({}, "RoPE的方式是干嘛的") == [
@@ -1074,9 +1074,9 @@ def test_progressive_tool_exposure_trims_greetings_and_pure_concept_lectures() -
         "learning_inspect",
     ]
 
-    # Once a file, web search, mutation, or active file context is present, full 8 tools mount.
-    assert len(select_orthogonal_tools_for_turn({}, "讲透 app.py 里的 RoPE 原理")) == 8
-    assert len(select_orthogonal_tools_for_turn({}, "帮我联网搜索 RoPE 论文并讲明白")) == 8
+    # Once a file, web search, mutation, or active file context is present, full 15 tools mount.
+    assert len(select_orthogonal_tools_for_turn({}, "讲透 app.py 里的 RoPE 原理")) == 15
+    assert len(select_orthogonal_tools_for_turn({}, "帮我联网搜索 RoPE 论文并讲明白")) == 15
     assert (
         len(
             select_orthogonal_tools_for_turn(
@@ -1084,7 +1084,7 @@ def test_progressive_tool_exposure_trims_greetings_and_pure_concept_lectures() -
                 "RoPE的方式是干嘛的",
             )
         )
-        == 8
+        == 15
     )
 
 

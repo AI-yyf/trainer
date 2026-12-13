@@ -113,7 +113,7 @@ test('list forwards the folder tree in a correlated library/folders answer', asy
   const result = await libraryFoldersListCommand(context, { operationId: 'op-1' });
   assert.equal(result.ok, true);
   assert.equal(context.__calls.get.length, 1);
-  assert.match(context.__calls.get[0].requestPath, /^\/library\/groups(\?workspace_id=.*)?$/);
+  assert.match(context.__calls.get[0].requestPath, /^\/v1\/library\/groups(\?workspace_id=.*)?$/);
   const answer = lastAnswer(context);
   assert.equal(answer.type, 'library/folders');
   assert.equal(answer.payload.operationId, 'op-1');
@@ -128,7 +128,7 @@ test('create posts the folder path and answers ok', async () => {
   assert.equal(result.ok, true);
   assert.equal(context.__calls.trust, 1);
   assert.equal(context.__calls.post.length, 1);
-  assert.equal(context.__calls.post[0].requestPath, '/library/groups');
+  assert.equal(context.__calls.post[0].requestPath, '/v1/library/groups');
   assert.equal(context.__calls.post[0].body.path, 'course/basics');
   assert.equal(lastAnswer(context).payload.ok, true);
 });
@@ -142,7 +142,7 @@ test('rename posts new_path and refuses without one', async () => {
     new_path: 'course-v2',
   });
   assert.equal(ok.ok, true);
-  assert.equal(context.__calls.post[0].requestPath, '/library/groups/rename');
+  assert.equal(context.__calls.post[0].requestPath, '/v1/library/groups/rename');
   assert.equal(context.__calls.post[0].body.new_path, 'course-v2');
 
   const missing = await libraryFoldersRenameCommand(context, { operationId: 'op-4', path: 'course' });
@@ -158,7 +158,7 @@ test('delete uses DELETE with the folder body', async () => {
   const result = await libraryFoldersDeleteCommand(context, { operationId: 'op-5', path: 'course' });
   assert.equal(result.ok, true);
   assert.equal(context.__calls.del.length, 1);
-  assert.equal(context.__calls.del[0].requestPath, '/library/groups');
+  assert.equal(context.__calls.del[0].requestPath, '/v1/library/groups');
   assert.equal(context.__calls.del[0].body.path, 'course');
   assert.equal(lastAnswer(context).payload.ok, true);
 });

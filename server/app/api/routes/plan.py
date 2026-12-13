@@ -27,8 +27,8 @@ from ...core.workspace_scope_runtime import (
     leftover_formal_plan_is_live_for_fill,
     stamp_produced_workspace_record,
 )
+from ...features.learning.memory.models import utc_now
 from ...learner_state import learner_memory_snapshot, learner_profile
-from ...memory.models import utc_now
 from .._helpers import localized_text
 from ..domains.common import (
     active_plan_stage,
@@ -79,7 +79,7 @@ def build_plan_router(runtime: TrainerRuntime, domain: DomainState) -> APIRouter
     ) -> int:
         """Persist under optimistic locking; 409 with the current revision on
         conflict so the losing window can re-read and re-apply its change."""
-        from ...training.plan_revision import (
+        from ...features.learning.training.plan_revision import (
             PlanRevisionConflict,
             PlanRevisionPreconditionRequired,
             save_plan_checked,

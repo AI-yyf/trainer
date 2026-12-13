@@ -6,6 +6,12 @@ from collections.abc import Iterable
 from .tool_handlers.organization_and_sandbox import (
     cancel_resource_organization_pending as cancel_resource_organization_pending,
 )
+from .tool_handlers.practice_persistence import (
+    _training_card_context_for_persistence as _training_card_context_for_persistence,
+)
+from .tool_handlers.practice_verification import (
+    _handle_verify_practice_current_file as _handle_verify_practice_current_file,
+)
 from .tool_handlers.registry_core import (
     PROJECT_WRITE_TOOL_NAMES as PROJECT_WRITE_TOOL_NAMES,
 )
@@ -30,12 +36,6 @@ from .tool_handlers.search_and_research import (
 )
 from .tool_handlers.search_and_research import (
     _trim_hit_text as _trim_hit_text,
-)
-from .tool_handlers.verification_and_excerpt import (
-    _handle_verify_practice_current_file as _handle_verify_practice_current_file,
-)
-from .tool_handlers.verification_and_excerpt import (
-    _training_card_context_for_persistence as _training_card_context_for_persistence,
 )
 from .tool_handlers.workspace_memory_and_plan import (
     _explicit_formal_plan_stage_count as _explicit_formal_plan_stage_count,

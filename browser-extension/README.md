@@ -6,9 +6,9 @@
 
 ## 设计边界
 
-- **纯数据通道与显式 Cookie 同步**：默认不主动读取页面正文或后台偷窥 Cookie；页面采集只发送用户明确触发的内容（`url` / `kind` / `title` / 选中的文本）。仅当用户**主动点击**「更多选项」中的「导入本站登录 Cookie」时，拓展通过 `cookies` 权限读取当前标签页所在网站的 Cookie，并仅通过已配对的本机 `POST /browser/cookies/import` 写入受 `0o600` 权限保护的 `~/.trainer/runtime/browser-cookies.json`（永不写入项目工作区，接口永不回显明文 Cookie 值）。
+- **按需数据通道（零 Cookie 读取）**：不读取也不同步任何网站 Cookie；`content-selection.js` 与 `pdf-float.js` 提供划词与 PDF 浮窗入口，仅在用户主动触发采集或侧边栏提问时读取当前标签页可见正文并发送给本地 Sidecar。
 - **服务端抓取**：正文、快照、权威去重全部由本地 Trainer sidecar 完成（网页 → 正文抽取；PDF → 下载后 PDF ingest；GitHub → repo URL + README/结构）。
-- **面向本机的权限**：`host_permissions` 覆盖本机回环（`http://127.0.0.1/*`、`http://localhost/*`）与网页中继任务；`cookies` 权限仅在用户显式点击同步当前站登录 Cookie 时读取；content script 只在 http(s) 页面按 `document.contentType` 判断是否为 PDF，非 PDF 页面完全静默。
+- **通信与权限边界**：`manifest.json` 声明 `activeTab`/`tabs`/`scripting`/`sidePanel` 与 `host_permissions` 以支持按需正文抽取与 PDF 浮窗，所有写入通信严格限定在本地回环（`http://127.0.0.1/*`、`http://localhost/*`）。
 
 ## 个人侧栏
 
@@ -31,7 +31,6 @@
 1. Trainer 会将最新浏览器扩展与单次免密握手（`bootstrap-pair.json`）以及含 SHA-256 `contentHash` 的版本标记同步到固定目录 `~/.trainer/browser-capture/`，自动打开该目录并打开你的 Chromium 浏览器扩展页（`chrome://extensions` / `edge://extensions` 等）。
 2. 开启浏览器右上角 **「开发者模式」**，点击 **「加载已解压的扩展程序」** 选中 `~/.trainer/browser-capture/` 即可完成安装并免密连接。
 3. **后续全自动更新**：此后每次升级 VS Code 中的 Trainer，VS Code 启动 1.5s 后会自动静默将新版增量写入 `~/.trainer/browser-capture/`（最后原子写入 `manifest.json` 与 `trainer-browser-capture.json`）；Sidecar 在 `/browser/status` 上报 `staged_extension_version` 与 `staged_extension_hash`，扩展在未打包模式（`chrome.management.getSelf()`，零新增 MV3 权限）下自动执行 `chrome.runtime.reload()` 完成静默热更新（带 `chrome.storage.local` 防死循环守卫；侧边栏打开时自动暂缓不打断对话，同时在弹窗提供一键 **「立即热重载更新」** 按钮）。
-4. 弹窗主卡片现已直接提供 **「导入本站登录 Cookie」** 按钮（无需展开右上角 `⋯`），在任意已登录网站点击即可 1 秒同步当前站点登录态到 Trainer（`~/.trainer/runtime/browser-cookies.json`，`0o600` 权限）。
 
 ### 备选：一键桌面 `.zip` 拖拽或开发者手动加载
 
@@ -127,7 +126,6 @@ vscode://local.trainer-extension/library/<resource_id>
 | 打开 Trainer | 打开浏览器侧边栏 |
 | 加入资料库 | 收录当前页面。悬停可查看页面标题，已绑定的目标项目显示在下方 |
 | 下载图标 | 在 PDF 和支持的仓库页面出现，悬停或使用读屏可查看目标文件夹 |
-| 导入本站登录 Cookie | 位于弹窗主卡片，在已登录网站点击即可 1 秒同步当前站点登录态（`0o600` 存本机） |
 | 右上角「⋯」 | 展开工具栏点击偏好、撤销配对和关闭按钮 |
 | 配对与待投递队列 | 需要配对或有待投递记录时，相关操作直接出现在弹窗中 |
 
@@ -158,7 +156,7 @@ UI 文案跟随浏览器 locale，提供 **8 套**：zh-CN、en-US、es-ES、fr-
 
 ```
 browser-extension/
-├── manifest.json          # MV3：tabs/contextMenus/storage/alarms/notifications + 127.0.0.1 host_permissions
+├── manifest.json          # MV3：activeTab/tabs/scripting/contextMenus/storage/alarms/notifications/sidePanel + host_permissions
 │                          #      name/description 经 __MSG_*__ 本地化，default_locale: en
 ├── _locales/<lang>/messages.json  # 8 语言的拓展名称与描述（en/zh/es/fr/de/ja/ko/pt）
 ├── shared.js              # 第 1 节：无 chrome 依赖的纯逻辑（URL 规范化、去重键、下载目标路径、捕获/草稿队列、自动配对 API、i18n 文案）
@@ -173,6 +171,6 @@ browser-extension/
 
 **Side panel（完整对话）**：点击扩展的「Open Trainer」打开。它复用浏览器凭证连接本地 `/browser/chat/*`，提供会话历史、流式回复、学习条、当前练习卡与进度；不显示 provider key，也不接触 sidecar 的 per-instance token。Trainer 未运行时显示明确的连接态与重连入口。原先的短「问 Trainer」表单已移除；右键选中文本仍可通过 `POST /browser/coach-draft` 预填宿主 composer。
 
-**侧栏完成练习**：练习卡里的作答不是一句闲聊，而是走完整训练链路——`/browser/chat/training/attempt/start` 起一次 attempt，`attempt/update` 记下学习者写的内容，`attempt/evidence` 把证据绑定到这段作答（浏览器端没有 runner 与 verifier，证据的信任级别由服务端判定为 `self_reported`，不会推进可执行能力），最后 `training/practice-return` 关闭这次练习。任一步失败时面板如实提示「这次练习没有被记录」，不出现进度收据、也不会把它说成已完成。记录成功后，对话流里出现一张进度收据，列出已有证据的能力维度，成长明细仍在学习浮层里。
+**侧栏完成练习**：练习卡里的作答不是一句闲聊，而是走完整训练链路——`/browser/chat/training/attempts`（`op=start`）起一次 attempt，`op=update` 记下学习者写的内容，`op=evidence` 把证据绑定到这段作答（浏览器端没有 runner 与 verifier，证据的信任级别由服务端判定为 `self_reported`，不会推进可执行能力），最后 `/browser/chat/training/cards`（`op=practice_return`）关闭这次练习。任一步失败时面板如实提示「这次练习没有被记录」，不出现进度收据、也不会把它说成已完成。记录成功后，对话流里出现一张进度收据，列出已有证据的能力维度，成长明细仍在学习浮层里。
 
 纯逻辑可用 `node --test extension/tests/restoredBrowserCaptureShared.test.js` 直接测试（`shared.js` 不依赖 chrome，可在 Node 里 `require`）。同一套测试还静态守卫：8 语言 copy 键齐全性与前缀匹配、下载字段与目标路径校验、弹窗无配对 UI、`data-copy` 键完整性、图标 PNG 与 manifest 引用一致、打包白名单覆盖 manifest 引用的每个文件。

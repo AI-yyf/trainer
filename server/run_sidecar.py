@@ -210,7 +210,7 @@ def main(argv: list[str] | None = None) -> None:
     if "--pdf-worker" in argv:
         # Handle --pdf-worker BEFORE importing uvicorn/FastAPI/app.main so the
         # isolated PDF worker starts lean and no import can write to binary stdout.
-        from app.resources.pdf_worker import main as pdf_worker_main
+        from app.features.library.resources.pdf_worker import main as pdf_worker_main
 
         raise SystemExit(pdf_worker_main())
     if "--standalone" in argv:

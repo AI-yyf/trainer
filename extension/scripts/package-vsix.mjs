@@ -117,6 +117,8 @@ export function inspectVsixTargetContents({ targetPlatform, manifestXml, entryNa
     "extension.vsixmanifest",
     "extension/package.json",
     "extension/dist/extension/src/extension.js",
+    "extension/dist/pdfjs/pdf.mjs",
+    "extension/dist/pdfjs/pdf.worker.mjs",
     "extension/webview/dist/index.html",
     "extension/webview/dist/sidepanel.html",
     "extension/bundled/remote/trainer-workspace-companion.vsix",
@@ -139,8 +141,8 @@ export function inspectVsixTargetContents({ targetPlatform, manifestXml, entryNa
   }
   // Subject profiles live inside the frozen sidecar binary (`_internal/` or legacy flat layout).
   for (const name of SHIPPED_SUBJECT_PROFILES) {
-    const internalProfile = `${runtimeRoot}/_internal/app/training/profiles/${name}.profile.json`;
-    const flatProfile = `${runtimeRoot}/app/training/profiles/${name}.profile.json`;
+    const internalProfile = `${runtimeRoot}/_internal/app/features/learning/training/profiles/${name}.profile.json`;
+    const flatProfile = `${runtimeRoot}/app/features/learning/training/profiles/${name}.profile.json`;
     if (!entries.has(internalProfile) && !entries.has(flatProfile)) {
       errors.push(
         `VSIX is missing shipped subject profile inside ${targetPlatform} binary: ${internalProfile}.`,

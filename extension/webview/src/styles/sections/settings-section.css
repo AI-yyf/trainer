@@ -6,12 +6,6 @@
   margin-bottom: 10px;
 }
 
-.settings-section__title {
-  font-size: var(--trainer-font-xs);
-  font-weight: 400;
-  color: var(--fg-1);
-}
-
 .settings-section--panel {
   background: transparent;
   border: 0;

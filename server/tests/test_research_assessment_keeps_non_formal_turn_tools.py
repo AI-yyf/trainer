@@ -74,7 +74,8 @@ def _formal_extra() -> dict[str, Any]:
         "formal_plan_mutation": True,
         "allowed_tool_names": [
             "learning_inspect",
-            "learning_action",
+            "save_formal_plan",
+            "manage_learning_task",
             "project_read",
             "library_read",
             "web_fetch",
@@ -253,7 +254,7 @@ async def test_formal_plan_lane_still_hands_over_to_synthesis(tmp_path: Path) ->
         ctx, "web_fetch", _assess_payload("sufficient", term_numbers_missing=False)
     )
     assert assess["ok"] is True, assess
-    assert ctx.extra["allowed_tool_names"] == ["learning_action"]
+    assert ctx.extra["allowed_tool_names"] == ["save_formal_plan"]
     assert ctx.extra["_formal_research_synthesizing"] is True
     assert "web_fetch" in list(ctx.extra.get("denied_tool_names") or [])
     assert "save_formal_plan" in str(assess["instruction"])

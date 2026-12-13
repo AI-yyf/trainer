@@ -1144,7 +1144,7 @@ export function useLibraryResourceController({
         const browserPreview = await requireBrowserPreviewAdapter();
         const baseUrl = await browserPreview.ensureBrowserPreviewSidecar();
         const response = await fetch(
-          `${baseUrl}/library/groups?session_id=${encodeURIComponent(previewSessionId ?? "")}`,
+          `${baseUrl}/v1/library/groups?session_id=${encodeURIComponent(previewSessionId ?? "")}`,
           { headers: withPreviewSidecarTokenHeaders() },
         );
         if (!response.ok) {
@@ -1193,7 +1193,7 @@ export function useLibraryResourceController({
     async (path: string): Promise<ResourceMutationOutcome> => {
       const folderPath = path.trim();
       if (isBrowserPreview && !browserPreviewFixture) {
-        return mutatePreviewLibraryFolder("POST", "/library/groups", { path: folderPath });
+        return mutatePreviewLibraryFolder("POST", "/v1/library/groups", { path: folderPath });
       }
       const answer = await requestLibraryFolderOperation("trainer.library.folders.create", {
         path: folderPath,
@@ -1219,7 +1219,7 @@ export function useLibraryResourceController({
       const folderPath = path.trim();
       const nextFolderPath = nextPath.trim();
       if (isBrowserPreview && !browserPreviewFixture) {
-        return mutatePreviewLibraryFolder("POST", "/library/groups/rename", {
+        return mutatePreviewLibraryFolder("POST", "/v1/library/groups/rename", {
           path: folderPath,
           new_path: nextFolderPath,
         });
@@ -1248,7 +1248,7 @@ export function useLibraryResourceController({
     async (path: string): Promise<ResourceMutationOutcome> => {
       const folderPath = path.trim();
       if (isBrowserPreview && !browserPreviewFixture) {
-        return mutatePreviewLibraryFolder("DELETE", "/library/groups", { path: folderPath });
+        return mutatePreviewLibraryFolder("DELETE", "/v1/library/groups", { path: folderPath });
       }
       const answer = await requestLibraryFolderOperation("trainer.library.folders.delete", {
         path: folderPath,
@@ -1285,7 +1285,7 @@ export function useLibraryResourceController({
         try {
           const browserPreview = await requireBrowserPreviewAdapter();
           const baseUrl = await browserPreview.ensureBrowserPreviewSidecar();
-          const response = await fetch(`${baseUrl}/resource/organize`, {
+          const response = await fetch(`${baseUrl}/v1/library/resources/organize`, {
             method: "POST",
             headers: withPreviewSidecarTokenHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({
@@ -1389,7 +1389,7 @@ export function useLibraryResourceController({
           const baseUrl = await browserPreview.ensureBrowserPreviewSidecar();
           const formatParam = format === "pdf" ? "&format=pdf" : "";
           const response = await fetch(
-            `${baseUrl}/resource/export?session_id=${encodeURIComponent(
+            `${baseUrl}/v1/library/resources/export?session_id=${encodeURIComponent(
               previewSessionId ?? "",
             )}&resource_id=${encodeURIComponent(resourceId)}${formatParam}`,
             { headers: withPreviewSidecarTokenHeaders() },

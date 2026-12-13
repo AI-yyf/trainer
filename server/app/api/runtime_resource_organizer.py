@@ -194,7 +194,7 @@ def _invalidate_stale_resource_artifacts(
                 resource_id=indexed.id,
                 current_content_hash=content_hash,
             )
-    from ..skills.runtime import runtime_skill_registry
+    from ..features.providers.skills.runtime import runtime_skill_registry
 
     registry = runtime_skill_registry(runtime)
     if registry is not None:

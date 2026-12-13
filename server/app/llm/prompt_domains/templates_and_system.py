@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ...workspace.classifier import is_code_like_entry_point
+from ...features.workspace.classifier import is_code_like_entry_point
 
 logger = logging.getLogger("trainer.llm.prompts")
 
@@ -366,16 +366,15 @@ def _prioritize_current_request_context(context: dict[str, Any]) -> dict[str, An
 def _agent_loop_core_instructions() -> str:
     return (
         "\n\n## Agent Loop & Tools\n"
-        "Call tools only for missing facts; skipping tools is the normal path for greetings and pure Q&A. "
-        "When tools are needed, continue until the library or coaching question is settled. "
-        "When you already have enough evidence, close it cleanly instead of probing again. "
+        "Call tools only for missing facts; skip tools for greetings and pure Q&A. "
+        "When tools are needed, continue until settled; stop once evidence is sufficient. "
         "The project's file list is already in your context; call `project_read(action='list')` only for subdirs or truncated trees.\n"
-        "- Domains: Never write or edit `<ProjectRoot>` business code (`project_read`, `project_verify` are read-only); "
-        "`<LibraryRoot>` is your autonomous study sandbox (`library_read`, `library_write`, `library_exec`, `web_fetch`) with FTS5 & `.trash/` recovery; "
-        "`learning_inspect` & `learning_action` manage learning state (diagrams via `![title](trainer-image://...)`).\n"
-        "- `remember_personal_memory` is learner-confirmed only when `learner_quote` repeats the learner's words verbatim; otherwise it is inference.\n"
-        "- Narration: you may preface a tool call with one brief sentence in the learner's language, and MUST emit the tool call in the same turn (never end with only a promise).\n"
-        "- Reply in Markdown prose and never wrap rich answers in metadata envelopes; never leak tool names, resource IDs (`resource-...`), anchors (`¶...`), or raw JSON, and report `ok: false` failures honestly."
+        "- Domains: `<ProjectRoot>` is strictly read-only (`project_read`, `project_verify`); "
+        "`<LibraryRoot>` is your study sandbox (`library_read`, `library_write`, `library_organize`, `save_lecture_note`, `library_exec`, `web_fetch`) with FTS5 & `.trash/`; "
+        "dedicated learning tools (`learning_inspect`, `save_formal_plan`, `record_learning_note`, `remember_personal_memory`, `manage_learning_task`, `invoke_skill`, `generate_image`) manage state.\n"
+        "- `remember_personal_memory` is learner-confirmed only when `learner_quote` matches verbatim.\n"
+        "- Narration: preface any tool call briefly in the learner's language and emit the tool call in the same turn.\n"
+        "- Reply in Markdown prose; never leak internal tool names, resource IDs, anchors, or raw JSON, and report failures honestly."
     )
 
 
@@ -385,8 +384,8 @@ def _agent_loop_library_instructions() -> str:
         "- `<LibraryRoot>` is your reversible managed study workspace (`.trash/` protected, auto FTS5 indexed). "
         "Read materials with `library_read` before citing or editing, and when the learner asks to edit, rewrite, "
         "reformat, or organize library files or notes, apply the change directly via "
-        "`library_write(action='edit' | 'write' | 'save_lecture_note' | 'organize' | ...)` instead of only proposing text.\n"
-        "- Use `web_fetch(action='import_url')` for external URLs, `library_write(action='import_workspace')` to copy project files into `<LibraryRoot>`, "
+        "`library_write` / `save_lecture_note` / `library_organize` instead of only proposing text.\n"
+        "- Use `web_fetch(action='import_url')` for external URLs, `library_organize(action='import_workspace')` to copy project files into `<LibraryRoot>`, "
         "and `library_exec` for sandboxed script/skill execution.\n"
         "- Prefer `soft_delete` / `restore` for reversible edits; refer to materials by title or heading without leaking internal IDs or anchors."
     )
@@ -396,7 +395,7 @@ def _agent_loop_plan_instructions() -> str:
     return (
         "\n\n## Plan Skill\n"
         "- For a complex plan that depends on current external material, call "
-        "`web_fetch(action='learning_materials', ...)` before `learning_action(action='save_formal_plan', ...)`. "
+        "`web_fetch(action='learning_materials', ...)` before `save_formal_plan(...)`. "
         "Build stages from the fetched evidence, retain its source IDs in stage resources, and do not present "
         "unfetched or uncited material as verified. If retrieval is unavailable, state that boundary instead "
         "of claiming the plan is research-verified.\n"
@@ -412,12 +411,12 @@ def _agent_loop_plan_instructions() -> str:
         "continuation checkpoint instead of restarting broad research. If a preferred domain "
         "cannot cover a remaining facet, broaden the next query to another reputable first-party "
         "or standards source instead of repeatedly fetching the same site.\n"
-        "- `learning_action(action='save_formal_plan', ...)` - on an explicit formal plan-generation turn, use the "
+        "- `save_formal_plan(...)` - on an explicit formal plan-generation turn, use the "
         "learner's confirmed request plus the prepared library evidence to commit "
         "the structured plan. Do not call it while the learner is only discussing "
         "the current plan, and do not commit until ambiguity about goal, time, or "
         "scope is resolved.\n"
-        "- `learning_action(action='specify_task' | 'next_task', ...)` - use only when a live formal plan is already bound; "
+        "- `manage_learning_task(action='specify_task' | 'next_task', ...)` - use only when a live formal plan is already bound; "
         "never invent a TaskSpec, second plan, or card without one."
     )
 
@@ -429,7 +428,7 @@ def _agent_loop_training_instructions() -> str:
         "IDE file, diagnostics, and acceptance signals before you say practice passed.\n"
         "- `project_verify(action='rubric_review' | 'compare_anchor', ...)` - verify host-gated rubric checks "
         "or compare an imitation submission with an anchor passage when applicable.\n"
-        "- `learning_action(action='record_note', ...)` - persist one durable observation only when the learner "
+        "- `record_learning_note(...)` - persist one durable observation only when the learner "
         "explicitly asked to record or save a learning note. Never mint a note on a normal "
         "coach, understand, diagnose, or learn-first turn.\n"
         "- Training cards are minted only through the host Training surface, never directly in chat; "
@@ -605,7 +604,7 @@ def _resource_composer_focus(mode: str) -> str:
         "locate": (
             "use `<LibraryRoot>` as a reversible managed workspace (`.trash/` protected): "
             "read and cite relevant materials with `library_read`, or edit, rewrite, reformat, "
-            "and organize library content directly with `library_write` instead of only proposing"
+            "and organize library content directly with `library_write` / `library_organize` instead of only proposing"
         ),
         "analyze": "compare the retrieved library excerpts and propose the next learning step",
         "download": (
@@ -613,7 +612,7 @@ def _resource_composer_focus(mode: str) -> str:
         ),
         "organize": (
             "edit, rewrite, reformat, or organize the learner's managed library content directly "
-            "with `library_write` (`.trash/` protected) instead of only proposing, while keeping "
+            "with `library_write` / `library_organize` (`.trash/` protected) instead of only proposing, while keeping "
             "provenance intact and changes reversible"
         ),
         "cards": "derive one or two grounded learning-card candidates from the material",
@@ -958,7 +957,7 @@ def active_view_guidance(active_view: str) -> str:
     return {
         "coach": "Treat this as the super-entry: answer directly, keep the next move small, and hand off explicitly when another view should own the work.",
         "plan": "Treat this as the formal plan lane: keep the reply compact and stage-first, covering current stage, why now, the smallest next step, verify method, and evidence gaps. If stale continuity conflicts with the current Plan request, answer the Plan request first and mention the return path instead of dragging the old lane. Do not silently rewrite the formal plan.",
-        "resources": "Treat this as the managed library workspace (`<LibraryRoot>`, `.trash/` protected): use `library_read` and `library_write` to inspect, edit, rewrite, reformat, or organize materials directly instead of only proposing, while keeping provenance and `<ProjectRoot>` read-only boundaries explicit. If stale continuity conflicts with the current Resources request, handle the resource task first and mention the return path instead of drifting back into code explanation.",
+        "resources": "Treat this as the managed library workspace (`<LibraryRoot>`, `.trash/` protected): use `library_read`, `library_write`, and `library_organize` to inspect, edit, rewrite, reformat, or organize materials directly instead of only proposing, while keeping provenance and `<ProjectRoot>` read-only boundaries explicit. If stale continuity conflicts with the current Resources request, handle the resource task first and mention the return path instead of drifting back into code explanation.",
         "training": "Treat this as the training lane: stay inside Learn -> Try -> Verify -> Reflect -> Return, never start with an exam when primer is missing, and prefer one dominant card with why now, problem, deliverable, verify, and return. If the learner asks for a card, give the card even when the scenario is remote, debug, or function guidance; keep the scenario inside the card instead of replacing the card with generic coaching.",
         "settings": "Treat this as the configuration lane: speak plainly about provider, model, runtime, and capability truth.",
     }.get(

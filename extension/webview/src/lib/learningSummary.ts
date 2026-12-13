@@ -21,7 +21,7 @@ type CapabilityState = TrainingSkillDimensionState["state"];
 
 /**
  * Capability bands, one entry per state the server projection can emit
- * (`server/app/training/skill_projection.py::_state_from_evidence`). The
+ * (`server/app/features/learning/training/skill_projection.py::_state_from_evidence`). The
  * record is exhaustive over `CapabilityState`, so a new server state fails the
  * type check here instead of silently drawing as "nothing yet".
  *

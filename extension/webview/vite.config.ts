@@ -22,7 +22,7 @@ export default defineConfig(({ mode }) => ({
         sidepanel: resolve(rootDir, "sidepanel.html"),
         preview: resolve(rootDir, "vscode-preview.html"),
         ...(process.env.TRAINER_WEBVIEW_INCLUDE_TEST_ENTRY !== "0"
-          ? { browserSidecarTest: resolve(rootDir, "src/browserSidecar.test-entry.ts") }
+          ? { browserSidecarTest: resolve(rootDir, "preview/browserSidecar.test-entry.ts") }
           : {}),
       },
       output: {

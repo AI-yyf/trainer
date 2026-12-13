@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { SIDECAR_DEFAULTS, STORAGE_KEYS } from './constants';
 import { recordSidecarReadyMs, recordSidecarStart } from './runtimeMetrics';
 import { SidecarHttpClient } from './httpClient';
+import { killProcessTree } from '../host/sidecarManager';
 import type { ManagedDataFolderView, SidecarDetailCode, SidecarStatus } from './types';
 
 interface LaunchCandidate {
@@ -1003,32 +1004,18 @@ export class SidecarProcessManager implements vscode.Disposable {
 
   private async terminateChild(child: ChildProcessWithoutNullStreams): Promise<boolean> {
     const sendSignal = (signal?: NodeJS.Signals): void => {
+      const effectiveSignal = signal ?? 'SIGTERM';
+      if (this.spawnedChildren.has(child) && child.pid) {
+        void killProcessTree(child.pid, effectiveSignal);
+      }
       if (process.platform !== 'win32' && this.detachedChildren.has(child) && child.pid) {
         try {
-          process.kill(-child.pid, signal ?? 'SIGTERM');
+          process.kill(-child.pid, effectiveSignal);
           return;
         } catch (error) {
-          if (isEsrchError(error)) {
-            if (!isChildProcessAlive(child)) {
-              return;
-            }
+          if (isEsrchError(error) && !isChildProcessAlive(child)) {
+            return;
           }
-          // Fall through to direct child.kill() if process group cannot be signalled.
-        }
-      }
-      if (
-        process.platform === 'win32' &&
-        this.spawnedChildren.has(child) &&
-        child.pid &&
-        signal === 'SIGKILL'
-      ) {
-        try {
-          spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
-            stdio: 'ignore',
-            windowsHide: true,
-          });
-        } catch {
-          // Fall through to direct child.kill().
         }
       }
       child.kill(signal);

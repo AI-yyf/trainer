@@ -781,7 +781,11 @@ def _split_anthropic_messages(
         role = str(msg.get("role") or "")
         if role == "control":
             if ctrl_text := str(msg.get("content") or "").strip():
-                converted.append({"role": "user", "content": [{"type": "text", "text": ctrl_text}]})
+                _append_anthropic_user_blocks(
+                    converted,
+                    [{"type": "text", "text": ctrl_text}],
+                    merge_tool_results=True,
+                )
         elif role == "system":
             system_parts.append(str(msg.get("content") or ""))
         elif role == "tool":

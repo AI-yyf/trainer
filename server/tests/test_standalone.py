@@ -26,9 +26,9 @@ from provider_fixtures import verified_capability_result
 
 from app.core.config import Settings
 from app.core.models import ProviderTestResponse
+from app.features.library.resources.ingest import ExtractedContent
 from app.llm.provider_service import ProviderService
 from app.main import create_app
-from app.resources.ingest import ExtractedContent
 from app.standalone import (
     DEFAULT_PORT,
     MANAGED_PORT_END,
@@ -515,7 +515,7 @@ def _scripted_page_fetch(monkeypatch) -> None:
             url=value,
         )
 
-    monkeypatch.setattr("app.resources.capture.extract_from_url", fake_extract)
+    monkeypatch.setattr("app.features.library.resources.capture_network.extract_from_url", fake_extract)
 
 
 def test_the_browser_lane_downloads_the_source_it_is_handed(tmp_path: Path, monkeypatch) -> None:
@@ -555,7 +555,7 @@ def test_an_explicit_opt_out_still_refuses_to_download(tmp_path: Path, monkeypat
     def must_not_fetch(value: str, *, network_enabled: bool = False) -> ExtractedContent:
         raise AssertionError(f"a lane with fetching off must not reach the network: {value}")
 
-    monkeypatch.setattr("app.resources.capture.extract_from_url", must_not_fetch)
+    monkeypatch.setattr("app.features.library.resources.capture_network.extract_from_url", must_not_fetch)
     app = prepare_standalone(_options(tmp_path / "offline"), instance_token="t")
     assert app.state.runtime.resource_service.enable_network_fetch is False
 

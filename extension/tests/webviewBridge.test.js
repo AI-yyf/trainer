@@ -8,7 +8,7 @@ const path = require('node:path');
 
 const { loadWithVscodeMock } = require('./helpers/loadWithVscodeMock');
 
-const bridgeModulePath = path.resolve(__dirname, '..', 'dist', 'extension', 'src', 'core', 'webviewBridge.js');
+const bridgeModulePath = path.resolve(__dirname, '..', 'dist', 'extension', 'src', 'host', 'webviewHostController.js');
 const commandRegistryModulePath = path.resolve(
   __dirname,
   '..',
@@ -1239,11 +1239,11 @@ test('resource delete and restore messages reach the sidecar and return reconcil
     sidecarClient: {
       async postJson(port, requestPath, body) {
         sidecarCalls.push({ method: 'POST', port, requestPath, body });
-        if (requestPath === '/resource/delete') {
+        if (requestPath === '/v1/library/resources/delete') {
           deleted = true;
           return { removed: true, detail: 'Resource moved to Trash.' };
         }
-        if (requestPath === '/resource/restore') {
+        if (requestPath === '/v1/library/resources/restore') {
           deleted = false;
           return {
             restored: true,
@@ -1271,7 +1271,7 @@ test('resource delete and restore messages reach the sidecar and return reconcil
         if (requestPath.startsWith('/memory/summary?')) {
           return { memory: { resources: deleted ? [] : [resource] } };
         }
-        if (requestPath.startsWith('/resource/trash?')) {
+        if (requestPath.startsWith('/v1/library/trash?')) {
           return {
             workspace_id: workspaceId,
             items: deleted
@@ -1364,13 +1364,13 @@ test('resource delete and restore messages reach the sidecar and return reconcil
       {
         method: 'POST',
         port: 8765,
-        requestPath: '/resource/delete',
+        requestPath: '/v1/library/resources/delete',
         body: { session_id: 'session-1', workspace_id: workspaceId, resource_id: resource.id },
       },
       {
         method: 'POST',
         port: 8765,
-        requestPath: '/resource/restore',
+        requestPath: '/v1/library/resources/restore',
         body: { session_id: 'session-1', workspace_id: workspaceId, resource_id: resource.id },
       },
     ],

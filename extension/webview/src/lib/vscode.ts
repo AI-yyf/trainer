@@ -351,6 +351,7 @@ const hostMessageSchema = z.discriminatedUnion("type", [
       // An editor selection is a question the learner already asked; it is
       // sent at once rather than left waiting in the composer.
       submit: z.boolean().optional(),
+      closedBookAssessment: z.boolean().optional(),
     }),
   }),
   z.object({

@@ -170,7 +170,7 @@ test('Wave 7 browser extension, Markdown code block, readable citations & export
     language: 'zh-CN',
   });
   assert.equal(pdfRes.ok, true);
-  assert.equal(postBytesCalls[0].route, '/resource/export/render');
+  assert.equal(postBytesCalls[0].route, '/v1/library/export/render');
   assert.ok(savedWrites.at(-1).fsPath.endsWith('辛几何笔记.pdf'));
 
   const histMdRes = await exportChatCommand(context, {
@@ -430,7 +430,7 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
           url: 'https://arxiv.org/pdf/2409.18869.pdf',
           title: 'Paper PDF',
         },
-        { tab: { id: 42, title: 'Paper PDF' } },
+        { tab: { id: 42, windowId: 1, url: 'https://arxiv.org/pdf/2409.18869.pdf', title: 'Paper PDF' } },
         (res) => {
           openResponse = res;
           resolve(res);
@@ -715,7 +715,7 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
   assert.equal(renderedPdfPayload.filename, 'Resolved Session.pdf');
   assert.match(renderedPdfPayload.markdown, /Hello/);
 
-  // 6. Real PdfStudyEditorProvider runtime verification: HiDPI render scale, pageWidthPts forwarding & unconstrained zoom CSS
+  // 6. Real pure-local pdfjs-dist PdfStudyEditorProvider runtime verification (no sidecar dependency)
   {
     const pdfProviderPath = path.join(
       repoRoot,
@@ -723,13 +723,14 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
       'dist',
       'extension',
       'src',
+      'features',
       'pdf',
-      'pdfStudyEditorProvider.js',
+      'pdfjsViewer.js',
     );
     const pdfVscodeMock = {
       Uri: {
-        file: (fsPath) => ({ scheme: 'file', fsPath, path: fsPath }),
-        parse: (raw) => ({ scheme: 'file', fsPath: raw, path: raw }),
+        file: (fsPath) => ({ scheme: 'file', fsPath, path: fsPath, toString: () => `file://${fsPath}` }),
+        parse: (raw) => ({ scheme: 'file', fsPath: raw, path: raw, toString: () => raw }),
       },
       workspace: {
         getConfiguration: () => ({ get: () => undefined }),
@@ -738,9 +739,10 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
       commands: { executeCommand: async () => ({ ok: true }) },
       env: { openExternal: async () => true },
     };
-    const { PdfStudyEditorProvider } = loadWithVscodeMock(pdfProviderPath, pdfVscodeMock);
-    const requestedPageRoutes = [];
+    const { PdfStudyEditorProvider, canOpenPdfLocally } = loadWithVscodeMock(pdfProviderPath, pdfVscodeMock);
+    assert.equal(canOpenPdfLocally(false), true, 'pdfjs-dist viewer must open in untrusted workspaces');
     const postedToPdfWebview = [];
+    const postedToWorkbench = [];
     let pdfMessageHandler = null;
     const provider = new PdfStudyEditorProvider({
       extensionConfig: { language: () => 'en-US' },
@@ -749,32 +751,18 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
         workspace: { workspaceFolder: '/tmp/ws' },
         bootstrap: { workspaceId: 'ws-pdf-1', settings: { uiLanguage: 'en-US' }, resources: [] },
       }),
-      sidecarManager: {
-        ensureRunning: async () => ({ lifecycle: 'ready', host: '127.0.0.1', port: 8765 }),
+      workbench: {
+        show: async () => {},
+        syncState: async () => {},
+        postMessage: async (msg) => { postedToWorkbench.push(msg); },
       },
-      sidecarClient: {
-        getJson: async (_port, route) => {
-          if (route.startsWith('/resource/pdf/info')) {
-            return { page_count: 3, title: 'Paper.pdf', outline: [] };
-          }
-          return { page: 1, text: 'Page one text' };
-        },
-        getBytes: async (_port, route) => {
-          requestedPageRoutes.push(route);
-          return {
-            bytes: Buffer.from([137, 80, 78, 71]),
-            contentType: 'image/png',
-            headers: { 'x-pdf-page-width': '612.00', 'x-pdf-page-height': '792.00' },
-          };
-        },
-      },
-      workbench: { show: async () => {}, syncState: async () => {}, postMessage: async () => {} },
     });
     const fakePanel = {
       webview: {
         cspSource: 'vscode-webview://test',
         options: {},
         html: '',
+        asWebviewUri: (uri) => ({ toString: () => `vscode-webview://test${uri.fsPath}` }),
         postMessage: async (msg) => {
           postedToPdfWebview.push(msg);
           return true;
@@ -786,37 +774,24 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
       },
       onDidDispose: () => ({ dispose: () => {} }),
     };
-    const doc = provider.openCustomDocument(pdfVscodeMock.Uri.file('/tmp/ws/paper.pdf'));
+    const docUri = pdfVscodeMock.Uri.file('/tmp/ws/paper.pdf');
+    PdfStudyEditorProvider.requestOpenAtPage(docUri, 5);
+    const doc = provider.openCustomDocument(docUri);
     await provider.resolveCustomEditor(doc, fakePanel);
-    const pageImgCss = fakePanel.webview.html.match(/\.pdf-page-img\s*\{[^}]*\}/);
-    assert.ok(
-      pageImgCss && !/max-width:\s*100%/.test(pageImgCss[0]),
-      '.pdf-page-img must not clamp zoom with max-width: 100%',
-    );
-    assert.match(fakePanel.webview.html, /displayWidthPx/);
+    assert.match(fakePanel.webview.html, /"initialPage":5/);
+    assert.match(fakePanel.webview.html, /pdfCanvas/);
+    assert.match(fakePanel.webview.html, /devicePixelRatio/);
 
-    pdfMessageHandler({ type: 'ready', scale: 1.5, dpr: 2 });
-    await new Promise((r) => setTimeout(r, 40));
-    assert.ok(
-      requestedPageRoutes.some((r) => r.includes('page=1') && r.includes('scale=3')),
-      `expected HiDPI render scale=3 in ${JSON.stringify(requestedPageRoutes)}`,
-    );
-    const firstPageData = postedToPdfWebview.find((m) => m.type === 'pdf/pageData' && m.payload?.page === 1);
-    assert.ok(firstPageData, 'provider must post pdf/pageData after ready');
-    assert.equal(firstPageData.payload.scale, 1.5);
-    assert.equal(firstPageData.payload.pageWidthPts, 612);
+    await pdfMessageHandler({ type: 'pdf/askCoach', pageNumber: 5, selectedText: 'Symplectic 2-form' });
+    assert.equal(postedToWorkbench.length, 1);
+    assert.equal(postedToWorkbench[0].type, 'ui/coachPrompt');
+    assert.match(postedToWorkbench[0].payload.draft, /Symplectic 2-form/);
 
-    pdfMessageHandler({ type: 'loadPage', page: 1, scale: 2.5, dpr: 2 });
-    await new Promise((r) => setTimeout(r, 40));
+    PdfStudyEditorProvider.requestOpenAtPage(docUri, 9);
     assert.ok(
-      requestedPageRoutes.some((r) => r.includes('page=1') && r.includes('scale=4')),
-      `expected clamped HiDPI render scale=4 in ${JSON.stringify(requestedPageRoutes)}`,
+      postedToPdfWebview.some((m) => m.type === 'pdf/gotoPage' && m.page === 9),
+      'active PDF panel must receive pdf/gotoPage navigation',
     );
-    const zoomedPageData = [...postedToPdfWebview]
-      .reverse()
-      .find((m) => m.type === 'pdf/pageData' && m.payload?.scale === 2.5);
-    assert.ok(zoomedPageData, 'provider must post zoomed pdf/pageData');
-    assert.equal(zoomedPageData.payload.pageWidthPts, 612);
   }
 
   // 7. Unified shared/src/chatExport.ts parity across exportChatCommand & shareUtils (8-locale, artifacts, attachments, stripping)
@@ -1061,14 +1036,12 @@ test('Wave 7 post-audit fixes: 1-line fenced code, c++ language tags, PDF citati
   assert.match(bubbleCss, /\.resource-citation-chip\[data-popover-align="end"\]\s+\.resource-citation-chip__popover/);
 
   const pdfProviderSrc = fs.readFileSync(
-    path.join(repoRoot, 'extension', 'src', 'pdf', 'pdfStudyEditorProvider.ts'),
+    path.join(repoRoot, 'extension', 'src', 'features', 'pdf', 'pdfjsViewer.ts'),
     'utf8',
   );
   assert.match(pdfProviderSrc, /static requestOpenAtPage\(/);
-  assert.match(pdfProviderSrc, /msg\.type === 'pdf\/goToPage'/);
-  assert.match(pdfProviderSrc, /event\.ctrlKey \|\| event\.metaKey/);
-  assert.match(pdfProviderSrc, /preserveScroll:\s*true/);
-  assert.match(pdfProviderSrc, /debounceMs:\s*110/);
+  assert.match(pdfProviderSrc, /msg\.type === 'pdf\/gotoPage'/);
+  assert.match(pdfProviderSrc, /pdfjs-dist/);
 
   // Real runtime verification: PDF citation with BOTH line_start and page opens PDF viewer at requested page
   {
@@ -1336,9 +1309,6 @@ test('Wave 7 post-audit fixes: 1-line fenced code, c++ language tags, PDF citati
     'utf8',
   );
   assert.match(surfaceRenderersSrc, /anchorMessageId:\s*"__root__"/);
-  assert.match(
-    pdfProviderSrc,
-    /function goToPage\(nextPage, options\)\s*\{[\s\S]*?if \(zoomRenderTimer !== null\)\s*\{\s*clearTimeout\(zoomRenderTimer\);\s*zoomRenderTimer = null;\s*\}/,
-  );
+  assert.match(pdfProviderSrc, /async function renderPage\(num\)/);
 });
 

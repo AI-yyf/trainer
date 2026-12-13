@@ -22,9 +22,9 @@ from ...core.models import (
     UserProfile,
 )
 from ...core.workspace_state_projector import resolve_and_apply_workspace_projection
+from ...features.learning.memory.personal_memory import collect_turn_memory_updates
+from ...features.library.resources.research_brief import preparation_requested
 from ...llm.provider_service import ProviderService
-from ...memory.personal_memory import collect_turn_memory_updates
-from ...resources.research_brief import preparation_requested
 from .._helpers import localized_text
 from ..domains.coach_context import with_runtime_coach_context
 from ..domains.common import describe_request_attachment_delivery
@@ -926,7 +926,7 @@ def _register_snapshot_and_session_lifecycle_routes(
             kind, cached_response, shared_future = turn_rt.claim_singleflight(request_key)
             if kind == "wait":
                 assert shared_future is not None
-                shared_payload = await shared_future
+                shared_payload = await asyncio.shield(shared_future)
                 return overlay_completed_session_or_turn_response(
                     runtime,
                     core,
@@ -1284,13 +1284,6 @@ def _register_checkpoint_turn_and_control_routes(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"checkpoints": checkpoints}
 
-    @router.post("/session/checkpoints/{checkpoint_id}/read", response_model=None)
-    def read_session_checkpoint(
-        checkpoint_id: str,
-        scope: AgentCheckpointAccessRequest,
-    ) -> dict[str, object]:
-        return read_agent_checkpoint_or_raise(runtime, checkpoint_id=checkpoint_id, scope=scope)
-
     @router.post("/session/checkpoints/{checkpoint_id}/replay", response_model=None)
     def replay_session_checkpoint(
         checkpoint_id: str,
@@ -1374,7 +1367,7 @@ def _register_checkpoint_turn_and_control_routes(
             kind, cached_response, shared_future = turn_rt.claim_singleflight(request_key)
             if kind == "wait":
                 assert shared_future is not None
-                shared_payload = await shared_future
+                shared_payload = await asyncio.shield(shared_future)
                 return overlay_completed_session_or_turn_response(
                     runtime,
                     core,

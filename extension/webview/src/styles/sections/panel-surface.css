@@ -61,9 +61,7 @@
     max-width: none;
   }
 
-  .resources-library-hero__root {
-    max-width: min(100%, 72ch);
-  }
+  
 
   .resources-knowledge__actions {
     gap: var(--space-2);

@@ -219,7 +219,12 @@ export async function askCoachAboutEditorSelectionCommand(
   // Sent at once: the learner asked from the code, not from the composer.
   await context.workbench.postMessage({
     type: 'ui/coachPrompt',
-    payload: { draft, source: 'commandPalette', submit: true },
+    payload: {
+      draft,
+      source: 'commandPalette',
+      submit: true,
+      ...(kind === 'quiz' ? { closedBookAssessment: true } : {}),
+    },
   });
   return { ok: true, message: doneMessage(copy, kind) };
 }

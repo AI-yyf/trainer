@@ -381,68 +381,6 @@
   color: color-mix(in srgb, var(--accent) 86%, white);
 }
 
-.diff-renderer__content {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.diff-renderer__line {
-  display: grid;
-  grid-template-columns: 14px minmax(0, 1fr);
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  font-family: var(--font-mono);
-  font-size: var(--trainer-font-2xs);
-}
-
-.diff-renderer__line--add {
-  background: color-mix(in srgb, var(--success) 10%, transparent);
-}
-
-.diff-renderer__line--remove {
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-}
-
-.diff-renderer__line--context {
-  background: color-mix(in srgb, var(--bg-0) 36%, var(--bg-1));
-}
-
-.diff-renderer__prefix,
-.diff-renderer__code {
-  min-width: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.file-preview-renderer__path {
-  overflow-wrap: anywhere;
-}
-
-.file-preview-renderer__body,
-.file-preview-renderer__media,
-.file-preview-renderer__html {
-  border: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-0) 40%, var(--bg-1));
-  overflow: hidden;
-}
-
-.file-preview-renderer__content,
-.file-preview-renderer__empty {
-  padding: 10px;
-  font-size: var(--trainer-font-2xs);
-}
-
-.file-preview-renderer__media img,
-.file-preview-renderer__media video {
-  display: block;
-  width: 100%;
-  max-height: 260px;
-  object-fit: contain;
-}
-
 .message-bubble__details {
   margin-top: 6px;
   width: 100%;
@@ -471,13 +409,6 @@
 
 .message-bubble__details[open] > summary::before {
   transform: rotate(90deg);
-}
-
-.message-bubble__details .collapsible-block__body {
-  padding: 6px 0 6px 14px;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
 }
 
 .message-bubble__context {
@@ -683,16 +614,6 @@
   display: none;
 }
 
-.message-bubble__agent-status-disclosure .collapsible-block__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: 6px 0 var(--space-2) 14px;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-}
-
 .message-bubble__body > * {
   min-width: 0;
   width: 100%;
@@ -718,10 +639,8 @@
   50% { opacity: 0; }
 }
 
-
 /* Reply suffix cues: the coaching focus / next step / review rhythm render as
    quiet icons with tooltips instead of trailing text paragraphs. */
-
 
 /* --------------------------------------------------------------------------
    Quick-action icon labels (message UX convergence)
@@ -789,7 +708,6 @@
     transition: none;
   }
 }
-
 
 /* Inline resource citation: quiet muted pill when explicitly rendered
    outside ordinary chat replies (never raw browser-default blue links). */

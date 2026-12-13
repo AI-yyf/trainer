@@ -21,8 +21,8 @@ from ...core.models import (
     SessionMessageRequest,
     TurnRequest,
 )
+from ...features.learning.memory.personal_memory import collect_turn_memory_updates
 from ...llm.provider_service import ProviderService, redact_provider_error
-from ...memory.personal_memory import collect_turn_memory_updates
 from ..domains.common import (
     describe_request_attachment_delivery,
 )

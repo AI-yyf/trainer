@@ -38,7 +38,13 @@ export async function uploadResourceCommand(
     requestedMode === 'url'
       ? requestedMode
       : undefined;
+  const fromWebview = Boolean(
+    payload &&
+    typeof payload === 'object' &&
+    (payload as { __fromWebview?: unknown }).__fromWebview === true,
+  );
   const requestedFilePaths =
+    !fromWebview &&
     payload &&
     typeof payload === 'object' &&
     'filePaths' in payload &&
@@ -271,7 +277,15 @@ export async function uploadResourceCommand(
     }
     failedUploads += uploadResult.failedCount;
   } else if (sourceMode.value === 'workspace') {
-    const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
+    const activeEditor = vscode.window.activeTextEditor ?? context.trustGuard?.getLastActiveEditor?.();
+    const activeFolder = activeEditor?.document?.uri
+      ? vscode.workspace?.getWorkspaceFolder?.(activeEditor.document.uri)
+      : undefined;
+    const hostRootPath = context.getHostState().workspace.workspaceFolder;
+    const matchedHostFolder = hostRootPath
+      ? vscode.workspace.workspaceFolders?.find((f) => f.uri.fsPath === hostRootPath)
+      : undefined;
+    const workspaceFolder = activeFolder ?? matchedHostFolder ?? vscode.workspace.workspaceFolders?.[0];
     const workspaceRoot = workspaceFolder?.uri.fsPath ?? context.getHostState().workspace.activeWorkspaceRoot;
     if (!workspaceRoot) {
       return {
@@ -391,7 +405,7 @@ export async function uploadResourceCommand(
         continue;
       }
       try {
-        const organized = await context.sidecarClient.postJson<unknown>(sidecarPort, '/resource/organize', {
+        const organized = await context.sidecarClient.postJson<unknown>(sidecarPort, '/v1/library/resources/organize', {
           session_id: context.getSessionId(),
           workspace_id: workspaceId,
           resource_id: uploadedId,
@@ -418,7 +432,7 @@ export async function uploadResourceCommand(
     try {
       await context.sidecarClient.postJson<unknown>(
         sidecarPort,
-        '/resource/canonicalize/analyze',
+        '/v1/library/canonicalize/analyze',
         stageRequest,
         { timeoutMs: RESOURCE_INDEX_TIMEOUT_MS },
       );
@@ -430,7 +444,7 @@ export async function uploadResourceCommand(
     try {
       const materialized = await context.sidecarClient.postJson<unknown>(
         sidecarPort,
-        '/resource/canonicalize/materialize',
+        '/v1/library/canonicalize/materialize',
         stageRequest,
         { timeoutMs: RESOURCE_INDEX_TIMEOUT_MS },
       );
@@ -663,7 +677,7 @@ export async function exportResourceCommand(
   try {
     const exported = await context.sidecarClient.getBytes(
       status.port,
-      `/resource/export?${query.toString()}`,
+      `/v1/library/resources/export?${query.toString()}`,
       { timeoutMs: RESOURCE_CAPTURE_TIMEOUT_MS },
     );
     bytes = exported.bytes;
@@ -759,7 +773,7 @@ export async function markdownOnlyMigrationCommand(
   try {
     const summary = await context.sidecarClient.postJson<MarkdownOnlyMigrationSummary>(
       status.port,
-      '/resource/md-only/migrate',
+      '/v1/library/migration/markdown-only',
       {
         workspace_id: workspaceId,
         session_id: sessionId,

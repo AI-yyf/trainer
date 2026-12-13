@@ -1,0 +1,121 @@
+"""Unified resource governance, asset approval policy, source validation, and reference curation."""
+from __future__ import annotations
+
+from .governance_context import _format_context_resource as _format_context_resource
+from .governance_context import _path_tail as _path_tail
+from .governance_context import _relative_source_item_label as _relative_source_item_label
+from .governance_context import _resource_path_kind as _resource_path_kind
+from .governance_context import build_requested_resource_context as build_requested_resource_context
+from .governance_context import (
+    build_workspace_understanding_context as build_workspace_understanding_context,
+)
+from .governance_context import resource_context_paths as resource_context_paths
+from .governance_context import resource_summary_text as resource_summary_text
+from .governance_context import source_hint as source_hint
+from .governance_fragments import _fragment_matches_focus as _fragment_matches_focus
+from .governance_fragments import (
+    canonical_resource_for_content_hash as canonical_resource_for_content_hash,
+)
+from .governance_fragments import (
+    canonical_resource_for_duplicate_key as canonical_resource_for_duplicate_key,
+)
+from .governance_fragments import conflicting_resource_for_source as conflicting_resource_for_source
+from .governance_fragments import curated_background_references as curated_background_references
+from .governance_fragments import dedupe_resources as dedupe_resources
+from .governance_fragments import fragment_signature as fragment_signature
+from .governance_fragments import materialize_fragment as materialize_fragment
+from .governance_fragments import resource_is_curatable as resource_is_curatable
+from .governance_fragments import resource_rank_key as resource_rank_key
+from .governance_fragments import top_knowledge_fragments as top_knowledge_fragments
+from .governance_policy import _APPROVAL_REQUIRED_OPERATIONS as _APPROVAL_REQUIRED_OPERATIONS
+from .governance_policy import _AUTO_COMMIT_OPERATIONS as _AUTO_COMMIT_OPERATIONS
+from .governance_policy import _EXTERNAL_SOURCE_TYPE_PREFIXES as _EXTERNAL_SOURCE_TYPE_PREFIXES
+from .governance_policy import _GIT_SSH_REFERENCE_PATTERN as _GIT_SSH_REFERENCE_PATTERN
+from .governance_policy import _LAST_UPDATED_PATTERN as _LAST_UPDATED_PATTERN
+from .governance_policy import _LOCAL_SOURCE_TYPE_PREFIXES as _LOCAL_SOURCE_TYPE_PREFIXES
+from .governance_policy import _LOCAL_URI_PREFIXES as _LOCAL_URI_PREFIXES
+from .governance_policy import _LOCAL_URI_SCHEMES as _LOCAL_URI_SCHEMES
+from .governance_policy import _PERMISSIVE_SPDX_BY_CASEFOLD as _PERMISSIVE_SPDX_BY_CASEFOLD
+from .governance_policy import _SPDX_LICENSE_PATTERN as _SPDX_LICENSE_PATTERN
+from .governance_policy import _URI_SCHEME_PATTERN as _URI_SCHEME_PATTERN
+from .governance_policy import _WINDOWS_ABSOLUTE_PATH_PATTERN as _WINDOWS_ABSOLUTE_PATH_PATTERN
+from .governance_policy import BLOCKING_QUALITY_FLAGS as BLOCKING_QUALITY_FLAGS
+from .governance_policy import COMMERCIAL_REUSE_POLICY as COMMERCIAL_REUSE_POLICY
+from .governance_policy import MAINTENANCE_RECENCY_DAYS as MAINTENANCE_RECENCY_DAYS
+from .governance_policy import PERMISSIVE_SPDX_IDENTIFIERS as PERMISSIVE_SPDX_IDENTIFIERS
+from .governance_policy import POLICY_VERSION as POLICY_VERSION
+from .governance_policy import AssetGovernanceDecision as AssetGovernanceDecision
+from .governance_policy import AssetGovernanceDisposition as AssetGovernanceDisposition
+from .governance_policy import AssetGovernanceOperation as AssetGovernanceOperation
+from .governance_policy import CommercialReuseStatus as CommercialReuseStatus
+from .governance_policy import _as_utc as _as_utc
+from .governance_policy import _assessment_time as _assessment_time
+from .governance_policy import _canonical_spdx_identifier as _canonical_spdx_identifier
+from .governance_policy import _evidence_source as _evidence_source
+from .governance_policy import _normalized_text as _normalized_text
+from .governance_policy import _parse_date as _parse_date
+from .governance_policy import _parse_datetime as _parse_datetime
+from .governance_policy import _provenance_status as _provenance_status
+from .governance_policy import evaluate_asset_governance as evaluate_asset_governance
+from .governance_quality import _float_or_default as _float_or_default
+from .governance_quality import _timestamp_sort_value as _timestamp_sort_value
+from .governance_quality import append_unique as append_unique
+from .governance_quality import build_knowledge_fragments as build_knowledge_fragments
+from .governance_quality import canonical_source as canonical_source
+from .governance_quality import dedupe_text as dedupe_text
+from .governance_quality import duplicate_key as duplicate_key
+from .governance_quality import evidence_summary as evidence_summary
+from .governance_quality import freshness_for as freshness_for
+from .governance_quality import quality_flags as quality_flags
+from .governance_quality import source_type_for as source_type_for
+from .governance_quality import truncate_text as truncate_text
+from .governance_quality import trust_score as trust_score
+from .governance_quality import why_it_matters as why_it_matters
+from .governance_references import (
+    _external_reference_content_signature as _external_reference_content_signature,
+)
+from .governance_references import (
+    _external_reference_governance_audit as _external_reference_governance_audit,
+)
+from .governance_references import (
+    _external_reference_matches_focus as _external_reference_matches_focus,
+)
+from .governance_references import _external_reference_rank_key as _external_reference_rank_key
+from .governance_references import (
+    _external_reference_source_type as _external_reference_source_type,
+)
+from .governance_references import _normalize_external_reference as _normalize_external_reference
+from .governance_references import merge_external_references as merge_external_references
+from .governance_reuse import _coerce_source_governance as _coerce_source_governance
+from .governance_reuse import _commercial_reuse_status as _commercial_reuse_status
+from .governance_reuse import _is_explicit_local_reference as _is_explicit_local_reference
+from .governance_reuse import _is_remote_reference_uri as _is_remote_reference_uri
+from .governance_reuse import (
+    commercial_reuse_eligibility_reason_codes as commercial_reuse_eligibility_reason_codes,
+)
+from .governance_reuse import (
+    commercial_reuse_governance_status as commercial_reuse_governance_status,
+)
+from .governance_reuse import evaluate_source_intake_governance as evaluate_source_intake_governance
+from .governance_reuse import is_commercial_reuse_eligible as is_commercial_reuse_eligible
+from .governance_reuse import is_external_reference_source as is_external_reference_source
+from .governance_reuse import source_governance_payload as source_governance_payload
+from .governance_sources import classify_resource_provenance as classify_resource_provenance
+from .governance_sources import ensure_registry_resource as ensure_registry_resource
+from .governance_sources import is_folder_resource as is_folder_resource
+from .governance_sources import local_source_path as local_source_path
+from .governance_sources import materialize_inline_content as materialize_inline_content
+from .governance_sources import normalize_collection_path as normalize_collection_path
+from .governance_sources import normalize_collection_root as normalize_collection_root
+from .governance_sources import normalize_source_items as normalize_source_items
+from .governance_sources import resolved_workspace_root as resolved_workspace_root
+from .governance_sources import resource_suffix as resource_suffix
+from .governance_sources import safe_slug as safe_slug
+from .governance_sources import source_extension as source_extension
+from .governance_sources import validate_collection_identity as validate_collection_identity
+from .governance_sources import validate_folder_source_items as validate_folder_source_items
+from .governance_sources import validate_source as validate_source
+from .governance_sources import (
+    validate_source_within_allowed_roots as validate_source_within_allowed_roots,
+)
+

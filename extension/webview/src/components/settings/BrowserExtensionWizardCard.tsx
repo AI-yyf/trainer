@@ -3,9 +3,6 @@ import { trainerCommands } from "../../../../../shared/src/commands";
 import type { ComposerLanguage } from "../../lib/types";
 import { postMessage as postWebviewMessage, subscribeToHostMessages } from "../../lib/vscode";
 import { CheckMarkIcon } from "../icons/CoachIcons";
-import { browserCaptureSettingsCopy, formatBrowserCookieStatusSummary } from "./coachSettingsHelpers";
-
-type WizardCookieStatus = Parameters<typeof formatBrowserCookieStatusSummary>[1];
 
 interface BrowserWizardCopy {
   badge: string;
@@ -41,14 +38,13 @@ interface BrowserWizardCopy {
   dragTargetHint: string;
   manualPairCode: string;
   copyDone: string;
-  cookiesSummary: string;
 }
 
 const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
   "zh-CN": {
     badge: "推荐扩展",
     title: "浏览器扩展与侧边栏",
-    pitch: "读论文、看文档或刷 GitHub 时，在浏览器侧边栏直接问 Trainer，一键采集网页与 PDF，并 1 秒同步当前网站登录态。",
+    pitch: "读论文、看文档或刷 GitHub 时，在浏览器侧边栏直接问 Trainer，一键采集网页与 PDF。",
     browsers: "支持 Chrome · Edge · Arc · Brave · Opera · Vivaldi",
     statusConnected: "已自动连接",
     statusWaitingUnpacked: "等待加载固定目录后自动连接…",
@@ -67,7 +63,7 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     unpackedFlowStep1: "右上角开启「开发者模式」",
     unpackedFlowStep2: "点「加载已解压的扩展程序」",
     unpackedFlowStep3: "选择 ~/.trainer/browser-capture",
-    step2AutoNote: "加载后扩展自动握手连接，上方状态变绿。以后升级 Trainer 会自动热更新，无需重装；点击工具栏图标即可呼出侧边栏或同步本站登录态。",
+    step2AutoNote: "加载后扩展自动握手连接，上方状态变绿。以后升级 Trainer 会自动热更新，无需重装；点击工具栏图标即可呼出侧边栏或采集当前网页。",
     openExtensionsPage: "打开浏览器扩展页",
     fallbackSummary: "离线 / 无法选目录？桌面 .zip 备选与手动配对",
     fallbackZipNote: "仅在无法浏览系统隐藏目录时使用。桌面包内置一次性本地握手凭证，之后升级需重新导出并拖入。",
@@ -79,12 +75,11 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     dragTargetHint: "开启「开发者模式」",
     manualPairCode: "手动获取 6 位配对码",
     copyDone: "已复制",
-    cookiesSummary: "网站登录态（直接登录 · 免导 Cookie 文件）",
   },
   "en-US": {
     badge: "Companion",
     title: "Browser Extension & Side Panel",
-    pitch: "Ask Trainer in your browser side panel while reading papers or docs, clip pages/PDFs, and sync site logins in 1 click.",
+    pitch: "Ask Trainer in your browser side panel while reading papers or docs, and clip pages/PDFs in 1 click.",
     browsers: "Works in Chrome · Edge · Arc · Brave · Opera · Vivaldi",
     statusConnected: "Connected",
     statusWaitingUnpacked: "Waiting to auto-connect once folder is loaded…",
@@ -115,12 +110,11 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     dragTargetHint: "Developer Mode ON",
     manualPairCode: "Show 6-Digit Pairing Code",
     copyDone: "Copied",
-    cookiesSummary: "Website Sign-In (Direct login · no cookie exports)",
   },
   "es-ES": {
     badge: "Extensión",
     title: "Extensión y panel lateral del navegador",
-    pitch: "Pregunta a Trainer en el panel lateral mientras lees docs o artículos, guarda PDF y sincroniza sesiones web en 1 clic.",
+    pitch: "Pregunta a Trainer en el panel lateral mientras lees docs o artículos y guarda páginas/PDF en 1 clic.",
     browsers: "Chrome · Edge · Arc · Brave · Opera · Vivaldi",
     statusConnected: "Conectada",
     statusWaitingUnpacked: "Esperando conexión automática tras cargar la carpeta…",
@@ -151,12 +145,11 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     dragTargetHint: "Modo desarrollador activo",
     manualPairCode: "Ver código de 6 dígitos",
     copyDone: "Copiado",
-    cookiesSummary: "Inicio de sesión web (acceso directo sin exportar cookies)",
   },
   "fr-FR": {
     badge: "Extension",
     title: "Extension et panneau latéral navigateur",
-    pitch: "Interrogez Trainer dans le panneau latéral, capturez pages/PDF et synchronisez votre session web en 1 clic.",
+    pitch: "Interrogez Trainer dans le panneau latéral et capturez pages/PDF en 1 clic.",
     browsers: "Chrome · Edge · Arc · Brave · Opera · Vivaldi",
     statusConnected: "Connectée",
     statusWaitingUnpacked: "En attente de connexion après chargement du dossier…",
@@ -187,12 +180,11 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     dragTargetHint: "Mode développeur activé",
     manualPairCode: "Afficher le code à 6 chiffres",
     copyDone: "Copié",
-    cookiesSummary: "Connexion aux sites (connexion directe sans export)",
   },
   "de-DE": {
     badge: "Erweiterung",
     title: "Browser-Erweiterung & Seitenleiste",
-    pitch: "Frage Trainer direkt in der Browser-Seitenleiste, übernimm Seiten/PDFs und synchronisiere Website-Logins mit 1 Klick.",
+    pitch: "Frage Trainer direkt in der Browser-Seitenleiste und übernimm Seiten/PDFs mit 1 Klick.",
     browsers: "Chrome · Edge · Arc · Brave · Opera · Vivaldi",
     statusConnected: "Verbunden",
     statusWaitingUnpacked: "Warte auf automatische Verbindung nach Laden des Ordners…",
@@ -223,12 +215,11 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     dragTargetHint: "Entwicklermodus EIN",
     manualPairCode: "6-stelligen Kopplungscode zeigen",
     copyDone: "Kopiert",
-    cookiesSummary: "Website-Anmeldung (Direkt-Login ohne Cookie-Export)",
   },
   "ja-JP": {
     badge: "おすすめ拡張",
     title: "ブラウザ拡張とサイドパネル",
-    pitch: "論文やドキュメントを読みながらサイドパネルで質問、Web/PDF 保存、サイトログインの 1 クリック同期が使えます。",
+    pitch: "論文やドキュメントを読みながらサイドパネルで質問し、Web/PDF を 1 クリックで保存できます。",
     browsers: "Chrome · Edge · Arc · Brave · Opera · Vivaldi 対応",
     statusConnected: "自動接続済み",
     statusWaitingUnpacked: "固定フォルダーの読み込み後に自動接続します…",
@@ -259,12 +250,11 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     dragTargetHint: "デベロッパーモード ON",
     manualPairCode: "6 桁ペアリングコードを表示",
     copyDone: "コピー済",
-    cookiesSummary: "サイトログイン連携（直接ログイン・書き出し不要）",
   },
   "ko-KR": {
     badge: "추천 확장",
     title: "브라우저 확장 및 사이드 패널",
-    pitch: "논문·문서를 보며 사이드 패널에서 바로 질문하고 웹페이지·PDF 캡처와 사이트 로그인 1클릭 동기화를 사용하세요.",
+    pitch: "논문·문서를 보며 사이드 패널에서 바로 질문하고 웹페이지·PDF를 1클릭으로 캡처하세요.",
     browsers: "Chrome · Edge · Arc · Brave · Opera · Vivaldi 지원",
     statusConnected: "자동 연결됨",
     statusWaitingUnpacked: "고정 폴더 로드 후 자동으로 연결됩니다…",
@@ -295,12 +285,11 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     dragTargetHint: "개발자 모드 켜기",
     manualPairCode: "6자리 페어링 코드 보기",
     copyDone: "복사됨",
-    cookiesSummary: "웹사이트 로그인 연동 (직접 로그인 · 내보내기 불필요)",
   },
   "pt-BR": {
     badge: "Extensão",
     title: "Extensão e painel lateral do navegador",
-    pitch: "Converse com o Trainer no painel lateral, salve páginas/PDFs e sincronize logins de sites em 1 clique.",
+    pitch: "Converse com o Trainer no painel lateral e salve páginas/PDFs em 1 clique.",
     browsers: "Chrome · Edge · Arc · Brave · Opera · Vivaldi",
     statusConnected: "Conectada",
     statusWaitingUnpacked: "Aguardando conexão automática após carregar a pasta…",
@@ -331,7 +320,6 @@ const BROWSER_WIZARD_COPY: Record<ComposerLanguage, BrowserWizardCopy> = {
     dragTargetHint: "Modo desenvolvedor ativo",
     manualPairCode: "Ver código de 6 dígitos",
     copyDone: "Copiado",
-    cookiesSummary: "Login de sites (acesso direto sem exportar cookies)",
   },
 };
 
@@ -355,21 +343,14 @@ export function BrowserExtensionWizardCard({
   hideBrowsersLine = false,
   onInstallBrowserCapture,
   onOpenBrowserExtensionsPage,
-  browserCookieStatus,
-  onImportBrowserCookies,
-  onOpenBrowserLoginWindow,
 }: {
   language: ComposerLanguage;
   compact?: boolean;
   hideBrowsersLine?: boolean;
   onInstallBrowserCapture: () => void;
   onOpenBrowserExtensionsPage?: () => void;
-  browserCookieStatus?: WizardCookieStatus;
-  onImportBrowserCookies?: () => void;
-  onOpenBrowserLoginWindow?: () => void;
 }) {
   const copy = BROWSER_WIZARD_COPY[language] ?? BROWSER_WIZARD_COPY["en-US"];
-  const captureCopy = browserCaptureSettingsCopy(language);
   const [step1State, setStep1State] = useState<Step1State>("idle");
   const [step1Mode, setStep1Mode] = useState<Step1Mode>("unpacked");
   const [extensionPaired, setExtensionPaired] = useState(false);
@@ -522,9 +503,6 @@ export function BrowserExtensionWizardCard({
     });
   };
 
-  const hasCookieActions = Boolean(
-    onImportBrowserCookies || onOpenBrowserLoginWindow,
-  );
   const fixedFolderPath = installReceipt?.targetDir || "~/.trainer/browser-capture";
   const step1Done = step1State === "done";
   const step1Busy = step1State === "generating";
@@ -732,44 +710,6 @@ export function BrowserExtensionWizardCard({
           </details>
         </li>
       </ol>
-
-      {hasCookieActions ? (
-        <div className="browser-wizard__cookies browser-wizard__cookies--visible" data-testid="settings-browser-login-card">
-          <span className="browser-wizard__step-title">{copy.cookiesSummary}</span>
-          <p className="settings-sheet__note settings-sheet__note--compact">{captureCopy.cookiesBody}</p>
-          <p
-            className="settings-sheet__note settings-sheet__note--compact"
-            data-testid="settings-browser-cookie-status"
-          >
-            {formatBrowserCookieStatusSummary(language, browserCookieStatus)}
-          </p>
-          <div className="settings-actions settings-actions--compact">
-            {onOpenBrowserLoginWindow ? (
-              <button
-                type="button"
-                className="button button--accent"
-                data-browser-capture-action="open-login-profile"
-                data-testid="settings-browser-open-login-profile"
-                onClick={onOpenBrowserLoginWindow}
-              >
-                {captureCopy.openLoginWindow}
-              </button>
-            ) : null}
-            {onImportBrowserCookies ? (
-              <button
-                type="button"
-                className="button button--ghost"
-                data-browser-capture-action="import-cookies"
-                data-testid="settings-browser-import-cookies"
-                onClick={onImportBrowserCookies}
-              >
-                {captureCopy.importCookies}
-              </button>
-            ) : null}
-          </div>
-          <p className="settings-sheet__note settings-sheet__note--compact">{captureCopy.openLoginWindowNote}</p>
-        </div>
-      ) : null}
     </div>
   );
 }

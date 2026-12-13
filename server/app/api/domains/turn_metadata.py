@@ -333,7 +333,14 @@ def build_turn_summary(runtime: TrainerRuntime,
         next_step_text = first_look_next
     if scenario in {"review", "task", "next_task", "plan"} and not suppress_review_signals:
         summary_text = f"{summary_text} {review_note}".strip()
-    if scenario in {"idea_implementation", "project_adaptation", "principle"} and not suppress_review_signals:
+    if (
+        scenario in {"idea_implementation", "project_adaptation", "principle"}
+        and not suppress_review_signals
+        and (
+            due_review is None
+            or str(due_review.concept or "").strip().casefold() in " ".join(thread_evidence).casefold()
+        )
+    ):
         next_step_text = f"{next_step_text} {review_note}".strip()
     next_step_text = strip_visible_next_step_prefix(next_step_text)
     return CoachTurnSummary.model_validate(

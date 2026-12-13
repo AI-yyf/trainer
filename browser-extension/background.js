@@ -7,12 +7,10 @@
  * submission, the offline queue, notifications and the deep links back into
  * the Trainer host.
  *
- * Data-channel discipline: nothing is injected into pages, no cookies or page
- * bodies are read. The worker forwards only what the user explicitly captured
- * ({url, kind, title} or a selected passage) to the local sidecar, which does
- * all fetching, snapshotting and authoritative deduplication. The single
- * destination is the resource library — there is deliberately no "pending
- * learning queue" concept anywhere in this extension.
+ * Data-channel discipline: no cookies are read or synced. Content scripts
+ * (`content-selection.js`, `pdf-float.js`) provide selection/PDF affordances,
+ * and on-demand page text capture runs only when the user explicitly clicks
+ * Capture or sends a Side Panel prompt to the local Trainer sidecar.
  *
  * Two capture actions per source: "add to the library" (the base action) and,
  * for PDFs and GitHub repositories, "download into the library"
@@ -39,11 +37,6 @@ const MENU_IDS = {
 
 const FLUSH_ALARM = 'trainer-capture-flush';
 const FLUSH_PERIOD_MINUTES = 1;
-const RELAY_ALARM = 'trainer-capture-relay';
-const RELAY_PERIOD_MINUTES = 1;
-const RELAY_POLL_WAIT_SECONDS = 10;
-const RELAY_MAX_TAB_TIMEOUT_MS = 12000;
-const RELAY_MAX_EMPTY_POLLS_PER_WAKE = 6;
 const RESULT_NOTIFICATION_ID = 'trainer-capture-result';
 const NOTIFICATION_LINKS_KEY = 'trainerCapture.notificationLinks';
 const BADGE_BACKGROUND = '#4338CA';
@@ -57,7 +50,12 @@ const REPO_PAGE_PATTERNS = [
 ];
 // Match patterns are intentionally loose: the submenu only offers the PDF
 // actions, the handler re-validates the real URL before capturing.
-const PDF_PATTERNS = ['*://*/*.pdf*'];
+const PDF_PATTERNS = [
+  '*://*/*.pdf*',
+  '*://arxiv.org/pdf/*',
+  '*://*.arxiv.org/pdf/*',
+  '*://openreview.net/pdf*'
+];
 
 // Every queue mutation runs through one serialized critical section.
 // Concurrent captures, flushes and capacity checks must never read a stale
@@ -80,8 +78,6 @@ const CONTENT_SCRIPT_MESSAGE_TYPES = new Set([
   'trainer:pdf-capture',
   'trainer:open-ask-panel'
 ]);
-
-let relayLoopActive = false;
 
 const SIDE_PANEL_TAB_KEY = 'trainerCapture.sidePanelTab';
 
@@ -180,9 +176,6 @@ const MESSAGE_HANDLERS = {
     lastAutoPairAt = 0;
     lastAutoPairResult = null;
     const result = await ensureAutoPair({ force: true, forceRePair, staleCredential });
-    if (result.ok) {
-      void startRelayLoop();
-    }
     return { ok: result.ok, needsPairing: result.needsPairing === true, message: result.message || '', state: await buildState() };
   },
   // The learner pasted the one-time pairing code Trainer shows in VS Code.
@@ -338,7 +331,7 @@ const MESSAGE_HANDLERS = {
   },
   'trainer:live-selection': async (message, sender) => {
     const senderTab = sender && sender.tab ? sender.tab : null;
-    const url = message && typeof message.url === 'string' ? message.url.trim() : '';
+    const url = senderTab && typeof senderTab.url === 'string' ? senderTab.url.trim() : '';
     if (!senderTab || !Number.isInteger(senderTab.id) || !TrainerCapture.httpUrlOnly(url)) {
       return { ok: false };
     }
@@ -347,7 +340,7 @@ const MESSAGE_HANDLERS = {
       tabId: senderTab.id,
       windowId: senderTab.windowId,
       url,
-      title: String((message && message.title) || senderTab.title || ''),
+      title: String(senderTab.title || (message && message.title) || ''),
       selection: typeof message.selection === 'string' ? message.selection.slice(0, 4000) : '',
       anchor: typeof message.anchor === 'string' ? message.anchor.slice(0, 200) : '',
     };
@@ -365,24 +358,38 @@ const MESSAGE_HANDLERS = {
     if (!chrome.sidePanel || typeof chrome.sidePanel.open !== 'function') {
       return { ok: false, message: dict().captureNoUrl };
     }
+    const runtimeId =
+      typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.id === 'string'
+        ? chrome.runtime.id
+        : '';
+    const isContentScriptSender = Boolean(
+      sender && sender.tab && !isOwnExtensionDocumentTabSender(runtimeId, sender)
+    );
     const senderTabId = sender && sender.tab && Number.isInteger(sender.tab.id) ? sender.tab.id : null;
-    const requestedTabId =
-      message && Number.isInteger(message.tabId)
+    const requestedTabId = isContentScriptSender
+      ? senderTabId
+      : message && Number.isInteger(message.tabId)
         ? message.tabId
         : senderTabId;
-    const alreadyOpened = Boolean(message && message.alreadyOpened);
-    const explicitUrl = message && typeof message.url === 'string' ? message.url.trim() : '';
+    const alreadyOpened = !isContentScriptSender && Boolean(message && message.alreadyOpened);
+    const explicitUrl = isContentScriptSender
+      ? (sender && sender.tab && typeof sender.tab.url === 'string' ? sender.tab.url.trim() : '')
+      : (message && typeof message.url === 'string' ? message.url.trim() : '');
+    const explicitTitle = isContentScriptSender
+      ? String((sender && sender.tab && sender.tab.title) || '')
+      : String((message && message.title) || (sender?.tab?.title) || '');
     try {
       // Dispatch open on the incoming click, before tab lookup or storage I/O.
-      // Stage a PDF question concurrently so the panel can read it on mount.
+      // Stage a web selection/PDF question concurrently so the panel can read it on mount.
       const open = alreadyOpened ? undefined : chrome.sidePanel.open(
         requestedTabId !== null ? { tabId: requestedTabId } : { windowId: chrome.windows.WINDOW_ID_CURRENT }
       );
-      const stage = TrainerCapture.httpUrlOnly(explicitUrl) ? chrome.storage.local.set({
+      const canStageUrl = TrainerCapture.httpUrlOnly(explicitUrl);
+      const stage = canStageUrl ? chrome.storage.local.set({
         [TrainerCapture.pendingQuestionKey(requestedTabId)]: {
           autoIncludePage: true,
           url: explicitUrl,
-          title: String(message.title || sender?.tab?.title || ''),
+          title: explicitTitle,
           sourceKind: TrainerCapture.detectKind(explicitUrl),
           stagedAt: Date.now()
         }
@@ -391,58 +398,14 @@ const MESSAGE_HANDLERS = {
     } catch (error) {
       return { ok: false, message: String(error?.message || error) };
     }
-    const tab = requestedTabId !== null ? { id: requestedTabId } : await activeTab();
-    if (Number.isInteger(tab?.id)) await rememberSidePanelTab(tab.id);
+    const tab = requestedTabId !== null
+      ? { id: requestedTabId, windowId: sender?.tab?.windowId }
+      : await activeTab();
+    if (Number.isInteger(tab?.id)) await rememberSidePanelTab(tab.id, tab.windowId);
     return { ok: true };
   },
   'trainer:set-panel-behavior': async (message) =>
     setPanelBehaviorOnActionClick(Boolean(message && message.openPanelOnActionClick)),
-  'trainer:import-site-cookies': async (message) => importSiteCookies(message || {}),
-  'trainer:cookie-status': async () => {
-    let auth = await usableAuth(await TrainerCapture.loadAuth());
-    if (!auth.baseUrl || !auth.credential) {
-      const auto = await ensureAutoPair();
-      if (auto.ok && auto.auth) {
-        auth = auto.auth;
-      }
-    }
-    if (!auth.baseUrl || !auth.credential) {
-      return { ok: true, total_count: 0, domains: [], updated_at: null };
-    }
-    const res = await TrainerCapture.fetchCookieStatus(auth.baseUrl, auth.credential);
-    if (res.ok && res.body && typeof res.body === 'object') {
-      return {
-        ok: true,
-        total_count: Number(res.body.total_count) || 0,
-        domains: Array.isArray(res.body.domains) ? res.body.domains : [],
-        updated_at: res.body.updated_at || null,
-      };
-    }
-    return { ok: false, total_count: 0, domains: [], updated_at: null };
-  },
-  'trainer:clear-site-cookies': async (message) => {
-    let auth = await usableAuth(await TrainerCapture.loadAuth());
-    if (!auth.baseUrl || !auth.credential) {
-      const auto = await ensureAutoPair({ force: true });
-      if (auto.ok && auto.auth) {
-        auth = auto.auth;
-      }
-    }
-    if (!auth.baseUrl || !auth.credential) {
-      return { ok: false, cleared_count: 0, remaining_count: 0 };
-    }
-    const domain = message && typeof message.domain === 'string' ? message.domain.trim() : '';
-    const res = await TrainerCapture.clearSiteCookies(auth.baseUrl, auth.credential, domain);
-    if (res.ok && res.body && typeof res.body === 'object') {
-      return {
-        ok: true,
-        cleared_count: Number(res.body.cleared_count) || 0,
-        remaining_count: Number(res.body.remaining_count) || 0,
-        updated_at: res.body.updated_at || null,
-      };
-    }
-    return { ok: false, cleared_count: 0, remaining_count: 0 };
-  },
   'trainer:capture-tab': async (message) =>
     captureActiveTab({
       download: message && message.download === true,
@@ -471,8 +434,17 @@ const MESSAGE_HANDLERS = {
     return { ok: true, question };
   },
   'trainer:open': async (message) => ({ ok: await openDeepLink(message && message.url) }),
-  'trainer:pdf-capture': async (message) => {
-    const targetUrl = message && typeof message.url === 'string' ? message.url.trim() : '';
+  'trainer:pdf-capture': async (message, sender) => {
+    const runtimeId =
+      typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.id === 'string'
+        ? chrome.runtime.id
+        : '';
+    const isContentScriptSender = Boolean(
+      sender && sender.tab && !isOwnExtensionDocumentTabSender(runtimeId, sender)
+    );
+    const targetUrl = isContentScriptSender
+      ? (sender && sender.tab && typeof sender.tab.url === 'string' ? sender.tab.url.trim() : '')
+      : (message && typeof message.url === 'string' ? message.url.trim() : '');
     if (!TrainerCapture.httpUrlOnly(targetUrl)) {
       return { ok: false, status: 'failed', message: dict().captureNoUrl };
     }
@@ -480,7 +452,9 @@ const MESSAGE_HANDLERS = {
       {
         url: targetUrl,
         kind: 'pdf',
-        title: (message && message.title) || ''
+        title: isContentScriptSender
+          ? String((sender && sender.tab && sender.tab.title) || '')
+          : String((message && message.title) || '')
       },
       { notify: false }
     );
@@ -526,7 +500,7 @@ function isTrustedExtensionMessageSender(type, sender) {
         : typeof sender.url === 'string'
           ? sender.url
           : '';
-    if (tabUrl && !TrainerCapture.httpUrlOnly(tabUrl)) {
+    if (!tabUrl || !TrainerCapture.httpUrlOnly(tabUrl)) {
       return false;
     }
   }
@@ -573,24 +547,12 @@ async function ensureAlarm() {
       periodInMinutes: FLUSH_PERIOD_MINUTES
     });
   }
-  if (canRunRelay()) {
-    const existingRelay = await chrome.alarms.get(RELAY_ALARM);
-    if (!existingRelay) {
-      chrome.alarms.create(RELAY_ALARM, {
-        delayInMinutes: RELAY_PERIOD_MINUTES,
-        periodInMinutes: RELAY_PERIOD_MINUTES
-      });
-    }
-  }
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm && alarm.name === FLUSH_ALARM) {
     void flushQueue({ notify: true });
     void pollStagedExtensionUpdate();
-    void startRelayLoop();
-  } else if (alarm && alarm.name === RELAY_ALARM) {
-    void startRelayLoop();
   }
 });
 
@@ -600,8 +562,7 @@ chrome.runtime.onInstalled.addListener(() => {
   void ensureAlarm();
   void ensureAutoPair({ force: true })
     .then(() => flushQueue({ notify: true }))
-    .then(() => updateBadge())
-    .then(() => startRelayLoop());
+    .then(() => updateBadge());
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -612,8 +573,7 @@ chrome.runtime.onStartup.addListener(() => {
   // should not wait for the first alarm tick when Trainer is already open.
   void ensureAutoPair({ force: true })
     .then(() => flushQueue({ notify: true }))
-    .then(() => updateBadge())
-    .then(() => startRelayLoop());
+    .then(() => updateBadge());
 });
 
 // Cold-start safety: a service worker can spin up long after profile startup,
@@ -621,7 +581,6 @@ chrome.runtime.onStartup.addListener(() => {
 void ensureSidePanelDefaults();
 void ensureAlarm();
 void updateBadge();
-void startRelayLoop();
 
 
 if (chrome.commands && typeof chrome.commands.onCommand !== 'undefined') {

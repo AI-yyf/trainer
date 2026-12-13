@@ -923,9 +923,13 @@ export function extractSafeToolResultPreview(
     }
     const criteria = Array.isArray(record.criteria_results)
       ? record.criteria_results
-      : Array.isArray(record.checks)
-        ? record.checks
-        : undefined;
+      : Array.isArray(record.criteria)
+        ? record.criteria
+        : Array.isArray(record.deterministic_checks)
+          ? record.deterministic_checks
+          : Array.isArray(record.checks)
+            ? record.checks
+            : undefined;
     if (criteria) {
       for (const item of criteria.slice(0, 5)) {
         const c = asRecord(item);
@@ -1005,6 +1009,7 @@ export function extractSafeToolResultPreview(
   );
   if (
     activity.name === "library_write" ||
+    activity.name === "save_lecture_note" ||
     savedTarget ||
     record.saved === true
   ) {

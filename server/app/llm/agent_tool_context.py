@@ -11,14 +11,15 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..core.models import ProviderConfig
-from ..skills.runtime import extract_custom_skills
+from ..features.providers.skills.runtime import extract_custom_skills
 from .prompts import normalize_answer_policy
 from .provider.redaction import _compact_text
 from .provider_protocols import normalize_provider_protocol
 
 _FORMAL_PLAN_TOOLS = (
     "learning_inspect",
-    "learning_action",
+    "save_formal_plan",
+    "manage_learning_task",
     "project_read",
     "library_read",
     "web_fetch",
@@ -155,7 +156,7 @@ def _denied_auto_mint_tool_names(extra: dict[str, Any]) -> list[str]:
     # Intentional mint is POST /training/generate-card only.
     denied.append("generate_training_card")
     if extra.get("completed_training_return_feedback") is True:
-        denied.append("verify_practice_current_file")
+        denied.extend(["verify_practice_current_file", "project_verify"])
     if extra.get("formal_plan_mutation") is not True:
         denied.append("save_formal_plan")
     if extra.get("explicit_learning_note_request") is not True:
@@ -183,8 +184,7 @@ def _denied_auto_mint_tool_names(extra: dict[str, Any]) -> list[str]:
         or extra.get("live_formal_plan_for_task_mint") is not True
         or extra.get("closed_loop_return_blocks_task_mint") is True
     ):
-        denied.append("specify_task")
-        denied.append("next_task")
+        denied.extend(["specify_task", "next_task"])
     return denied
 
 
@@ -207,7 +207,7 @@ def _stamp_explicit_write_tool_flags(
     coach_context: dict[str, Any] | None,
     learner_message: str | None,
 ) -> None:
-    from ..memory.turn_memory import (
+    from ..features.learning.memory.turn_memory import (
         message_requests_explicit_learning_note,
         message_requests_lecture_note_save,
     )
@@ -229,7 +229,7 @@ def _stamp_explicit_write_tool_flags(
         isinstance(coach_context, dict)
         and coach_context.get("explicit_resource_organize") is True
     ) or resource_write_explicitly_requested(extra, mode="organize")
-    from ..training.card_request import message_requests_rubric_review
+    from ..features.learning.training.card_request import message_requests_rubric_review
 
     extra["rubric_review_allowed"] = (
         isinstance(coach_context, dict)
@@ -260,7 +260,7 @@ def _build_agent_tool_context_extra(
     learner_message: str | None = None,
     has_prior_turns: bool = False,
 ) -> dict[str, Any]:
-    from ..training.card_request import message_requests_explicit_training_card
+    from ..features.learning.training.card_request import message_requests_explicit_training_card
 
     normalized_answer_mode = normalize_answer_policy(answer_mode)
     extra: dict[str, Any] = {

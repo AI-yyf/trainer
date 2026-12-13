@@ -435,7 +435,9 @@ async function environment(value?: unknown): Promise<RemoteEnvironment> {
   let folder = vscode.workspace.workspaceFolders?.[0];
   if (typeof value === 'string' && value.trim()) {
     const resolved = await resolveUri(value);
-    const folders = vscode.workspace.workspaceFolders ?? [];
+    const folders = [...(vscode.workspace.workspaceFolders ?? [])].sort(
+      (left, right) => right.uri.path.length - left.uri.path.length,
+    );
     const matched = folders.find((candidate) => {
       const normalized = normalizeIncomingUriForFolder(resolved, candidate);
       if (!normalized) {
@@ -495,6 +497,7 @@ const DENIED_CHECKER_OPTIONS = new Set([
   '--incremental', '--tsbuildinfo', '--update', '--updatesnapshot', '--write',
   '--write-file', '--save', '--apply', '--report-dir', '--report-directory',
   '--report-filename', '--coverage-dir', '--coverage-directory',
+  '--basetemp', '--cache-dir', '--override-ini', '-o',
 ]);
 
 const TRUSTED_POSIX_VERIFY_DIRS = new Set([
@@ -519,14 +522,6 @@ const ALLOWED_VERIFY_ENV_KEYS = new Set([
   'TERM',
   'TZ',
 ]);
-
-const MUTATING_INLINE_PATTERNS: readonly RegExp[] = [
-  /\b(?:writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rmSync|rm|rmdir|rmdirSync|mkdir|mkdirSync|rename|renameSync|copyFile|copyFileSync|cp|cpSync|createWriteStream|chmod|chmodSync|chown|chownSync|truncate|truncateSync|symlink|symlinkSync|link|linkSync|openSync|mkdtemp|mkdtempSync|utimes|utimesSync)\b/,
-  /\bchild_process\b/,
-  /\b(?:os\.remove|os\.unlink|os\.rename|os\.replace|os\.rmdir|os\.makedirs|os\.mkdir|os\.chmod|os\.chown|os\.symlink|os\.link|os\.truncate|os\.system|os\.popen|os\.exec[a-z]*|os\.spawn[a-z]*|os\.fork|subprocess|shutil)\b/,
-  /\.(?:write_text|write_bytes|unlink|rmdir|mkdir|rename|replace|chmod|touch|symlink_to|hardlink_to)\b/,
-  /\bopen\s*\([^)]*,\s*(?:mode\s*=\s*)?['"][a-z]*[wax+]/i,
-];
 
 function normalizeVerifyBinaryName(executable: string): string {
   const base = path.posix.basename(executable.replace(/\\/g, '/')).trim().toLowerCase();
@@ -573,12 +568,6 @@ function isTrustedVerifyExecutablePath(executable: string): boolean {
   return false;
 }
 
-function assertNonMutatingInlineCode(inlineCode: string | undefined): void {
-  if (inlineCode && MUTATING_INLINE_PATTERNS.some((pattern) => pattern.test(inlineCode))) {
-    throw new Error('Verification inline script contains disallowed mutating or process primitives.');
-  }
-}
-
 const DENIED_NODE_LONG_OPTIONS = new Set([
   '--require',
   '--import',
@@ -602,6 +591,8 @@ const DENIED_NODE_LONG_OPTIONS = new Set([
   '--report-directory',
   '--report-filename',
   '--run',
+  '--eval',
+  '--print',
 ]);
 
 const PYTHON_BOOL_SHORT_FLAGS = new Set('bBdEhIiOPqRsStuvVx?');
@@ -611,9 +602,7 @@ const PYTHON_ALLOWED_MODULES = new Set([
   'ruff',
   'pyright',
   'mypy',
-  'coverage',
   'doctest',
-  'compileall',
   'flake8',
   'black',
   'isort',
@@ -626,6 +615,7 @@ function normalizeNodeLongOptionName(arg: string): string {
 }
 
 function validateNodeVerificationArgs(args: string[]): void {
+  let hasAllowedMode = false;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? '';
     if (arg === '--') {
@@ -635,63 +625,54 @@ function validateNodeVerificationArgs(args: string[]): void {
       const normalizedOption = normalizeNodeLongOptionName(arg);
       if (DENIED_NODE_LONG_OPTIONS.has(normalizedOption)) {
         throw new Error(
-          `Verification node preload, env-file, or file-redirect option is not allowed: ${normalizedOption}.`,
+          `Verification node option is not allowed: ${normalizedOption}.`,
         );
       }
-      if (normalizedOption === '--eval' || normalizedOption === '--print') {
-        const eqIndex = arg.indexOf('=');
-        if (eqIndex >= 0) {
-          assertNonMutatingInlineCode(arg.slice(eqIndex + 1));
-          continue;
-        }
-        const nextArg = args[i + 1];
-        assertNonMutatingInlineCode(nextArg);
-        // Node.js does NOT consume a `-`-prefixed token as the inline script for
-        // `--print` / `-p` (e.g. `node --print -e "..."` or `node -p -r evil.js`),
-        // so only advance past non-flag tokens.
-        if (nextArg !== undefined && !nextArg.startsWith('-')) {
-          i += 1;
-        }
-        continue;
+      if (
+        normalizedOption === '--test' ||
+        normalizedOption === '--check' ||
+        normalizedOption === '--version'
+      ) {
+        hasAllowedMode = true;
       }
       continue;
     }
     if (arg.startsWith('-') && arg.length > 1) {
-      if (/^-[chivep]*r/.test(arg)) {
+      if (/^-[a-zA-Z]*[r]/.test(arg)) {
         throw new Error(
           'Verification node preload or file-redirect flags (-r/--require/--import/--loader) are not allowed.',
         );
       }
-      if (/^-[chivep]+$/.test(arg) && /[ep]/.test(arg)) {
-        const nextArg = args[i + 1];
-        assertNonMutatingInlineCode(nextArg);
-        if (nextArg !== undefined && !nextArg.startsWith('-')) {
-          i += 1;
-        }
-        continue;
+      if (/^-[a-zA-Z]*[ep]/.test(arg)) {
+        throw new Error(
+          'Verification inline eval (-e/-p/--eval/--print) is not allowed.',
+        );
       }
-      const attachedEval = /^-[chiv]*[ep]+(.*)$/.exec(arg);
-      if (attachedEval) {
-        const attached = attachedEval[1] ?? '';
-        if (attached.length > 0) {
-          assertNonMutatingInlineCode(attached);
-        } else {
-          const nextArg = args[i + 1];
-          assertNonMutatingInlineCode(nextArg);
-          if (nextArg !== undefined && !nextArg.startsWith('-')) {
-            i += 1;
-          }
-        }
+      if (arg === '-c' || arg === '-v') {
+        hasAllowedMode = true;
       }
+      continue;
     }
+  }
+  if (!hasAllowedMode) {
+    throw new Error(
+      'Verification node run requires an explicit allowlisted mode (--test, --check, or --version); arbitrary scripts are not allowed.',
+    );
   }
 }
 
 function validatePythonVerificationArgs(args: string[]): void {
+  let sawVersion = false;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? '';
     if (arg === '--' || arg === '-' || !arg.startsWith('-')) {
-      break;
+      throw new Error(
+        'Verification python run requires an allowlisted -m <module> runner; arbitrary scripts are not allowed.',
+      );
+    }
+    if (arg === '--version') {
+      sawVersion = true;
+      continue;
     }
     if (arg === '--check-hash-based-pycs') {
       i += 1;
@@ -700,11 +681,12 @@ function validatePythonVerificationArgs(args: string[]): void {
     if (arg.startsWith('--')) {
       continue;
     }
-    // Walk CPython's short-option cluster char-by-char so unattached `-BW`/`-BX`
-    // consume the following argument just like CPython (preventing `-BW -m -c`
-    // or `-BX -- -c` from skipping `-c` validation).
     for (let j = 1; j < arg.length; j += 1) {
       const ch = arg[j] ?? '';
+      if (ch === 'V') {
+        sawVersion = true;
+        continue;
+      }
       if (ch === 'W' || ch === 'X') {
         if (j + 1 === arg.length) {
           i += 1;
@@ -712,10 +694,9 @@ function validatePythonVerificationArgs(args: string[]): void {
         break;
       }
       if (ch === 'c') {
-        const attached = arg.slice(j + 1);
-        const inlineCode = attached.length > 0 ? attached : args[i + 1];
-        assertNonMutatingInlineCode(inlineCode);
-        return;
+        throw new Error(
+          'Verification python inline eval (-c) is not allowed.',
+        );
       }
       if (ch === 'm') {
         const attached = arg.slice(j + 1);
@@ -739,6 +720,11 @@ function validatePythonVerificationArgs(args: string[]): void {
         continue;
       }
     }
+  }
+  if (!sawVersion) {
+    throw new Error(
+      'Verification python run requires an allowlisted -m <module> runner.',
+    );
   }
 }
 
@@ -800,7 +786,7 @@ function validateCheckerArgs(binary: string, args: string[]): void {
     if (DENIED_CHECKER_OPTIONS.has(normalized)) {
       throw new Error(`Verification option that writes to the workspace is not allowed: ${normalized}.`);
     }
-    if (!arg.startsWith('--') && /^-[a-z]*u[a-z]*$/.test(arg)) {
+    if (!arg.startsWith('--') && /^-[a-zA-Z]*[uo]/.test(arg)) {
       throw new Error(`Verification option that writes to the workspace is not allowed: ${arg}.`);
     }
   }
@@ -918,7 +904,7 @@ async function buildSnapshot(value: unknown): Promise<RemoteSnapshotResult> {
   const tryAddUri = async (raw: string): Promise<vscode.Uri | undefined> => {
     try {
       const resolved = await resolveUri(raw);
-      const serialized = resolved.toString(true);
+      const serialized = resolved.toString();
       if (!seenUris.has(serialized)) {
         seenUris.add(serialized);
         resolvedEntries.push({ serialized, uri: resolved });
@@ -933,7 +919,7 @@ async function buildSnapshot(value: unknown): Promise<RemoteSnapshotResult> {
   };
 
   for (const item of rawFiles) {
-    await tryAddUri(item.toString(true));
+    await tryAddUri(item.toString());
   }
 
   const extraUris: vscode.Uri[] = [];
@@ -982,7 +968,7 @@ async function buildSnapshot(value: unknown): Promise<RemoteSnapshotResult> {
   }
 
   const prioritized: vscode.Uri[] = [...extraUris];
-  if (activeUri && !prioritized.some((u) => u.toString(true) === activeUri!.toString(true))) {
+  if (activeUri && !prioritized.some((u) => u.toString() === activeUri!.toString())) {
     prioritized.push(activeUri);
   }
   const ranked = [...resolvedEntries]
@@ -992,8 +978,8 @@ async function buildSnapshot(value: unknown): Promise<RemoteSnapshotResult> {
     if (prioritized.length >= contentFileLimit + extraUris.length) {
       break;
     }
-    const key = candidate.toString(true);
-    if (!prioritized.some((existing) => existing.toString(true) === key)) {
+    const key = candidate.toString();
+    if (!prioritized.some((existing) => existing.toString() === key)) {
       prioritized.push(candidate);
     }
   }
@@ -1014,7 +1000,7 @@ async function buildSnapshot(value: unknown): Promise<RemoteSnapshotResult> {
         continue;
       }
       const trimmed = decoded.length > perFileCharLimit ? decoded.slice(0, perFileCharLimit) : decoded;
-      contents.push({ uri: targetUri.toString(true), content: trimmed });
+      contents.push({ uri: targetUri.toString(), content: trimmed });
       usedChars += trimmed.length;
     } catch {
       continue;
@@ -1098,11 +1084,11 @@ async function verifyStart(value: unknown): Promise<RemoteCompanionResponse['ver
   if (!executable) {
     throw new Error('Verification requires an explicit executable.');
   }
-  validateVerificationSpec(executable, rawArgs);
   const cwdUri = typeof rawSpec.cwd === 'string' && rawSpec.cwd.trim()
     ? await resolveUri(rawSpec.cwd)
     : vscode.workspace.workspaceFolders?.[0]?.uri;
   if (!cwdUri) throw new Error('Verification workspace is unavailable.');
+  validateVerificationSpec(executable, rawArgs);
 
   const resolvedExecutable =
     cwdUri.scheme === 'file'

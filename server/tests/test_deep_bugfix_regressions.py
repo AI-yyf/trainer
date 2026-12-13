@@ -194,7 +194,7 @@ def test_recover_runtime_paths_skips_hashing_unmoved_resources(tmp_path, monkeyp
     import json
     import sqlite3
 
-    from app.workspace.runtime_path_recovery import recover_runtime_paths
+    from app.features.workspace.runtime_path_recovery import recover_runtime_paths
 
     data_dir = tmp_path / "runtime"
     sandbox_file = data_dir / "sandboxes" / "ws-one" / "notes.md"
@@ -226,7 +226,7 @@ def test_recover_runtime_paths_skips_hashing_unmoved_resources(tmp_path, monkeyp
         hash_calls += 1
         return real_sha256(*args, **kwargs)
 
-    monkeypatch.setattr("app.workspace.runtime_path_recovery.hashlib.sha256", _counting_sha256)
+    monkeypatch.setattr("app.features.workspace.runtime_path_recovery.hashlib.sha256", _counting_sha256)
     changed = recover_runtime_paths(db_path, data_dir)
     assert changed == 0
     assert hash_calls == 0
@@ -434,10 +434,10 @@ def test_rethinkfun_triggers_natural_questions_and_auto_upgrades_unmodified_defa
     import json
 
     from app.core.identity import DEFAULT_SOUL_MARKDOWN, IdentityService
-    from app.db.repository import TrainerRepository
-    from app.skills.builtin import RETHINKFUN_LECTURE_BODY
-    from app.skills.registry import SkillRegistry
-    from app.skills.runtime import select_active_skills
+    from app.features.providers.skills.builtin import RETHINKFUN_LECTURE_BODY
+    from app.features.providers.skills.registry import SkillRegistry
+    from app.features.providers.skills.runtime import select_active_skills
+    from app.features.repository import TrainerRepository
 
     # 1. Natural triggers activate rethinkfun-lecture without polluting short factual queries.
     skills_dir = tmp_path / "skills"

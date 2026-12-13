@@ -36,15 +36,13 @@ from pydantic import ValidationError
 from app.core.config import AppSettings
 from app.core.event_ledger import EventLedgerService
 from app.core.models import SessionMessageRequest, UserProfile
-from app.llm.prompts import build_coaching_messages
-from app.llm.provider_service import ProviderService
-from app.llm.tools import ToolContext, build_default_tool_registry
-from app.main import create_app
-from app.pedagogy.stage_material_composer import (
+from app.features.learning.pedagogy.stage_material_composer import (
     StageMaterialComposer,
     compose_principle_explainer_asset,
 )
-from app.resources.canonical import (
+from app.features.learning.training.attempt_store import AttemptStore
+from app.features.learning.training.skill_projection import project_skills
+from app.features.library.resources.canonical import (
     CanonicalParseError,
     build_canonical_document,
     build_canonical_from_text,
@@ -52,18 +50,20 @@ from app.resources.canonical import (
     source_type_for_path,
     strip_front_matter,
 )
-from app.resources.canonical_store import (
+from app.features.library.resources.canonical_store import (
     markdown_path_for,
     original_dir_for,
     write_canonical_artifact,
 )
-from app.resources.ocr import ocr_image_bytes
-from app.sandbox.service import SandboxService
-from app.skills.registry import SkillRegistry
-from app.skills.runtime import record_skill_usage, select_active_skills
-from app.training.attempt_store import AttemptStore
-from app.training.skill_projection import project_skills
-from app.workspace.authority import PermissionLevel, WorkspaceAuthority
+from app.features.library.resources.ocr import ocr_image_bytes
+from app.features.library.sandbox.service import SandboxService
+from app.features.providers.skills.registry import SkillRegistry
+from app.features.providers.skills.runtime import record_skill_usage, select_active_skills
+from app.features.workspace.authority import PermissionLevel, WorkspaceAuthority
+from app.llm.prompts import build_coaching_messages
+from app.llm.provider_service import ProviderService
+from app.llm.tools import ToolContext, build_default_tool_registry
+from app.main import create_app
 from tests.client_fixtures import make_app_settings
 
 # ---------------------------------------------------------------------------
@@ -327,13 +327,13 @@ def test_image_source_never_fabricates_text(tmp_path: Path) -> None:
 
 
 def test_image_uses_ocr_text_when_available(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.resources import canonical as canonical_module
-    from app.resources.ocr import OcrResult
+    from app.features.library.resources import text_assets
+    from app.features.library.resources.ocr import OcrResult
 
     path = tmp_path / "diagram.png"
     path.write_bytes(_TINY_PNG)
     monkeypatch.setattr(
-        canonical_module,
+        text_assets,
         "ocr_image_bytes",
         lambda _data, **_kwargs: OcrResult(text="Queue lock diagram", available=True),
     )
@@ -384,7 +384,7 @@ def read_text(path: Path) -> str:
 
 
 def test_plain_text_preview_strips_markdown_syntax() -> None:
-    from app.resources.canonical import plain_text_preview
+    from app.features.library.resources.canonical import plain_text_preview
 
     body = (
         "# Notes\n\n## Quorum\n\nSee the [paper](https://example.org).\n\n"
@@ -1017,7 +1017,7 @@ def test_analyze_reports_legacy_office_failure_without_writing(tmp_path: Path) -
             },
         ).json()
         analyzed = client.post(
-            "/resource/canonicalize/analyze",
+            "/v1/library/canonicalize/analyze",
             json={"workspace_id": workspace_id, "resource_ids": [upload["id"]]},
         )
         item = analyzed.json()["items"][0]
@@ -1032,7 +1032,7 @@ def test_analyze_reports_legacy_office_failure_without_writing(tmp_path: Path) -
 
 
 def test_ocr_reports_missing_tesseract(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("app.resources.ocr.shutil.which", lambda _name: None)
+    monkeypatch.setattr("app.features.library.resources.ocr.shutil.which", lambda _name: None)
     result = ocr_image_bytes(b"image-bytes")
     assert result.text == ""
     assert result.available is False
@@ -1040,7 +1040,7 @@ def test_ocr_reports_missing_tesseract(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_ocr_returns_tesseract_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("app.resources.ocr.shutil.which", lambda _name: "/usr/bin/tesseract")
+    monkeypatch.setattr("app.features.library.resources.ocr.shutil.which", lambda _name: "/usr/bin/tesseract")
 
     class Completed:
         returncode = 0
@@ -1048,7 +1048,7 @@ def test_ocr_returns_tesseract_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
         stderr = b""
 
     monkeypatch.setattr(
-        "app.resources.ocr.subprocess.run",
+        "app.features.library.resources.ocr.subprocess.run",
         lambda *args, **kwargs: Completed(),
     )
     result = ocr_image_bytes(b"image-bytes")
@@ -1153,7 +1153,7 @@ async def test_resource_organization_cancel_route_clears_server_pending(
     }
 
     response = client.post(
-        "/resource/organization/cancel",
+        "/v1/library/organization/cancel",
         json={"workspace_id": workspace_id},
     )
     assert response.status_code == 200
@@ -1165,7 +1165,7 @@ async def test_resource_organization_cancel_route_clears_server_pending(
     assert workspace_id not in runtime.resource_organization_pending
 
     again = client.post(
-        "/resource/organization/cancel",
+        "/v1/library/organization/cancel",
         json={"workspace_id": workspace_id},
     )
     assert again.status_code == 200

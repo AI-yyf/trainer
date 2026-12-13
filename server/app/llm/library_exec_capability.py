@@ -71,10 +71,8 @@ def library_exec_tool_description() -> str:
     if library_exec_capability().kernel_sandbox:
         return (
             "Run a bounded command strictly inside cwd=<LibraryRoot> under the OS kernel "
-            "sandbox (blocks rm/escapes and network; auto-indexes new files). Indexing "
-            "canonicalises a non-Markdown file in place (notes/a.py becomes notes/a.md) and "
-            "removes the original, so take the surviving path from auto_indexed_paths before "
-            "the next read, edit or run."
+            "sandbox (blocks rm/escapes and network; auto-indexes new files in SQLite FTS5 "
+            "while keeping original source files intact on disk)."
         )
     return (
         "Unavailable on this host: library_exec needs an OS kernel sandbox (macOS Seatbelt "

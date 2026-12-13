@@ -1091,14 +1091,14 @@ def build_turn_dynamic_tail(
             runtime_context_blocks.append(
                 "## Formal Plan Turn\n"
                 "Explicit request to create or revise the formal learning plan: confirm any missing goal/time/scope first, "
-                "fetch external materials only when needed, then commit via `learning_action(action='save_formal_plan', ...)`."
+                "fetch external materials only when needed, then commit via `save_formal_plan(...)`."
             )
         else:
             recovery = ctx.get("plan_runtime_recovery")
             if isinstance(recovery, dict) and recovery.get("recovered") is True:
                 lines = [
                     "## Recovered Plan Runtime",
-                    "Resume the recovered current step. Do not call `learning_action(action='save_formal_plan')`.",
+                    "Resume the recovered current step. Do not call `save_formal_plan(...)`.",
                 ]
                 for key, label in (
                     ("action", "Recovered action"),
@@ -1485,6 +1485,7 @@ def build_coaching_messages(
     suppress_history = history_mode == "fresh_lane" and (
         resolved_scenario not in {"", "general"}
         or active_view_name in {"plan", "resources", "training", "settings"}
+        or bool(str((coach_context or {}).get("first_turn_priority") or "").strip())
     )
 
     if history and not suppress_history:

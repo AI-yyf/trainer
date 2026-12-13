@@ -46,14 +46,15 @@ from app.core.models import (
     PlanStage,
     ProviderConfig,
 )
-from app.evaluator.models import (
+from app.features.learning.training.specs import RequirementItem, TaskSpec
+from app.features.verify import EvaluationPipeline, EvaluatorService, _copy_project_to_sandbox
+from app.features.verify.models import (
     CheckCommand,
     CheckResult,
     CheckStatus,
     EvaluationRequest,
     SemanticReview,
 )
-from app.evaluator.service import EvaluationPipeline, EvaluatorService, _copy_project_to_sandbox
 from app.llm.provider_service import ProviderService
 from app.llm.tool_primitives import (
     ORTHOGONAL_PRIMITIVE_NAMES,
@@ -67,7 +68,6 @@ from app.llm.tools import (
     build_default_tool_registry,
 )
 from app.main import create_app
-from app.training.specs import RequirementItem, TaskSpec
 from tests.client_fixtures import build_client
 from tests.client_fixtures import runtime_of as _runtime
 
@@ -1511,8 +1511,8 @@ async def test_m1_red_team_blocks_mutating_mcp_and_enforces_project_read_only(
     tmp_path: Path,
 ) -> None:
     """Contract v3 red-team: mutating MCP tools, closed-book MCP, and ProjectRoot elevation fail closed."""
+    from app.features.workspace.authority import PermissionLevel
     from app.llm.mcp_client import is_read_only_mcp_tool
-    from app.workspace.authority import PermissionLevel
 
     # 1. Dangerous / mutating MCP names and destructiveHint annotations are rejected.
     for tool_name in ("check_and_autofix", "git_commit", "run_bash", "workspace_refactor", "apply_patch"):

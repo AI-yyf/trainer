@@ -36,9 +36,9 @@ from ...core.workspace_snapshot_overlay import (
     live_task_converted_copy,
     live_task_picked_copy,
 )
+from ...features.learning.memory import collect_turn_memory_updates, current_turn_memory_updates
 from ...llm.harness import build_latest_token_usage
 from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
-from ...memory.personal_memory import collect_turn_memory_updates, current_turn_memory_updates
 from .._helpers import (
     localized_text,
     normalized_object_mapping,
@@ -136,7 +136,6 @@ from .training import (
     frozen_plan_mutation_notice,
     infer_coaching_scenario,
     infer_learner_signal,
-    message_requests_project_sourcing,
     profile_with_teaching_style,
     request_with_workspace_defaults,
     resolved_profile,
@@ -580,8 +579,8 @@ def build_session_response(domain: DomainState,
             reply_content = missing_notice
         next_step = formal_plan_commit_missing_next_step(request.response_language)
         blocker = localized_text(
-            "The model did not complete the required learning_action(action='save_formal_plan') tool call, so no formal plan was committed.",
-            "模型没有完成必须的 learning_action(action='save_formal_plan') 工具调用，因此没有正式计划被提交。",
+            "The model did not complete the required save_formal_plan tool call, so no formal plan was committed.",
+            "模型没有完成必须的 save_formal_plan 工具调用，因此没有正式计划被提交。",
             request.response_language,
         )
         agent_meta = {
@@ -796,7 +795,7 @@ def build_session_response(domain: DomainState,
     response_suggested_actions = [
         SuggestedAction.model_validate(action) for action in suggested_actions
     ]
-    response_cached_grounding_decision = grounding_decision_from_payload(coach_turn_data)
+    response_cached_grounding_decision = grounding_decision_from_payload(refreshed_coach_turn_data)
     if response_cached_grounding_decision is not None:
         # Consume the per-turn decision resolved before persistence — the
         # response must never re-evaluate the turn (DESIGN.md §2.3).
@@ -812,7 +811,7 @@ def build_session_response(domain: DomainState,
             reply_content=reply_content,
             request=request,
             agent_meta=agent_meta,
-            coach_turn_data=coach_turn_data,
+            coach_turn_data=refreshed_coach_turn_data,
             history_text=turn_history_text(snapshot_for_response),
         )
     cleaned_agent_meta = (
@@ -1700,8 +1699,6 @@ async def _execute_turn_scoped(
                 normalize_current_file_payload(getattr(request, "current_file", None)),
                 default="general",
             )
-            if message_requests_project_sourcing(request.message):
-                scenario = "project_sourcing"
         coach_turn, scenario, suggested_actions, assistant_content, agent_meta = (
             _unusable_provider_outcome(
                 domain,
@@ -1846,6 +1843,21 @@ async def _execute_turn_scoped(
             raise HTTPException(status_code=400, detail="Current file is required for review turns.")
         leftover = leftover_plan_state_fields(domain.runtime, workspace_id)
         leftover_runtime = leftover.get("leftover_runtime")
+        workspace_payload = turn_memory_snapshot(domain.runtime, workspace_id).workspace
+        review_project_root = (
+            str(
+                workspace_payload.get("canonical_project_path")
+                or workspace_payload.get("project_path")
+                or ""
+            ).strip()
+            or None
+        )
+        lib_carrier = domain.runtime.resolve_library_carrier_root(workspace_id)
+        verifier_cache_dir = (
+            str(Path(lib_carrier) / ".trainer" / "runtime" / "verifier-cache")
+            if lib_carrier
+            else str(domain.runtime.repository.database_path.parent / "verifier-cache")
+        )
         report = stamp_produced_workspace_record(
             domain.runtime.evaluator_service.evaluate_current_file(
                 EvaluateCurrentFileRequest(
@@ -1866,6 +1878,8 @@ async def _execute_turn_scoped(
                     supported_response_language(request.response_language)
                     or effective_response_language(domain.runtime, workspace_id)
                 ),
+                project_root=review_project_root,
+                cache_dir=verifier_cache_dir,
             ),
             workspace_id,
         )

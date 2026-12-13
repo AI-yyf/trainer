@@ -21,12 +21,12 @@ from ...core.workspace_scope_runtime import (
     leftover_formal_training_labels,
 )
 from ...core.workspace_snapshot_overlay import live_coaching_next_step, live_task_suggested_title
-from ...pedagogy.context_pressure import (
+from ...features.learning.pedagogy.context_pressure import (
     normalize_project_complexity,
     preference_equivalent_from_strategy_bias,
     pressure_adapts_without_inventing_live_objects,
 )
-from ...pedagogy.evidence_controls import (
+from ...features.learning.pedagogy.evidence_controls import (
     analyze_learning_evidence,
     pedagogy_evidence_confidence,
     streak_adapts_without_inventing_live_objects,
@@ -160,10 +160,15 @@ _PROVIDER_STOP_REASONS = {
 _SIMPLE_TOOL_CATEGORIES = {
     "recall_memory": "memory",
     "record_learning_note": "memory",
+    "remember_personal_memory": "memory",
     "inspect_plan": "plan",
+    "save_formal_plan": "plan",
+    "manage_learning_task": "plan",
     "search_resources": "resources",
     "library_read": "resources",
     "library_write": "resources",
+    "library_organize": "resources",
+    "save_lecture_note": "resources",
     "library_exec": "resources",
     "web_fetch": "resources",
     "read_workspace_file": "workspace",

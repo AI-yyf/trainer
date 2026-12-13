@@ -28,11 +28,11 @@ from unittest.mock import patch
 import pytest
 
 from app.core.models import EvaluateCurrentFileRequest
-from app.evaluator.check_cache import CheckResultCache
-from app.evaluator.hooks import hooks_from_card_config, run_hooks
-from app.evaluator.models import CheckCommand, CheckResult, CheckStatus
-from app.evaluator.service import EvaluationPipeline, EvaluatorService, SubprocessCommandRunner
-from app.evaluator.verifiers import (
+from app.features.verify import EvaluationPipeline, EvaluatorService, SubprocessCommandRunner
+from app.features.verify.check_cache import CheckResultCache
+from app.features.verify.hooks import hooks_from_card_config, run_hooks
+from app.features.verify.models import CheckCommand, CheckResult, CheckStatus
+from app.features.verify.verifiers import (
     IDE_CURRENT_FILE_EVIDENCE_SOURCE,
     RUBRIC_DUAL_REVIEW_EVIDENCE_SOURCE,
     combine_verdict,
@@ -154,11 +154,11 @@ def test_cross_file_preservation_is_not_inferred_from_successful_script():
 def test_missing_pytest_module_is_skipped_and_cli_error_is_not_hidden_by_warning():
     command = CheckCommand(name='pytest', argv=[sys.executable, '-m', 'pytest'], cwd='.')
     completed = CompletedProcess(command.argv, 1, stdout='', stderr=f'{sys.executable}: No module named pytest\n')
-    with patch('app.evaluator.service.subprocess.run', return_value=completed):
+    with patch('app.features.verify.service.subprocess.run', return_value=completed):
         result = SubprocessCommandRunner().run(command)
     assert result.status == CheckStatus.SKIPPED
     completed.stderr = 'launcher: error: unrecognized arguments: -m pytest\nwarning: deprecated API\n'
-    with patch('app.evaluator.service.subprocess.run', return_value=completed):
+    with patch('app.features.verify.service.subprocess.run', return_value=completed):
         result = SubprocessCommandRunner().run(command)
     assert result.status == CheckStatus.FAILED
     assert result.summary == 'launcher: error: unrecognized arguments: -m pytest'
@@ -373,12 +373,12 @@ def _init_fixture_repo(repo_dir: Path) -> str:
 
 
 def test_build_project_overview_modules_edges_and_mermaid(tmp_path: Path) -> None:
-    from app.project.overview import (
-        build_project_overview,
+    from app.features.workspace.project.overview import build_project_overview
+    from app.features.workspace.project.overview_artifact import (
         render_overview_markdown,
         write_overview_artifact,
     )
-    from app.project.symbols import build_repo_index
+    from app.features.workspace.project.symbols import build_repo_index
 
     repo_root = tmp_path / "repos" / "overview-repo"
     commit_sha = _init_fixture_repo(repo_root)
@@ -422,7 +422,7 @@ def test_build_project_overview_modules_edges_and_mermaid(tmp_path: Path) -> Non
 
 
 def test_evidence_git_snapshot_and_non_repo(tmp_path: Path) -> None:
-    from app.project.overview import evidence_git_snapshot
+    from app.features.workspace.project.overview_artifact import evidence_git_snapshot
 
     repo_root = tmp_path / "repos" / "snapshot-repo"
     commit_sha = _init_fixture_repo(repo_root)

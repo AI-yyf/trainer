@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.models import UserProfile
-from ...workspace.classifier import is_code_like_current_file
+from ...features.workspace.classifier import is_code_like_current_file
 from ..library_practice import library_practice_requested
 from .templates_and_system import (
     COACHING_SYSTEM_TEMPLATE,
@@ -514,6 +514,17 @@ def _coaching_history_mode(
     ).strip().lower()
 
 
+def _current_file_diagnostics(current_file: object | None) -> list[object]:
+    if not current_file:
+        return []
+    raw = (
+        current_file.get("diagnostics")
+        if isinstance(current_file, dict)
+        else getattr(current_file, "diagnostics", None)
+    )
+    return raw if isinstance(raw, list) else []
+
+
 def infer_coaching_scenario(
     message: str,
     current_file: dict[str, object] | None = None,
@@ -521,9 +532,9 @@ def infer_coaching_scenario(
     *,
     default: str = "idea_implementation",
 ) -> str:
-    lowered = message.lower()
-    diagnostics = current_file.get("diagnostics") if current_file else None
-    has_diagnostics = isinstance(diagnostics, list) and bool(diagnostics)
+    """Resolve coaching scenario strictly from structured workspace/context signals."""
+    _ = message
+    has_diagnostics = bool(_current_file_diagnostics(current_file))
 
     explicit_scenario = _first_str(
         _nested_get(coach_context, "scenario") if coach_context else None,
@@ -536,323 +547,20 @@ def infer_coaching_scenario(
     if explicit_scenario and _coaching_history_mode(current_file, coach_context) != "fresh_lane":
         return explicit_scenario
 
-    def _has_any(*tokens: str) -> bool:
-        return any(token in lowered for token in tokens)
-
-    rejects_broad_plan = _has_any(
-        "not a whole study plan",
-        "not a full study plan",
-        "without turning this into a full study plan",
-        "don't turn this into a full study plan",
-        "don't turn this into a study plan",
-        "don't make this a plan",
-        "先别展开成总计划",
-        "不要把它变成完整学习计划",
-        "不要把它变成学习计划",
-        "别把它变成学习计划",
-        "先别变成计划",
-        "不要变成计划",
+    current_remote = (
+        current_file.get("is_remote_workspace")
+        if isinstance(current_file, dict)
+        else getattr(current_file, "is_remote_workspace", None)
     )
-    language_learning_request = _has_any(
-        "revise",
-        "rewrite",
-        "edit this paragraph",
-        "project update paragraph",
-        "improve this writing",
-        "improve this sentence",
-        "teach me the word",
-        "vocabulary",
-        "word meaning",
-        "润色",
-        "改写",
-        "措辞",
-        "段落",
-        "句子",
-        "单词",
-        "词汇",
-        "中文写作",
-        "英文写作",
+    is_remote = bool(
+        (coach_context and _nested_get(coach_context, "is_remote_workspace") is True)
+        or (coach_context and _nested_get(coach_context, "workspace", "is_remote_workspace") is True)
+        or current_remote is True
     )
-    idea_request = _has_any(
-        "implement",
-        "build",
-        "ship",
-        "prototype",
-        "mvp",
-        "i want to build",
-        "i want to make",
-        "i have an idea",
-        "turn this idea into",
-        "make it real",
-        "落地",
-        "原型",
-        "最小原型",
-        "最小可验证",
-        "做出来",
-        "做成原型",
-        "想实现",
-        "想做",
-    )
-    resource_doc_request = _has_any(
-        "design doc",
-        "design document",
-        "resource contract",
-        "view contract",
-        "设计文档",
-        "文档",
-        "资料",
-        "资源",
-        "视图",
-    )
-    direct_explanation_request = _has_any(
-        "tell me",
-        "please tell me",
-        "directly tell me",
-        "what is",
-        "what are",
-        "what must not",
-        "explain",
-        "请告诉我",
-        "直接告诉我",
-        "请直接告诉我",
-        "是什么",
-        "讲解",
-        "说明",
-    )
-    if (
-        resource_doc_request
-        and not has_diagnostics
-        and direct_explanation_request
-    ):
-        return "principle"
-
-    if _has_any(
-        "remote ssh",
-        "remote workspace",
-        "remote workflow",
-        "remote workflows",
-        "remote tunnel",
-        "remote tunnels",
-        "vscode remote",
-        "vs code remote",
-        "dev container",
-        "dev containers",
-        "devcontainer",
-        "wsl",
-        "ssh",
-        "远程",
-        "远程 ssh",
-        "远程开发",
-        "远程工作区",
-        "开发容器",
-        "docker 容器",
-        "docker容器",
-        "容器工作区",
-        "容器开发环境",
-        "隧道",
-        "主机",
-        "host label",
-        "凭据模式",
-        "工作区边界",
-        "credential mode",
-    ):
+    if is_remote:
         return "remote_workspace"
-
-    if _has_any(
-        "signature help",
-        "function signature",
-        "function hint",
-        "function guidance",
-        "parameter hint",
-        "hover",
-        "peek definition",
-        "jump to definition",
-        "go to definition",
-        "find all references",
-        "intellisense",
-        "autocomplete",
-        "call site",
-        "function call",
-        "read a function",
-        "what this function does",
-        "function tips",
-        "函数提示",
-        "参数提示",
-        "函数签名",
-        "签名提示",
-        "悬停",
-        "查看定义",
-        "跳转定义",
-        "调用点",
-        "看懂函数",
-        "函数作用",
-    ):
-        return "function_guidance"
-
-    function_subject = _has_any(
-        "function",
-        "method",
-        "call site",
-        "function contract",
-        "typescript function",
-        "ts function",
-        "api call",
-        "函数",
-        "调用点",
-        "函数契约",
-        "陌生函数",
-    )
-    function_guidance_clue = _has_any(
-        "before i edit",
-        "before editing",
-        "before i change",
-        "before i touch",
-        "unfamiliar",
-        "understand this function",
-        "read this function",
-        "what this function expects",
-        "contract",
-        "改之前",
-        "编辑之前",
-        "修改之前",
-        "先看懂",
-        "看懂",
-        "契约",
-    )
-    if function_subject and function_guidance_clue:
-        return "function_guidance"
-
-    if _has_any(
-        "launch.json",
-        "breakpoint",
-        "debug loop",
-        "debug console",
-        "debug session",
-        "debugging in vs code",
-        "debug in vs code",
-        "debugging in vscode",
-        "debug in vscode",
-        "watch expression",
-        "step into",
-        "step over",
-        "exception breakpoint",
-        "run and debug",
-        "debug python",
-        "vscode debug",
-        "vs code debug",
-        "调试",
-        "断点",
-        "调试器",
-        "调试控制台",
-        "调用栈",
-        "变量",
-        "单步",
-        "单步进入",
-        "单步跳过",
-        "监视",
-        "异常断点",
-        "运行和调试",
-        "launch 配置",
-        "在 vscode 里调试",
-    ):
-        return "debug_loop"
-
-    if has_diagnostics or _has_any(
-        "review",
-        "fix",
-        "failing",
-        "fails",
-        "error",
-        "bug",
-        "diagnose",
-        "diagnosis",
-        "what's wrong",
-        "whats wrong",
-        "what is wrong",
-        "stack trace",
-        "traceback",
-        "复盘",
-        "报错",
-        "错误",
-        "修复",
-        "排错",
-        "诊断",
-        "排查",
-        "为什么会挂",
-        "为什么失败",
-    ):
+    if has_diagnostics:
         return "review"
-
-    if _has_any(
-        "principle",
-        "why",
-        "explain",
-        "mechanism",
-        "为什么",
-        "讲解",
-        "原理",
-        "机制",
-    ):
-        return "principle"
-
-    if language_learning_request:
-        return "general"
-
-    if idea_request and rejects_broad_plan:
-        return "idea_implementation"
-
-    if _has_any(
-        "refactor",
-        "reshape",
-        "adapt",
-        "migrate",
-        "existing project adaptation",
-        "现有项目改造",
-        "改造现有项目",
-        "把一个现有项目改成",
-        "把现有项目改成",
-        "现有项目改成",
-        "已有项目改成",
-        "把这个现有项目改造",
-        "基于现有项目",
-        "在现有项目上改",
-        "已有项目迁移",
-        "项目迁移",
-        "二次开发",
-        "适配现有项目",
-        "必须保持不变",
-        "必须改变",
-        "改造",
-        "重构",
-        "迁移",
-        "适配",
-    ):
-        return "project_adaptation"
-
-    if _has_any(
-        "extract",
-        "mine",
-        "what should i build",
-        "what can i practice",
-        "练什么",
-        "训练题",
-        "训练任务",
-        "从当前项目里提炼",
-        "提炼",
-        "当前项目",
-    ):
-        return "project_idea"
-
-    if _has_any("plan", "roadmap", "milestone", "review cadence", "复习", "计划", "路线图"):
-        return "plan"
-
-    if _has_any("task", "/task", "任务", "练习题"):
-        return "task"
-    if _has_any("/next", "next task", "下一题", "下一个任务"):
-        return "next_task"
-    if idea_request:
-        return "idea_implementation"
-
     return default
 
 
@@ -1032,6 +740,8 @@ def infer_learner_signal(
     current_file: dict[str, object] | None = None,
     coach_context: dict[str, Any] | None = None,
 ) -> str:
+    """Resolve learner signal from explicit structured context or editor diagnostics."""
+    _ = message
     explicit_signal = _first_str(
         _nested_get(coach_context, "learner_signal") if coach_context else None,
         _nested_get(coach_context, "coaching_state", "learner_signal") if coach_context else None,
@@ -1043,51 +753,8 @@ def infer_learner_signal(
     if explicit_signal and _coaching_history_mode(current_file, coach_context) != "fresh_lane":
         return explicit_signal
 
-    lowered = message.lower()
-    if any(
-        token in lowered
-        for token in (
-            "stuck",
-            "blocked",
-            "can't",
-            "cannot",
-            "broken",
-            "卡住了",
-            "搞不定",
-            "不会",
-            "不行",
-            "崩了",
-        )
-    ):
+    if _current_file_diagnostics(current_file):
         return "blocked"
-    if any(
-        token in lowered
-        for token in (
-            "confused",
-            "not sure",
-            "uncertain",
-            "maybe",
-            "不确定",
-            "没把握",
-            "大概",
-            "有点糊涂",
-        )
-    ):
-        return "uncertain"
-    if any(
-        token in lowered
-        for token in (
-            "why",
-            "how",
-            "curious",
-            "understand",
-            "原理",
-            "想试试",
-            "想弄懂",
-            "好奇",
-        )
-    ):
-        return "curious"
     return "steady"
 
 

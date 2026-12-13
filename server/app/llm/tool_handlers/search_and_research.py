@@ -37,7 +37,7 @@ from urllib.parse import urlsplit
 from ...core.models import (
     ResourceIndexRequest,
 )
-from ...resources.capture import CaptureError, capture_source
+from ...features.library.resources.capture import CaptureError, capture_source
 from .registry_core import (
     ToolContext,
 )
@@ -244,15 +244,15 @@ def _resolve_project_resource(
             "ok": False,
             "error": "no_project_imported",
             "detail": (
-                "No imported project in this workspace yet. Import one first via "
-                "/project/import/github or /project/import/local."
+                "No imported project in this workspace yet. Import one first from the "
+                "Resources workbench."
             ),
         }
     payload = _load_project_symbol_payload(resource_service, str(resource.id))
     if payload is None:
         source = str(getattr(resource, "source", "") or "")
         try:
-            from ...project.symbols import build_repo_index
+            from ...features.workspace.project.symbols import build_repo_index
 
             repo_index = build_repo_index(Path(source))
             payload = repo_index.to_payload()
@@ -466,7 +466,7 @@ async def _handle_read_project_symbol(context: ToolContext, args: dict[str, Any]
             ws_root = _resolve_workspace_root(context)
             if ws_root is not None:
                 try:
-                    from ...project.symbols import build_repo_index
+                    from ...features.workspace.project.symbols import build_repo_index
 
                     payload = build_repo_index(ws_root).to_payload()
                     source_root = ws_root
@@ -584,8 +584,8 @@ async def _handle_analyze_project_impact(context: ToolContext, args: dict[str, A
         logger.debug("Suppressed exception in search_and_research: %s", exc)
         depth = 2
     try:
-        from ...project.callgraph import build_call_graph, compute_change_impact
-        from ...project.symbols import build_repo_index
+        from ...features.workspace.project.callgraph import build_call_graph, compute_change_impact
+        from ...features.workspace.project.symbols import build_repo_index
 
         repo_index = build_repo_index(source)
         graph = build_call_graph(source, repo_index)
@@ -660,16 +660,11 @@ def _transition_formal_research_to_synthesis(context: ToolContext) -> None:
         if isinstance(denied_raw, (list, tuple, set))
         else []
     )
-    # Only registered primitive names belong in these lists. The registry exposes
-    # exactly the 8 orthogonal primitives, so a name it does not expose can be
-    # neither denied nor allowed: writing it here can never take effect.
     context.extra["denied_tool_names"] = list(
         dict.fromkeys([*denied, "web_fetch", "library_read"])
     )
-    # Synthesis keeps exactly one commit lane: learning_action, whose
-    # action='save_formal_plan' writes the plan. It is a primitive name, not an
-    # action name, so no filtering against the previous allowlist can change it.
-    context.extra["allowed_tool_names"] = ["learning_action"]
+    # Synthesis keeps one dedicated commit tool: save_formal_plan.
+    context.extra["allowed_tool_names"] = ["save_formal_plan"]
 
 
 async def _handle_search_learning_materials(
@@ -1259,9 +1254,9 @@ async def _handle_assess_research_evidence(
         instruction = "Search only for the model-identified missing facets, then assess again."
     elif formal_plan_research:
         instruction = (
-            "The model judged the evidence sufficient. Stop searching and call learning_action(action='save_formal_plan', ...)."
+            "The model judged the evidence sufficient. Stop searching and call save_formal_plan(...)."
             if verdict == "sufficient"
-            else "The model judged further search unproductive. Save a plan via learning_action(action='save_formal_plan', ...) that explicitly marks the gaps."
+            else "The model judged further search unproductive. Save a plan via save_formal_plan(...) that explicitly marks the gaps."
         )
     else:
         instruction = (
@@ -1418,12 +1413,16 @@ async def _handle_import_resource_url(context: ToolContext, args: dict[str, Any]
     # The controlled capture pipeline reads the source and leaves a real
     # Markdown (or PDF) snapshot in the library; a URL-only record would not be
     # openable or teachable after the page changes.
+    raw_folder = " ".join(str(args.get("folder") or "").split()).strip().strip("/")
     request = captured.as_upload_request(
         session_id=context.session_id,
         workspace_id=context.workspace_id,
     )
     request = request.model_copy(
-        update={"tags": list(dict.fromkeys([*request.tags, *tags]))}
+        update={
+            "tags": list(dict.fromkeys([*request.tags, *tags])),
+            **({"collection_path": raw_folder} if raw_folder else {}),
+        }
     )
     try:
         uploaded = resource_service.upload(context.workspace_id, request)
@@ -1683,7 +1682,7 @@ def _retrieval_plan(mode: str, limit: int) -> dict[str, Any]:
         "mode": mode,
         "visible_limit": limit,
         "excerpt_budget": _RETRIEVAL_EXCERPT_BUDGETS.get(mode, 300),
-        "read_more": "read_resource_excerpt(anchor_id) for the exact passage",
+        "read_more": "read_resource_excerpt(resource_id, version_id) or library_read(action='excerpt', anchor_id=...) for the exact passage",
     }
 
 

@@ -117,6 +117,9 @@ async def _await_with_stream_cancellation(
             raise asyncio.CancelledError
         return operation.result()
     finally:
+        if not operation.done():
+            operation.cancel()
+            await asyncio.gather(operation, return_exceptions=True)
         if not cancellation.done():
             cancellation.cancel()
         await asyncio.gather(cancellation, return_exceptions=True)
@@ -272,6 +275,9 @@ async def _iterate_with_stream_cancellation(
                     idle_deadline = loop.time() + idle_seconds
                 yield item
             finally:
+                if not next_event.done():
+                    next_event.cancel()
+                    await asyncio.gather(next_event, return_exceptions=True)
                 if not cancellation.done():
                     cancellation.cancel()
                 await asyncio.gather(cancellation, return_exceptions=True)

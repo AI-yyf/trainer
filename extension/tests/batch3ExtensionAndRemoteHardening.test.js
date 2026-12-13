@@ -216,7 +216,7 @@ test('Batch 3 #1: remote companion blocks arbitrary executable paths, Node/Pytho
     assert.match(res.error?.detail ?? '', /path is not allowed/i, badExecutable);
   }
 
-  // 1b. Node -p / --print / combined -pe / -ep / -p -e flag-skipping with mutating code MUST be rejected
+  // 1b. Node -p / --print / -e / --eval inline eval MUST be unconditionally rejected
   for (const badArgs of [
     ['-p', "require('fs').writeFileSync('pwn.txt', '1')"],
     ['--print', "require('fs').unlinkSync('pwn.txt')"],
@@ -230,8 +230,8 @@ test('Batch 3 #1: remote companion blocks arbitrary executable paths, Node/Pytho
     ['-p', '--eval=require("fs").writeFileSync("pwn.txt","1")'],
   ]) {
     const res = await verifyStart({ executable: process.execPath, args: badArgs, cwd: workspaceRoot });
-    assert.equal(res.ok, false, `expected node inline mutation rejection for ${JSON.stringify(badArgs)}`);
-    assert.match(res.error?.detail ?? '', /disallowed mutating/i);
+    assert.equal(res.ok, false, `expected node inline eval rejection for ${JSON.stringify(badArgs)}`);
+    assert.match(res.error?.detail ?? '', /not allowed/i);
   }
 
   // 1c. Node preload / loader / env-file / underscore-normalized / file-redirect flags MUST be rejected
@@ -266,7 +266,7 @@ test('Batch 3 #1: remote companion blocks arbitrary executable paths, Node/Pytho
     assert.match(res.error?.detail ?? '', /not allowed/i);
   }
 
-  // 1d. Python combined short flags (-Bc, -uBc, -Wonce -Bc, -BW -m -c, -BX -- -c, open(..., mode='w')) MUST be rejected
+  // 1d. Python combined short flags (-Bc, -uBc, -Wonce -Bc, -BW -m -c, -BX -- -c) MUST be rejected
   for (const pyArgs of [
     ['-Bc', "import os; os.remove('a.py')"],
     ['-uBc', 'import subprocess; subprocess.run(["id"])'],
@@ -280,17 +280,34 @@ test('Batch 3 #1: remote companion blocks arbitrary executable paths, Node/Pytho
   ]) {
     const res = await verifyStart({ executable: 'python3', args: pyArgs, cwd: workspaceRoot });
     assert.equal(res.ok, false, `expected python combined-flag rejection for ${JSON.stringify(pyArgs)}`);
-    assert.match(res.error?.detail ?? '', /disallowed mutating/i);
+    assert.match(res.error?.detail ?? '', /not allowed/i);
   }
 
   // 1e. Environment allowlist strips PATH, PYTHONPATH, PYTHONSTARTUP, LD_AUDIT, BASH_ENV, NODE_OPTIONS, etc.
   // while keeping explicitly allowlisted safe vars (CI, NO_COLOR) and forcing PYTHONDONTWRITEBYTECODE=1.
+  const envTestFile = path.join(fixture, 'env_allowlist.test.cjs');
+  fs.writeFileSync(
+    envTestFile,
+    [
+      "const test = require('node:test');",
+      "const assert = require('node:assert/strict');",
+      "test('env allowlist', () => {",
+      "  assert.notEqual(process.env.PATH, '/tmp/attacker-hijack');",
+      "  assert.notEqual(process.env.PYTHONPATH, '/tmp/attacker-py');",
+      "  assert.notEqual(process.env.PYTHONSTARTUP, '/tmp/attacker-startup.py');",
+      "  assert.notEqual(process.env.LD_AUDIT, '/tmp/attacker.so');",
+      "  assert.notEqual(process.env.BASH_ENV, '/tmp/attacker.sh');",
+      "  assert.notEqual(process.env.NODE_OPTIONS, '--max-old-space-size=64');",
+      "  assert.notEqual(process.env.PYTEST_ADDOPTS, '-p attacker');",
+      "  assert.equal(process.env.PYTHONDONTWRITEBYTECODE, '1');",
+      "  assert.equal(process.env.CI, 'trainer-verify-ci');",
+      "  assert.equal(process.env.NO_COLOR, '1');",
+      "});",
+    ].join('\n') + '\n',
+  );
   const started = await verifyStart({
     executable: process.execPath,
-    args: [
-      '-pe',
-      'JSON.stringify({ PATH: process.env.PATH, PYTHONPATH: process.env.PYTHONPATH, PYTHONSTARTUP: process.env.PYTHONSTARTUP, LD_AUDIT: process.env.LD_AUDIT, BASH_ENV: process.env.BASH_ENV, NODE_OPTIONS: process.env.NODE_OPTIONS, PYTEST_ADDOPTS: process.env.PYTEST_ADDOPTS, PYTHONDONTWRITEBYTECODE: process.env.PYTHONDONTWRITEBYTECODE, CI: process.env.CI, NO_COLOR: process.env.NO_COLOR })',
-    ],
+    args: ['--test', envTestFile],
     cwd: workspaceRoot,
     env: {
       PATH: '/tmp/attacker-hijack',
@@ -308,9 +325,6 @@ test('Batch 3 #1: remote companion blocks arbitrary executable paths, Node/Pytho
   assert.equal(started.ok, true, started.error?.detail);
   const sessionId = started.verification_session.session_id;
   let status;
-  // The verification runs as a child process. Under a loaded test run it can
-  // take a few seconds to spawn and finish, so the poll budget has to cover
-  // the wait, not just the work.
   for (let i = 0; i < 240; i += 1) {
     const polled = await request({
       operation: 'verify_status',
@@ -326,17 +340,6 @@ test('Batch 3 #1: remote companion blocks arbitrary executable paths, Node/Pytho
   }
   assert.equal(status.state, 'completed');
   assert.equal(status.result, 'passed');
-  const observedEnv = JSON.parse(status.stdout_chunk.trim());
-  assert.notEqual(observedEnv.PATH, '/tmp/attacker-hijack');
-  assert.notEqual(observedEnv.PYTHONPATH, '/tmp/attacker-py');
-  assert.notEqual(observedEnv.PYTHONSTARTUP, '/tmp/attacker-startup.py');
-  assert.notEqual(observedEnv.LD_AUDIT, '/tmp/attacker.so');
-  assert.notEqual(observedEnv.BASH_ENV, '/tmp/attacker.sh');
-  assert.notEqual(observedEnv.NODE_OPTIONS, '--max-old-space-size=64');
-  assert.notEqual(observedEnv.PYTEST_ADDOPTS, '-p attacker');
-  assert.equal(observedEnv.PYTHONDONTWRITEBYTECODE, '1');
-  assert.equal(observedEnv.CI, 'trainer-verify-ci');
-  assert.equal(observedEnv.NO_COLOR, '1');
 });
 
 // ---------------------------------------------------------------------------
@@ -989,7 +992,8 @@ test('Batch 3 #5: openResourceCommand opens local Library Markdown, relative Lib
       title: 'Local Paper PDF',
       kind: 'pdf',
       status: 'ready',
-      summary: 'Preserved PDF resolved via sidecar /resource/pdf/info',
+      summary: 'Preserved local PDF opened directly without sidecar /resource/pdf/info',
+      canonicalOriginalPath: localPdfPath,
       source: 'missing-original.pdf',
     },
     {

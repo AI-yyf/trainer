@@ -17,6 +17,27 @@ import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalo
 import { parseToolCallArguments } from "../../../../shared/src/turnProcessTimeline";
 import type { WebviewSyncEnvelope } from "../../../../shared/src/webviewSync";
 import { extractSidePanelCompleteExtras, parseSidecarHttpError } from "./sidePanelStreamHelpers";
+import {
+  buildStreamRequestBody,
+  buildTrainingLaneRequest,
+  classifyResourceHandoffReason,
+  computeReconnectDelayMs,
+  consumeSseFrames,
+  finalizeBootstrapPayload,
+  finiteNumber,
+  formatActiveTabLabel,
+  isHttpUrl,
+  isSupportedPageUrl,
+  isTrainingPersistenceCommand,
+  nonEmptyString,
+  omitUndefined,
+  pickString,
+  resolveCurrentLanguage,
+  resolveUsageWindowDays,
+  resourceTrainingHandoffRequest,
+  trainingPersistenceRequestId,
+} from "./chromeSidePanelHelpers";
+export { buildTrainingLaneRequest };
 import { continueInVsCodeTarget } from "./continueInVsCode";
 import { registerWorkbenchHostTransport, type WorkbenchHostTransport } from "./hostTransport";
 import {
@@ -36,7 +57,6 @@ import type {
   CoachSettingsRequest,
   ComposerLanguage,
   HostMessage,
-  LatestTokenUsage,
   LocalUsageInsights,
   PersistedWorkbenchState,
   ResourceDetailRecord,
@@ -108,6 +128,7 @@ interface BrowserPairedAuth {
 
 interface ChromeTabLike {
   id?: number;
+  windowId?: number;
   url?: string;
   title?: string;
   active?: boolean;
@@ -278,92 +299,6 @@ const getChromeApi = (): ChromeExtensionGlobals | undefined => {
   return candidate && typeof candidate === "object" ? candidate : undefined;
 };
 
-const nonEmptyString = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() ? value.trim() : undefined;
-
-const finiteNumber = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) ? value : undefined;
-
-const pickString = (record: Record<string, unknown>, ...keys: string[]): string | undefined => {
-  for (const key of keys) {
-    if (typeof record[key] === "string") return record[key] as string;
-  }
-  return undefined;
-};
-
-const omitUndefined = (record: Record<string, unknown>): Record<string, unknown> => {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(record)) {
-    if (value !== undefined) out[key] = value;
-  }
-  return out;
-};
-
-function isHttpUrl(url: string | undefined): url is string {
-  const trimmed = nonEmptyString(url);
-  if (!trimmed) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Id stamped by `requestTrainingPersistence` on every durable training command;
- * callers hold an open promise until a `training/persistenceAck` returns it.
- */
-function trainingPersistenceRequestId(rawPayload: Record<string, unknown>): string | undefined {
-  const value = rawPayload.__trainerTrainingPersistenceId;
-  return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-const RESOURCE_TRAINING_HANDOFF_REQUEST_ID_KEY = "__trainerResourceTrainingHandoffId";
-
-function resourceTrainingHandoffRequest(
-  commandId: string,
-  rawPayload: Record<string, unknown>,
-): { requestId: string; resourceId: string } | undefined {
-  if (commandId !== trainerCommands.trainingGenerateCard) return undefined;
-  const requestId = nonEmptyString(rawPayload[RESOURCE_TRAINING_HANDOFF_REQUEST_ID_KEY]);
-  const resourceId = nonEmptyString(rawPayload.resourceId ?? rawPayload.resource_id);
-  if (!requestId || !resourceId || !/^[a-z0-9-]{1,96}$/i.test(requestId)) return undefined;
-  return { requestId, resourceId };
-}
-
-function classifyResourceHandoffReason(
-  detail: string,
-  outcome: ResourceTrainingHandoffResult["outcome"],
-): ResourceTrainingHandoffResult["reason"] | undefined {
-  const normalized = detail.toLowerCase();
-  if (normalized.includes("resource") && /(not found|missing|deleted)/.test(normalized)) {
-    return "resource_missing";
-  }
-  if (/(provider|api key|connection|sidecar|service unavailable|\b503\b)/.test(normalized)) {
-    return "connection";
-  }
-  if (/(index|fresh|trust|source|generated_card_blocked|\b409\b|conflict)/.test(normalized)) {
-    return "resource_needs_refresh";
-  }
-  return outcome === "ready" || outcome === "not-current" ? undefined : "unavailable";
-}
-
-function resolveUsageWindowDays(value: unknown): number {
-  const parsed = typeof value === "number" ? Math.trunc(value) : Number.parseInt(String(value ?? ""), 10);
-  if (!Number.isFinite(parsed)) return 30;
-  return Math.min(365, Math.max(1, parsed));
-}
-
-const isTrainingPersistenceCommand = (commandId: string, rawPayload: Record<string, unknown>): boolean =>
-  commandId.startsWith("trainer.training.") ||
-  // The card library family: accepting and starting a card is a server-owned
-  // write, and the panel has to be able to make it.
-  commandId.startsWith("trainer.trainingCard.") ||
-  commandId.startsWith("trainer.evidence.") ||
-  trainingPersistenceRequestId(rawPayload) !== undefined ||
-  resourceTrainingHandoffRequest(commandId, rawPayload) !== undefined;
-
 function settleChromeAsync<T>(
   invoke: (finish: (value: unknown) => void) => Promise<unknown> | void,
   fallback: () => T,
@@ -418,254 +353,6 @@ async function sendRuntimeMessage(message: Record<string, unknown>): Promise<Rec
   );
 }
 
-function resolveCurrentLanguage(persisted: PersistedWorkbenchState | undefined): ComposerLanguage {
-  if (persisted?.composerLanguage) return persisted.composerLanguage;
-  if (typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("zh")) return "zh-CN";
-  return "en-US";
-}
-
-function finalizeBootstrapPayload(
-  base: BootstrapData,
-  options: {
-    thinkingConfigFallback?: unknown;
-    latestTokenUsage?: LatestTokenUsage;
-    overlay?: Partial<BootstrapData>;
-  },
-): BootstrapData {
-  const providerConfig =
-    options.thinkingConfigFallback &&
-    typeof options.thinkingConfigFallback === "object" &&
-    !base.providerConfig.thinkingConfig
-      ? {
-          ...base.providerConfig,
-          thinkingConfig: options.thinkingConfigFallback as BootstrapData["providerConfig"]["thinkingConfig"],
-        }
-      : base.providerConfig;
-  const merged: BootstrapData = {
-    ...base,
-    ...options.overlay,
-    providerConfig,
-    memory: options.overlay?.memory ?? base.memory,
-  };
-  return options.latestTokenUsage
-    ? ({ ...merged, ...({ latestTokenUsage: options.latestTokenUsage } as Record<string, unknown>) } as BootstrapData)
-    : merged;
-}
-
-async function consumeSseFrames(
-  body: ReadableStream<Uint8Array>,
-  onFrame: (frameText: string) => Promise<void> | void,
-  signal?: AbortSignal,
-): Promise<void> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder("utf-8");
-  let buffer = "";
-  while (!signal?.aborted) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-    let boundary = buffer.indexOf("\n\n");
-    while (boundary >= 0) {
-      const frame = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
-      await onFrame(frame);
-      boundary = buffer.indexOf("\n\n");
-    }
-  }
-}
-
-function formatActiveTabLabel(tab: { url: string; title: string }): string {
-  try {
-    const host = new URL(tab.url).hostname;
-    return tab.title ? `${tab.title} (${host})` : tab.url;
-  } catch {
-    return tab.title || tab.url;
-  }
-}
-
-function buildStreamRequestBody(
-  request: StreamMessageRequest | SessionMessageRequest,
-  messageId: string,
-  pageContext: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-  const resourceIds = Array.isArray(request.resourceIds)
-    ? request.resourceIds.map((id) => String(id).trim()).filter(Boolean)
-    : [];
-  const resourceComposerIntent =
-    request.resourceComposerIntent && typeof request.resourceComposerIntent === "object"
-      ? omitUndefined({
-          mode: request.resourceComposerIntent.mode,
-          resource_ids:
-            Array.isArray(request.resourceComposerIntent.resourceIds) &&
-            request.resourceComposerIntent.resourceIds.length > 0
-              ? request.resourceComposerIntent.resourceIds
-              : undefined,
-        })
-      : undefined;
-  const answerMode =
-    request.answerMode === "coach-first"
-      ? "guided"
-      : request.answerMode === "balanced" || request.answerMode === "direct"
-        ? request.answerMode
-        : undefined;
-  const extra = request as unknown as Record<string, unknown>;
-  const attachments = Array.isArray(request.attachments)
-    ? request.attachments
-        .filter((item) => item && item.kind === "image" && item.dataBase64)
-        .slice(0, 4)
-        .map((item) =>
-          omitUndefined({
-            id: item.id,
-            kind: "image",
-            mime_type: item.mimeType,
-            data_base64: item.dataBase64,
-            name: item.name || undefined,
-          }),
-        )
-    : [];
-
-  return omitUndefined({
-    message: request.text,
-    stream_id: messageId,
-    request_id: request.requestId ?? messageId,
-    response_language: request.responseLanguage || undefined,
-    page_context: pageContext,
-    resource_ids: resourceIds.length > 0 ? resourceIds : undefined,
-    resource_composer_intent: resourceComposerIntent,
-    answer_mode: answerMode,
-    goal_mode: extra.goalMode === true ? true : undefined,
-    goal_text: extra.goalMode === true ? nonEmptyString(extra.goalText) : undefined,
-    closed_book_assessment: extra.closedBookAssessment === true ? true : undefined,
-    assessment_revealed_answer: extra.assessmentRevealedAnswer === true ? true : undefined,
-    attachments: attachments.length > 0 ? attachments : undefined,
-  });
-}
-
-export function buildTrainingLaneRequest(
-  commandId: string,
-  rawPayload: Record<string, unknown>,
-  activeSessionId: string,
-  requestId: string,
-  language: ComposerLanguage,
-): { lanePath: string; body: Record<string, unknown> } | null {
-  const cardId = rawPayload.cardId ?? rawPayload.card_id;
-  if (commandId === trainerCommands.trainingAttemptStart) {
-    return {
-      lanePath: "/training/attempt/start",
-      body: omitUndefined({ card_id: cardId, session_id: activeSessionId || undefined }),
-    };
-  }
-  if (commandId === trainerCommands.trainingAttemptUpdate) {
-    // The draft and the hint level belong to the attempt: without this the
-    // browser panel records a practice return but never the work in between.
-    return {
-      lanePath: "/training/attempt/update",
-      body: omitUndefined({
-        attempt_id: rawPayload.attemptId ?? rawPayload.attempt_id,
-        card_id: cardId,
-        answer_draft: rawPayload.answerDraft ?? rawPayload.answer_draft,
-        assistance_level:
-          typeof rawPayload.assistanceLevel === "string"
-            ? rawPayload.assistanceLevel
-            : typeof rawPayload.assistance_level === "string"
-              ? rawPayload.assistance_level
-              : undefined,
-      }),
-    };
-  }
-  if (commandId === trainerCommands.trainingAttemptEvidence) {
-    // The evidence binds to the attempt. The panel has no runner and no
-    // verifier, so the server records it as a self report.
-    return {
-      lanePath: "/training/attempt/evidence",
-      body: omitUndefined({
-        attempt_id: rawPayload.attemptId ?? rawPayload.attempt_id,
-        artifact_hash: rawPayload.artifactHash ?? rawPayload.artifact_hash,
-        result: String(rawPayload.result ?? ""),
-        runner_version: rawPayload.runnerVersion ?? rawPayload.runner_version,
-        execution_location:
-          rawPayload.executionLocation ?? rawPayload.execution_location,
-        limitations: Array.isArray(rawPayload.limitations)
-          ? rawPayload.limitations
-          : undefined,
-      }),
-    };
-  }
-  if (commandId === trainerCommands.trainingFlashcardAnswer) {
-    return {
-      lanePath: "/training/flashcard/answer",
-      body: omitUndefined({
-        card_id: cardId,
-        learner_answer: rawPayload.learnerAnswer ?? rawPayload.answer ?? "",
-        selected_option_index: typeof rawPayload.selectedOptionIndex === "number" ? rawPayload.selectedOptionIndex : undefined,
-        selected_option_indices: Array.isArray(rawPayload.selectedOptionIndices) ? rawPayload.selectedOptionIndices : undefined,
-        fill_blank_answers: Array.isArray(rawPayload.fillBlankAnswers) ? rawPayload.fillBlankAnswers : undefined,
-        sort_order: Array.isArray(rawPayload.sortOrder) ? rawPayload.sortOrder : undefined,
-        assistance_level: typeof rawPayload.assistanceLevel === "string" ? rawPayload.assistanceLevel : undefined,
-      }),
-    };
-  }
-  if (commandId === trainerCommands.trainingPracticeReturn || commandId === trainerCommands.trainingReturn) {
-    return {
-      lanePath: "/training/practice-return",
-      body: omitUndefined({
-        card_id: cardId,
-        passed: rawPayload.passed !== false,
-        summary: String(rawPayload.summary ?? rawPayload.note ?? ""),
-        next_step: String(rawPayload.nextStep ?? ""),
-        focus_area: String(rawPayload.focusArea ?? ""),
-        evidence_source: "learner_return",
-        assistance_level: typeof rawPayload.assistanceLevel === "string" ? rawPayload.assistanceLevel : undefined,
-      }),
-    };
-  }
-  if (commandId === trainerCommands.trainingCardLibrary) {
-    // Starting a card makes it the active practice. The panel needs the same
-    // lane VS Code has, or a card it just generated could never be shown.
-    return {
-      lanePath: "/training/card/library",
-      body: omitUndefined({
-        card_id: cardId,
-        action: String(rawPayload.action ?? ""),
-        prompt: typeof rawPayload.prompt === "string" ? rawPayload.prompt : undefined,
-        acceptance_criteria: Array.isArray(rawPayload.acceptanceCriteria)
-          ? rawPayload.acceptanceCriteria
-          : Array.isArray(rawPayload.acceptance_criteria)
-            ? rawPayload.acceptance_criteria
-            : undefined,
-      }),
-    };
-  }
-  if (commandId === trainerCommands.trainingGenerateCard) {
-    const requestedSubmode = typeof rawPayload.submode === "string" ? rawPayload.submode.trim() : undefined;
-    const rawCardType = pickString(rawPayload, "cardType", "card_type")?.trim();
-    const resolvedCardType =
-      requestedSubmode === "flash"
-        ? "flash"
-        : rawCardType === "flashcard"
-          ? "flash"
-          : rawCardType || "practice";
-    return {
-      lanePath: "/training/generate-card",
-      body: omitUndefined({
-        session_id: activeSessionId || undefined,
-        source: String(rawPayload.source ?? "coach_reply"),
-        card_type: resolvedCardType,
-        submode: requestedSubmode || undefined,
-        prompt: typeof rawPayload.prompt === "string" ? rawPayload.prompt : undefined,
-        context_hint: pickString(rawPayload, "contextHint", "context_hint"),
-        focus_area: pickString(rawPayload, "focusArea", "focus_area"),
-        resource_id: pickString(rawPayload, "resourceId", "resource_id"),
-        expected_resource_version: rawPayload.expectedResourceVersion ?? rawPayload.expected_resource_version,
-        plan_binding: rawPayload.planBinding ?? rawPayload.plan_binding,
-        response_language: typeof rawPayload.responseLanguage === "string" ? rawPayload.responseLanguage : language,
-        request_id: requestId,
-      }),
-    };
-  }
-  return null;
-}
-
 /**
  * Creates a `WorkbenchHostTransport` that mounts the exact VS Code React
  * sidebar (`extension/webview`) inside the Browser Extension MV3 `sidePanel`.
@@ -687,7 +374,7 @@ export function createChromeSidePanelTransport(
   let activeSessionId = "";
   let activeWorkspaceId = "browser-workspace";
   let currentAuth: BrowserPairedAuth | null = null;
-  let activeTabMeta: { id?: number; url: string; title: string } | null = null;
+  let activeTabMeta: { id?: number; windowId?: number; url: string; title: string } | null = null;
   let latestBootstrap: BootstrapData | undefined;
   let activeStreamAbort: AbortController | null = null;
   let activeStreamId = "";
@@ -841,17 +528,18 @@ export function createChromeSidePanelTransport(
   const formatHttpFailure = (failMessage: string, response: Response | null): string =>
     response ? `${failMessage} (HTTP ${response.status})` : failMessage;
 
-  const readPassiveActiveTab = async (): Promise<{ id?: number; url: string; title: string } | null> => {
+  const readPassiveActiveTab = async (): Promise<{ id?: number; windowId?: number; url: string; title: string } | null> => {
     try {
       const tab = platform?.queryActiveTab
         ? await platform.queryActiveTab()
         : (await getChromeApi()?.tabs?.query?.({ active: true, currentWindow: true }))?.[0];
-      if (!tab || !isHttpUrl(tab.url)) {
+      if (!tab || !isSupportedPageUrl(tab.url)) {
         activeTabMeta = null;
         return null;
       }
       activeTabMeta = {
         id: typeof tab.id === "number" ? tab.id : undefined,
+        windowId: typeof tab.windowId === "number" ? tab.windowId : undefined,
         url: tab.url,
         title: typeof tab.title === "string" ? tab.title : tab.url,
       };
@@ -872,7 +560,7 @@ export function createChromeSidePanelTransport(
     const content = nonEmptyString(pageContext?.content);
     const anchor = nonEmptyString(pageContext?.anchor);
     return {
-      url: typeof pageContext?.url === "string" && isHttpUrl(pageContext.url) ? pageContext.url : tab.url,
+      url: typeof pageContext?.url === "string" && isSupportedPageUrl(pageContext.url) ? pageContext.url : tab.url,
       title: nonEmptyString(pageContext?.title) ?? tab.title,
       ...(selection ? { selection } : {}),
       ...(content ? { content } : {}),
@@ -1011,11 +699,28 @@ export function createChromeSidePanelTransport(
     await setInStorage({ [sessionStorageKey(workspaceId)]: sessionId });
   };
 
+  let eventStreamReconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let eventStreamReconnectAttempt = 0;
+
   const stopWorkspaceEventStream = (): void => {
+    clearTimeout(eventStreamReconnectTimer);
+    eventStreamReconnectTimer = undefined;
     eventStreamAbort?.abort();
     eventStreamAbort = null;
     eventStreamKey = "";
     eventStreamRefreshPending = false;
+  };
+
+  const scheduleEventStreamReconnect = (auth: BrowserPairedAuth): void => {
+    if (!shouldConnectEventStream || subscriptions.size === 0 || eventStreamReconnectTimer !== undefined) return;
+    const delay = computeReconnectDelayMs(eventStreamReconnectAttempt);
+    eventStreamReconnectAttempt += 1;
+    eventStreamReconnectTimer = setTimeout(() => {
+      eventStreamReconnectTimer = undefined;
+      if (subscriptions.size > 0 && currentAuth && currentAuth.credential === auth.credential) {
+        ensureWorkspaceEventStream(currentAuth);
+      }
+    }, delay);
   };
 
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1482,13 +1187,28 @@ export function createChromeSidePanelTransport(
     eventStreamAbort = controller;
     eventStreamKey = streamKey;
     void (async () => {
+      let unauthorized = false;
       try {
         const response = await fetchSidecarRaw(auth, "/browser/chat/events/stream", {
           accept: "text/event-stream",
           cache: "no-store",
           signal: controller.signal,
         });
+        if (response.status === 401) {
+          unauthorized = true;
+          rememberRejectedCredential(auth.credential);
+          const recovered = await recoverFromUnauthorized(auth.credential);
+          if (recovered.ok && recovered.auth && recovered.auth.credential !== auth.credential) {
+            eventStreamReconnectAttempt = 0;
+            void fetchBootstrapSnapshot(activeSessionId || undefined, { follow: false });
+          } else {
+            currentAuth = null;
+            await emitOfflineBootstrap(true, recovered.pinnedWorkspaceId);
+          }
+          return;
+        }
         if (!response?.ok || !response.body || typeof response.body.getReader !== "function") return;
+        eventStreamReconnectAttempt = 0;
         await consumeSseFrames(
           response.body,
           (frameText) => {
@@ -1512,7 +1232,9 @@ export function createChromeSidePanelTransport(
         if (eventStreamAbort === controller) {
           eventStreamAbort = null;
           eventStreamKey = "";
-          if (!controller.signal.aborted) schedulePersonalReconnect();
+          if (!controller.signal.aborted && !unauthorized) {
+            scheduleEventStreamReconnect(auth);
+          }
         }
       }
     })();
@@ -1702,12 +1424,12 @@ export function createChromeSidePanelTransport(
             },
           });
         } else if (frameType === "error") {
-          sawTerminalFrame = true;
+          sawTerminalFrame = parsed.terminal !== false;
           emitHostMessage({
             type: "stream/error",
             payload: {
               messageId,
-              error: String(parsed.message ?? parsed.detail ?? activeBridgeCopy().streamFailed),
+              error: String(parsed.error ?? parsed.message ?? parsed.detail ?? activeBridgeCopy().streamFailed),
               retryable: typeof parsed.retryable === "boolean" ? parsed.retryable : true,
             },
           });
@@ -1849,20 +1571,24 @@ export function createChromeSidePanelTransport(
 
   const handleCancelStream = async (messageId?: string): Promise<void> => {
     const streamToCancel = messageId || activeStreamId;
-    activeStreamAbort?.abort();
+    const abortToStop = activeStreamAbort;
     activeStreamAbort = null;
     activeStreamId = "";
+    if (currentAuth && streamToCancel) {
+      await Promise.race([
+        fetchSidecar(currentAuth, "/browser/chat/cancel", {
+          method: "POST",
+          includeSession: true,
+          body: { stream_id: streamToCancel },
+        }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+      ]);
+    }
+    abortToStop?.abort();
     emitHostMessage({
       type: "stream/cancelled",
       payload: { ...(streamToCancel ? { messageId: streamToCancel } : {}) },
     });
-    if (currentAuth && streamToCancel) {
-      await fetchSidecar(currentAuth, "/browser/chat/cancel", {
-        method: "POST",
-        includeSession: true,
-        body: { stream_id: streamToCancel },
-      });
-    }
   };
 
   const handleSteerStream = async (text: string): Promise<void> => {
@@ -2004,7 +1730,7 @@ export function createChromeSidePanelTransport(
       emitResourceOperationResult(opKind, operationId, false, activeBridgeCopy().notConnected),
     );
     if (!auth) return;
-    const response = await fetchSidecar(auth, path, { method: "POST", body, includeSession });
+    const response = await fetchSidecar(auth, path, { method: "POST", body: { op: opKind, ...body }, includeSession });
     if (response?.ok) {
       await fetchBootstrapSnapshot(activeSessionId, { follow: false });
       emitResourceOperationResult(opKind, operationId, true, messages.ok);
@@ -2359,7 +2085,7 @@ export function createChromeSidePanelTransport(
         await runResourcePost(
           "organize",
           opId,
-          "/browser/chat/resource/organize",
+          "/browser/chat/resource/write",
           omitUndefined({
             resource_id: String(payload.resource_id ?? payload.resourceId ?? ""),
             action: String(payload.action ?? ""),
@@ -2384,10 +2110,10 @@ export function createChromeSidePanelTransport(
             : [];
         let allOk = ids.length > 0;
         for (const id of ids) {
-          const res = await fetchSidecar(auth, `/browser/chat/resource/${opKind}`, {
+          const res = await fetchSidecar(auth, "/browser/chat/resource/write", {
             method: "POST",
             includeSession: true,
-            body: { resource_id: id },
+            body: { op: opKind, resource_id: id },
           });
           if (!res?.ok) allOk = false;
         }
@@ -2439,130 +2165,6 @@ export function createChromeSidePanelTransport(
           payload: { prepared: true, paired: Boolean(currentAuth), capturedCount: latestBootstrap?.resources.length ?? null },
         });
         return;
-      case "trainer.browser.cookieStatus": {
-        const requestId = trainingPersistenceRequestId(payload) ?? opId ?? `cookie-status-${Date.now()}`;
-        const runtimeStatus = await sendToRuntime({ type: "trainer:cookie-status" });
-        let statusData: Record<string, unknown> | undefined = asRecord(runtimeStatus);
-        if (!statusData || statusData.ok !== true) {
-          const auth = await loadPairedAuth(false, false).then((r) => r.auth);
-          statusData = auth
-            ? asRecord(await fetchSidecarJson(auth, "/browser/chat/cookies/status", { cache: "no-store" }))
-            : { ok: true, total_count: 0, domains: [], updated_at: null };
-        }
-        emitHostMessage({
-          type: "training/persistenceAck",
-          payload: {
-            requestId,
-            commandId,
-            ok: true,
-            data: statusData ?? { ok: true, total_count: 0, domains: [], updated_at: null },
-          },
-        });
-        return;
-      }
-      case trainerCommands.importBrowserCookies: {
-        const res = await sendToRuntime({
-          type: "trainer:import-site-cookies",
-          url: nonEmptyString(payload.url),
-          tabId: typeof payload.tabId === "number" ? payload.tabId : undefined,
-        });
-        const ok = res.ok === true;
-        const message =
-          typeof res.message === "string" && res.message.trim()
-            ? res.message.trim()
-            : ok
-              ? "OK"
-              : activeBridgeCopy().notConnected;
-        const domainCountsRecord = asRecord(res.domainCounts);
-        const auth = ok ? await loadPairedAuth(false, false).then((r) => r.auth) : null;
-        const authoritativeStatus = auth
-          ? asRecord(await fetchSidecarJson(auth, "/browser/chat/cookies/status", { cache: "no-store" }))
-          : undefined;
-        emitOperationStatus(ok ? "success" : "error", message);
-        emitHostMessage({
-          type: "training/persistenceAck",
-          payload: {
-            requestId: trainingPersistenceRequestId(payload) ?? opId ?? `cookies-${Date.now()}`,
-            commandId,
-            ok,
-            ...(message ? { message } : {}),
-            ...(ok
-              ? {
-                  data: authoritativeStatus ?? {
-                    total_count: Number(res.totalCount) || Number(res.importedCount) || 0,
-                    domains: Array.isArray(res.domains)
-                      ? (res.domains as unknown[]).map((entry) => {
-                          if (entry && typeof entry === "object" && "domain" in (entry as Record<string, unknown>)) {
-                            return entry;
-                          }
-                          const d = String(entry ?? "");
-                          const key = d.replace(/^\.+/, "").toLowerCase();
-                          const perDomain =
-                            domainCountsRecord && typeof domainCountsRecord[key] === "number"
-                              ? Number(domainCountsRecord[key])
-                              : Number(res.importedCount) || 0;
-                          return {
-                            domain: d,
-                            count: perDomain,
-                            updated_at: new Date().toISOString(),
-                          };
-                        })
-                      : [],
-                  },
-                }
-              : {}),
-          },
-        });
-        return;
-      }
-      case trainerCommands.clearBrowserCookies: {
-        const requestId = trainingPersistenceRequestId(payload) ?? opId ?? `cookies-clear-${Date.now()}`;
-        const domain = nonEmptyString(payload.domain);
-        const auth = await requirePairedAuth();
-        if (!auth) {
-          emitHostMessage({
-            type: "training/persistenceAck",
-            payload: { requestId, commandId, ok: false, message: activeBridgeCopy().notConnected },
-          });
-          return;
-        }
-        const query = domain ? `?${new URLSearchParams({ domain }).toString()}` : "";
-        const response = await fetchSidecar(auth, `/browser/chat/cookies${query}`, { method: "DELETE" });
-        const body = asRecord(await readResponseJson(response, {})) ?? {};
-        const ok = Boolean(response?.ok);
-        if (!ok) {
-          emitOperationStatus("error", formatHttpFailure("Failed clearing cookies", response));
-        }
-        emitHostMessage({
-          type: "training/persistenceAck",
-          payload: {
-            requestId,
-            commandId,
-            ok,
-            data: {
-              ok,
-              total_count: Number(body.total_count ?? body.remaining_count) || 0,
-              domains: Array.isArray(body.domains) ? body.domains : [],
-              updated_at: typeof body.updated_at === "string" ? body.updated_at : null,
-            },
-          },
-        });
-        return;
-      }
-      case trainerCommands.openBrowserLoginProfile: {
-        const auth = await requirePairedAuth();
-        if (!auth) return;
-        const response = await fetchSidecar(auth, "/browser/chat/open-login-profile", {
-          method: "POST",
-          body: omitUndefined({ url: nonEmptyString(payload.url) ?? activeTabMeta?.url }),
-        });
-        if (response?.ok) {
-          emitOperationStatus("success", "OK");
-        } else {
-          emitOperationStatus("error", formatHttpFailure("Failed opening login browser", response));
-        }
-        return;
-      }
       case trainerCommands.exportResource: {
         const resourceId = String(payload.resource_id ?? payload.resourceId ?? "").trim();
         const format = String(payload.format ?? "markdown").trim().toLowerCase() === "pdf" ? "pdf" : "markdown";
@@ -2919,7 +2521,13 @@ export function createChromeSidePanelTransport(
     areaName: string,
   ): void => {
     if (areaName !== "local") return;
-    if (changes[PENDING_QUESTION_KEY]?.newValue) {
+    if (
+      Object.entries(changes).some(
+        ([key, delta]) =>
+          (key === PENDING_QUESTION_KEY || key.startsWith(`${PENDING_QUESTION_KEY}:`)) &&
+          Boolean(delta?.newValue),
+      )
+    ) {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
         void fetchBootstrapSnapshot(undefined, { follow: false });
       }
@@ -2946,6 +2554,10 @@ export function createChromeSidePanelTransport(
 
   const handleRuntimeMessage = (msg: Record<string, unknown>): void => {
     if (!msg || msg.type !== "trainer:tab-selection-changed") return;
+    const msgTabId = typeof msg.tabId === "number" ? msg.tabId : undefined;
+    const msgWindowId = typeof msg.windowId === "number" ? msg.windowId : undefined;
+    if (activeTabMeta?.id !== undefined && msgTabId !== undefined && activeTabMeta.id !== msgTabId) return;
+    if (activeTabMeta?.windowId !== undefined && msgWindowId !== undefined && activeTabMeta.windowId !== msgWindowId) return;
     const msgUrl = typeof msg.url === "string" ? msg.url.trim() : "";
     if (activeTabMeta?.url && msgUrl && activeTabMeta.url !== msgUrl) return;
     const sel = typeof msg.selection === "string" ? msg.selection.trim() : "";

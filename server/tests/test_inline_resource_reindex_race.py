@@ -18,8 +18,8 @@ import httpx
 import pytest
 
 from app.core.config import Settings
+from app.features.library.resources.canonical_store import assets_dir_for
 from app.main import create_app
-from app.resources.canonical_store import assets_dir_for
 
 NOTE_BODY = "# VSIX Reopen Resource\n\nKeep the installed extension authoritative.\n"
 

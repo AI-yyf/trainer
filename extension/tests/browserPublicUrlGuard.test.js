@@ -19,7 +19,7 @@ const TrainerCapture = require(
   path.resolve(__dirname, '..', '..', 'browser-extension', 'shared.js'),
 );
 
-const { isPublicHttpUrl } = TrainerCapture;
+const isPublicHttpUrl = TrainerCapture.isPublicHttpUrl;
 
 /** Addresses that must never be fetched: loopback, link-local, RFC1918, CGNAT, metadata. */
 const BLOCKED = [

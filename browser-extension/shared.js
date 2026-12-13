@@ -1,23 +1,9 @@
 'use strict';
 
 /**
- * Trainer Capture — shared module.
- *
- * Loaded two ways: importScripts() in the MV3 service worker and a <script> in
- * the popup. It is not a content script — the page affordances live in
- * content-selection.js and pdf-float.js.
- *
- * Layout:
- *   1. Pure helpers — no chrome/browser API access at module scope or inside
- *      these functions, so extension/tests/restoredBrowserCaptureShared.test.js
- *      can require() the file in plain Node.
- *   2. Thin chrome wrappers — storage, fetch, locale. Every wrapper assumes
- *      the extension environment and stays free of business rules.
- *
- * Data-channel discipline: no page scripts are injected, no cookies or page
- * bodies are read; the extension forwards only the URL / title / selection the
- * user explicitly captured, and the local Trainer sidecar performs all
- * fetching, snapshotting and authoritative deduplication.
+ * Trainer Capture — shared module (service worker + popup).
+ * Pure helpers (no chrome APIs) followed by thin chrome wrappers.
+ * Zero cookies are read or synced; page text is read only on explicit user action.
  */
 (function (global) {
   'use strict';
@@ -33,13 +19,7 @@
     capture: '/resources/capture',
     autoPair: '/browser/auto-pair',
     autoPairCandidates: '/browser/auto-pair/candidates',
-    coachDraft: '/browser/coach-draft',
-    relayNext: '/browser/relay/next',
-    relayResultPrefix: '/browser/relay/',
-    relayStatus: '/browser/relay/status',
-    cookiesImport: '/browser/cookies/import',
-    cookiesStatus: '/browser/chat/cookies/status',
-    cookiesClear: '/browser/chat/cookies'
+    coachDraft: '/browser/coach-draft'
   };
 
   // Deep links open the Trainer host (VS Code) on the resource library.
@@ -267,13 +247,6 @@
       openSidePanel: '打开 Trainer 学习侧边栏',
       openPanelFailed: '未能打开侧边栏，请再次点击「打开 Trainer」。',
       openPanelOnClickLabel: '点击工具栏图标直接打开侧边栏',
-      importSiteCookies: '导入本站登录 Cookie',
-      importSiteCookiesBusy: '正在同步当前网站登录 Cookie…',
-      importSiteCookiesDone: '已导入 {domain} 的 {count} 条登录 Cookie',
-      importSiteCookiesEmpty: '当前网站没有可导入的登录 Cookie（请先登录目标页面）',
-      importSiteCookiesUnpaired: '请先连接 Trainer，再同步当前网站登录 Cookie',
-      importSiteCookiesNoUrl: '请切换到已打开的 http/https 网页再导入 Cookie',
-      importSiteCookiesFailed: '同步登录 Cookie 失败：{message}',
       sidecarVersionMismatch: '已连接的本地 Trainer 版本（{sidecar}）与扩展（{extension}）不一致。请打开 VS Code 中的 Trainer 或更新独立服务。',
       updateReadySummary: '新版本 {version} 已就绪，可立即热更新。',
       reloadExtensionNow: '立即热重载更新',
@@ -372,13 +345,6 @@
       openSidePanel: 'Open Trainer Side Panel',
       openPanelFailed: 'Couldn’t open the side panel. Click “Open Trainer” to try again.',
       openPanelOnClickLabel: 'Open side panel when clicking toolbar icon',
-      importSiteCookies: 'Import site login cookies',
-      importSiteCookiesBusy: 'Importing site login cookies…',
-      importSiteCookiesDone: 'Imported {count} login cookies for {domain}',
-      importSiteCookiesEmpty: 'No cookies found for this site (sign in on the page first)',
-      importSiteCookiesUnpaired: 'Connect Trainer before importing site login cookies',
-      importSiteCookiesNoUrl: 'Switch to an open http/https page to import cookies',
-      importSiteCookiesFailed: 'Failed importing login cookies: {message}',
       sidecarVersionMismatch: 'Connected Trainer service ({sidecar}) does not match this extension ({extension}). Open Trainer in VS Code or update the standalone service.',
       updateReadySummary: 'Update {version} is ready — reload to apply.',
       reloadExtensionNow: 'Reload now',
@@ -477,13 +443,6 @@
       openSidePanel: 'Abrir panel lateral de Trainer',
       openPanelFailed: 'No se pudo abrir el panel lateral. Vuelve a pulsar «Abrir Trainer».',
       openPanelOnClickLabel: 'Abrir panel lateral al pulsar el icono',
-      importSiteCookies: 'Importar cookies de sesión del sitio',
-      importSiteCookiesBusy: 'Importando cookies de sesión del sitio…',
-      importSiteCookiesDone: 'Se importaron {count} cookies de sesión de {domain}',
-      importSiteCookiesEmpty: 'No hay cookies en este sitio (inicia sesión en la página primero)',
-      importSiteCookiesUnpaired: 'Conecta Trainer antes de importar las cookies del sitio',
-      importSiteCookiesNoUrl: 'Cambia a una página http/https abierta para importar cookies',
-      importSiteCookiesFailed: 'Error al importar cookies de sesión: {message}',
       sidecarVersionMismatch: 'El servicio local de Trainer ({sidecar}) no coincide con esta extensión ({extension}). Abre Trainer en VS Code o actualiza el servicio independiente.',
       updateReadySummary: 'Actualización {version} lista — recarga para aplicar.',
       reloadExtensionNow: 'Recargar ahora',
@@ -582,13 +541,6 @@
       openSidePanel: 'Ouvrir le panneau latéral Trainer',
       openPanelFailed: 'Impossible d’ouvrir le panneau latéral. Cliquez à nouveau sur « Ouvrir Trainer ».',
       openPanelOnClickLabel: 'Ouvrir le panneau latéral au clic sur l’icône',
-      importSiteCookies: 'Importer les cookies de connexion du site',
-      importSiteCookiesBusy: 'Import des cookies de connexion du site…',
-      importSiteCookiesDone: '{count} cookies de connexion importés pour {domain}',
-      importSiteCookiesEmpty: 'Aucun cookie trouvé sur ce site (connectez-vous d’abord)',
-      importSiteCookiesUnpaired: 'Connectez Trainer avant d’importer les cookies du site',
-      importSiteCookiesNoUrl: 'Ouvrez une page http/https pour importer les cookies',
-      importSiteCookiesFailed: 'Échec de l’import des cookies : {message}',
       sidecarVersionMismatch: 'Le service local Trainer ({sidecar}) ne correspond pas à cette extension ({extension}). Ouvrez Trainer dans VS Code ou mettez à jour le service autonome.',
       updateReadySummary: 'Mise à jour {version} prête — rechargez pour appliquer.',
       reloadExtensionNow: 'Recharger maintenant',
@@ -687,13 +639,6 @@
       openSidePanel: 'Trainer-Seitenleiste öffnen',
       openPanelFailed: 'Die Seitenleiste konnte nicht geöffnet werden. Klicke erneut auf „Trainer öffnen“.',
       openPanelOnClickLabel: 'Seitenleiste beim Klick auf das Symbol öffnen',
-      importSiteCookies: 'Login-Cookies dieser Website importieren',
-      importSiteCookiesBusy: 'Login-Cookies werden importiert…',
-      importSiteCookiesDone: '{count} Login-Cookies für {domain} importiert',
-      importSiteCookiesEmpty: 'Keine Cookies für diese Website gefunden (zuerst anmelden)',
-      importSiteCookiesUnpaired: 'Trainer verbinden, bevor Cookies importiert werden',
-      importSiteCookiesNoUrl: 'Wechsle zu einer offenen http/https-Seite, um Cookies zu importieren',
-      importSiteCookiesFailed: 'Cookie-Import fehlgeschlagen: {message}',
       sidecarVersionMismatch: 'Der lokale Trainer-Dienst ({sidecar}) stimmt nicht mit dieser Erweiterung ({extension}) überein. Öffne Trainer in VS Code oder aktualisiere den eigenständigen Dienst.',
       updateReadySummary: 'Update {version} ist bereit — jetzt neu laden.',
       reloadExtensionNow: 'Jetzt neu laden',
@@ -792,13 +737,6 @@
       openSidePanel: 'Trainer 学習サイドパネルを開く',
       openPanelFailed: 'サイドパネルを開けませんでした。「Trainer を開く」をもう一度クリックしてください。',
       openPanelOnClickLabel: 'アイコンをクリックして直接サイドパネルを開く',
-      importSiteCookies: 'このサイトのログイン Cookie を取り込む',
-      importSiteCookiesBusy: 'ログイン Cookie を同期しています…',
-      importSiteCookiesDone: '{domain} のログイン Cookie を {count} 件取り込みました',
-      importSiteCookiesEmpty: 'このサイトに取り込める Cookie がありません（先にログインしてください）',
-      importSiteCookiesUnpaired: 'サイト Cookie を取り込む前に Trainer へ接続してください',
-      importSiteCookiesNoUrl: 'Cookie を取り込むには http/https ページを開いてください',
-      importSiteCookiesFailed: 'ログイン Cookie の同期に失敗しました：{message}',
       sidecarVersionMismatch: '接続中の Trainer サービス（{sidecar}）がこの拡張機能（{extension}）と一致しません。VS Code で Trainer を開くか、スタンドアロンサービスを更新してください。',
       updateReadySummary: '新しいバージョン {version} の準備ができました。',
       reloadExtensionNow: '今すぐ再読み込み',
@@ -897,13 +835,6 @@
       openSidePanel: 'Trainer 학습 사이드 패널 열기',
       openPanelFailed: '사이드 패널을 열 수 없습니다. ‘Trainer 열기’를 다시 눌러 주세요.',
       openPanelOnClickLabel: '툴바 아이콘 클릭 시 사이드 패널 바로 열기',
-      importSiteCookies: '이 사이트의 로그인 쿠키 가져오기',
-      importSiteCookiesBusy: '현재 사이트 로그인 쿠키를 동기화하는 중…',
-      importSiteCookiesDone: '{domain}의 로그인 쿠키 {count}개를 가져왔습니다',
-      importSiteCookiesEmpty: '이 사이트에 가져올 쿠키가 없습니다 (먼저 페이지에 로그인하세요)',
-      importSiteCookiesUnpaired: '사이트 쿠키를 가져오기 전에 Trainer에 연결하세요',
-      importSiteCookiesNoUrl: '쿠키를 가져오려면 열린 http/https 페이지로 이동하세요',
-      importSiteCookiesFailed: '로그인 쿠키 동기화 실패: {message}',
       sidecarVersionMismatch: '연결된 Trainer 서비스({sidecar})가 이 확장 프로그램({extension})과 일치하지 않습니다. VS Code에서 Trainer를 열거나 독립 서비스를 업데이트하세요.',
       updateReadySummary: '새 버전 {version}이 준비되었습니다.',
       reloadExtensionNow: '지금 다시 로드',
@@ -1002,13 +933,6 @@
       openSidePanel: 'Abrir painel lateral do Trainer',
       openPanelFailed: 'Não foi possível abrir o painel lateral. Clique novamente em “Abrir Trainer”.',
       openPanelOnClickLabel: 'Abrir painel lateral ao clicar no ícone',
-      importSiteCookies: 'Importar cookies de login deste site',
-      importSiteCookiesBusy: 'Importando cookies de login do site…',
-      importSiteCookiesDone: '{count} cookies de login importados de {domain}',
-      importSiteCookiesEmpty: 'Nenhum cookie encontrado neste site (faça login na página primeiro)',
-      importSiteCookiesUnpaired: 'Conecte o Trainer antes de importar cookies do site',
-      importSiteCookiesNoUrl: 'Mude para uma página http/https aberta para importar cookies',
-      importSiteCookiesFailed: 'Falha ao importar cookies de login: {message}',
       sidecarVersionMismatch: 'O serviço local do Trainer ({sidecar}) não corresponde a esta extensão ({extension}). Abra o Trainer no VS Code ou atualize o serviço independente.',
       updateReadySummary: 'Atualização {version} pronta — recarregue para aplicar.',
       reloadExtensionNow: 'Recarregar agora',
@@ -2488,15 +2412,18 @@
     };
   }
 
-  async function fetchAutoPairCandidate(baseUrl) {
+  async function fetchAutoPairCandidate(baseUrl, options) {
     const base = normalizeBaseUrl(baseUrl);
     if (!base) {
       return null;
     }
+    const existingAuth = (options && options.credential) ? null : await loadAuth().catch(() => ({}));
+    const credential = String((options && options.credential) || (existingAuth && existingAuth.credential) || '').trim();
     const result = await requestJson({
       baseUrl: base,
       path: API.autoPairCandidates,
       method: 'POST',
+      credential,
       body: {},
       timeoutMs: SIDECAR.probeTimeoutMs
     });
@@ -2571,16 +2498,19 @@
    * offers the pairing-code form so the learner can authorise this extension
    * once, after which this call succeeds on its own.
    */
-  async function autoPairSidecar(baseUrl) {
+  async function autoPairSidecar(baseUrl, options) {
     const dict = activeCopy();
     const base = normalizeBaseUrl(baseUrl);
     if (!base) {
       return { ok: false, reason: 'invalid_base_url', message: dict.pairTransport };
     }
+    const existingAuth = (options && options.credential) ? null : await loadAuth().catch(() => ({}));
+    const existingCredential = String((options && options.credential) || (existingAuth && existingAuth.credential) || '').trim();
     const result = await requestJson({
       baseUrl: base,
       path: API.autoPair,
       method: 'POST',
+      credential: existingCredential,
       body: {},
       timeoutMs: PAIR_TIMEOUT_MS
     });
@@ -2596,7 +2526,9 @@
         status: result.status,
         code,
         // Trainer is running and refused this extension until it is paired.
-        needsPairing: result.status === 403 && code === 'extension_not_paired',
+        needsPairing:
+          result.status === 403 &&
+          (code === 'extension_not_paired' || code === 'extension_credential_required'),
         message
       };
     }
@@ -2727,125 +2659,6 @@
       };
     }
     return { ok: true, status: result.status, accepted: !(result.body && result.body.ok === false) };
-  }
-
-  async function pollRelayNext(baseUrl, credential, waitSeconds) {
-    const base = normalizeBaseUrl(baseUrl);
-    const token = String(credential || '').trim();
-    if (!base || !token) {
-      return { ok: false, status: 0, unauthorized: true, transportError: '', task: null };
-    }
-    const rawWait = Number(waitSeconds);
-    const clampedWait = Number.isFinite(rawWait) ? Math.max(0, Math.min(rawWait, 25)) : 10;
-    const result = await requestJson({
-      baseUrl: base,
-      path: `${API.relayNext}?wait_seconds=${clampedWait}`,
-      method: 'GET',
-      credential: token,
-      timeoutMs: (clampedWait + 6) * 1000
-    });
-    if (!result.ok) {
-      return {
-        ok: false,
-        status: result.status,
-        unauthorized: result.status === 401 || result.status === 403,
-        transportError: result.transportError,
-        task: null
-      };
-    }
-    const task = result.body && typeof result.body === 'object' ? result.body.task || null : null;
-    return { ok: true, status: result.status, unauthorized: false, transportError: '', task };
-  }
-
-  async function postRelayResult(baseUrl, credential, taskId, payload) {
-    const base = normalizeBaseUrl(baseUrl);
-    const token = String(credential || '').trim();
-    const id = String(taskId || '').trim();
-    if (!base || !token || !id) {
-      return { ok: false, status: 0 };
-    }
-    const result = await requestJson({
-      baseUrl: base,
-      path: `${API.relayResultPrefix}${encodeURIComponent(id)}/result`,
-      method: 'POST',
-      credential: token,
-      body: payload && typeof payload === 'object' ? payload : { ok: false, error: 'empty_result' },
-      timeoutMs: STATUS_TIMEOUT_MS
-    });
-    return {
-      ok: result.ok,
-      status: result.status,
-      unauthorized: result.status === 401 || result.status === 403
-    };
-  }
-
-  async function importSiteCookies(baseUrl, credential, payload) {
-    const base = normalizeBaseUrl(baseUrl);
-    const token = String(credential || '').trim();
-    if (!base || !token) {
-      return { ok: false, status: 0, unauthorized: false, transportError: 'missing_auth', body: null };
-    }
-    const result = await requestJson({
-      baseUrl: base,
-      path: API.cookiesImport,
-      method: 'POST',
-      credential: token,
-      body: payload && typeof payload === 'object' ? payload : { cookies: [] },
-      timeoutMs: STATUS_TIMEOUT_MS
-    });
-    return {
-      ok: result.ok,
-      status: result.status,
-      unauthorized: result.status === 401 || result.status === 403,
-      transportError: result.transportError,
-      body: result.body || null
-    };
-  }
-
-  async function fetchCookieStatus(baseUrl, credential) {
-    const base = normalizeBaseUrl(baseUrl);
-    const token = String(credential || '').trim();
-    if (!base || !token) {
-      return { ok: false, status: 0, unauthorized: false, body: null };
-    }
-    const result = await requestJson({
-      baseUrl: base,
-      path: API.cookiesStatus,
-      method: 'GET',
-      credential: token,
-      timeoutMs: STATUS_TIMEOUT_MS
-    });
-    return {
-      ok: result.ok,
-      status: result.status,
-      unauthorized: result.status === 401 || result.status === 403,
-      body: result.body || null
-    };
-  }
-
-  async function clearSiteCookies(baseUrl, credential, domain) {
-    const base = normalizeBaseUrl(baseUrl);
-    const token = String(credential || '').trim();
-    if (!base || !token) {
-      return { ok: false, status: 0, unauthorized: false, body: null };
-    }
-    const trimmedDomain = String(domain || '').trim();
-    const path = trimmedDomain
-      ? `${API.cookiesClear}?domain=${encodeURIComponent(trimmedDomain)}`
-      : API.cookiesClear;
-    const result = await requestJson({
-      baseUrl: base,
-      path,
-      method: 'DELETE',
-      credential: token,
-      timeoutMs: STATUS_TIMEOUT_MS
-    });
-    return {
-      ok: result.ok,
-      status: result.status,
-      unauthorized: result.status === 401 || result.status === 403,
-      body: result.body || null
-    };
   }
 
   // The independent service publishes this descriptor in the user's unpacked
@@ -3260,11 +3073,6 @@
     fetchStatus,
     sendCapture,
     sendCoachDraft,
-    pollRelayNext,
-    postRelayResult,
-    importSiteCookies,
-    fetchCookieStatus,
-    clearSiteCookies,
     loadAuth,
     saveAuth,
     clearAuth,

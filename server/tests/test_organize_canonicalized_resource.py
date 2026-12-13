@@ -85,7 +85,7 @@ async def _organize(
     client: httpx.AsyncClient, workspace_id: str, resource_id: str, **body: Any
 ) -> httpx.Response:
     return await client.post(
-        "/resource/organize",
+        "/v1/library/resources/organize",
         json={"workspace_id": workspace_id, "resource_id": resource_id, **body},
     )
 

@@ -6,9 +6,8 @@ Guarantees covered:
   * captures are mocked at the upstream fetch boundary, deduped by normalized URL, and land as library Markdown;
   * controlled fetch rejects non-public DNS answers, redirects to private ranges, and oversized bodies.
 
-Restores behavioral coverage deleted in df0a3e2a ("test: retire 614 legacy source-guard tests ..."),
-whose commit message did not match its contents.  Originals at df0a3e2a^ (tests drive real
-objects; nothing here asserts on source text or code shape):
+Restores behavioral coverage deleted in df0a3e2a, whose commit message did not match its contents.
+Originals at df0a3e2a^ (tests drive real objects; nothing here asserts on source text or code shape):
   * server/tests/test_network_fetch.py
   * server/tests/test_browser_bridge.py
 """
@@ -24,8 +23,12 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from app.browser_bridge import BrowserBridgeService, BrowserPairingError, build_coach_draft_text
 from app.core.config import AppSettings
+from app.features.browser_bridge import BrowserBridgeService, BrowserPairingError
+from app.features.browser_bridge.draft_text import build_coach_draft_text
+from app.features.library.resources.ingest import extract_from_url
+from app.features.library.resources.models import IndexStatus, IngestStatus
+from app.features.library.resources.web_research import WebResearchService, WebSearchClient
 from app.main import create_app
 from app.network_fetch import (
     ControlledFetchError,
@@ -34,9 +37,6 @@ from app.network_fetch import (
     _ResolvedAddress,
     _ResolvedTarget,
 )
-from app.resources.ingest import extract_from_url
-from app.resources.models import IndexStatus, IngestStatus
-from app.resources.web_research import WebResearchService, WebSearchClient
 
 # ---------------------------------------------------------------------------
 # Restored from test_network_fetch.py (commit df0a3e2a^)
@@ -537,7 +537,7 @@ def test_legacy_url_helper_uses_shared_fetch_and_defaults_to_network_disabled(mo
         calls.append(bool(kwargs["network_enabled"]))
         raise ControlledFetchError("network_disabled", "Network fetch is disabled.")
 
-    monkeypatch.setattr("app.resources.ingest.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.features.library.resources.ingest_network.fetch_url", fake_fetch)
 
     with pytest.raises(ConnectionError, match="network_disabled"):
         extract_from_url("https://example.com/legacy-helper")
@@ -547,7 +547,7 @@ def test_legacy_url_helper_uses_shared_fetch_and_defaults_to_network_disabled(mo
 
 def test_legacy_url_helper_preserves_verified_final_url(monkeypatch) -> None:
     monkeypatch.setattr(
-        "app.resources.ingest.fetch_url",
+        "app.features.library.resources.ingest_network.fetch_url",
         lambda _url, **_kwargs: ControlledFetchResponse(
             body=b"<html><body>Verified legacy source.</body></html>",
             final_url="https://final.example/legacy-source",
@@ -573,7 +573,7 @@ def test_legacy_url_helper_supports_trafilatura_document_results(monkeypatch) ->
         url="https://untrusted.example/document-source",
     )
     monkeypatch.setattr(
-        "app.resources.ingest.fetch_url",
+        "app.features.library.resources.ingest_network.fetch_url",
         lambda _url, **_kwargs: ControlledFetchResponse(
             body=b"<html><body>ignored by the fake extractor</body></html>",
             final_url="https://final.example/document-source",
@@ -585,7 +585,7 @@ def test_legacy_url_helper_supports_trafilatura_document_results(monkeypatch) ->
     import types
 
     monkeypatch.setattr(
-        "app.resources.ingest._trafilatura_module",
+        "app.features.library.resources.ingest_network._trafilatura_module",
         types.SimpleNamespace(
             extract=lambda *_args, **_kwargs: None,
             bare_extraction=lambda *_args, **_kwargs: document,
@@ -603,7 +603,7 @@ def test_legacy_url_helper_supports_trafilatura_document_results(monkeypatch) ->
 
 def test_legacy_url_helper_supports_trafilatura_dict_results(monkeypatch) -> None:
     monkeypatch.setattr(
-        "app.resources.ingest.fetch_url",
+        "app.features.library.resources.ingest_network.fetch_url",
         lambda _url, **_kwargs: ControlledFetchResponse(
             body=b"<html><body>ignored by the fake extractor</body></html>",
             final_url="https://final.example/dict-source",
@@ -615,7 +615,7 @@ def test_legacy_url_helper_supports_trafilatura_dict_results(monkeypatch) -> Non
     import types
 
     monkeypatch.setattr(
-        "app.resources.ingest._trafilatura_module",
+        "app.features.library.resources.ingest_network._trafilatura_module",
         types.SimpleNamespace(
             extract=lambda *_args, **_kwargs: None,
             bare_extraction=lambda *_args, **_kwargs: {
@@ -639,7 +639,7 @@ def test_legacy_url_helper_supports_trafilatura_dict_results(monkeypatch) -> Non
 
 def test_legacy_url_helper_rejects_empty_trafilatura_results(monkeypatch) -> None:
     monkeypatch.setattr(
-        "app.resources.ingest.fetch_url",
+        "app.features.library.resources.ingest_network.fetch_url",
         lambda _url, **_kwargs: ControlledFetchResponse(
             body=b"<html><body>ignored by the fake extractor</body></html>",
             final_url="https://final.example/empty-source",
@@ -651,7 +651,7 @@ def test_legacy_url_helper_rejects_empty_trafilatura_results(monkeypatch) -> Non
     import types
 
     monkeypatch.setattr(
-        "app.resources.ingest._trafilatura_module",
+        "app.features.library.resources.ingest_network._trafilatura_module",
         types.SimpleNamespace(
             extract=lambda *_args, **_kwargs: "",
             bare_extraction=lambda *_args, **_kwargs: None,
@@ -730,7 +730,7 @@ def test_url_indexing_keeps_original_source_and_records_verified_final_url(tmp_p
     )
     app = create_app(settings)
     resource_service = app.state.runtime.resource_service
-    with patch("app.resources.ingest.fetch_url", return_value=fetched):
+    with patch("app.features.library.resources.ingest_network.fetch_url", return_value=fetched):
         with TestClient(app) as client:
             uploaded = client.post(
                 "/resource/upload",
@@ -789,7 +789,7 @@ def test_research_web_search_obeys_the_shared_network_switch(monkeypatch) -> Non
             fetched_at="2026-07-12T00:00:00+00:00",
         )
 
-    monkeypatch.setattr("app.resources.web_research.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.features.library.resources.web_research_fetch.fetch_url", fake_fetch)
     disabled = WebSearchClient(network_enabled=False)
     enabled = WebSearchClient(network_enabled=True)
 
@@ -834,7 +834,7 @@ def test_web_search_falls_back_to_bing_when_duckduckgo_returns_a_challenge(monke
             fetched_at="2026-09-19T00:00:00+00:00",
         )
 
-    monkeypatch.setattr("app.resources.web_research.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.features.library.resources.web_research_fetch.fetch_url", fake_fetch)
     results = WebSearchClient(network_enabled=True).search("verified guide", limit=2)
 
     assert results == [
@@ -873,7 +873,7 @@ def test_web_search_parses_brave_site_constrained_results(monkeypatch) -> None:
             fetched_at="2026-09-19T00:00:00+00:00",
         )
 
-    monkeypatch.setattr("app.resources.web_research.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.features.library.resources.web_research_fetch.fetch_url", fake_fetch)
     results = WebSearchClient(network_enabled=True).search(
         "site:fastapi.tiangolo.com tutorial dependency injection",
         limit=2,
@@ -904,7 +904,7 @@ def test_web_search_prefers_first_party_sitemap_for_site_scoped_docs(monkeypatch
             fetched_at="2026-09-19T00:00:00+00:00",
         )
 
-    monkeypatch.setattr("app.resources.web_research.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.features.library.resources.web_research_fetch.fetch_url", fake_fetch)
     results = WebSearchClient(network_enabled=True).search(
         "site:fastapi.tiangolo.com dependency injection sub-dependencies testing",
         limit=3,
@@ -947,7 +947,7 @@ def test_research_search_reports_page_fetch_failures_without_recording_live_find
             )
         raise ControlledFetchError("blocked_address", "URL host resolved to a non-public address.")
 
-    monkeypatch.setattr("app.resources.web_research.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.features.library.resources.web_research_fetch.fetch_url", fake_fetch)
     service = WebResearchService(network_enabled=True)
 
     result = service.search_web("controlled fetch", workspace_id="workspace-research-failure")
@@ -979,7 +979,7 @@ def test_research_search_records_verified_page_provenance(monkeypatch) -> None:
             fetched_at="2026-07-12T00:05:00+00:00",
         )
 
-    monkeypatch.setattr("app.resources.web_research.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.features.library.resources.web_research_fetch.fetch_url", fake_fetch)
     service = WebResearchService(network_enabled=True)
 
     result = service.search_web("verified fetch", workspace_id="workspace-research-success")

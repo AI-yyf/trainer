@@ -2,9 +2,10 @@
 
 This module is the canonical Batch-1 strangler destination for workspace live-plan,
 live-task, and training-card display identity checks. It has zero dependency on
-``app.memory.workspace_recovery`` so domain packages (``training``, ``evaluator``,
-``llm.tool_handlers``, ``api.routes``) can depend on ``app.core`` directly while
-remaining legacy callers transition progressively toward ``ProjectedWorkspaceState``.
+``app.features.learning.memory`` so domain packages (``features.learning.training``,
+``features.verify``, ``llm.tool_handlers``, ``api.routes``) can depend on ``app.core``
+directly while remaining legacy callers transition progressively toward
+``ProjectedWorkspaceState``.
 """
 
 from __future__ import annotations

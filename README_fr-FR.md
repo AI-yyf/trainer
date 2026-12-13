@@ -126,8 +126,7 @@ Toutes vos notes, PDF, articles web capturés et références de code sont centr
 Associez Trainer à son **Compagnon navigateur** pour **Chrome, Edge, Arc, Brave, Opera et Vivaldi** :
 
 - **Discutez dans le panneau latéral du navigateur** : Posez des questions sur l'article arXiv, la documentation ou le dépôt GitHub ouvert devant vous, synchronisé avec votre projet VS Code.
-- **Capture en 1 clic** : Envoyez une page web complète, un extrait ou un PDF directement dans votre bibliothèque.
-- **Sites authentifiés sans friction** : Connectez-vous directement dans Trainer ou synchronisez la session du site actif en 1 clic.
+- **Capture en 1 clic (sans cookies)** : Envoyez une page web, un extrait ou un PDF directement dans votre bibliothèque — sans lire ni synchroniser aucun cookie de site.
 - **Installez une fois, mises à jour automatiques à vie** : Préparez le dossier fixe `~/.trainer/browser-capture` dans les Paramètres et chargez-le une fois ; chaque mise à jour de Trainer synchronise et recharge l'extension automatiquement.
 
 <div align="center">
@@ -139,7 +138,7 @@ Associez Trainer à son **Compagnon navigateur** pour **Chrome, Edge, Arc, Brave
     </td>
     <td align="center" width="46%" valign="middle">
       <img src="assets/screenshots/fr-FR/browser-capture.png" alt="Popup de l'extension navigateur" width="280" />
-      <br /><sub><strong>Popup du navigateur</strong> — Ouvrez le panneau latéral, capturez la page/PDF ou synchronisez la session en 1 clic.</sub>
+      <br /><sub><strong>Popup du navigateur</strong> — Ouvrez le panneau latéral ou capturez la page/PDF en 1 clic.</sub>
     </td>
   </tr>
 </table>
@@ -194,9 +193,9 @@ Associez Trainer à son **Compagnon navigateur** pour **Chrome, Edge, Arc, Brave
 
 ## Confidentialité et sécurité
 
-- **Votre dépôt de code reste strictement en lecture seule** : Trainer lit vos fichiers pour enseigner et vérifier, sans jamais modifier votre code ni créer de fichiers cachés dans votre dépôt.
-- **Clés conservées dans le trousseau du système** : Stockées via `SecretStorage` natif de VS Code, jamais dans vos projets, notes ou journaux.
-- **Espace d'étude isolé au niveau du système** : Toute exécution dans votre bibliothèque tourne sous bac à sable du noyau.
+- **Votre dépôt de code reste strictement en lecture seule** : Trainer lit vos fichiers pour enseigner et vérifier dans un répertoire temporaire isolé (renforcé par protection noyau en lecture seule sous macOS `sandbox-exec` et Linux `bwrap`, et par copie temporaire isolée sous Windows sans montage noyau en lecture seule), sans jamais modifier votre code ni créer de fichiers cachés.
+- **Clés protégées et zéro accès aux cookies** : Les clés API restent dans `SecretStorage` natif de VS Code — jamais en clair sur disque. Trainer ne lit, ne stocke ni ne synchronise aucun cookie de navigateur.
+- **Espace d'étude isolé au niveau du système** : L'exécution dans votre bibliothèque tourne sous bac à sable du noyau sur macOS (`sandbox-exec`) et Linux (`bwrap`), et échoue de manière sûre (`fail-closed`, hors `echo`) sous Windows où aucun bac à sable noyau n'est disponible.
 - **Zéro télémétrie par défaut** : Désactivée par défaut ; ne collecte jamais de code source, chemins ou prompts.
 - **Des fichiers locaux qui vous appartiennent** : Notes, mémoire et ressources restent en clair dans `~/TrainerLibrary`.
 
@@ -209,7 +208,7 @@ Associez Trainer à son **Compagnon navigateur** pour **Chrome, Edge, Arc, Brave
 git clone https://github.com/AI-yyf/trainer.git
 cd trainer
 npm install && npm --prefix extension install && npm --prefix extension/webview install
-python3 -m venv server/.venv && server/.venv/bin/pip install -r server/requirements.txt
+uv sync --project server --frozen --extra dev --python 3.12
 npm run build && npm run verify
 ```
 

@@ -456,12 +456,12 @@ async function loadMermaid(): Promise<typeof import("mermaid")> {
  * during rendering. Forbid them at that earlier boundary as well.
  */
 const LABEL_FORBIDDEN_TAGS = [
-  "img", "script", "iframe", "link", "object", "embed", "video", "audio", "source",
+  "img", "image", "feimage", "use", "script", "iframe", "link", "object", "embed", "video", "audio", "source",
   "style", "form", "input", "button", "textarea", "select", "option", "meta",
   "base", "frame", "frameset", "portal",
 ];
 const LABEL_FORBIDDEN_ATTRIBUTES = [
-  "src", "srcset", "xlink:href", "poster", "background", "action", "formaction",
+  "src", "srcset", "href", "xlink:href", "style", "poster", "background", "action", "formaction",
   "ping", "srcdoc",
 ];
 
@@ -479,6 +479,7 @@ async function configureMermaid(theme: MermaidThemeName): Promise<typeof import(
     dompurifyConfig: {
       FORBID_TAGS: LABEL_FORBIDDEN_TAGS,
       FORBID_ATTR: LABEL_FORBIDDEN_ATTRIBUTES,
+      ALLOW_UNKNOWN_PROTOCOLS: false,
     },
     // A parse error must throw to the caller, not leave Mermaid's own
     // "Syntax error" SVG behind in the page.

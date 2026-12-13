@@ -13,7 +13,7 @@ from app.core.models import (
     EvaluationReport,
     TrainingCardCandidateSnapshot,
 )
-from app.training.assistance import (
+from app.features.learning.training.assistance import (
     CANONICAL_ASSISTANCE_LEVELS,
     fsrs_rating_for_outcome,
     is_assisted_level,
@@ -21,8 +21,8 @@ from app.training.assistance import (
     merge_assistance_level,
     normalize_assistance_level,
 )
-from app.training.attempt_store import AttemptStore
-from app.training.skill_projection import project_skills
+from app.features.learning.training.attempt_store import AttemptStore
+from app.features.learning.training.skill_projection import project_skills
 from tests.client_fixtures import build_client
 from tests.client_fixtures import runtime_of as _runtime
 

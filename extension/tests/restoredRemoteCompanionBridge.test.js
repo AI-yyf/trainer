@@ -115,13 +115,44 @@ test('legitimate inside symlinks and a canonical root alias preserve workspace a
 });
 
 test('structured verification launches a real process and preserves pass, fail and cancellation facts', async () => {
-  const spec = { executable: process.execPath, args: ['-e', 'process.stdout.write(process.argv[1]);', 'literal space $value'], cwd: uri(hostRoot).toString() };
-  const passed = await gateway.runVerification(spec, { pollIntervalMs: 10 });
+  await assert.rejects(
+    gateway.runVerification({
+      executable: process.execPath,
+      args: ['-e', 'process.exit(0)'],
+      cwd: uri(hostRoot).toString(),
+    }),
+    /inline eval/,
+  );
+  const passFile = path.join(fixture, 'pass.test.js');
+  const failFile = path.join(fixture, 'fail.test.js');
+  const slowFile = path.join(fixture, 'slow.test.js');
+  fs.writeFileSync(passFile, "module.exports = 'ok';\n");
+  fs.writeFileSync(failFile, "const broken = ;\n");
+  fs.writeFileSync(slowFile, "const test = require('node:test'); test('slow', () => new Promise((r) => setTimeout(r, 30000)));\n");
+
+  const versionRun = await gateway.runVerification(
+    { executable: process.execPath, args: ['--version'], cwd: uri(hostRoot).toString() },
+    { pollIntervalMs: 10 },
+  );
+  assert.equal(versionRun.state, 'completed');
+  assert.equal(versionRun.result, 'passed');
+  assert.equal(versionRun.exit_code, 0);
+  assert.equal(versionRun.stdout.trim(), process.version);
+
+  const passed = await gateway.runVerification(
+    { executable: process.execPath, args: ['--check', passFile], cwd: uri(hostRoot).toString() },
+    { pollIntervalMs: 10 },
+  );
   assert.equal(passed.state, 'completed'); assert.equal(passed.result, 'passed'); assert.equal(passed.exit_code, 0);
-  assert.equal(passed.stdout, 'literal space $value');
-  const failed = await gateway.runVerification({ ...spec, args: ['-e', 'process.exit(7)'] }, { pollIntervalMs: 10 });
-  assert.equal(failed.state, 'completed'); assert.equal(failed.result, 'failed'); assert.equal(failed.exit_code, 7);
-  const cancelled = await gateway.runVerification({ ...spec, args: ['-e', 'setTimeout(()=>{},30000)'] }, { signal: { aborted: true } });
+  const failed = await gateway.runVerification(
+    { executable: process.execPath, args: ['--check', failFile], cwd: uri(hostRoot).toString() },
+    { pollIntervalMs: 10 },
+  );
+  assert.equal(failed.state, 'completed'); assert.equal(failed.result, 'failed'); assert.equal(failed.exit_code, 1);
+  const cancelled = await gateway.runVerification(
+    { executable: process.execPath, args: ['--test', slowFile], cwd: uri(hostRoot).toString() },
+    { signal: { aborted: true } },
+  );
   assert.equal(cancelled.state, 'cancelled'); assert.equal(cancelled.result, undefined);
   assert.equal(cancelled.environment.os, process.platform);
 });

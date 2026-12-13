@@ -11,7 +11,7 @@ import pytest
 
 from app.api.routes.browser_chat import _page_context_text
 from app.api.runtime import BoundedSessionDict, SessionState, TrainerRuntime
-from app.db.repository import TrainerRepository
+from app.features.repository import TrainerRepository
 from app.llm.agent_binding import ProviderAgentBinding
 from app.llm.tool_primitives import (
     _PYTHON_AUDIT_SITECUSTOMIZE,
@@ -361,7 +361,7 @@ def test_wave1_bootstrap_pair_file_auto_deleted_after_trbp_redemption(
     from fastapi.testclient import TestClient
 
     from app.api.routes.browser import build_browser_router
-    from app.browser_bridge import BrowserBridgeService
+    from app.features.browser_bridge import BrowserBridgeService
 
     seed_file = tmp_path / "bootstrap-pair.json"
     bootstrap_code = "trbp-" + "a" * 32

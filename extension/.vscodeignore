@@ -11,6 +11,7 @@ src/**
 webview/node_modules
 webview/node_modules/**
 webview/src/**
+webview/preview/**
 webview/public/**
 webview/.gitignore
 webview/index.html
@@ -19,6 +20,7 @@ webview/vscode-preview.html
 webview/package.json
 webview/package-lock.json
 webview/tsconfig.json
+webview/tsconfig.preview.json
 webview/tsconfig.node.json
 webview/*.tsbuildinfo
 webview/vite.config.*

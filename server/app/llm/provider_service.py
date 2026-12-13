@@ -9,11 +9,16 @@ import re
 import weakref
 from contextlib import aclosing
 from contextvars import ContextVar
-from importlib import import_module
 from typing import Any, cast
 from urllib.parse import quote, urlsplit
 
 import httpx
+
+# Static on purpose: PyInstaller's analysis only bundles modules it can see, so a
+# call-time ``import_module("openai")`` would silently ship a frozen sidecar
+# without the OpenAI transport. ``openai`` is a hard dependency (pyproject.toml),
+# and the same rule is why evaluator/structural_symbols.py imports tree-sitter statically.
+import openai
 
 from ..core.models import (
     ProviderCapabilityEvidence,
@@ -547,7 +552,7 @@ class ProviderService(ProviderReplyStateMixin):
         return ""
 
     def _load_openai_module(self) -> Any:
-        return import_module("openai")
+        return openai
 
     def _get_async_openai_class(self) -> Any:
         openai_module = self._load_openai_module()
@@ -2113,10 +2118,10 @@ __all__ = [
     'logging',
     'math',
     're',
-    'import_module',
     'quote',
     'urlsplit',
     'httpx',
+    'openai',
     'ProviderCapabilityEvidence',
     'ProviderConfig',
     'ProviderModelsResponse',

@@ -30,13 +30,13 @@ from ..core.workspace_scope_runtime import (
     leftover_formal_training_labels,
     select_plan_runtime_for_scope,
 )
+from ..features.learning.memory.turn_memory import message_requests_lecture_note_save
+from ..features.library.resources.research_brief import preparation_requested
 from ..learner_state import learner_memory_snapshot
 from ..llm.learner_code_guard import is_closed_book_turn
 from ..llm.provider_service import (
     ProviderService,
 )
-from ..memory.turn_memory import message_requests_lecture_note_save
-from ..resources.research_brief import preparation_requested
 from .runtime import TrainerRuntime
 
 logger = logging.getLogger(__name__)
@@ -225,7 +225,7 @@ def provider_recovery_resumed_next_step_text(
 
 
 def _pedagogy_controls_for_workspace(runtime: TrainerRuntime, workspace_id: str):
-    from ..pedagogy.evidence_controls import controls_from_profile
+    from ..features.learning.pedagogy.evidence_controls import controls_from_profile
 
     memory = learner_memory_snapshot(runtime, workspace_id)
     return controls_from_profile(getattr(memory, "coaching_adaptation", None))
@@ -294,7 +294,7 @@ def _workspace_training_mint_overlay(
 
 
 def _apply_pedagogy_controls_to_card_request(request_payload: CardGenerationRequest, runtime: TrainerRuntime):
-    from ..pedagogy.evidence_controls import apply_controls_to_context
+    from ..features.learning.pedagogy.evidence_controls import apply_controls_to_context
 
     controls = _pedagogy_controls_for_workspace(runtime, request_payload.workspace_id)
     if controls is None:
@@ -712,7 +712,7 @@ def _resolve_agent_loop_enabled(
         ):
             return True
         if not provider_supports_tools:
-            from ..pedagogy.turn_decision import is_exploratory_or_research_query
+            from ..features.learning.pedagogy.turn_decision import is_exploratory_or_research_query
 
             if is_exploratory_or_research_query(message_text):
                 return True
@@ -904,7 +904,7 @@ def _message_benefits_from_autonomous_tools(
     has_current_file: bool = False,
 ) -> bool:
     """Enable read-only workspace/web tools for codebase, debugging, verification, and research turns."""
-    from ..pedagogy.turn_decision import (
+    from ..features.learning.pedagogy.turn_decision import (
         is_casual_greeting_or_smalltalk,
         is_exploratory_or_research_query,
     )

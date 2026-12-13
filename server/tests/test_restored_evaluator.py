@@ -25,7 +25,6 @@ objects; nothing here asserts on source text or code shape):
 from __future__ import annotations
 
 import asyncio
-import json
 import subprocess
 import unittest
 from pathlib import Path
@@ -35,18 +34,15 @@ from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-import app.workspace.adoption_index as adoption_index
+import app.features.workspace.adoption_index as adoption_index
 from app.core.config import AppSettings
-from app.evaluator import CheckResult, CheckStatus, EvaluationPipeline, EvaluationRequest
-from app.evaluator.models import CheckCommand, SemanticReview
-from app.evaluator.service import EvaluatorService
+from app.features.learning.training.specs import RequirementItem, TaskSpec
+from app.features.verify import CheckResult, CheckStatus, EvaluationPipeline, EvaluationRequest
+from app.features.verify.models import CheckCommand, SemanticReview
+from app.features.verify.service import EvaluatorService
+from app.features.workspace.adoption_index import ProjectAdoptionIndexService
 from app.llm.tools import ToolContext, _handle_verify_practice_current_file
 from app.main import create_app
-from app.project.analysis_adapter import LspScipProvider
-from app.project.importer import parse_github_url
-from app.project.symbols import RepoIndex, build_repo_index
-from app.training.specs import RequirementItem, TaskSpec
-from app.workspace.adoption_index import ProjectAdoptionIndexService
 
 # ---------------------------------------------------------------------------
 # Restored from test_evaluator_training_acceptance.py (commit df0a3e2a^)
@@ -666,163 +662,7 @@ class TestEvaluatorProperties:
         assert request.spec.title == spec.title
 
 
-# ---------------------------------------------------------------------------
-# Restored from test_scip_adapter.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
 
-
-def _index(root: Path) -> RepoIndex:
-    return RepoIndex(root=root, files=[], symbols=[], truncated_files=False)
-
-
-def _write_index(root: Path, payload: object) -> Path:
-    path = root / ".trainer" / "scip" / "index.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    return path
-
-
-def test_scip_json_references_become_compiler_evidence(tmp_path: Path) -> None:
-    _write_index(
-        tmp_path,
-        {
-            "documents": [
-                {
-                    "relativePath": "src/a.py",
-                    "symbols": [
-                        {
-                            "symbol": "scip-python python pkg a/Foo#",
-                            "displayName": "Foo",
-                        }
-                    ],
-                    "occurrences": [
-                        {
-                            "symbol": "scip-python python pkg a/Foo#",
-                            "symbolRoles": 1,
-                            "range": [3, 0, 3],
-                        }
-                    ],
-                },
-                {
-                    "relative_path": "src/b.py",
-                    "occurrences": [
-                        {
-                            "symbol": "scip-python python pkg a/Foo#",
-                            "symbol_roles": 8,
-                            "range": [10, 4, 7],
-                        }
-                    ],
-                },
-            ]
-        },
-    )
-
-    report = LspScipProvider().run(tmp_path, _index(tmp_path))
-    assert report.available is True
-    assert report.confidence == "scip_reference"
-    assert len(report.edges) == 1
-    edge = report.edges[0]
-    assert edge.caller_file == "src/b.py"
-    assert edge.callee_file == "src/a.py"
-    assert edge.callee_symbol == "Foo"
-    assert edge.confidence == "scip_reference"
-    assert any("binary protobuf" in item for item in report.limitations)
-
-
-def test_scip_missing_index_reports_honest_reason(tmp_path: Path) -> None:
-    report = LspScipProvider().run(tmp_path, _index(tmp_path))
-    assert report.available is False
-    assert "No SCIP index" in report.reason
-
-
-def test_scip_invalid_binary_reports_decode_failure(tmp_path: Path) -> None:
-    (tmp_path / "index.scip").write_bytes(b"not-a-json-index")
-    report = LspScipProvider().run(tmp_path, _index(tmp_path))
-    assert report.available is False
-    assert "binary index could not be decoded" in report.reason
-
-
-def _varint(value: int) -> bytes:
-    out = bytearray()
-    while True:
-        byte = value & 0x7F
-        value >>= 7
-        if value:
-            out.append(byte | 0x80)
-        else:
-            out.append(byte)
-            return bytes(out)
-
-
-def _field_varint(number: int, value: int) -> bytes:
-    return _varint((number << 3) | 0) + _varint(value)
-
-
-def _field_bytes(number: int, value: bytes) -> bytes:
-    return _varint((number << 3) | 2) + _varint(len(value)) + value
-
-
-def _scip_binary_index() -> bytes:
-    symbol = "scip-python python pkg 0.1 `lib.py`/foo()."
-    lib_symbol = _field_bytes(1, symbol.encode()) + _field_bytes(5, b"foo")
-    lib_document = (
-        _field_bytes(1, b"lib.py")
-        + _field_bytes(3, lib_symbol)
-    )
-    reference = _field_bytes(2, symbol.encode()) + _field_varint(3, 8)
-    app_document = _field_bytes(1, b"app.py") + _field_bytes(2, reference)
-    return _field_bytes(2, lib_document) + _field_bytes(2, app_document)
-
-
-def test_scip_binary_protobuf_references_become_compiler_evidence(tmp_path: Path) -> None:
-    path = tmp_path / ".trainer" / "scip" / "index.scip"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(_scip_binary_index())
-
-    report = LspScipProvider().run(tmp_path, _index(tmp_path))
-    assert report.available is True
-    assert report.confidence == "scip_reference"
-    assert len(report.edges) == 1
-    edge = report.edges[0]
-    assert edge.caller_file == "app.py"
-    assert edge.callee_file == "lib.py"
-    assert edge.callee_symbol == "foo"
-    assert any("index.scip" in item for item in report.limitations)
-
-
-def test_scip_invalid_json_fails_closed(tmp_path: Path) -> None:
-    path = tmp_path / "index.scip.json"
-    path.write_text("{not json", encoding="utf-8")
-    report = LspScipProvider().run(tmp_path, _index(tmp_path))
-    assert report.available is False
-    assert "could not be read" in report.reason
-
-
-def test_scip_skips_unmapped_and_self_file_references(tmp_path: Path) -> None:
-    _write_index(
-        tmp_path,
-        {
-            "documents": [
-                {
-                    "relativePath": "src/a.py",
-                    "symbols": [{"symbol": "sym-a", "displayName": "A"}],
-                    "occurrences": [
-                        {"symbol": "unknown-symbol", "symbolRoles": 8},
-                        {"symbol": "sym-a", "symbolRoles": 8},
-                    ],
-                },
-                {
-                    "relativePath": "src/b.py",
-                    "occurrences": [
-                        {"symbol": "unknown-symbol", "symbolRoles": 8},
-                    ],
-                },
-            ]
-        },
-    )
-    report = LspScipProvider().run(tmp_path, _index(tmp_path))
-    assert report.available is True
-    assert report.edges == []
 
 
 # ---------------------------------------------------------------------------
@@ -907,67 +747,7 @@ class VerifyPracticeProgressFeedbackTest(unittest.TestCase):
         self.assertIn("Still missing:", result["summary"])
 
 
-# ---------------------------------------------------------------------------
-# Restored from test_project_analysis.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
 
-
-def _init_repo(repo: Path) -> str:
-    repo.mkdir(parents=True, exist_ok=True)
-    (repo / "utils.py").write_text(
-        "def format_name(name: str) -> str:\n    return name.strip().title()\n",
-        encoding="utf-8",
-    )
-    (repo / "service.py").write_text(
-        "from utils import format_name\n\n\ndef handle(name: str) -> str:\n    return format_name(name)\n",
-        encoding="utf-8",
-    )
-    subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], capture_output=True)
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], capture_output=True)
-    subprocess.run(
-        ["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=T", "commit", "-m", "x"],
-        capture_output=True,
-    )
-    return subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True
-    ).stdout.strip()
-
-
-def test_unavailable_providers_never_fabricate_edges(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import app.project.analysis_adapter as adapter
-
-    repo = tmp_path / "repo"
-    _init_repo(repo)
-    index = build_repo_index(repo)
-
-    monkeypatch.setattr(adapter, "_tree_sitter_available", lambda: (False, "grammar missing"))
-    tree = adapter.TreeSitterPythonProvider().run(repo, index)
-    assert tree.available is False
-    assert tree.reason == "grammar missing"
-    assert tree.edges == []
-
-    lsp = LspScipProvider().run(repo, index)
-    assert lsp.available is False
-    assert "No SCIP index" in lsp.reason
-    assert lsp.edges == []
-
-
-def test_lsp_python_provider_reports_unavailable_without_server(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from app.project.analysis_adapter import LspPythonProvider
-
-    repo = tmp_path / "repo"
-    _init_repo(repo)
-    index = build_repo_index(repo)
-    provider = LspPythonProvider()
-    monkeypatch.setattr(provider, "_server_available", lambda: (False, "python-lsp-server is not installed"))
-    report = provider.run(repo, index)
-    assert report.available is False
-    assert report.reason == "python-lsp-server is not installed"
-    assert report.edges == []
 
 
 # ---------------------------------------------------------------------------
@@ -1035,8 +815,8 @@ def _init_fixture_repo(repo: Path) -> str:
 
 
 def test_callgraph_function_level_edges(tmp_path: Path) -> None:
-    from app.project.callgraph import build_call_graph
-    from app.project.symbols import build_repo_index
+    from app.features.workspace.project.callgraph import build_call_graph
+    from app.features.workspace.project.symbols import build_repo_index
 
     repo = tmp_path / "repos" / "graph-repo"
     _init_fixture_repo(repo)
@@ -1063,8 +843,8 @@ def test_callgraph_function_level_edges(tmp_path: Path) -> None:
 def test_change_impact_working_tree_and_removed_symbols(tmp_path: Path) -> None:
     """改动影响面: working-tree diff → changed symbols → affected callers."""
 
-    from app.project.callgraph import build_call_graph, compute_change_impact
-    from app.project.symbols import build_repo_index
+    from app.features.workspace.project.callgraph import build_call_graph, compute_change_impact
+    from app.features.workspace.project.symbols import build_repo_index
 
     repo = tmp_path / "repos" / "impact-repo"
     _init_fixture_repo(repo)
@@ -1164,26 +944,6 @@ def test_missing_project_path_interrupts_inventory_without_finalizing(tmp_path: 
 
 
 # ---------------------------------------------------------------------------
-# Restored from test_project_import.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
-
-
-def test_parse_github_url_accepts_url_tree_and_slug() -> None:
-    assert parse_github_url("https://github.com/octocat/Hello-World") == {
-        "owner": "octocat",
-        "repo": "Hello-World",
-        "branch": "",
-        "clone_url": "https://github.com/octocat/Hello-World.git",
-    }
-    parsed = parse_github_url("https://github.com/psf/requests/tree/main")
-    assert parsed["repo"] == "requests"
-    assert parsed["branch"] == "main"
-    assert parse_github_url("psf/requests")["clone_url"] == "https://github.com/psf/requests.git"
-    with pytest.raises(ValueError, match="GitHub repository"):
-        parse_github_url("https://gitlab.com/a/b")
-
-
-# ---------------------------------------------------------------------------
 # Restored from test_provenance_bench.py (commit df0a3e2a^)
 # ---------------------------------------------------------------------------
 
@@ -1240,7 +1000,7 @@ def test_provenance_verifiability(tmp_path: Path) -> None:
         verifiable = 0
         for query in _QUERIES:
             search = client.post(
-                "/resource/search",
+                "/v1/library/search",
                 json={"workspace_id": workspace_id, "query": query, "top_k": 5},
             ).json()
             for hit in search.get("hits", []):
@@ -1257,8 +1017,8 @@ def test_code_toolchain_planner_discovers_project_venv_and_windows_tsc_cmd(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.evaluator.models import EvaluationRequest
-    from app.evaluator.verifiers import CodeToolchainPlanner, _resolve_tsc_bin
+    from app.features.verify.models import EvaluationRequest
+    from app.features.verify.verifiers import CodeToolchainPlanner, _resolve_tsc_bin
 
     project_root = tmp_path / "learner_proj"
     sandbox_root = tmp_path / "sandbox"
@@ -1273,8 +1033,8 @@ def test_code_toolchain_planner_discovers_project_venv_and_windows_tsc_cmd(
     target_py.parent.mkdir(parents=True)
     target_py.write_text("x = 1\n", encoding="utf-8")
 
-    monkeypatch.setattr("app.evaluator.verifiers._is_windows_platform", lambda: False)
-    monkeypatch.setattr("app.evaluator.verifiers.sys.frozen", True, raising=False)
+    monkeypatch.setattr("app.features.verify.toolchain_probe._is_windows_platform", lambda: False)
+    monkeypatch.setattr("app.features.verify.verifiers.sys.frozen", True, raising=False)
     commands = CodeToolchainPlanner().plan(
         EvaluationRequest(
             spec=TaskSpec(id="t-venv", title="Verify venv", objective="Verify"),
@@ -1300,7 +1060,7 @@ def test_code_toolchain_planner_discovers_project_venv_and_windows_tsc_cmd(
     target_ts = project_root / "src" / "index.ts"
     target_ts.write_text("export const x: number = 1;\n", encoding="utf-8")
 
-    monkeypatch.setattr("app.evaluator.verifiers._is_windows_platform", lambda: True)
+    monkeypatch.setattr("app.features.verify.toolchain_probe._is_windows_platform", lambda: True)
     win_commands = CodeToolchainPlanner().plan(
         EvaluationRequest(
             spec=TaskSpec(id="t-venv-win", title="Verify win venv", objective="Verify"),

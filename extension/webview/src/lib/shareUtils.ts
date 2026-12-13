@@ -208,7 +208,7 @@ export async function runBrowserPreviewChatExport(options: {
       });
     } else if (ensureSidecarBaseUrl) {
       const baseUrl = await ensureSidecarBaseUrl();
-      const response = await fetch(`${baseUrl}/resource/export/render`, {
+      const response = await fetch(`${baseUrl}/v1/library/export/render`, {
         method: "POST",
         headers: withPreviewSidecarTokenHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({

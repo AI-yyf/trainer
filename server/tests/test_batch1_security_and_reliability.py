@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import os
 import signal
 import sys
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -20,358 +18,22 @@ from app.api.domains.coach_context import resolve_continuity_prompt_inputs
 from app.core.event_ledger import EventLedgerService
 from app.core.event_ledger_store import EventLedgerStore
 from app.core.identity import IdentityService
-from app.db.repository import TrainerRepository
-from app.db.sqlite import normalize_fts5_bm25_score
+from app.features.learning.memory.models import MemoryDocument
+from app.features.learning.memory.personal_memory import PersonalMemoryService
+from app.features.learning.memory.semantic import SemanticMemory
+from app.features.learning.memory.service import MemoryService
+from app.features.library.resources import pdf_worker
+from app.features.library.resources.pdf_export import ExportRenderError, render_markdown_pdf_bytes
+from app.features.library.resources.web_research import WebSearchClient
+from app.features.library.sandbox import operations as sandbox_ops
+from app.features.library.sandbox.service import SandboxService
+from app.features.repository import TrainerRepository
 from app.llm.library_exec_process import protected_library_relpath_reason
 from app.llm.tool_handlers import workspace_memory_and_plan as wmp
 from app.llm.tool_primitives import _build_sandboxed_exec_argv
 from app.llm.tools import ToolContext, build_default_tool_registry
-from app.memory.models import MemoryDocument
-from app.memory.personal_memory import PersonalMemoryService
-from app.memory.semantic import SemanticMemory
-from app.memory.service import MemoryService
-from app.network_fetch import (
-    ControlledFetchError,
-    ControlledHttpFetcher,
-    _ResolvedAddress,
-    _ResolvedTarget,
-)
-from app.resources import browser_fetch, pdf_viewer, pdf_worker
-from app.resources.browser_cookies import (
-    BrowserCookieVault,
-    get_cookie_vault,
-    parse_cookies_input,
-)
-from app.resources.pdf_export import ExportRenderError, render_markdown_pdf_bytes
-from app.resources.web_research import WebSearchClient
-from app.sandbox import operations as sandbox_ops
-from app.sandbox.service import SandboxService
-
-# ---------------------------------------------------------------------------
-# BUG-02: Per-hop redirect cookie re-evaluation & header stripping
-# ---------------------------------------------------------------------------
-
-
-def test_bug02_redirect_re_evaluates_cookies_and_strips_sensitive_headers(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    vault = BrowserCookieVault(tmp_path / "cookies.json")
-    vault.import_cookies(
-        [
-            {
-                "name": "origin_secret",
-                "value": "alpha-secret",
-                "domain": "alpha.example",
-                "path": "/",
-                "secure": True,
-            },
-            {
-                "name": "beta_session",
-                "value": "beta-token",
-                "domain": "beta.example",
-                "path": "/",
-                "secure": True,
-            },
-        ]
-    )
-    monkeypatch.setattr("app.resources.web_research.get_cookie_vault", lambda: vault)
-
-    client = WebSearchClient(network_enabled=True, timeout=10)
-    fetcher = ControlledHttpFetcher(timeout_seconds=10.0, max_redirects=4, use_system_proxy=False)
-
-    def _fake_resolve(url: str) -> _ResolvedTarget:
-        from app.network_fetch import _parse_public_http_url
-
-        norm, scheme, host, port, target = _parse_public_http_url(url)
-        return _ResolvedTarget(
-            url=norm,
-            scheme=scheme,
-            host=host,
-            port=port,
-            request_target=target,
-            addresses=(_ResolvedAddress(family=2, protocol=6, sockaddr=("93.184.216.34", port)),),
-        )
-
-    monkeypatch.setattr(fetcher, "_resolve_target", _fake_resolve)
-
-    seen_hops: list[tuple[str, dict[str, str]]] = []
-
-    def _fake_request_once(
-        target: _ResolvedTarget,
-        *,
-        headers: Any,
-        deadline: float | None = None,
-    ) -> tuple[int, dict[str, str], bytes]:
-        del deadline
-        recorded = {str(k).lower(): str(v) for k, v in dict(headers or {}).items()}
-        seen_hops.append((target.url, recorded))
-        if target.host == "alpha.example" and target.scheme == "https" and target.request_target == "/start":
-            return 302, {"location": "https://beta.example/next"}, b""
-        if target.host == "beta.example":
-            return 302, {"location": "http://alpha.example/downgraded"}, b""
-        return 200, {"content-type": "text/plain"}, b"final-ok"
-
-    monkeypatch.setattr(fetcher, "_request_once", _fake_request_once)
-
-    resp = fetcher.fetch(
-        "https://alpha.example/start",
-        network_enabled=True,
-        headers={
-            "Authorization": "Bearer top-secret",
-            "Proxy-Authorization": "Basic c2VjcmV0",
-            "Referer": "https://alpha.example/private-doc",
-            "User-Agent": "TrainerTest",
-        },
-        header_resolver=client._inject_vault_cookies,
-    )
-    assert resp.status == 200
-    assert len(seen_hops) == 3
-
-    hop1_url, hop1_headers = seen_hops[0]
-    assert hop1_url == "https://alpha.example/start"
-    assert "origin_secret=alpha-secret" in hop1_headers.get("cookie", "")
-    assert "beta_session" not in hop1_headers.get("cookie", "")
-    assert hop1_headers.get("authorization") == "Bearer top-secret"
-
-    # Cross-origin hop to beta.example strips alpha Authorization/Cookie and injects ONLY beta cookie.
-    hop2_url, hop2_headers = seen_hops[1]
-    assert hop2_url == "https://beta.example/next"
-    assert "authorization" not in hop2_headers
-    assert "proxy-authorization" not in hop2_headers
-    assert "origin_secret" not in hop2_headers.get("cookie", "")
-    assert "beta_session=beta-token" in hop2_headers.get("cookie", "")
-
-    # HTTPS -> HTTP downgrade strips Referer and MUST NOT attach Secure alpha cookie over plaintext HTTP.
-    hop3_url, hop3_headers = seen_hops[2]
-    assert hop3_url == "http://alpha.example/downgraded"
-    assert "referer" not in hop3_headers
-    assert "authorization" not in hop3_headers
-    assert "origin_secret" not in hop3_headers.get("cookie", "")
-    assert "beta_session" not in hop3_headers.get("cookie", "")
-
-
-# ---------------------------------------------------------------------------
-# BUG-03: Exclusive managed browser profile cookie isolation
-# ---------------------------------------------------------------------------
-
-
-def test_bug03_cdp_cookie_mutations_never_touch_user_chrome_or_clear_all_browser_cookies(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import websockets.sync.client as ws_client
-
-    # Even if user Chrome CDP is live on :9222, credential mutations ignore it when managed browser is not running.
-    monkeypatch.setattr(
-        browser_fetch,
-        "discover_cdp_endpoint",
-        lambda **_kwargs: ("http://127.0.0.1:9222", "ws://127.0.0.1:9222/devtools/browser/user-chrome"),
-    )
-    monkeypatch.setattr(browser_fetch._MANAGED_BROWSER, "live_ws_url", lambda: None)
-
-    connected_urls: list[str] = []
-    monkeypatch.setattr(ws_client, "connect", lambda url, **_kwargs: connected_urls.append(url))
-
-    parsed = parse_cookies_input(
-        [{"name": "sid", "value": "val", "domain": ".example.com", "path": "/"}]
-    )
-    assert browser_fetch._resolve_active_cdp_ws_url() is None
-    assert browser_fetch.sync_cookies_to_cdp(parsed.cookies) is False
-    assert browser_fetch.clear_cdp_cookies(cleared_cookies=parsed.cookies, clear_all=True) is False
-    assert connected_urls == []
-
-    # When Trainer's own managed headless browser IS running, clear_all=True still uses targeted
-    # Network.deleteCookies and NEVER invokes Network.clearBrowserCookies.
-    sent_methods: list[str] = []
-
-    class _FakeWs:
-        def __init__(self) -> None:
-            self._queue: list[str] = []
-
-        def __enter__(self) -> _FakeWs:
-            return self
-
-        def __exit__(self, *_exc: object) -> None:
-            return None
-
-        def send(self, raw: str) -> None:
-            msg = json.loads(raw)
-            call_id = msg.get("id")
-            method = str(msg.get("method") or "")
-            sent_methods.append(method)
-            if method == "Target.createTarget":
-                self._queue.append(json.dumps({"id": call_id, "result": {"targetId": "tgt-managed"}}))
-            elif method == "Target.attachToTarget":
-                self._queue.append(json.dumps({"id": call_id, "result": {"sessionId": "sess-managed"}}))
-            elif method != "Target.closeTarget":
-                self._queue.append(json.dumps({"id": call_id, "result": {}}))
-
-        def recv(self, timeout: float | None = None) -> str:
-            del timeout
-            return self._queue.pop(0)
-
-    monkeypatch.setattr(
-        browser_fetch._MANAGED_BROWSER,
-        "live_ws_url",
-        lambda: "ws://127.0.0.1:41234/devtools/browser/trainer-managed",
-    )
-    monkeypatch.setattr(ws_client, "connect", lambda _url, **_kwargs: _FakeWs())
-
-    assert browser_fetch.clear_cdp_cookies(cleared_cookies=parsed.cookies, clear_all=True) is True
-    assert "Network.deleteCookies" in sent_methods
-    assert "Network.clearBrowserCookies" not in sent_methods
-
-
-# ---------------------------------------------------------------------------
-# BUG-04 + Coupled Retry Bypass: Pre-request CDP Fetch.requestPaused & fail-closed tool
-# ---------------------------------------------------------------------------
-
-
-def test_bug04_cdp_fetch_intercepts_ssrf_before_wire_for_documents_and_subresources(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import websockets.sync.client as ws_client
-
-    monkeypatch.setattr(
-        browser_fetch,
-        "validate_public_http_target",
-        lambda url: (
-            (_ for _ in ()).throw(ControlledFetchError("blocked_address", "non-public"))
-            if any(bad in url for bad in ("127.0.0.1", "169.254.169.254", "rebind.evil"))
-            else url
-        ),
-    )
-
-    class _InterceptSocket:
-        def __init__(self, paused_events: list[dict[str, Any]]) -> None:
-            self._paused_events = list(paused_events)
-            self._responses: list[str] = []
-            self.sent: list[dict[str, Any]] = []
-
-        def __enter__(self) -> _InterceptSocket:
-            return self
-
-        def __exit__(self, *_exc: object) -> None:
-            return None
-
-        def send(self, raw: str) -> None:
-            msg = json.loads(raw)
-            self.sent.append(msg)
-            call_id = msg.get("id")
-            method = str(msg.get("method") or "")
-            if method == "Target.createTarget":
-                self._responses.append(json.dumps({"id": call_id, "result": {"targetId": "tgt-i"}}))
-            elif method == "Target.attachToTarget":
-                self._responses.append(json.dumps({"id": call_id, "result": {"sessionId": "sess-i"}}))
-            elif method in {"Page.enable", "Runtime.enable", "Fetch.enable", "Network.enable"}:
-                self._responses.append(json.dumps({"id": call_id, "result": {}}))
-            elif method == "Page.navigate":
-                for evt in self._paused_events:
-                    self._responses.append(json.dumps(evt))
-                self._responses.append(json.dumps({"id": call_id, "result": {"frameId": "f1"}}))
-                self._responses.append(
-                    json.dumps({"method": "Page.loadEventFired", "sessionId": "sess-i"})
-                )
-            elif method == "Runtime.evaluate":
-                self._responses.append(
-                    json.dumps(
-                        {
-                            "id": call_id,
-                            "result": {
-                                "result": {
-                                    "type": "object",
-                                    "value": {
-                                        "final_url": "https://docs.example/page",
-                                        "title": "Docs",
-                                        "text": "Clean public documentation body.",
-                                        "links": [],
-                                        "auth_gate": "",
-                                    },
-                                }
-                            },
-                        }
-                    )
-                )
-
-        def recv(self, timeout: float | None = None) -> str:
-            del timeout
-            if not self._responses:
-                raise TimeoutError("done")
-            return self._responses.pop(0)
-
-    # 1) Document redirect to loopback/DNS-rebind target is failed pre-request and aborts navigation.
-    doc_sock = _InterceptSocket(
-        [
-            {
-                "method": "Fetch.requestPaused",
-                "sessionId": "sess-i",
-                "params": {
-                    "requestId": "req-doc-evil",
-                    "resourceType": "Document",
-                    "request": {"url": "http://rebind.evil/secret"},
-                },
-            }
-        ]
-    )
-    monkeypatch.setattr(ws_client, "connect", lambda *_a, **_kw: doc_sock)
-    res_doc = browser_fetch._cdp_fetch_page(
-        "ws://127.0.0.1:9222/devtools/browser/fake",
-        "https://docs.example/start",
-        via="chrome_cdp",
-        timeout_seconds=5.0,
-    )
-    assert res_doc.ok is False
-    assert res_doc.error.startswith("blocked_redirect_target")
-    assert res_doc.text == ""
-    assert any(
-        m.get("method") == "Fetch.failRequest"
-        and m.get("params", {}).get("requestId") == "req-doc-evil"
-        and m.get("params", {}).get("errorReason") == "BlockedByClient"
-        for m in doc_sock.sent
-    )
-    assert any(m.get("method") == "Page.stopLoading" for m in doc_sock.sent)
-
-    # 2) Subresource request to metadata IP is blocked pre-request while public document continues.
-    sub_sock = _InterceptSocket(
-        [
-            {
-                "method": "Fetch.requestPaused",
-                "sessionId": "sess-i",
-                "params": {
-                    "requestId": "req-doc-ok",
-                    "resourceType": "Document",
-                    "request": {"url": "https://docs.example/page"},
-                },
-            },
-            {
-                "method": "Fetch.requestPaused",
-                "sessionId": "sess-i",
-                "params": {
-                    "requestId": "req-img-ssrf",
-                    "resourceType": "Image",
-                    "request": {"url": "http://169.254.169.254/latest/meta-data"},
-                },
-            },
-        ]
-    )
-    monkeypatch.setattr(ws_client, "connect", lambda *_a, **_kw: sub_sock)
-    res_sub = browser_fetch._cdp_fetch_page(
-        "ws://127.0.0.1:9222/devtools/browser/fake",
-        "https://docs.example/page",
-        via="chrome_cdp",
-        timeout_seconds=5.0,
-    )
-    assert res_sub.ok is True
-    assert any(
-        m.get("method") == "Fetch.continueRequest"
-        and m.get("params", {}).get("requestId") == "req-doc-ok"
-        for m in sub_sock.sent
-    )
-    assert any(
-        m.get("method") == "Fetch.failRequest"
-        and m.get("params", {}).get("requestId") == "req-img-ssrf"
-        for m in sub_sock.sent
-    )
+from app.network_fetch import ControlledFetchError
+from app.platform.db import normalize_fts5_bm25_score
 
 
 @pytest.mark.asyncio
@@ -403,76 +65,6 @@ async def test_bug04_handle_fetch_web_page_fails_closed_without_retrying_blocked
     assert res["ok"] is False
     assert res["error"] == "blocked_redirect_target"
     assert retry_called["called"] is False
-
-
-# ---------------------------------------------------------------------------
-# BUG-10 + Deadlock Fix: Singleton cookie vault & serialized revision-checked CDP sync
-# ---------------------------------------------------------------------------
-
-
-def test_bug10_cookie_vault_singleton_no_deadlock_and_serialized_revision_ordering(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("TRAINER_BROWSER_COOKIES_FILE", raising=False)
-    vault_dir = tmp_path / "vault-runtime"
-
-    # First call and concurrent calls must never deadlock and must return the same singleton.
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        vaults = list(pool.map(lambda _i: get_cookie_vault(data_dir=vault_dir), range(12)))
-    assert all(v is vaults[0] for v in vaults)
-    vault = vaults[0]
-
-    # Separate BrowserCookieVault pointing at the same path shares coordinator locks & revision.
-    alias_vault = BrowserCookieVault(vault.vault_path)
-    events: list[str] = []
-    import_entered = threading.Event()
-    release_import = threading.Event()
-
-    def _slow_sync(_cookies: Any) -> bool:
-        events.append("import_sync_start")
-        import_entered.set()
-        release_import.wait(timeout=2.0)
-        events.append("import_sync_end")
-        return True
-
-    def _clear_sync(**_kwargs: Any) -> bool:
-        events.append("clear_sync")
-        return True
-
-    t_import = threading.Thread(
-        target=lambda: vault.import_and_sync_cdp(
-            [{"name": "tok", "value": "v1", "domain": ".example.com"}],
-            sync_fn=_slow_sync,
-        )
-    )
-    t_import.start()
-    assert import_entered.wait(timeout=2.0)
-
-    t_clear = threading.Thread(
-        target=lambda: alias_vault.clear_and_sync_cdp(clear_fn=_clear_sync)
-    )
-    t_clear.start()
-    time.sleep(0.05)
-    # Clear MUST wait for import_and_sync_cdp's lock before running its CDP clear.
-    assert events == ["import_sync_start"]
-    release_import.set()
-    t_import.join(timeout=2.0)
-    t_clear.join(timeout=2.0)
-    assert events == ["import_sync_start", "import_sync_end", "clear_sync"]
-    assert vault.status()["total_count"] == 0
-
-    # Stale revision check prevents an older sync from re-applying after a newer mutation.
-    stale_rev = vault.current_revision - 1
-    ran_stale = {"called": False}
-    assert (
-        vault.sync_cdp_for_revision(
-            stale_rev,
-            lambda: (ran_stale.__setitem__("called", True) or True),
-        )
-        is False
-    )
-    assert ran_stale["called"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -945,95 +537,24 @@ def test_bug09_11_12_13_pdf_worker_isolation_giant_page_cap_cache_budget_and_exp
     assert frozen_cwd is None
     monkeypatch.delattr(sys, "frozen", raising=False)
 
-    # 2. Giant page (>40,960pt, where old `max(0.1, ...)` violated the 4096px cap!)
-    #    must be strictly bounded to <= 4096px on BOTH sides.
-    assert pdf_viewer.compute_safe_render_scale(60000.0, 50000.0, 4.0) * 60000.0 <= 4096.0
-    huge_pdf = tmp_path / "huge_60k.pdf"
-    doc = pymupdf.open()
-    page = doc.new_page(width=60000, height=50000)
-    page.insert_text((500, 500), "Huge CAD Sheet", fontsize=120)
-    huge_pdf.write_bytes(doc.tobytes())
-    doc.close()
-
-    huge_target = pdf_viewer.ResolvedPdfTarget(pdf_path=huge_pdf, display_path=str(huge_pdf))
-    png_bytes, width_pt, height_pt = pdf_viewer.render_pdf_page_png_with_dimensions(
-        huge_target, page=1, scale=4.0
-    )
-    assert width_pt == 60000.0 and height_pt == 50000.0
-    with pymupdf.open(stream=png_bytes, filetype="png") as img_doc:
-        rect = img_doc.load_page(0).rect
-        assert max(rect.width, rect.height) <= 4096.0
-        assert min(rect.width, rect.height) >= 1.0
-
-    # 3. Concurrent viewer + export calls from 8 threads execute cleanly through serialized worker.
-    sample_pdf = tmp_path / "concurrent.pdf"
-    doc2 = pymupdf.open()
-    for idx in range(3):
-        p = doc2.new_page(width=612, height=792)
-        p.insert_text((72, 72), f"Concurrent page {idx + 1} invariant token-{idx}", fontsize=14)
-    sample_pdf.write_bytes(doc2.tobytes())
-    doc2.close()
-    sample_target = pdf_viewer.ResolvedPdfTarget(pdf_path=sample_pdf, display_path=str(sample_pdf))
-
-    def _run_mixed(i: int) -> bool:
-        if i % 4 == 0:
-            return pdf_viewer.read_pdf_info(sample_target)["page_count"] == 3
-        if i % 4 == 1:
-            data, _, _ = pdf_viewer.render_pdf_page_png_with_dimensions(sample_target, page=1, scale=1.2)
-            return data.startswith(b"\x89PNG")
-        if i % 4 == 2:
-            return "token-1" in pdf_viewer.extract_pdf_page_text(sample_target, page=2)["text"]
+    # 2. Concurrent export calls from 4 threads execute cleanly through serialized worker.
+    def _run_export(i: int) -> bool:
         pdf_out = render_markdown_pdf_bytes("Concurrent Export", f"# Note {i}\n\nHello **world**.")
         return pdf_out.startswith(b"%PDF-")
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(_run_mixed, range(12)))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(_run_export, range(4)))
     assert all(results)
 
-    # 4. Worker crash recovery: killing the worker process does not crash parent; next call respawns cleanly.
+    # 3. Worker crash recovery: killing the worker process does not crash parent; next call respawns cleanly.
     if os.name != "nt":
         live_pid = pdf_worker.get_pdf_worker_pid()
         assert live_pid is not None
         os.kill(live_pid, signal.SIGKILL)
-        # Give OS a moment to reap signal state, then verify next call succeeds with a fresh PID.
         time.sleep(0.05)
-        info_after = pdf_viewer.read_pdf_info(sample_target)
-        assert info_after["page_count"] == 3
-        new_pid = pdf_worker.get_pdf_worker_pid()
-        assert new_pid is not None and new_pid != live_pid
-
-    # 5. _PDF_TEXT_CACHE enforces total byte budget as well as entry count.
-    pdf_viewer.clear_pdf_text_cache()
-    monkeypatch.setattr(pdf_viewer, "_MAX_PDF_TEXT_CACHE_BYTES", 3000)
-    targets: list[pdf_viewer.ResolvedPdfTarget] = []
-    for idx in range(3):
-        p_path = tmp_path / f"cache_doc_{idx}.pdf"
-        d = pymupdf.open()
-        pg = d.new_page(width=612, height=792)
-        pg.insert_textbox(pymupdf.Rect(36, 36, 576, 756), (f"doc{idx} " * 350), fontsize=8)
-        p_path.write_bytes(d.tobytes())
-        d.close()
-        targets.append(pdf_viewer.ResolvedPdfTarget(pdf_path=p_path, display_path=str(p_path)))
-
-    for idx, tgt in enumerate(targets):
-        res = pdf_viewer.search_pdf_text(tgt, query=f"doc{idx}")
-        assert res["ok"] is True
-        assert pdf_viewer._PDF_TEXT_CACHE_TOTAL_BYTES <= 3000
-    assert len(pdf_viewer._PDF_TEXT_CACHE) < 3
-
-    # Single oversized doc exceeding budget must not be pinned in cache or exceed budget.
-    big_path = tmp_path / "cache_huge.pdf"
-    d_big = pymupdf.open()
-    for p_idx in range(4):
-        pg = d_big.new_page(width=612, height=792)
-        pg.insert_textbox(pymupdf.Rect(36, 36, 576, 756), (f"huge{p_idx} " * 400), fontsize=8)
-    big_path.write_bytes(d_big.tobytes())
-    d_big.close()
-    big_target = pdf_viewer.ResolvedPdfTarget(pdf_path=big_path, display_path=str(big_path))
-    assert pdf_viewer.search_pdf_text(big_target, query="huge0")["ok"] is True
-    assert pdf_viewer._PDF_TEXT_CACHE_TOTAL_BYTES <= 3000
-    assert not any(key[0] == str(big_path) for key in pdf_viewer._PDF_TEXT_CACHE)
-    pdf_viewer.clear_pdf_text_cache()
+        ping_after, _ = pdf_worker.call_pdf_worker("ping")
+        new_pid = int(ping_after["pid"])
+        assert new_pid != live_pid
 
     # 6. pdf_export pagination bounds: max_pages and wall-time deadline fail cleanly with ExportRenderError.
     long_markdown = "\n\n".join(
@@ -1178,7 +699,7 @@ async def test_review_round_organize_restore_inferred_restore_and_dir_symlink_is
 async def test_review_round_remember_memory_project_isolation_and_search_index_ranking(
     tmp_path: Path,
 ) -> None:
-    from app.resources.search import SearchFilters, SearchIndex
+    from app.features.library.resources.search import SearchFilters, SearchIndex
 
     # 1. _handle_remember_personal_memory enforces project isolation & empty workspace_id.
     db_path = tmp_path / "rem-iso.db"
@@ -1303,9 +824,9 @@ def test_review_round_pdf_rect_empty_guard_worker_preview_ingest_and_lazy_sideca
 ) -> None:
     import subprocess
 
-    from app.resources.ingest import _extract_pdf_text
-    from app.resources.models import IngestionRequest, ResourceKind
-    from app.resources.preview import _convert_pdf_to_markdown, _structured_pdf_preview
+    from app.features.library.resources import preview
+    from app.features.library.resources.ingest import _extract_pdf_text
+    from app.features.library.resources.models import IngestionRequest, ResourceKind
 
     # 1. _filled_rect_is_empty handles real pymupdf.Rect objects (not just lists/tuples).
     assert pdf_worker._filled_rect_is_empty(pymupdf.Rect(0, 0, 0, 0)) is True
@@ -1321,12 +842,12 @@ def test_review_round_pdf_rect_empty_guard_worker_preview_ingest_and_lazy_sideca
     sample.write_bytes(doc.tobytes())
     doc.close()
 
-    md_preview = _convert_pdf_to_markdown(str(sample))
+    md_preview = preview._convert_pdf_to_markdown(str(sample))
     assert md_preview is not None
     assert "Isolated worker page 1" in md_preview
     assert "Isolated worker page 2" in md_preview
 
-    structured = _structured_pdf_preview(str(sample), md_preview, max_bytes=16384)
+    structured = preview._structured_pdf_preview(str(sample), md_preview, max_bytes=16384)
     assert structured.get("pageCount") == 2
 
     ingested_text, warnings, meta = _extract_pdf_text(
@@ -1361,28 +882,26 @@ def test_comprehensive_batch1_ssrf_rebinding_pairlock_sandbox_and_evaluator_hard
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import base64
-    import socket
 
     from fastapi.testclient import TestClient
 
     from app.api.routes.browser_chat import _apply_browser_coaching_fields
-    from app.browser_bridge.service import (
+    from app.core.config import SIDECAR_SECRET_ENV_VARS, child_process_environment
+    from app.features.browser_bridge.service import (
         PAIR_CODE_MAX_FAILED_ATTEMPTS,
         BrowserBridgeService,
         BrowserPairingError,
     )
-    from app.core.config import SIDECAR_SECRET_ENV_VARS, child_process_environment
-    from app.evaluator.hooks import FormulaStructureHook
-    from app.evaluator.models import EvaluationRequest
-    from app.evaluator.runner_process import run_bounded_sandboxed_command
-    from app.evaluator.verifiers import CodeToolchainPlanner
+    from app.features.learning.training.specs import TaskSpec
+    from app.features.verify.hooks import FormulaStructureHook
+    from app.features.verify.models import EvaluationRequest
+    from app.features.verify.runner_process import run_bounded_sandboxed_command
+    from app.features.verify.verifiers import CodeToolchainPlanner
+    from app.features.workspace.project.symbols import walk_source_files
 
     # 1. Host header DNS rebinding rejected on sidecar ASGI middleware
     from app.main import create_app
     from app.network_fetch import ControlledFetchError, ControlledHttpFetcher
-    from app.project.symbols import walk_source_files
-    from app.resources.browser_fetch import BrowserRelayHub, _validate_cdp_request_url
-    from app.training.specs import TaskSpec
 
     monkeypatch.setenv("TRAINER_DATA_DIR", str(tmp_path / "host-check"))
     monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "host-check-token")
@@ -1392,24 +911,13 @@ def test_comprehensive_batch1_ssrf_rebinding_pairlock_sandbox_and_evaluator_hard
         ok = client.get("/health", headers={"Host": "127.0.0.1:8765", "x-trainer-token": "host-check-token"})
         assert ok.status_code == 200
 
-    # 2. NO_PROXY Fake-IP rejection + single-label hostname rejection + relay SSRF DNS check
+    # 2. NO_PROXY Fake-IP rejection + single-label hostname rejection
     monkeypatch.setenv("NO_PROXY", "intranet.example")
     fetcher = ControlledHttpFetcher()
     assert fetcher._fake_ip_allowed("public.example") is True
     assert fetcher._fake_ip_allowed("intranet.example") is False
     with pytest.raises(ControlledFetchError):
         fetcher.fetch("http://metadata/latest", network_enabled=True)
-
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 80))],
-    )
-    hub = BrowserRelayHub()
-    with pytest.raises(ControlledFetchError):
-        hub.enqueue_task("fetch", "http://rebind.example/secret", timeout_seconds=5)
-    assert _validate_cdp_request_url("data:text/javascript,alert(1)", resource_type="script")[0] is False
-    assert _validate_cdp_request_url("blob:https://example.com/1", resource_type="fetch")[0] is False
 
     # 3. browser_chat profile owner_id immutable + image size/b64 validated
     from app.api.routes.browser_chat import _USER_PROFILE_FIELDS

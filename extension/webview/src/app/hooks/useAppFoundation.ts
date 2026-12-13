@@ -16,6 +16,7 @@ import {
   type RecoveredPlanResumeTurn
 } from "../../../../../shared/src/planOrientationGovernance";
 import { type CoachMessageAction } from "../../components/coach/CoachMessageBubble";
+import { useClosedBookOverride } from "./useClosedBookOverride";
 import { isBrowserPreviewFixtureMode } from "../../lib/browserPreviewMode";
 import {
   appUiCopy
@@ -92,6 +93,8 @@ interface WorkbenchSendTurnInput {
   attachments?: MessageAttachment[];
   goalMode?: boolean;
   goalText?: string;
+  closedBookAssessment?: boolean;
+  assessmentRevealedAnswer?: boolean;
 }
 
 export function useAppFoundation() {
@@ -333,6 +336,10 @@ export function useAppFoundation() {
     requestProviderApiKeyFocus,
   } = providerConnection;
   const composerSessionKey = composerSessionKeyFor(data, syncIdentity?.sessionId);
+  const { closedBookOverride, setClosedBookOverride } = useClosedBookOverride(
+    composerSessionKey,
+    data.teachingDecision?.closedBookAssessment,
+  );
   const [pendingGoalScope, setPendingGoalScope] = useState<string>();
   const goalDraftPending = !goalMode && pendingGoalScope === composerSessionKey;
   useEffect(() => {
@@ -351,7 +358,11 @@ export function useAppFoundation() {
   };
   const hostMessageSequenceRef = useRef(0);
   const handleSubmitRef = useRef<
-    ((confirmedActionKey?: string, overrideSubmission?: { text: string; attachments?: MessageAttachment[] }, options?: { steer?: boolean }) => Promise<void>) | null
+    ((
+      confirmedActionKey?: string,
+      overrideSubmission?: { text: string; attachments?: MessageAttachment[]; closedBookAssessment?: boolean },
+      options?: { steer?: boolean },
+    ) => Promise<void>) | null
   >(null);
   const sendTurnRef = useRef<(input: WorkbenchSendTurnInput) => void>(() => undefined);
   // The composer's 「直接看答案」 button sends a direct-answer turn. That ends the
@@ -359,6 +370,7 @@ export function useAppFoundation() {
   // attempt as demonstrated — it can never be counted as independent work.
   const revealClosedBookAnswer = useCallback(() => {
     const language = useWorkbenchState.getState().layout.composerLanguage;
+    setClosedBookOverride(undefined);
     sendTurnRef.current({
       text: appUiCopy(language, "直接看答案"),
       intent: "coach",
@@ -366,8 +378,10 @@ export function useAppFoundation() {
       stream: true,
       includeCurrentFile: false,
       answerMode: "direct",
+      closedBookAssessment: false,
+      assessmentRevealedAnswer: true,
     });
-  }, []);
+  }, [setClosedBookOverride]);
   const coachRuntimeContextSignatureRef = useRef<string | undefined>(undefined);
   const composerModelSearchRef = useRef<HTMLInputElement | null>(null);
   const viewContentRef = useRef<HTMLElement | null>(null);
@@ -931,6 +945,8 @@ export function useAppFoundation() {
     setComposerModelActionDensity,
     providerConnection,
     composerSessionKey,
+    closedBookOverride,
+    setClosedBookOverride,
     setPendingGoalScope,
     goalDraftPending,
     inlinePracticeCollapsed,

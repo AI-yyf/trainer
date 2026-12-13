@@ -72,10 +72,22 @@ def test_preseeded_bootstrap_token_pairs_once_and_promotes_extension_origin_for_
         )
         assert replay.status_code == 404, replay.text
 
-        # Trusted origin promotion: future reconnects from this extension ID succeed with zero code.
-        auto_paired = client.post(
+        # Bare Origin without an active paired credential is refused (prevents Origin-spoofing takeover).
+        unauth_auto = client.post(
             "/browser/auto-pair",
             headers={"Origin": extension_origin},
+            json={"workspace_id": workspace_id},
+        )
+        assert unauth_auto.status_code == 403, unauth_auto.text
+        assert unauth_auto.json()["detail"]["code"] == "extension_credential_required"
+
+        # Trusted origin + active Bearer credential succeeds with zero code.
+        auto_paired = client.post(
+            "/browser/auto-pair",
+            headers={
+                "Origin": extension_origin,
+                "Authorization": f"Bearer {body['credential']}",
+            },
             json={"workspace_id": workspace_id},
         )
         assert auto_paired.status_code == 200, auto_paired.text
@@ -237,7 +249,7 @@ def test_bootstrap_pair_token_survives_sidecar_restart_hashed_and_single_use(
     tmp_path: Path,
 ) -> None:
     """A pre-seeded trbp-* token in Desktop .zip stays redeemable across sidecar restarts."""
-    from app.browser_bridge.service import BrowserBridgeService, BrowserPairingError
+    from app.features.browser_bridge.service import BrowserBridgeService, BrowserPairingError
 
     data_root = tmp_path / "runtime"
     token = "trbp-11223344556677889900aabbccddeeff"

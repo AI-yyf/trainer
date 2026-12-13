@@ -27,10 +27,8 @@ from typing import Any, cast
 
 import pytest
 
-import app.resources.preview as preview_module
-from app.llm.resource_message_parts import build_resource_display_parts
-from app.llm.tools import _normalize_search_hits
-from app.resources.preview import (
+import app.features.library.resources.preview as preview_module
+from app.features.library.resources.preview import (
     TIER_CONVERTED,
     TIER_METADATA,
     TIER_RICH,
@@ -39,7 +37,9 @@ from app.resources.preview import (
     get_structured_preview_data,
     get_structured_preview_markdown,
 )
-from app.resources.search import SearchFilters, SearchIndex, _best_match_position
+from app.features.library.resources.search import SearchFilters, SearchIndex, _best_match_position
+from app.llm.resource_message_parts import build_resource_display_parts
+from app.llm.tools import _normalize_search_hits
 
 # ---------------------------------------------------------------------------
 # Restored from test_resource_message_parts.py (commit df0a3e2a^)

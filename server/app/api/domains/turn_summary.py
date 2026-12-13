@@ -26,11 +26,11 @@ from ...core.workspace_snapshot_overlay import (
     live_task_suggested_reason,
     live_task_suggested_title,
 )
-from ...llm.provider_service import ProviderService
-from ...llm.resource_message_parts import build_resource_display_parts
-from ...workspace.classifier import (
+from ...features.workspace.classifier import (
     is_code_like_current_file,
 )
+from ...llm.provider_service import ProviderService
+from ...llm.resource_message_parts import build_resource_display_parts
 from .._helpers import (
     localized_text,
     normalized_object_mapping,

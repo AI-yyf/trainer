@@ -387,15 +387,17 @@ function remoteVerificationLanguage(context: CommandContext, payload?: unknown):
 }
 
 function buildActiveFileVerificationSpec(
-  activeFile: { fsPath: string; languageId?: string },
+  activeFile: { fsPath: string; path?: string; cwd?: string; languageId?: string },
 ): RemoteProcessSpec | undefined {
-  const extension = path.extname(activeFile.fsPath).toLowerCase();
+  const targetPath = activeFile.path || activeFile.fsPath;
+  const extension = path.posix.extname(targetPath.replace(/\\/g, '/')).toLowerCase();
   if (!PYTESTABLE_EXTENSIONS.has(extension)) {
     return undefined;
   }
   return {
     executable: 'python',
-    args: ['-m', 'pytest', activeFile.fsPath, '-q', '--no-header'],
+    args: ['-m', 'pytest', targetPath, '-q', '--no-header'],
+    ...(activeFile.cwd ? { cwd: activeFile.cwd } : {}),
     timeout_ms: 10 * 60_000,
   };
 }
@@ -410,7 +412,7 @@ export async function remoteVerifyActiveFileCommand(context: CommandContext, pay
       return { ok: false, code: 'training_verification_target_mismatch', message: '' };
     }
   }
-  const editor = vscode.window.activeTextEditor;
+  const editor = vscode.window.activeTextEditor ?? context.trustGuard?.getLastActiveEditor?.();
   if (!workspace.isRemoteWorkspace && !workspace.remoteName) return { ok: false,
     message: hostCommandCopy(language, 'remoteVerifyWindowRequired') };
   if (!(await context.trustGuard.ensureTrusted('run remote verification'))) return { ok: false,
@@ -418,9 +420,14 @@ export async function remoteVerifyActiveFileCommand(context: CommandContext, pay
   if (activeRemoteVerification) return { ok: false,
     message: hostCommandCopy(language, 'remoteVerifyAlreadyRunning') };
   if (!editor) return { ok: false, message: hostCommandCopy(language, 'remoteVerifyOpenFileFirst') };
-  const spec = buildActiveFileVerificationSpec({ fsPath: editor.document.uri.fsPath });
+  const targetFolder = vscode.workspace?.getWorkspaceFolder?.(editor.document.uri);
+  const spec = buildActiveFileVerificationSpec({
+    fsPath: editor.document.uri.fsPath,
+    path: editor.document.uri.path,
+    cwd: targetFolder?.uri.toString(),
+  });
   if (!spec) return { ok: false, message: hostCommandCopy(language, 'remoteVerifyPythonOnly') };
-  const verificationFileName = path.basename(editor.document.uri.fsPath);
+  const verificationFileName = path.posix.basename(editor.document.uri.path || editor.document.uri.fsPath);
 
   // Reserve before any further await; onStart can arrive much later than the user's second click.
   const run: ActiveRemoteVerification = { signal: { aborted: false } };
@@ -443,7 +450,7 @@ export async function remoteVerifyActiveFileCommand(context: CommandContext, pay
   }
   let captured: CapturedRemoteArtifact | undefined;
   try {
-    const environment = await context.workspaceGateway.environment();
+    const environment = await context.workspaceGateway.environment(targetFolder?.uri);
     spec.executable = environment.os === 'win32' ? 'python' : 'python3';
     if (scope.cardId) captured = await captureRemoteVerificationArtifact(context, editor.document.uri);
   } catch {

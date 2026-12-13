@@ -47,14 +47,11 @@ npm run package:vsix --prefix extension
    - 自动将新版扩展与单次免密握手同步到 `~/.trainer/browser-capture/`，打开该目录并自动拉起浏览器扩展管理页；
    - 开启右上角 **「开发者模式」**，点 **「加载已解压的扩展程序」** 选中 `~/.trainer/browser-capture/` 一次即可完成安装并免密连接；以后每次升级 Trainer，VS Code 启动时会自动静默同步目录，扩展自动安全热重载（侧边栏开启时不打断对话，并在弹窗提供「立即热重载更新」）。
 2. **备选（桌面 `.zip` 拖入）**：也可点击旁边的 **「一键生成桌面 .zip 并打开扩展页」**，将桌面高亮的 `trainer-browser-capture.zip` 拖入浏览器扩展页安装。
-3. **网站登录态同步（免导出 Cookie 文件）**：
-   - **推荐方式一**：点击设置中的 **「打开网站直接登录（推荐）」**，输入网址（或留空回车）直接登录一次，Trainer 即自动复用该登录态；
-   - **推荐方式二**：在你日常浏览器打开已登录的网站，点击工具栏 Trainer 图标，在弹窗主卡片直接点击 **「导入本站登录 Cookie」** 1 秒同步（所有凭据以 `0o600` 权限仅存 `~/.trainer/runtime/`，绝不写入项目仓）。
 
 ## 运行要求
 
 - `.github/workflows/release.yml` 提供 **macOS Apple Silicon (`darwin-arm64`)**、**Windows x64 (`win32-x64`)** 与 **Linux x64 (`linux-x64`)** 的原生 CI 构建。
-- 要使用 AI 对话，请在 `设置 → 连接` 中从 48 个内置服务商模板选择（或粘贴中转站连接 JSON）并保存 API Key（密钥仅写入操作系统钥匙串 / VS Code `SecretStorage`）。
+- 要使用 AI 对话，请在 `设置 → 连接` 中从 47 个内置服务商模板选择（或粘贴中转站连接 JSON）并保存 API Key（密钥仅写入操作系统钥匙串 / VS Code `SecretStorage`）。
 
 ## 发布前检查
 
@@ -79,6 +76,6 @@ Trainer 贯彻 **单库单根 + 代码仓零写入**：
 
 - **学习资料与 Markdown 讲稿**：存入用户选定的 `<LibraryRoot>/Trainer Library/`。
 - **身份档案**：`<LibraryRoot>/Identity/SOUL.md` 单一真相源与 `0o444` 只读投影。
-- **运行时状态、数据库与记忆索引**：统一存放在 `<LibraryRoot>/.trainer/runtime/`（含 `trainer.db`、Qdrant 索引与审计账本）。
+- **运行时状态、数据库与记忆索引**：统一存放在 `<LibraryRoot>/.trainer/runtime/`（含 `trainer.sqlite3`、SQLite FTS5 全文索引与审计账本）。
 - **API 密钥**：仅由操作系统钥匙串 / VS Code `SecretStorage` 管理，绝不写入项目仓或 `<LibraryRoot>`。
 - **用户代码项目目录（`<ProjectRoot>`）**：始终绝对只读，零隐藏文件、零编译缓存污染。

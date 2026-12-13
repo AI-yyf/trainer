@@ -854,7 +854,6 @@ async function pairWithCode(rawCode) {
       await recordConnection('ok');
       await rememberPairingNeededUrl('');
       resetAutoPairCache();
-      void startRelayLoop();
       return { ok: true, auth: saved, workspaceName: paired.workspaceName || '' };
     }
     if (paired.reason === 'rejected' && paired.status !== 404) {
@@ -988,7 +987,7 @@ async function fetchStatusWithRecovery(auth) {
   if (result.unauthorized) {
     const recoveredBaseUrl = await findPairedBaseUrl(auth);
     if (recoveredBaseUrl && recoveredBaseUrl !== auth.baseUrl) {
-      await TrainerCapture.saveAuth(recoveredBaseUrl, auth.credential);
+      await TrainerCapture.saveAuth(recoveredBaseUrl, auth.credential, auth.workspaceId);
       return TrainerCapture.fetchStatus(recoveredBaseUrl, auth.credential);
     }
     return result;
@@ -1000,7 +999,7 @@ async function fetchStatusWithRecovery(auth) {
   if (!recoveredBaseUrl) {
     return result;
   }
-  await TrainerCapture.saveAuth(recoveredBaseUrl, auth.credential);
+  await TrainerCapture.saveAuth(recoveredBaseUrl, auth.credential, auth.workspaceId);
   result = await TrainerCapture.fetchStatus(recoveredBaseUrl, auth.credential);
   return result;
 }
@@ -1068,9 +1067,12 @@ async function refreshState() {
     await recordConnection('ok');
     await maybeAutoReloadUnpackedExtension(finalStatus, { deferIfUiOpen: true });
   } else if (result.unauthorized) {
-    // Trainer answered, the credential did not: running, just not usable.
+    // Drop the rejected credential so the UI accurately reflects `paired: false`
+    // and prompts/re-pairs instead of looking paired with an invalid token.
+    await TrainerCapture.clearStaleCredential();
+    resetAutoPairCache();
     await TrainerCapture.saveNotice(result.message);
-    await recordConnection('ok');
+    await recordConnection('offline');
   } else {
     await recordConnection('offline');
   }

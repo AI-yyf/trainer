@@ -35,15 +35,6 @@
   overflow-wrap: anywhere;
 }
 
-.composer__attachment-count {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  color: var(--fg-muted);
-  font-size: var(--trainer-font-3xs);
-  font-variant-numeric: tabular-nums;
-}
-
 /* Disclosure reveal: details panels fade/slide their content on open.
    CollapseSection handles grid-rows disclosure; this covers raw <details>
    disclosures (model picker, route panels) in the settings sheet. */
@@ -177,11 +168,6 @@
   opacity: 0.6;
 }
 
-.composer__clear-btn svg {
-  width: 16px;
-  height: 16px;
-}
-
 /* Keep the five-view shell on one quiet VS Code-sized title track without
    overriding Markdown headings rendered inside assistant replies. */
 .coach-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *),
@@ -242,9 +228,6 @@
 }
 
 /* Keep secondary titles and value rows visually below the pane title. */
-.humanized-empty-state__title {
-  color: color-mix(in srgb, var(--fg-0) 66%, var(--fg-muted)) !important;
-}
 
 .coach-plan-view__decision-copy strong,
 .coach-plan-view__read-rail-item strong,

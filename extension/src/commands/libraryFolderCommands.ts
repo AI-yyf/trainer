@@ -60,7 +60,7 @@ export async function libraryFoldersListCommand(
     }
     const workspaceId = getRuntimeWorkspaceId(context);
     const query = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : '';
-    const tree = await context.sidecarClient.getJson<unknown>(status.port, `/library/groups${query}`);
+    const tree = await context.sidecarClient.getJson<unknown>(status.port, `/v1/library/groups${query}`);
     await answerLibraryFolders(context, operationId, true, '', tree);
     return { ok: true };
   } catch (error) {
@@ -105,21 +105,21 @@ async function mutateLibraryFolder(
       session_id: context.getSessionId(),
     };
     if (operation === 'create') {
-      await context.sidecarClient.postJson<unknown>(status.port, '/library/groups', body);
+      await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/groups', body);
     } else if (operation === 'rename') {
-      await context.sidecarClient.postJson<unknown>(status.port, '/library/groups/rename', {
+      await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/groups/rename', {
         ...body,
         new_path: nextPath,
       });
     } else {
-      await context.sidecarClient.deleteJson<unknown>(status.port, '/library/groups', body);
+      await context.sidecarClient.deleteJson<unknown>(status.port, '/v1/library/groups', body);
     }
     let updatedFolders: unknown;
     try {
       const query = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : '';
       updatedFolders = await context.sidecarClient.getJson<unknown>(
         status.port,
-        `/library/groups${query}`,
+        `/v1/library/groups${query}`,
       );
     } catch {
       updatedFolders = undefined;

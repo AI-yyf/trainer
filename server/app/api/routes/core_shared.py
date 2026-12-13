@@ -21,9 +21,9 @@ from ...core.models import (
     TurnRequest,
 )
 from ...core.workspace_live_identity import is_formal_plan_live_for_fill
+from ...features.learning.training.card_generator import CardGenerationProviderFailure
 from ...llm.harness import run_memory_extraction_hook, schedule_memory_extraction_hook
 from ...llm.provider_service import ProviderService
-from ...training.card_generator import CardGenerationProviderFailure
 from .._singleflight import remember_completed_request
 from ..domains.state import turn_memory_snapshot
 from ..domains.workspace import (

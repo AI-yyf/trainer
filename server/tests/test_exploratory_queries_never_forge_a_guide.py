@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 from app.core.models import CoachRequestAnswerMode, TurnRequest
-from app.pedagogy.service import GENERIC_FOCUS_LABEL, PedagogyService
+from app.features.learning.pedagogy.service import GENERIC_FOCUS_LABEL, PedagogyService
 
 MODES: tuple[CoachRequestAnswerMode, ...] = ("auto", "guided", "balanced", "coach-first", "direct")
 

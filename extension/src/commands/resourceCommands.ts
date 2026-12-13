@@ -170,7 +170,7 @@ export async function organizeResourceCommand(
 
   const tags = asStringArray(request.tags)?.map((tag) => tag.trim()).filter(Boolean);
   try {
-    const organized = await context.sidecarClient.postJson<unknown>(status.port, '/resource/organize', {
+    const organized = await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/resources/organize', {
       session_id: context.getSessionId(),
       workspace_id: getRuntimeWorkspaceId(context) || asString(request.workspace_id)?.trim() || undefined,
       resource_id: resourceId,
@@ -338,7 +338,7 @@ export async function cancelResourceOrganizationCommand(
     if (status.lifecycle === 'ready' && status.port) {
       await context.sidecarClient.postJson(
         status.port,
-        '/resource/organization/cancel',
+        '/v1/library/organization/cancel',
         {
           session_id: context.getSessionId(),
           workspace_id: getRuntimeWorkspaceId(context),

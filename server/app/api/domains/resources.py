@@ -15,13 +15,13 @@ from ...core.models import (
     ResourceRecord,
     WorkspaceUnderstandingSnapshot,
 )
+from ...features.library.resources import research_brief
+from ...features.workspace.classifier import (
+    classify_heuristic,
+)
 from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
 from ...llm.turn_grounding import (
     looks_like_narration_opening,
-)
-from ...resources.research_brief import BriefPassage, brief_passages, preparation_for_active_stage
-from ...workspace.classifier import (
-    classify_heuristic,
 )
 from .._helpers import (
     normalized_object_mapping,
@@ -1179,7 +1179,7 @@ def compose_resource_context(runtime: TrainerRuntime,
 ) -> dict[str, object]:
     if resource_composer_intent is not None and resource_composer_intent.mode == "analyze":
         ids = resource_ids or resource_composer_intent.resource_ids
-        if not ids and preparation_for_active_stage(message or ""):
+        if not ids and research_brief.preparation_for_active_stage(message or ""):
             stage = active_plan_stage(runtime.repository.get_latest_plan(workspace_id))
             if stage is not None:
                 ids = [
@@ -1210,8 +1210,8 @@ def compose_resource_context(runtime: TrainerRuntime,
                 continue
             if ids:
                 body, anchors = runtime.resource_service.indexed_source_text(workspace_id, resource)
-                passages = brief_passages(
-                    BriefPassage(resource, body, 1, anchors), message or "",
+                passages = research_brief.brief_passages(
+                    research_brief.BriefPassage(resource, body, 1, anchors), message or "",
                     passage_length=900, limit=1, use_page_hint=use_page_hint,
                 )
                 if passages:

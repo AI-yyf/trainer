@@ -57,17 +57,17 @@ export interface ResourcesWorkbenchViewProps {
    */
   onMigrateLibrary?: (request: { dryRun: boolean; confirm: boolean }) => Promise<LibraryMigrationHostAnswer>;
   /**
-   * Real library folders (`GET /library/groups`): the tree the Library's
+   * Real library folders (`GET /v1/library/groups`): the tree the Library's
    * folder section renders and the pickers offer as a target. Absent means
    * the folders section falls back to the folders the resources already
    * describe.
    */
   onListLibraryFolders?: () => Promise<LibraryFolderListResult>;
-  /** Create one real folder (`POST /library/groups`). */
+  /** Create one real folder (`POST /v1/library/groups`). */
   onCreateLibraryFolder?: (path: string) => Promise<ResourceMutationOutcome>;
-  /** Rename/move one real folder (`POST /library/groups/rename`). */
+  /** Rename/move one real folder (`POST /v1/library/groups/rename`). */
   onRenameLibraryFolder?: (path: string, nextPath: string) => Promise<ResourceMutationOutcome>;
-  /** Move one real folder to Trash (`DELETE /library/groups`). */
+  /** Move one real folder to Trash (`DELETE /v1/library/groups`). */
   onDeleteLibraryFolder?: (path: string) => Promise<ResourceMutationOutcome>;
   /** Reveal a downloaded file path through the host's existing file-manager action. */
   onRevealSavedPath?: (path: string) => void;

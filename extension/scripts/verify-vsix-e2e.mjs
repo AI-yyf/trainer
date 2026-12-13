@@ -880,14 +880,20 @@ writeProgress();
               : (available(data.manifest, execPolicy) && available(data.runtime, execPolicy)) ||
                 (failClosedUnavailable(data.manifest, execPolicy) &&
                   failClosedUnavailable(data.runtime, execPolicy));
+        const kernelSandboxAvailable =
+          available(data.manifest, execPolicy) && available(data.runtime, execPolicy);
+        const networkHonest = kernelSandboxAvailable
+          ? data.network?.status === "degraded" &&
+            data.network.policy === execPolicy &&
+            readSandboxField(data.network, "reason_code", "reasonCode") ===
+              "network_egress_disabled_in_sandbox"
+          : failClosedUnavailable(data.network, execPolicy);
         return data?.permission === "coach_only" &&
           ["windows", "macos", "linux"].includes(data.platform) &&
           available(data.pathGuard, "trainer.resource_sandbox.path_guard.v1") &&
           available(data.outputBoundary, "trainer.resource_sandbox.path_guard.v1") &&
           execHonest &&
-          data.network?.status === "degraded" &&
-          data.network.policy === execPolicy &&
-          readSandboxField(data.network, "reason_code", "reasonCode") === "network_egress_disabled_in_sandbox";
+          networkHonest;
       },
       errorMessage: (data) => "Installed sandbox capability contract mismatch: " + JSON.stringify(data),
     });
@@ -1171,7 +1177,7 @@ writeProgress();
 
         const generatedCardResult = await vscode.commands.executeCommand("trainer.training.generateCard", {
           // Must be a source the sidecar card generator recognizes
-          // (_SOURCE_MAP in server/app/training/card_generator.py);
+          // (_SOURCE_MAP in server/app/features/learning/training/card_generator.py);
           // unknown sources are rejected instantly as invalid cards.
           source: "conversation_gap",
           cardType: "flash",
@@ -2777,8 +2783,8 @@ function readInstalledRuntimeViewTitleEvidence(installedExtensionId) {
     "dist",
     "extension",
     "src",
-    "core",
-    "webviewBridge.js",
+    "host",
+    "sidebarRenderState.js",
   );
   if (!fs.existsSync(sourcePath)) {
     return {

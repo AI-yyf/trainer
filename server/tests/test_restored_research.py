@@ -13,7 +13,12 @@ from typing import Any
 
 import pytest
 
-from app.evaluator.hooks import (
+from app.features.learning.pedagogy.stage_material_composer import (
+    StageMaterialComposer,
+    collect_research_hints,
+)
+from app.features.library.resources.web_research import WebResearchService
+from app.features.verify.hooks import (
     BannedPhrasesHook,
     ParagraphStructureHook,
     QuoteBalanceHook,
@@ -21,10 +26,13 @@ from app.evaluator.hooks import (
     hooks_from_card_config,
     unit_count,
 )
-from app.evaluator.models import CheckStatus
-from app.evaluator.verifiers import LocalRubricReviewer, RubricItem, RubricSpec, combine_verdict
-from app.pedagogy.stage_material_composer import StageMaterialComposer, collect_research_hints
-from app.resources.web_research import WebResearchService
+from app.features.verify.models import CheckStatus
+from app.features.verify.verifiers import (
+    LocalRubricReviewer,
+    RubricItem,
+    RubricSpec,
+    combine_verdict,
+)
 
 
 @pytest.fixture
@@ -338,7 +346,7 @@ def test_local_rubric_reviewer_skips_empty_spec() -> None:
 
 
 def test_combine_verdict_never_lets_llm_review_verify_alone() -> None:
-    from app.evaluator.models import CheckResult
+    from app.features.verify.models import CheckResult
 
     passing_rubric = LocalRubricReviewer().review(
         RubricSpec(items=(RubricItem(statement="s", anchor="a"),)),
@@ -362,7 +370,7 @@ def test_combine_verdict_never_lets_llm_review_verify_alone() -> None:
 
 
 def test_literature_submission_verifier_end_to_end() -> None:
-    from app.evaluator.verifiers import LiteratureSubmissionVerifier
+    from app.features.verify.verifiers import LiteratureSubmissionVerifier
 
     hooks = hooks_from_card_config({"word_count": {"min": 4, "max": 50}, "banned_phrases": ["非常"]})
     rubric = RubricSpec(

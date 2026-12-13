@@ -55,17 +55,7 @@
 .app-shell-header__back-icon {
   flex: none;
 }
-.app-shell-header__project-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 26px;
-  padding: 2px 7px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg-1) 70%, transparent);
-}
+
 .app-shell-header__project-dot {
   flex: none;
   width: 7px;
@@ -589,9 +579,6 @@ button.inline-practice-answer__cue:focus-visible {
 .learning-drawer__progress-sentence { margin: 0; color: var(--fg-0); font-size: var(--trainer-font-sm); line-height: 1.45; }
 .learning-drawer__detail-label { color: var(--fg-2); margin-inline-end: 4px; }
 
-.learning-drawer__section { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-block: 14px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
-.learning-drawer__section:last-child { border-bottom: 0; }
-.learning-drawer__section h3 { margin: 0; color: var(--fg-muted); font-size: var(--trainer-font-2xs); font-weight: 500; line-height: 1.4; }
 .learning-drawer__title { color: var(--fg-0); font-size: var(--trainer-font-sm); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
 .learning-drawer__detail { margin: 0; color: var(--fg-1); font-size: var(--trainer-font-xs); line-height: 1.55; overflow-wrap: anywhere; }
 .learning-drawer__meta { margin: 0; color: var(--fg-muted); font-size: var(--trainer-font-2xs); line-height: 1.45; font-variant-numeric: tabular-nums; }
@@ -738,12 +725,7 @@ button.inline-practice-answer__cue:focus-visible {
   gap: 6px;
   margin-top: 4px;
 }
-.learning-drawer__goal-trace {
-  margin: 0;
-  color: var(--fg-2);
-  font-size: var(--trainer-font-2xs);
-  line-height: 1.5;
-}
+
 .learning-drawer__detail-surface .plan-view { padding: 0; }
 .learning-drawer__detail-surface .template-learning-home { padding: 0; }
 .learning-drawer__detail-surface .learning-cards__header h2 { font-size: var(--trainer-font-sm); line-height: 1.45; }

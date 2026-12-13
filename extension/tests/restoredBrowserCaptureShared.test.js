@@ -1029,8 +1029,9 @@ test('normalizeTargetDir keeps project-relative folders and rejects escapes', ()
   assert.equal(TrainerCapture.targetDirIsValid('C:/x'), false);
   assert.equal(TrainerCapture.targetDirIsValid('a/../../b'), false);
 
-  // The client mirrors the sidecar's library path rules (server/app/resources/
-  // library.py): hidden and reserved segments, depth, and length limits.
+  // The client mirrors the sidecar's library path rules
+  // (server/app/features/library/resources/library.py): hidden and reserved
+  // segments, depth, and length limits.
   assert.equal(TrainerCapture.normalizeTargetDir('notes'), 'notes/');
   assert.equal(TrainerCapture.normalizeTargetDir('.notes'), '');
   assert.equal(TrainerCapture.normalizeTargetDir('docs/.hidden'), '');

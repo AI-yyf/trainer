@@ -24,17 +24,17 @@ import pytest
 
 from app.api.runtime import TrainerRuntime
 from app.core.models import CardGenerationContext, LearningPlan, TrainingPlanBinding
-from app.db.repository import TrainerRepository
-from app.evaluator.service import EvaluatorService
-from app.resources.versioning import (
+from app.features.learning.training import evidence_is_current_for_hash, project_skills
+from app.features.learning.training.attempt_store import AttemptStore
+from app.features.learning.training.card_generator import CardGenerationService
+from app.features.learning.training.plan_revision import PlanRevisionConflict, PlanRevisionStore
+from app.features.library.resources.versioning import (
     ResourceVersionStore,
     check_remote_runner_boundary,
     compute_content_hash,
 )
-from app.training.attempt_store import AttemptStore
-from app.training.card_generator import CardGenerationService
-from app.training.plan_revision import PlanRevisionConflict, PlanRevisionStore
-from app.training.skill_projection import evidence_is_current_for_hash, project_skills
+from app.features.repository import TrainerRepository
+from app.features.verify.service import EvaluatorService
 
 # ---------------------------------------------------------------------------
 # Restored from test_phase_d_projection_and_revision.py (commit df0a3e2a^)
@@ -250,13 +250,13 @@ def test_plan_revision_workspace_isolation(tmp_path: Path) -> None:
 
 def _revision_repository(tmp_path: Path):
     from app.core.models import LearningPlan
-    from app.db.repository import TrainerRepository
+    from app.features.repository import TrainerRepository
 
     return TrainerRepository(tmp_path / "plans.db"), LearningPlan
 
 
 def test_save_plan_advancing_revision_survives_concurrent_writes(tmp_path: Path) -> None:
-    from app.training.plan_revision import save_plan_advancing_revision
+    from app.features.learning.training.plan_revision import save_plan_advancing_revision
 
     repository, LearningPlan = _revision_repository(tmp_path)
     plan = LearningPlan(id="plan-internal", title="Base", summary="s", stages=[])
@@ -283,7 +283,7 @@ def test_save_plan_advancing_revision_survives_concurrent_writes(tmp_path: Path)
 
 
 def test_save_plan_advancing_revision_falls_back_for_legacy_repositories(tmp_path: Path) -> None:
-    from app.training.plan_revision import save_plan_advancing_revision
+    from app.features.learning.training.plan_revision import save_plan_advancing_revision
 
     class LegacyRepository:
         def __init__(self) -> None:
@@ -302,7 +302,7 @@ def test_save_plan_advancing_revision_falls_back_for_legacy_repositories(tmp_pat
 
 
 def test_legacy_save_plan_never_resets_the_revision_counter(tmp_path: Path) -> None:
-    from app.training.plan_revision import save_plan_checked
+    from app.features.learning.training.plan_revision import save_plan_checked
 
     repository, LearningPlan = _revision_repository(tmp_path)
     plan = LearningPlan(id="plan-legacy", title="v1", summary="s", stages=[])
@@ -328,7 +328,7 @@ def test_plan_roundtrip_surfaces_the_revision_anchor_in_snapshots(tmp_path: Path
     """Snapshots serialize the plan's revision anchor so clients can base
     their next formal save on the real head (restart-safe optimistic lock)."""
     from app.core.models import LearningPlan
-    from app.db.repository import TrainerRepository
+    from app.features.repository import TrainerRepository
 
     repository = TrainerRepository(tmp_path / "plans.db")
     plan = LearningPlan(id="plan-anchor", title="Anchor", summary="s", stages=[])
@@ -419,7 +419,7 @@ def _lit_ev(evidence_id: str, **overrides: Any) -> dict:
 
 
 def test_literature_dimension_set_projects_without_engineering_rows() -> None:
-    from app.training.skill_projection import LITERATURE_DIMENSIONS
+    from app.features.learning.training.skill_projection import LITERATURE_DIMENSIONS
 
     records = [
         _lit_ev("lit-1", attempt_id="a1"),
@@ -449,7 +449,7 @@ def test_literature_dimension_set_projects_without_engineering_rows() -> None:
 
 
 def test_explicit_literature_dimension_field_still_routs() -> None:
-    from app.training.skill_projection import LITERATURE_DIMENSIONS
+    from app.features.learning.training.skill_projection import LITERATURE_DIMENSIONS
 
     records = [
         _lit_ev("lit-a", attempt_id="a1", dimension="expression"),
@@ -485,7 +485,7 @@ def test_unknown_duplicate_or_out_of_set_dimensions_fail_closed() -> None:
     with pytest.raises(ValueError):
         project_skills([], dimensions=None, default_dimension="appreciation")
     # The literature default is inside its own set — sanity mirror.
-    from app.training.skill_projection import LITERATURE_DIMENSIONS
+    from app.features.learning.training.skill_projection import LITERATURE_DIMENSIONS
 
     project_skills([], dimensions=LITERATURE_DIMENSIONS, default_dimension="comprehension")
 
@@ -954,7 +954,7 @@ def test_stalled_plan_stream_falls_back_to_the_plan_card() -> None:
         ]
 
     with patch(
-        "app.training.card_generator._CARD_STREAM_IDLE_TIMEOUT_SECONDS",
+        "app.features.learning.training.card_generator._CARD_STREAM_IDLE_TIMEOUT_SECONDS",
         0.01,
     ):
         events = asyncio.run(collect())

@@ -173,9 +173,9 @@ function resolveTrainerIntent(
   if (/^\/next\b/i.test(draft)) {
     return { intent: "next_task", source: "explicit" };
   }
-  if (/^\/plan\b/i.test(draft)) {
+  if (/^\/(?:plan\b|计划(?:\s|$))/iu.test(draft)) {
     return {
-      intent: isExplicitFormalPlanSave(draft.replace(/^\/plan\b/i, "").trim()) ? "plan" : "coach",
+      intent: "plan",
       source: "explicit",
     };
   }
@@ -212,10 +212,10 @@ function draftBodyForIntent(draft: string, intent: SendIntent): string {
     return draft.replace(/^\/next\b/i, "").trim();
   }
   if (intent === "plan") {
-    return draft.replace(/^\/plan\b/i, "").trim();
+    return draft.replace(/^\/(?:plan\b|计划(?:\s|$))/iu, "").trim();
   }
-  if (intent === "coach" && /^\/plan\b/i.test(draft)) {
-    return draft.replace(/^\/plan\b/i, "").trim();
+  if (intent === "coach" && /^\/(?:plan\b|计划(?:\s|$))/iu.test(draft)) {
+    return draft.replace(/^\/(?:plan\b|计划(?:\s|$))/iu, "").trim();
   }
   if (intent === "review") {
     return draft.replace(/^\/review\b/i, "").trim();

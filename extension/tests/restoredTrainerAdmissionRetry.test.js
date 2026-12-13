@@ -281,7 +281,7 @@ function createContext(options = {}) {
             },
           };
         }
-        if (requestPath.startsWith('/resource/trash')) {
+        if (requestPath.startsWith('/v1/library/trash')) {
           return [];
         }
         if (requestPath.startsWith('/memory/summary')) {

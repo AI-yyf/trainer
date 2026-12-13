@@ -115,13 +115,7 @@
     -webkit-line-clamp: unset;
   }
 
-  .settings-availability-fact__text {
-    display: block;
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
+  
 
   .resource-citation-chip__popover {
     max-width: min(280px, calc(100vw - 24px));
@@ -184,11 +178,6 @@
 
 .trainer-shell[dir="rtl"] .resources-library-tree__node {
   text-align: start;
-}
-
-.trainer-shell[dir="rtl"] .resources-library-tree__count,
-.trainer-shell[dir="rtl"] .resources-library-tree__status {
-  text-align: end;
 }
 
 .trainer-shell :where(pre, code, kbd, samp) {

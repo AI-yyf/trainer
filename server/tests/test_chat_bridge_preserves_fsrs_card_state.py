@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.memory.review_scheduler import ReviewRating
+from app.features.learning.memory.review_scheduler import ReviewRating
 from tests.client_fixtures import build_client
 from tests.client_fixtures import runtime_of as _runtime
 

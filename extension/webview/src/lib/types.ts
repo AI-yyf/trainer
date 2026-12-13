@@ -88,6 +88,11 @@ export interface SessionMessageRequest {
   responseLanguage?: ComposerLanguage;
   answerMode?: CoachAnswerMode;
   teachingStyle?: TeachingStyle;
+  closedBookAssessment?: boolean;
+  assessmentRevealedAnswer?: boolean;
+  intentSource?: "explicit" | "inferred" | "none";
+  goalMode?: boolean;
+  goalText?: string;
   coachDefaults?: CoachDefaults;
   attachments?: MessageAttachment[];
   useAgentLoop?: boolean;
@@ -533,7 +538,12 @@ type HostMessageBody =
   | { type: "stream/steerRejected"; payload: { text: string; reason?: string } }
   | {
       type: "ui/coachPrompt";
-      payload: { draft: string; source?: "commandPalette" | "recovery"; submit?: boolean };
+      payload: {
+        draft: string;
+        source?: "commandPalette" | "recovery";
+        submit?: boolean;
+        closedBookAssessment?: boolean;
+      };
     }
   | { type: "ui/openResource"; resourceId: string }
   | { type: "ui/coachDraftPrefill"; text: string; draftId?: string; workspaceId?: string; source?: Omit<BrowserComposerSource, "id"> }

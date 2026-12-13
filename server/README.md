@@ -6,11 +6,11 @@ Local FastAPI Python 3.12 sidecar powering Trainer's coaching loop, pedagogy ker
 
 - `app/main.py` / `app/api/` — FastAPI app factory, `TrainerRuntime` wiring, and domain routers (`workspace`, `memory`, `learning`, `resources`, `provider`, `sandbox`, `research`, `training_handoff`, `mcp`, `browser`)
 - `app/llm/` — ReAct coach agent loop (`agent_loop.py`), 5-protocol provider abstraction (`provider_service.py`), system-proxy bypass support, streaming reasoning/tool stage events, tool registry (`save_lecture_note`, `inspect_learning_truth`, `read_file`, etc.), and grounded reply recovery guards
-- `app/pedagogy/` — RethinkFun state-flow pedagogy kernel (`service.py`, `principle_explainer.py`, `implementation_coach.py`, `project_idea_miner.py`, `project_adaptation_coach.py`)
-- `app/training/` — FSRS spaced-repetition scheduler, card generator/router, and 5-phase handoff (`LEARN → TRY → VERIFY → REFLECT → RETURN`)
-- `app/memory/` & `app/db/` — SQLite (`<LibraryRoot>/.trainer/runtime/trainer.sqlite3`) + Qdrant vector memory + per-project fail-closed isolation
-- `app/resources/` & `app/ingest/` — Unified `<LibraryRoot>/Trainer Library/` management, PyMuPDF/Trafilatura/MarkItDown ingestion, normalized Markdown + visual assets
-- `app/workspace/` — Workspace classifier and fail-closed `WorkspaceAuthority` gate
+- `app/features/learning/pedagogy/` — RethinkFun state-flow pedagogy kernel (`service.py`, `turn_decide.py`, `stage_composer.py`, `workspace_understanding.py`)
+- `app/features/learning/training/` — FSRS spaced-repetition scheduler, card generator/router, and 5-phase handoff (`LEARN → TRY → VERIFY → REFLECT → RETURN`)
+- `app/features/learning/memory/` & `app/features/*/repo/` — SQLite (`<LibraryRoot>/.trainer/runtime/trainer.sqlite3`) + bilingual SQLite FTS5 search + per-project fail-closed isolation
+- `app/features/library/resources/` — Unified `<LibraryRoot>/Trainer Library/` management, PyMuPDF/Trafilatura/MarkItDown ingestion (`ingest*.py`), normalized Markdown + visual assets
+- `app/features/workspace/` — Workspace classifier and fail-closed `WorkspaceAuthority` gate
 
 ## Local Development & Verification
 
@@ -18,8 +18,8 @@ Local FastAPI Python 3.12 sidecar powering Trainer's coaching loop, pedagogy ker
 cd server
 uv sync --frozen --extra dev --python 3.12
 
-# Run backend test suite (297 test files, 4,229 passed pytest tests)
-.venv/bin/pytest tests
+# Run backend test suite
+.venv/bin/pytest tests -q
 
 # Static lint and type gates (must both exit 0)
 .venv/bin/python -m ruff check app tests

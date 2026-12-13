@@ -201,7 +201,7 @@ def build_training_attempts_router(runtime: TrainerRuntime) -> APIRouter:
             # imported project, the pinned commit comes from its symbol-index
             # artifact — resolved server-side, never client-declared.
             try:
-                from ...project.overview import resolve_resource_git_sha
+                from ...features.workspace.project.overview_artifact import resolve_resource_git_sha
 
                 data_root = getattr(runtime.resource_service, "data_root", None)
                 if data_root is not None:
@@ -257,14 +257,6 @@ def build_training_attempts_router(runtime: TrainerRuntime) -> APIRouter:
             )
             runtime.publish_goal(workspace_id)
         return {"ok": True, "evidence": evidence}
-
-    @router.get("/training/attempt/{attempt_id}")
-    def get_attempt(attempt_id: str, workspace_id: str | None = None) -> dict:
-        store = require_store()
-        attempt = store.get_attempt(attempt_id, workspace_id=workspace_id)
-        if attempt is None:
-            raise HTTPException(status_code=404, detail="Training attempt not found.")
-        return {"ok": True, "attempt": attempt}
 
     @router.post("/training/attempt/recover")
     def recover_attempt(request: AttemptRecoverRequest) -> dict:

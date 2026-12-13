@@ -23,6 +23,7 @@ from provider_fixtures import seed_verified_capabilities
 
 from app.api.runtime import TrainerRuntime
 from app.core.models import CapabilityFlags, ProviderConfig, UserProfile
+from app.features.learning.pedagogy.turn_decision import TurnFacts, decide_turn
 from app.llm.learner_code_guard import (
     LEARNER_CODE_NOTE_ZH,
     MAX_GUARDED_BLOCK_CHARS,
@@ -32,7 +33,6 @@ from app.llm.learner_code_guard import (
     streamable_learner_reply,
 )
 from app.llm.provider_service import ProviderService
-from app.pedagogy.turn_decision import TurnFacts, decide_turn
 
 APP_PY = """def get(d, k):
     return d[k]
@@ -246,13 +246,18 @@ def test_is_closed_book_turn_and_exit_on_answer_request() -> None:
     )
 
     enter = decide_turn(
-        TurnFacts(message="考考我：怎么修复这个 KeyError？", answer_mode="guided", active_closed_book=False)
+        TurnFacts(message="怎么修复这个 KeyError？", answer_mode="guided", active_closed_book=True)
     )
     assert enter.closed_book_assessment is True
     assert enter.assessment_revealed_answer is False
 
     reveal = decide_turn(
-        TurnFacts(message="直接给我答案吧", answer_mode="guided", active_closed_book=True)
+        TurnFacts(
+            message="直接给我答案吧",
+            answer_mode="guided",
+            active_closed_book=True,
+            assessment_revealed_answer=True,
+        )
     )
     assert reveal.closed_book_assessment is False
     assert reveal.assessment_revealed_answer is True
@@ -461,8 +466,15 @@ async def test_the_turn_route_allows_normal_code_and_guards_closed_book_and_exit
         monkeypatch.setattr(ProviderService, "_get_client", lambda self: object())
         monkeypatch.setattr(ProviderService, "_create_chat_completion", _fake_create)
 
-    def _stream_turn(client: Any, session_id: str, message: str) -> tuple[str, dict[str, Any]]:
-        body = {
+    def _stream_turn(
+        client: Any,
+        session_id: str,
+        message: str,
+        *,
+        closed_book_assessment: bool | None = None,
+        assessment_revealed_answer: bool | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        body: dict[str, Any] = {
             "session_id": session_id,
             "workspace_id": "ws-learner-code",
             "intent": "coach",
@@ -474,6 +486,10 @@ async def test_the_turn_route_allows_normal_code_and_guards_closed_book_and_exit
             "api_key": "test-only-key",
             "current_file": {**CURRENT_FILE, "path": str(project / "app.py")},
         }
+        if closed_book_assessment is not None:
+            body["closed_book_assessment"] = closed_book_assessment
+        if assessment_revealed_answer is not None:
+            body["assessment_revealed_answer"] = assessment_revealed_answer
         chunks: list[str] = []
         complete: dict[str, Any] = {}
         with client.stream("POST", "/turn/stream", json=body, headers={"accept": "text/event-stream"}) as response:
@@ -507,12 +523,22 @@ async def test_the_turn_route_allows_normal_code_and_guards_closed_book_and_exit
         _assert_full_code_preserved(str((normal_complete.get("reply") or {}).get("content") or ""))
 
         # 2. Closed-book assessment: rewrite is withheld.
-        closed_streamed, closed_complete = _stream_turn(client, session_id, "考考我：怎么避免这个 KeyError？")
+        closed_streamed, closed_complete = _stream_turn(
+            client,
+            session_id,
+            "怎么避免这个 KeyError？",
+            closed_book_assessment=True,
+        )
         _assert_left_out(closed_streamed)
         assert "问题出在 `get` 的第二个调用点。" in closed_streamed
         _assert_left_out(str((closed_complete.get("reply") or {}).get("content") or ""))
 
         # 3. Requesting the answer exits closed-book mode and reveals full solution.
-        reveal_streamed, reveal_complete = _stream_turn(client, session_id, "直接给我答案")
+        reveal_streamed, reveal_complete = _stream_turn(
+            client,
+            session_id,
+            "直接给我答案",
+            assessment_revealed_answer=True,
+        )
         _assert_full_code_preserved(reveal_streamed)
         _assert_full_code_preserved(str((reveal_complete.get("reply") or {}).get("content") or ""))

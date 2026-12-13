@@ -247,9 +247,9 @@ class CoachAgentLoop:
     """
 
     SAFETY_MAX_STEPS = SAFETY_MAX_STEPS
-    DEFAULT_MAX_STEPS = SAFETY_MAX_STEPS
-    LIBRARY_MAX_STEPS = SAFETY_MAX_STEPS
-    PLAN_MAX_STEPS = SAFETY_MAX_STEPS
+    DEFAULT_MAX_STEPS = 24
+    LIBRARY_MAX_STEPS = 32
+    PLAN_MAX_STEPS = 24
     MAX_TOOL_RESULT_CHARS = DEFAULT_TOOL_OUTPUT_LIMIT
     MAX_KEPT_TOOL_RESULT_CHARS = HARNESS_KEPT_TOOL_CHARS
     RECENT_TOOL_KEEP = HARNESS_RECENT_TOOL_KEEP
@@ -308,7 +308,7 @@ class CoachAgentLoop:
         )
         self.registry = registry
         self.context = context
-        resolved_max_steps = self.SAFETY_MAX_STEPS if max_steps is None else max_steps
+        resolved_max_steps = self.DEFAULT_MAX_STEPS if max_steps is None else max_steps
         self.max_steps = max(1, int(resolved_max_steps))
         has_explicit_step_timeout = step_timeout is not None
         self._has_explicit_step_timeout = has_explicit_step_timeout
@@ -1311,18 +1311,18 @@ class CoachAgentLoop:
         if self._extra().get("formal_plan_mutation") is not True or self._formal_plan_commit_retries:
             return False
         exposed_schemas = self._tools_schema()
+        save_plan_tool = self.registry.get("save_formal_plan")
         learning_action_tool = self.registry.get("learning_action")
-        legacy_save_tool = self.registry.get("save_formal_plan")
-        uses_orthogonal = (
-            learning_action_tool is not None
+        uses_focused = (
+            save_plan_tool is not None
+            and save_plan_tool.schema_for(self.provider.protocol) in exposed_schemas
+        )
+        uses_legacy_envelope = (
+            not uses_focused
+            and learning_action_tool is not None
             and learning_action_tool.schema_for(self.provider.protocol) in exposed_schemas
         )
-        uses_legacy = (
-            not uses_orthogonal
-            and legacy_save_tool is not None
-            and legacy_save_tool.schema_for(self.provider.protocol) in exposed_schemas
-        )
-        if not uses_orthogonal and not uses_legacy:
+        if not uses_focused and not uses_legacy_envelope:
             return False
         if finalize and (finalize.get("blocker") or finalize.get("decision") == "blocked"):
             return False
@@ -1344,9 +1344,9 @@ class CoachAgentLoop:
                     return False
         self._formal_plan_commit_retries += 1
         commit_call_text = (
-            "learning_action(action='save_formal_plan', ...)"
-            if uses_orthogonal
-            else "save_formal_plan"
+            "save_formal_plan(...)"
+            if uses_focused
+            else "learning_action(action='save_formal_plan', ...)"
         )
         history.append({
             "role": "control",
@@ -1451,12 +1451,14 @@ class CoachAgentLoop:
     def _prepare_next_turn(self, history: list[dict[str, Any]]) -> None:
         steered = drain_steering_messages(self.context)
         append_steering_messages(history, steered)
-        prepare_next_turn(
+        compaction = prepare_next_turn(
             history,
             extra=self._extra(),
             history_char_budget=self.MAX_TURN_HISTORY_CHARS,
             last_provider_input_tokens=self._last_provider_input_tokens,
         )
+        if compaction is not None:
+            self._last_provider_input_tokens = compaction.tokens_after
 
     # A closed-book turn takes no interjection: whether an answer may be shown
     # is decided per turn (``decide_turn``), so a reveal phrase typed into one

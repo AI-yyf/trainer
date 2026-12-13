@@ -85,7 +85,7 @@ test('the Markdown-only migration previews first and answers the request it was 
 
   assert.equal(result.ok, true);
   assert.equal(context.__requests.length, 1);
-  assert.equal(context.__requests[0].requestPath, '/resource/md-only/migrate');
+  assert.equal(context.__requests[0].requestPath, '/v1/library/migration/markdown-only');
   assert.equal(context.__requests[0].body.dry_run, true);
   assert.equal(context.__requests[0].body.confirm, false);
 

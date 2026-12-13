@@ -48,111 +48,6 @@ function compileTypeScript(sourcePath) {
   }).outputText;
 }
 
-function createFixtureBootstrap() {
-  const sentinel = 'fixture-only-data-must-never-render';
-  return {
-    activeView: 'training',
-    workspaceTrainingState: { id: sentinel },
-    connection: {
-      state: 'connected',
-      provider: {
-        name: sentinel,
-        model: sentinel,
-        protocol: 'openai_chat_completions_compatible',
-        protocolFamily: 'openai',
-        capabilities: { fixtureCapability: sentinel },
-      },
-    },
-    providerConfig: {
-      configured: true,
-      name: sentinel,
-      baseUrl: sentinel,
-      model: sentinel,
-      apiKeyConfigured: true,
-      availableModels: [sentinel],
-      modelListStatus: 'ready',
-      capabilities: { fixtureCapability: sentinel },
-    },
-    liveContext: {
-      activeFile: sentinel,
-      activeLanguageId: sentinel,
-      selectionRange: undefined,
-      selectionPreview: sentinel,
-      diagnosticsSummary: sentinel,
-      diagnosticErrors: 1,
-      diagnosticWarnings: 1,
-      documentVersion: 1,
-      recentFiles: [sentinel],
-      recentEditedFiles: [sentinel],
-      relatedFiles: [sentinel],
-    },
-    profile: {
-      goals: [sentinel],
-      focusAreas: [sentinel],
-    },
-    plan: {
-      id: sentinel,
-      title: sentinel,
-      summary: sentinel,
-      stages: [{ id: sentinel }],
-      currentStageId: sentinel,
-    },
-    task: {
-      id: sentinel,
-      title: sentinel,
-      description: sentinel,
-      constraints: [sentinel],
-      acceptanceCriteria: [sentinel],
-      nextActionLabel: sentinel,
-    },
-    evaluation: {
-      headline: sentinel,
-      summary: sentinel,
-      passRate: 1,
-      updatedAt: sentinel,
-      checks: [{ id: sentinel }],
-      nextStep: sentinel,
-    },
-    memory: {
-      currentFocus: sentinel,
-      weakSpots: [sentinel],
-      recentWins: [sentinel],
-      reviewSummary: sentinel,
-      reviewRhythm: sentinel,
-      dueReviews: [sentinel],
-      teachingObservations: [sentinel],
-      lowestMasteryConcepts: [sentinel],
-      activeThread: sentinel,
-      memoryEvidence: [sentinel],
-      workspace: {
-        id: sentinel,
-        coachDefaults: {
-          workspaceMemoryToggles: { decisions: true },
-        },
-      },
-    },
-    coachingState: {
-      scenario: sentinel,
-      answerMode: 'guided',
-      learnerSignal: 'steady',
-      summary: sentinel,
-      nextStep: sentinel,
-      encouragement: sentinel,
-      updatedAt: sentinel,
-    },
-    coachTurn: { id: sentinel },
-    coachFocus: sentinel,
-    planRuntimeStatus: { id: sentinel },
-    reviewQueueSummary: sentinel,
-    nextReviewDue: sentinel,
-    conversation: [{ id: sentinel, content: sentinel }],
-    resources: [{ id: sentinel, name: sentinel }],
-    suggestedActions: [{ id: sentinel, label: sentinel }],
-    commands: [{ id: sentinel, label: sentinel }],
-    projectIdeas: [{ id: sentinel, title: sentinel }],
-  };
-}
-
 function createZustandShim() {
   return {
     create(initializer) {
@@ -218,7 +113,6 @@ function createProtocolShim() {
 }
 
 function loadWorkbenchState({ injectedBootstrap, persisted, sidePanelTransport } = {}) {
-  const fixture = createFixtureBootstrap();
   const postedMessages = [];
   const persistedWrites = [];
   const originalLoad = Module._load;
@@ -239,9 +133,6 @@ function loadWorkbenchState({ injectedBootstrap, persisted, sidePanelTransport }
       }
       if (request === '../../../../shared/src/protocol') {
         return createProtocolShim();
-      }
-      if (request === '../lib/mockData') {
-        return { mockBootstrapData: fixture };
       }
       if (request === '../lib/vscode') {
         return {

@@ -29,10 +29,6 @@
   color: var(--fg, inherit);
 }
 
-.empty-state__action {
-  margin-top: var(--space-1);
-}
-
 @keyframes trainer-shimmer {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(100%); }

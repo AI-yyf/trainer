@@ -17,7 +17,10 @@ from typing import Any, Literal
 # whole conversation — for the life of the sidecar, so memory grew with the
 # square of a long session. Keys beyond the bound execute again on a resend,
 # exactly as they already do after a sidecar restart.
+from ..platform.singleflight import await_shared_future
+
 COMPLETED_REQUEST_REPLAY_LIMIT = 64
+__all__ = ["COMPLETED_REQUEST_REPLAY_LIMIT", "await_shared_future"]
 
 
 def _durable_lookup(

@@ -1,11 +1,9 @@
-"""``library_write`` must report the file that exists after auto-indexing.
+"""``library_write`` must keep original code/text files intact on disk while indexing FTS5.
 
-Auto-indexing canonicalises a non-Markdown file in place (``notes/sample.py`` becomes
-``notes/sample.md``) and removes the requested one, in both layouts: with a bound library
-root, and on a cold-start workspace, where the canonical copy goes under Trainer's data
-root. The tool used to be able to answer with a path that was not on disk, and the
-resource record kept pointing at it, so the coach's next read, edit or soft delete on that
-path returned "not found". Either way the learner's code project must stay byte-identical.
+Auto-indexing stores canonical Markdown projections inside internal `.trainer-resources/`
+and SQLite FTS5 without deleting or renaming sandbox-authored files (`notes/sample.py`
+stays `notes/sample.py`), in both bound library root and cold-start layouts, while
+keeping the learner's code project byte-identical.
 """
 
 from __future__ import annotations
@@ -50,15 +48,6 @@ def _setup_ctx(tmp_path: Path, layout: str) -> tuple[Any, ToolContext, Path, Pat
     return runtime, ctx, project_root, library_root
 
 
-def _expected_after_index(requested: str, layout: str) -> str:
-    # The layout is kept in the signature so every call site states which one it means;
-    # the canonical copy exists in both, so the outcome does not depend on it.
-    assert layout in LAYOUTS
-    if not requested.lower().endswith(".md"):
-        return requested.rsplit(".", 1)[0] + ".md"
-    return requested
-
-
 def _snapshot(root: Path) -> dict[str, bytes]:
     return {
         p.relative_to(root).as_posix(): p.read_bytes()
@@ -68,7 +57,7 @@ def _snapshot(root: Path) -> dict[str, bytes]:
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)
-async def test_write_reports_a_file_that_exists_and_every_follow_up_succeeds(
+async def test_write_preserves_original_file_path_and_indexes_fts5_cleanly(
     tmp_path: Path, layout: str
 ) -> None:
     _runtime, ctx, project_root, library_root = _setup_ctx(tmp_path, layout)
@@ -83,27 +72,27 @@ async def test_write_reports_a_file_that_exists_and_every_follow_up_succeeds(
         )
 
         assert written["ok"] is True, written
-        expected = _expected_after_index(requested, layout)
-        assert written["path"] == expected, written
-        assert (library_root / written["path"]).is_file()
-        if expected != requested:
-            assert written["requested_path"] == requested, written
-            assert not (library_root / requested).exists()
-        else:
-            assert "requested_path" not in written, written
+        assert written["path"] == requested, written
+        assert (library_root / requested).is_file()
+        assert "requested_path" not in written, written
 
         read_back = await registry.invoke(
-            ctx, "library_read", {"action": "read_file", "path": written["path"]}
+            ctx, "library_read", {"action": "read_file", "path": requested}
         )
         assert read_back["ok"] is True, read_back
         assert "hello" in read_back["content"]
+
+        searched = await registry.invoke(
+            ctx, "library_read", {"action": "search", "query": "hello"}
+        )
+        assert searched["ok"] is True, searched
 
         edited = await registry.invoke(
             ctx,
             "library_write",
             {
                 "action": "edit",
-                "path": written["path"],
+                "path": requested,
                 "old_text": "hello",
                 "new_text": "goodbye",
             },
@@ -111,7 +100,7 @@ async def test_write_reports_a_file_that_exists_and_every_follow_up_succeeds(
         assert edited["ok"] is True, edited
 
         deleted = await registry.invoke(
-            ctx, "library_write", {"action": "soft_delete", "path": written["path"]}
+            ctx, "library_write", {"action": "soft_delete", "path": requested}
         )
         assert deleted["ok"] is True, deleted
 
@@ -119,7 +108,9 @@ async def test_write_reports_a_file_that_exists_and_every_follow_up_succeeds(
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)
-async def test_resource_record_points_at_the_file_on_disk(tmp_path: Path, layout: str) -> None:
+async def test_resource_record_points_at_the_preserved_original_file_on_disk(
+    tmp_path: Path, layout: str
+) -> None:
     runtime, ctx, project_root, library_root = _setup_ctx(tmp_path, layout)
     registry = build_default_tool_registry()
 
@@ -133,8 +124,9 @@ async def test_resource_record_points_at_the_file_on_disk(tmp_path: Path, layout
     record = runtime.repository.get_resource(ctx.workspace_id, str(written["resource_id"]))
     recorded = Path(str(record.sandbox_path))
     assert recorded.is_file(), (record.sandbox_path, sorted(p.name for p in library_root.rglob("*")))
-    assert recorded == library_root / _expected_after_index("notes/sample.py", layout)
+    assert recorded == library_root / "notes/sample.py"
     assert recorded.is_relative_to(library_root)
+    assert record.canonical_markdown_path
     assert _snapshot(project_root) == {"app.py": b"def greet():\n    return 'hi'\n"}
 
 

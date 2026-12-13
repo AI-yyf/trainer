@@ -9,26 +9,26 @@ from typing import Any
 
 import pytest
 
-from app.browser_bridge.service import (
+from app.core.config import Settings
+from app.core.models import EvaluateCurrentFileRequest, TrainingCardCandidateSnapshot, UserProfile
+from app.features.browser_bridge.service import (
     PAIR_CODE_MAX_FAILED_ATTEMPTS,
     BrowserBridgeService,
     BrowserPairingError,
 )
-from app.core.config import Settings
-from app.core.models import EvaluateCurrentFileRequest, TrainingCardCandidateSnapshot, UserProfile
-from app.evaluator import runner_process as runner_process_mod
-from app.evaluator import service as evaluator_service_mod
-from app.evaluator.models import CheckStatus, EvaluationRequest
-from app.evaluator.service import EvaluationPipeline, EvaluatorService
+from app.features.learning.training.specs import TaskSpec
+from app.features.library.resources.canonical import read_bounded_local_bytes
+from app.features.providers.skills.registry import SkillRegistry
+from app.features.verify import project_sandbox as evaluator_project_sandbox_mod
+from app.features.verify import runner_process as runner_process_mod
+from app.features.verify.models import CheckStatus, EvaluationRequest
+from app.features.verify.service import EvaluationPipeline, EvaluatorService
 from app.llm.agent_binding_codecs import _format_anthropic_payload
 from app.llm.agent_loop import AgentProvider, CoachAgentLoop
 from app.llm.harness import structured_compaction_summary
 from app.llm.prompt_domains.scenario_and_context_blocks import build_coaching_messages
 from app.llm.tools import ToolContext, ToolDefinition, ToolRegistry, build_default_tool_registry
 from app.main import create_app
-from app.resources.canonical import read_bounded_local_bytes
-from app.skills.registry import SkillRegistry
-from app.training.specs import TaskSpec
 from tests.client_fixtures import build_client
 from tests.client_fixtures import runtime_of as _runtime
 
@@ -405,7 +405,7 @@ def test_evaluator_reports_explicit_diagnostic_when_project_sandbox_exceeds_copy
         )
     target = project_root / "mod_0.py"
 
-    monkeypatch.setattr(evaluator_service_mod, "_PROJECT_COPY_MAX_FILES", 2)
+    monkeypatch.setattr(evaluator_project_sandbox_mod, "_PROJECT_COPY_MAX_FILES", 2)
 
     pipeline = EvaluationPipeline()
     lane_report = pipeline.evaluate(
@@ -454,10 +454,8 @@ def test_runner_process_windows_cmd_wrapping_and_sandbox_backend_metadata(
         assert wrapped_cmd == [
             r"C:\Windows\System32\cmd.exe",
             "/d",
-            "/s",
             "/c",
-            r"C:\project\node_modules\.bin\tsc.cmd",
-            "--noEmit",
+            r"C:\project\node_modules\.bin\tsc.cmd --noEmit",
         ]
         plain_exe = runner_process_mod._prepare_windows_launch_argv(
             [r"C:\Python\python.exe", "-V"]

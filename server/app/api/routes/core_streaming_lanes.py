@@ -17,8 +17,8 @@ from ...core.models import (
     WorkbenchSnapshot,
 )
 from ...core.workspace_live_identity import is_formal_plan_live_for_fill
+from ...features.library.resources.research_brief import preparation_requested
 from ...llm.provider_service import ProviderService
-from ...resources.research_brief import preparation_requested
 from .._helpers import normalized_object_mapping
 from ..domains.coach_context import with_runtime_coach_context
 from ..domains.common import (
@@ -104,36 +104,53 @@ async def _run_non_coach_prepared_turn_stream(
     cancel_event: asyncio.Event | None = None,
     execute_turn_fn: Callable[..., Awaitable[tuple[Any, Any, Any]]] | None = None,
 ) -> AsyncIterator[str]:
-    preparation_or_response, _prepared_artifacts, prepared_service = (
-        await (execute_turn_fn or execute_turn)(
-            core.domain,
-            request,
-            payload,
-            stream=True,
-            stream_id=stream_id,
+    try:
+        preparation_or_response, _prepared_artifacts, prepared_service = (
+            await (execute_turn_fn or execute_turn)(
+                core.domain,
+                request,
+                payload,
+                stream=True,
+                stream_id=stream_id,
+            )
         )
-    )
-    if not (
-        isinstance(preparation_or_response, dict)
-        and preparation_or_response.get("__turn_stream_preparation__") is True
-    ):
-        raise TypeError("Turn stream preparation was not produced for the requested turn.")
+        if not (
+            isinstance(preparation_or_response, dict)
+            and preparation_or_response.get("__turn_stream_preparation__") is True
+        ):
+            raise TypeError("Turn stream preparation was not produced for the requested turn.")
 
-    preparation = preparation_or_response
-    prepared_state = preparation.get("state")
-    prepared_request = preparation.get("request")
-    prepared_profile = preparation.get("profile")
-    prepared_coach_turn = preparation.get("coach_turn_data")
-    if not isinstance(prepared_state, SessionState):
-        raise TypeError("Turn stream preparation is missing session state.")
-    if not isinstance(prepared_request, TurnRequest):
-        raise TypeError("Turn stream preparation is missing the normalized request.")
-    if not isinstance(prepared_profile, UserProfile):
-        raise TypeError("Turn stream preparation is missing the learner profile.")
-    if not isinstance(prepared_coach_turn, dict):
-        raise TypeError("Turn stream preparation is missing coach-turn data.")
-    if not isinstance(prepared_service, ProviderService):
-        raise TypeError("Turn stream preparation is missing the provider service.")
+        preparation = preparation_or_response
+        prepared_state = preparation.get("state")
+        prepared_request = preparation.get("request")
+        prepared_profile = preparation.get("profile")
+        prepared_coach_turn = preparation.get("coach_turn_data")
+        if not isinstance(prepared_state, SessionState):
+            raise TypeError("Turn stream preparation is missing session state.")
+        if not isinstance(prepared_request, TurnRequest):
+            raise TypeError("Turn stream preparation is missing the normalized request.")
+        if not isinstance(prepared_profile, UserProfile):
+            raise TypeError("Turn stream preparation is missing the learner profile.")
+        if not isinstance(prepared_coach_turn, dict):
+            raise TypeError("Turn stream preparation is missing coach-turn data.")
+        if not isinstance(prepared_service, ProviderService):
+            raise TypeError("Turn stream preparation is missing the provider service.")
+    except BaseException:
+        if st.stream_user_message is None:
+            for sess in runtime.sessions.values():
+                found = next(
+                    (
+                        msg
+                        for msg in reversed(sess.snapshot.messages)
+                        if msg.role == "user"
+                        and str(msg.metadata.get("stream_id") or "").strip() == stream_id
+                    ),
+                    None,
+                )
+                if found is not None:
+                    st.stream_user_message = found
+                    break
+        raise
 
     set_resolved_state(prepared_state, prepared_service)
     state = prepared_state

@@ -19,8 +19,7 @@ import { CoachStatusBar } from './core/coachStatusBar';
 import { SidecarHttpClient } from './core/httpClient';
 import { SidecarProcessManager } from './core/sidecarProcessManager';
 import type { TrainerHostState } from './core/types';
-import { WorkbenchSidebarController } from './core/webviewBridge';
-import { WorkbenchEditorPanel } from './core/workbenchPanel';
+import { WorkbenchEditorPanel, WorkbenchSidebarController } from './host/webviewHostController';
 import {
   applyDerivedHostState,
   createDefaultBootstrapData,
@@ -38,12 +37,15 @@ import { TRAINER_SIDEBAR_VIEW_ID } from './core/constants';
 import {
   buildTrainerRuntimeStatus,
   rehydrateWorkbenchRuntime,
+  shouldAutoStartSidecar,
 } from './core/runtimeRehydration';
 import { createEmptyTrainerStreamingState } from '../../shared/src/protocol';
 import { LocalWorkspaceGateway } from './workspace/localWorkspaceGateway';
 import { RemoteWorkspaceGateway } from './workspace/remoteWorkspaceGateway';
 import type { WorkspaceGateway } from './workspace/workspaceGateway';
-import { PDF_STUDY_VIEW_TYPE, PdfStudyEditorProvider } from './pdf/pdfStudyEditorProvider';
+import { PDF_STUDY_VIEW_TYPE, PdfStudyEditorProvider } from './features/pdf/pdfjsViewer';
+import { createReadinessTransitionWatcher } from './host/sidecarManager';
+import { WorkspaceTrustAndRootsCoordinator } from './host/workspaceTrustAndRoots';
 
 let sidecarManagerRef: SidecarProcessManager | undefined;
 let bootstrapCacheRef: BootstrapSnapshotCache | undefined;
@@ -133,20 +135,9 @@ export async function activate(
     sidecarManager,
     initialRuntimeWorkspace.legacyWorkspaceId,
   );
-  // Overlap the PyInstaller cold start with the rest of activation. Previously
-  // the engine only started after provider restore + the first webview render,
-  // so every window paid the full cold-start latency on top of first paint. The
-  // later rehydration call joins this same ensureRunning() promise.
-  if (vscode.workspace.isTrusted) {
-    outputChannel.appendLine('[sidecar] prewarm requested during activation');
-    void sidecarManager.ensureRunning().then(
-      (status) => outputChannel.appendLine(`[sidecar] prewarm ${status.lifecycle}`),
-      (error) =>
-        outputChannel.appendLine(
-          `[sidecar] prewarm failed: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-    );
-  }
+  // Lazy sidecar startup: keep activation non-blocking and avoid spawning the
+  // Python engine until the learner actually opens a Trainer surface, runs a
+  // Trainer command, or opens a PDF study document.
   const getHostState = (): TrainerHostState => hostState;
   const syncProviderLastTestScope = (): string => {
     const workspaceId = getRuntimeWorkspaceContext({ getHostState }).workspaceId;
@@ -351,11 +342,33 @@ export async function activate(
     workbench: placeholderWorkbench,
   });
 
+  const trustAndRoots = new WorkspaceTrustAndRootsCoordinator();
+
+  const ensureSidecarOnSurfaceOpen = (surface: string): void => {
+    trustAndRoots.markSurfaceOpened();
+    if (!vscode.workspace.isTrusted) {
+      return;
+    }
+    const currentStatus = sidecarManager.getStatus();
+    if (!shouldAutoStartSidecar(currentStatus)) {
+      return;
+    }
+    outputChannel.appendLine(`[sidecar] lazy startup triggered by ${surface}`);
+    void sidecarManager.ensureRunning().catch((error) => {
+      outputChannel.appendLine(
+        `[sidecar] lazy startup failed (${surface}): ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    });
+  };
+
   const workbench = new WorkbenchSidebarController(
     extensionContext,
     registry,
     getHostState,
     outputChannel,
+    () => ensureSidecarOnSurfaceOpen('sidebar'),
   );
   const editorPanel = new WorkbenchEditorPanel(
     extensionContext,
@@ -363,6 +376,7 @@ export async function activate(
     getHostState,
     outputChannel,
     () => workbench.show(),
+    () => ensureSidecarOnSurfaceOpen('editorPanel'),
   );
   // One host facade for commands: sidebar operations stay exactly as before,
   // and the panel-aware operations drive the editor surface. `syncState` and
@@ -521,6 +535,40 @@ export async function activate(
     ),
   );
 
+  // Browser auto-pair ranks sidecars by the window that last had focus. Post
+  // this window's focus to its own sidecar; the browser never sees a token.
+  let hostFocusTimer: ReturnType<typeof setTimeout> | undefined;
+  const postHostFocus = async (): Promise<void> => {
+    const status = sidecarManager.getStatus();
+    if (status.lifecycle !== 'ready' || !status.port) {
+      return;
+    }
+    const workspaceId = getRuntimeWorkspaceContext({ getHostState }).workspaceId;
+    if (!workspaceId) {
+      return;
+    }
+    try {
+      await sidecarClient.postJson(
+        status.port,
+        '/browser/host-focus',
+        { workspace_id: workspaceId },
+        { timeoutMs: 2_000 },
+      );
+    } catch (error) {
+      outputChannel.appendLine(
+        `[browser-capture] host focus was not recorded: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  };
+  const scheduleHostFocus = (): void => {
+    if (hostFocusTimer) {
+      clearTimeout(hostFocusTimer);
+    }
+    hostFocusTimer = setTimeout(() => void postHostFocus(), 80);
+  };
+
   extensionContext.subscriptions.push(
     outputChannel,
     providerStore,
@@ -532,19 +580,105 @@ export async function activate(
     providerStore.onDidChange(() => {
       void syncExtensionState(commandContext);
     }),
-    sidecarManager.onDidChangeStatus((status) => {
-      browserCapture.events.wake();
-      if (status.lifecycle === 'ready') {
-        void rehydrateWorkbenchRuntime(commandContext, {
-          ensureSidecar: false,
+    (() => {
+      const readinessWatcher = createReadinessTransitionWatcher({
+        onBecameReady: async () => {
+          await rehydrateWorkbenchRuntime(commandContext, {
+            ensureSidecar: false,
+            syncWorkbench: true,
+          });
+          scheduleHostFocus();
+        },
+        onOtherStatus: async () => {
+          await syncExtensionState(commandContext);
+        },
+        onError: (error) => {
+          outputChannel.appendLine(
+            `[sidecar] readiness rehydration failed: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+          void syncExtensionState(commandContext);
+        },
+      });
+      return sidecarManager.onDidChangeStatus((status) => {
+        browserCapture.events.wake();
+        readinessWatcher.handleStatus(status);
+      });
+    })(),
+    vscode.workspace.onDidGrantWorkspaceTrust?.(() => {
+      void (async () => {
+        await updateDerivedHostState();
+        const activeSidecarLifecycle = sidecarManager.getStatus().lifecycle;
+        const shouldEnsureSidecar = trustAndRoots.shouldWakeSidecarOnTrustGrant({
+          isVisible: Boolean(workbenchHost.isVisible?.()),
+          sidecarLifecycle: activeSidecarLifecycle,
+        });
+        await rehydrateWorkbenchRuntime(commandContext, {
+          ensureSidecar: shouldEnsureSidecar,
           syncWorkbench: true,
+        });
+        await syncExtensionState(commandContext);
+      })().catch((error: unknown) => {
+        outputChannel.appendLine(
+          `[trust] workspace trust update failed: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      });
+    }),
+    vscode.window.onDidChangeActiveTextEditor((editor) => {
+      const previousWorkspaceFolder = hostState.workspace.workspaceFolder;
+      const previousSessionId = hostState.sessionId;
+      trustGuard.rememberActiveEditor(editor);
+      const immediateWorkspace = trustGuard.getSnapshot();
+      if (
+        immediateWorkspace.workspaceFolder &&
+        immediateWorkspace.workspaceFolder !== previousWorkspaceFolder
+      ) {
+        void invalidateActiveTrainerStreams(commandContext).catch(() => {});
+        const nextFolder = immediateWorkspace.workspaceFolder;
+        hostState = {
+          ...hostState,
+          workspace: immediateWorkspace,
+          sessionId: undefined,
+          streamingState: createEmptyTrainerStreamingState(),
+          bootstrap: createDefaultBootstrapData(
+            immediateWorkspace,
+            providerStore.getConfig(),
+            sidecarManager.getStatus(),
+            resolveHostCommandLanguage(commandContext),
+          ),
+        };
+        syncProviderLastTestScope();
+        void trustAndRoots.enqueueRootSwitch(async ({ isStale }) => {
+          await persistWorkspaceSessionId(extensionContext, previousWorkspaceFolder, previousSessionId);
+          if (isStale()) {
+            return;
+          }
+          const restoredSessionId = getPersistedWorkspaceSessionId(extensionContext, nextFolder);
+          if (restoredSessionId && !isStale()) {
+            hostState = { ...hostState, sessionId: restoredSessionId };
+          }
+          await updateDerivedHostState();
+          if (isStale()) {
+            return;
+          }
+          const activeLifecycle = sidecarManager.getStatus().lifecycle;
+          await rehydrateWorkbenchRuntime(commandContext, {
+            ensureSidecar: Boolean(workbenchHost.isVisible?.()) || activeLifecycle === 'ready',
+            syncWorkbench: true,
+          });
+          await workbench.syncLiveContext();
+        }).catch((error: unknown) => {
+          outputChannel.appendLine(
+            `[workspace] root switch failed: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
         });
         return;
       }
-      void syncExtensionState(commandContext);
-    }),
-    vscode.window.onDidChangeActiveTextEditor((editor) => {
-      trustGuard.rememberActiveEditor(editor);
       scheduleSyncLiveContext(() => {
         const nextWorkspace = trustGuard.getSnapshot();
         hostState = {
@@ -650,8 +784,13 @@ export async function activate(
           await updateDerivedHostState();
         }
 
+        const activeSidecarLifecycle = sidecarManager.getStatus().lifecycle;
+        const shouldEnsureSidecarOnWorkspaceChange =
+          Boolean(workbenchHost.isVisible?.()) ||
+          activeSidecarLifecycle === 'ready' ||
+          activeSidecarLifecycle === 'starting';
         await rehydrateWorkbenchRuntime(commandContext, {
-          ensureSidecar: true,
+          ensureSidecar: shouldEnsureSidecarOnWorkspaceChange,
           syncWorkbench: true,
         });
         await workbench.syncLiveContext();
@@ -713,39 +852,6 @@ export async function activate(
   await restoreProviderModelCache();
   await syncExtensionState(commandContext);
 
-  // Browser auto-pair ranks sidecars by the window that last had focus. Post
-  // this window's focus to its own sidecar; the browser never sees a token.
-  let hostFocusTimer: ReturnType<typeof setTimeout> | undefined;
-  const postHostFocus = async (): Promise<void> => {
-    const status = sidecarManager.getStatus();
-    if (status.lifecycle !== 'ready' || !status.port) {
-      return;
-    }
-    const workspaceId = getRuntimeWorkspaceContext({ getHostState }).workspaceId;
-    if (!workspaceId) {
-      return;
-    }
-    try {
-      await sidecarClient.postJson(
-        status.port,
-        '/browser/host-focus',
-        { workspace_id: workspaceId },
-        { timeoutMs: 2_000 },
-      );
-    } catch (error) {
-      outputChannel.appendLine(
-        `[browser-capture] host focus was not recorded: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    }
-  };
-  const scheduleHostFocus = (): void => {
-    if (hostFocusTimer) {
-      clearTimeout(hostFocusTimer);
-    }
-    hostFocusTimer = setTimeout(() => void postHostFocus(), 80);
-  };
   const windowFocusSubscription = vscode.window.onDidChangeWindowState((state) => {
     if (state.focused) {
       scheduleHostFocus();
@@ -758,46 +864,40 @@ export async function activate(
       }
     },
   });
+  // Do not spawn the sidecar eagerly during activate(); when the sidecar
+  // later becomes ready (via sidebar open, editor panel, PDF viewer, or
+  // command), sidecarManager.onDidChangeStatus rehydrates the runtime and
+  // surfaces any runtime error banner.
   if (vscode.workspace.isTrusted) {
-    void rehydrateWorkbenchRuntime(commandContext, {
-      ensureSidecar: true,
-      syncWorkbench: true,
-    }).then(
-      async () => {
-        void postHostFocus();
-        // Stay quiet on normal startup (zero-workspace, unadmitted folder, or
-        // ready state); surface a startup banner only on genuine runtime errors.
-        const runtimeStatus = buildTrainerRuntimeStatus(commandContext);
-        if (runtimeStatus.tone === 'error') {
-          await workbench.postMessage({
-            type: 'operation/status',
-            payload: {
-              tone: runtimeStatus.tone,
-              message: runtimeStatus.message,
-            },
-          });
-        }
-      },
-      async (error) => {
-        outputChannel.appendLine(
-          `[activation] sidecar startup failed: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-        await syncExtensionState(commandContext);
-        await workbench.postMessage({
-          type: 'operation/status',
-          payload: {
-            tone: 'error',
-            message: hostCommandCopy(
-              resolveHostCommandLanguage(commandContext),
-              'backendFailedToStart',
-              { error: error instanceof Error ? error.message : String(error) },
-            ),
-          },
-        });
-      },
-    );
+    const status = sidecarManager.getStatus();
+    if (status.lifecycle === 'ready') {
+      void rehydrateWorkbenchRuntime(commandContext, {
+        ensureSidecar: false,
+        syncWorkbench: true,
+      }).then(
+        async () => {
+          void postHostFocus();
+          const runtimeStatus = buildTrainerRuntimeStatus(commandContext);
+          if (runtimeStatus.tone === 'error') {
+            await workbench.postMessage({
+              type: 'operation/status',
+              payload: {
+                tone: runtimeStatus.tone,
+                message: runtimeStatus.message,
+              },
+            });
+          }
+        },
+        async (error) => {
+          outputChannel.appendLine(
+            `[activation] runtime rehydration failed: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+          await syncExtensionState(commandContext);
+        },
+      );
+    }
   }
 
   return {

@@ -30,13 +30,13 @@ from ...core.workspace_snapshot_overlay import (
     live_task_training_concepts,
     live_training_lane_copy,
 )
+from ...features.workspace.classifier import (
+    is_code_like_current_file,
+    is_code_like_entry_point,
+)
 from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
 from ...llm.turn_grounding import (
     looks_like_narration_opening,
-)
-from ...workspace.classifier import (
-    is_code_like_current_file,
-    is_code_like_entry_point,
 )
 from .._helpers import (
     contains_cjk_text,

@@ -1,15 +1,15 @@
 /**
- * Real library folders — the webview side of the `/library/groups` contract.
+ * Real library folders — the webview side of the `/v1/library/groups` contract.
  *
  * The Library's organizational model is the existing resource
  * `collection_path` (relative to the managed library root). The groups
  * endpoint exposes that same space as real folders, including folders that
  * hold no resource yet, plus a per-folder resource count:
  *
- *   GET    /library/groups                 -> folders (tree)
- *   POST   /library/groups        { path } -> create one folder
- *   POST   /library/groups/rename { path, new_path }
- *   DELETE /library/groups        { path } -> move the folder to the trash
+ *   GET    /v1/library/groups                 -> folders (tree)
+ *   POST   /v1/library/groups        { path } -> create one folder
+ *   POST   /v1/library/groups/rename { path, new_path }
+ *   DELETE /v1/library/groups        { path } -> move the folder to the trash
  *
  * Wire tolerance: the sidecar is the only writer, but a folder tree is easy to
  * shape differently (`groups`/`folders`/`nodes`, `path`/`group_path`,
@@ -195,7 +195,7 @@ function collectFolderNodes(
   }
 }
 
-/** Parse a `/library/groups` payload (or a bare array) into a folder tree. */
+/** Parse a `/v1/library/groups` payload (or a bare array) into a folder tree. */
 export function parseLibraryFolderTree(payload: unknown): LibraryFolderNode[] {
   const record = readRecord(payload);
   const list =

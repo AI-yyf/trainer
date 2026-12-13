@@ -45,7 +45,13 @@ export function isLibraryMutatingActivity(
   if (!normalized) {
     return false;
   }
-  if (normalized === 'library_write' || normalized === 'library_exec') {
+  if (
+    normalized === 'library_write' ||
+    normalized === 'library_organize' ||
+    normalized === 'save_lecture_note' ||
+    normalized === 'library_exec' ||
+    normalized === 'generate_image'
+  ) {
     return true;
   }
   const argRecord = asToolResultRecord(args);
@@ -76,7 +82,7 @@ export function noteResourceOrganizationToolResult(
   }
   const isOrganizeResult =
     normalizedName === 'organize_resources' ||
-    (normalizedName === 'library_write' &&
+    ((normalizedName === 'library_write' || normalizedName === 'library_organize') &&
       (String(record.action ?? '').trim().toLowerCase() === 'organize' ||
         (!record.action && record.requires_confirmation === true)));
   if (!isOrganizeResult) {

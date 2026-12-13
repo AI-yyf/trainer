@@ -157,6 +157,16 @@ export function extractSessionPayload(payload: unknown): ResourceComposerSession
   }
 
   const asRecord = payload as Record<string, unknown>;
+  const rawTeachingStyle = asRecord.teachingStyle;
+  const normalizedTeachingStyle =
+    rawTeachingStyle === 'auto' ||
+    rawTeachingStyle === 'guided' ||
+    rawTeachingStyle === 'concept-first' ||
+    rawTeachingStyle === 'hands-on' ||
+    rawTeachingStyle === 'challenging'
+      ? rawTeachingStyle
+      : undefined;
+  const extractedGoals = extractGoals(asRecord.goals);
   const coachDefaultsRecord =
     asRecord.coachDefaults && typeof asRecord.coachDefaults === 'object'
       ? (asRecord.coachDefaults as Record<string, unknown>)
@@ -182,6 +192,7 @@ export function extractSessionPayload(payload: unknown): ResourceComposerSession
       asRecord.intentSource === 'none'
         ? (asRecord.intentSource as SessionMessagePayload['intentSource'])
         : undefined,
+    goals: extractedGoals,
     formalPlanMutation:
       asRecord.formalPlanMutation === true ? true : undefined,
     activeView:
@@ -220,11 +231,20 @@ export function extractSessionPayload(payload: unknown): ResourceComposerSession
       asRecord.answerMode === 'direct'
         ? asRecord.answerMode
         : undefined,
+    closedBookAssessment:
+      typeof asRecord.closedBookAssessment === 'boolean'
+        ? asRecord.closedBookAssessment
+        : undefined,
+    assessmentRevealedAnswer:
+      typeof asRecord.assessmentRevealedAnswer === 'boolean'
+        ? asRecord.assessmentRevealedAnswer
+        : undefined,
     goalMode: asRecord.goalMode === true ? true : undefined,
     goalText:
       typeof asRecord.goalText === 'string' && asRecord.goalText.trim()
         ? asRecord.goalText.trim()
         : undefined,
+    teachingStyle: normalizedTeachingStyle,
     coachDefaults: coachDefaultsRecord
       ? {
           memoryScope:

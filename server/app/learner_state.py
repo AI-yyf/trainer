@@ -21,14 +21,14 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from .core.models import GoalSession, MemorySnapshot, UserProfile, utc_now_iso
-from .memory.proactive_review import derive_review_budget
+from .features.learning.memory.proactive_review import derive_review_budget
 
 if TYPE_CHECKING:
-    from .db.repository import TrainerRepository
-    from .goal.service import GoalService
-    from .memory.service import MemoryService
-    from .training.attempt_store import AttemptStore
-    from .training.evidence import UnifiedEvidence
+    from .features.learning.goal.service import GoalService
+    from .features.learning.memory.service import MemoryService
+    from .features.learning.training.attempt_store import AttemptStore
+    from .features.learning.training.evidence import UnifiedEvidence
+    from .features.repository import TrainerRepository
 
 FactConfidence = Literal["known", "unknown", "insufficient_evidence"]
 
@@ -146,7 +146,7 @@ def collect_unified_evidence(
     # Imported lazily: training.evidence reaches training.handoff, which is
     # imported by memory.service; importing it at module load creates a cycle
     # in the bundled sidecar.
-    from .training.evidence import (
+    from .features.learning.training.evidence import (
         evidence_from_attempt,
         evidence_from_handoff,
         evidence_from_memory,

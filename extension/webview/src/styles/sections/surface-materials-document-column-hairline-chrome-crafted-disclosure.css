@@ -138,13 +138,6 @@ details[open] > :not(summary) {
   padding-top: 6px;
 }
 
-.settings-section--summary > .collapsible-block > summary {
-  min-height: 28px;
-  padding: var(--space-1) 0;
-  color: var(--fg-muted);
-  font-size: var(--trainer-font-3xs);
-}
-
 .composer-shell--quiet .composer-secondary-button {
   border-color: transparent;
   background: transparent;
@@ -500,5 +493,4 @@ details[open] > :not(summary) {
   font-size: var(--trainer-font-2xs);
   text-align: center;
 }
-
 

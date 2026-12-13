@@ -6,6 +6,7 @@ import { trainerCommands } from "../../../../../../shared/src/commands";
 import { resolveCopy as resolveWorkbenchCopy } from "../../../lib/i18n/copy";
 import { REMOTE_SUPPORT_COPY,remoteSupportStateView } from "../../../lib/i18n/segments/remoteSupportCopy";
 import { postMessage as postWebviewMessage } from "../../../lib/vscode";
+import { useWorkbenchState } from "../../../app/useWorkbenchState";
 import { WorkspaceAuthoritySummary } from "../../coach/parts/WorkspaceAuthoritySummary";
 import { ActionButton } from "../../common/ActionButton";
 import { FileIcon, RefreshIcon, RemoteIcon, UploadIcon } from "../../icons";
@@ -17,6 +18,17 @@ import {
 import { settingsText } from "../settingsText";
 import type { CoachSettingsSheetController } from "../useCoachSettingsSheetController";
 import { WorkspaceRootRecoveryPanel } from "../WorkspaceRootRecoveryPanel";
+
+const KERNEL_UNAVAILABLE_COPY: Record<string, string> = {
+  "zh-CN": "当前系统暂不支持内核级隔离执行环境（如 Windows），脚本运行已自动禁用以保障安全；资料阅读、笔记整理与项目测试检查仍可正常使用。",
+  "en-US": "OS kernel isolation is unavailable on this platform (such as Windows), so script execution is safely disabled; reading, notes, and project checks work normally.",
+  "es-ES": "El aislamiento del núcleo no está disponible en esta plataforma (como Windows), por lo que la ejecución de scripts está desactivada; la lectura y comprobaciones funcionan con normalidad.",
+  "fr-FR": "L'isolation au niveau du noyau n'est pas disponible sur ce système (comme Windows), l'exécution de scripts est désactivée ; la lecture et les vérifications restent disponibles.",
+  "de-DE": "Kernel-Isolation ist auf dieser Plattform (etwa Windows) nicht verfügbar; Skriptausführung ist deaktiviert, Lesen, Notizen und Projektprüfungen funktionieren wie gewohnt.",
+  "ja-JP": "この環境（Windows など）では OS カーネル分離を利用できないためスクリプト実行は無効化されています。資料閲覧・ノート・プロジェクト検証は通常どおり利用できます。",
+  "ko-KR": "현재 운영체제(Windows 등)에서는 커널 격리 실행을 지원하지 않아 스크립트 실행이 안전하게 비활성화되어 있으며, 자료 열람·노트·프로젝트 검사는 정상 작동합니다.",
+  "pt-BR": "O isolamento de núcleo não está disponível nesta plataforma (como Windows), portanto a execução de scripts fica desativada; leitura, notas e verificações funcionam normalmente.",
+};
 
 interface WorkspaceSettingsSectionProps {
   controller: CoachSettingsSheetController;
@@ -48,6 +60,19 @@ export function WorkspaceSettingsSection({ controller }: WorkspaceSettingsSectio
     managedDataUnderRoot,
     addedProjectRows,
   } = controller;
+  const capabilitySummary = useWorkbenchState((state) => state.data.memory.sandboxState?.capabilitySummary);
+  const skillRuntime =
+    capabilitySummary && typeof capabilitySummary.skill_runtime_status === "object"
+      ? (capabilitySummary.skill_runtime_status as Record<string, unknown>)
+      : undefined;
+  const execCapability =
+    capabilitySummary && typeof capabilitySummary.library_exec_status === "object"
+      ? (capabilitySummary.library_exec_status as Record<string, unknown>)
+      : undefined;
+  const kernelSandboxUnavailable =
+    skillRuntime?.reason_code === "kernel_sandbox_unavailable" ||
+    execCapability?.reason_code === "kernel_sandbox_unavailable";
+
   return (
     <>
           <header className="settings-section-head">
@@ -281,6 +306,14 @@ export function WorkspaceSettingsSection({ controller }: WorkspaceSettingsSectio
                       onClick={onRefreshWorkspaceAuthority}
                     />
                   </div>
+                  {kernelSandboxUnavailable ? (
+                    <p
+                      className="settings-sheet__note settings-sheet__note--compact"
+                      data-testid="settings-kernel-sandbox-unavailable"
+                    >
+                      {KERNEL_UNAVAILABLE_COPY[language] ?? KERNEL_UNAVAILABLE_COPY["en-US"]}
+                    </p>
+                  ) : null}
                   {workspaceAuthority ? (
                     <WorkspaceAuthoritySummary
                       language={language}

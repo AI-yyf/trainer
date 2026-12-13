@@ -347,6 +347,11 @@ async def _try_provider_photorealistic_image(
     parsed = urlparse(base_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return None
+    # Only probe /images/generations when pointing at official OpenAI or when an explicit image model is set.
+    configured_image_model = str(getattr(config, "image_model", "") or "").strip()
+    is_official_openai = parsed.netloc.lower() in {"api.openai.com", "openai.com"}
+    if not is_official_openai and not configured_image_model:
+        return None
     normalized_base = base_url
     if not parsed.path.rstrip("/").lower().endswith("/v1") and parsed.path.rstrip("/") in {"", "/"}:
         normalized_base = f"{base_url}/v1"
@@ -365,7 +370,7 @@ async def _try_provider_photorealistic_image(
 
     # gpt-image-1 always returns b64_json and rejects `response_format` with HTTP 400.
     payload = {
-        "model": "gpt-image-1",
+        "model": configured_image_model or "gpt-image-1",
         "prompt": prompt[:2000],
         "size": size,
         "n": 1,
@@ -478,6 +483,17 @@ async def generate_pedagogical_image(
             "error": "missing_prompt",
             "detail": "generate_image requires a visual description prompt.",
         }
+    extra = getattr(context, "extra", None)
+    if (
+        isinstance(extra, dict)
+        and extra.get("closed_book_assessment") is True
+        and extra.get("assessment_revealed_answer") is not True
+    ):
+        return {
+            "ok": False,
+            "error": "closed_book_library_mutation_blocked",
+            "detail": "generate_image is disabled during an active closed-book recall turn before reveal.",
+        }
     clean_style = str(style or "diagram").strip().lower()
     if clean_style not in _STYLE_LABELS:
         clean_style = "diagram"
@@ -552,6 +568,13 @@ async def generate_pedagogical_image(
             lib_file = lib_dir / filename
             lib_file.write_bytes(image_bytes)
             library_path = f"{rel_folder}/{filename}"
+            resource_service = getattr(runtime, "resource_service", None)
+            invalidate_fn = getattr(resource_service, "invalidate_search_cache", None)
+            if callable(invalidate_fn):
+                try:
+                    invalidate_fn(workspace_id)
+                except Exception as exc:
+                    logger.debug("Search cache invalidation skipped after image save: %s", exc)
 
     if runtime is not None and hasattr(runtime, "generated_images"):
         runtime.generated_images[image_id] = {

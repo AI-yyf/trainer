@@ -47,15 +47,15 @@ def test_resource_delete_rejects_unsafe_ids_and_hides_missing_resource_details(t
     workspace_id = "workspace-resource-delete-errors"
     with build_client(tmp_path) as client:
         blank = client.post(
-            "/resource/delete",
+            "/v1/library/resources/delete",
             json={"workspace_id": workspace_id, "resource_id": "   "},
         )
         unsafe = client.post(
-            "/resource/delete",
+            "/v1/library/resources/delete",
             json={"workspace_id": workspace_id, "resource_id": "../private/path"},
         )
         missing = client.post(
-            "/resource/delete",
+            "/v1/library/resources/delete",
             json={"workspace_id": workspace_id, "resource_id": "resource-not-present"},
         )
 

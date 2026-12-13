@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.models import EvaluateCurrentFileRequest, EvaluateSnippetRequest
 from app.core.models import TaskSpec as ApiTaskSpec
-from app.evaluator import (
+from app.features.learning.training.specs import TaskSpecGenerator, TaskSpecificationRequest
+from app.features.verify import (
     CheckResult,
     CheckStatus,
     EvaluationPipeline,
@@ -24,10 +25,9 @@ from app.evaluator import (
     EvaluatorService,
     SemanticReview,
 )
-from app.evaluator.models import CheckCommand
-from app.evaluator.models import EvaluationReport as LaneEvaluationReport
-from app.evaluator.service import SubprocessCommandRunner
-from app.training.specs import TaskSpecGenerator, TaskSpecificationRequest
+from app.features.verify.models import CheckCommand
+from app.features.verify.models import EvaluationReport as LaneEvaluationReport
+from app.features.verify.service import SubprocessCommandRunner
 
 
 class FakeRunner:
@@ -95,9 +95,9 @@ class EvaluatorTests(unittest.TestCase):
             )
 
             with (
-                patch("app.evaluator.service.shutil.which", return_value=None),
-                patch("app.evaluator.service.sys.executable", str(runtime_python)),
-                patch("app.evaluator.service.subprocess.run", return_value=completed) as mock_run,
+                patch("app.features.verify.service.shutil.which", return_value=None),
+                patch("app.features.verify.service.sys.executable", str(runtime_python)),
+                patch("app.features.verify.service.subprocess.run", return_value=completed) as mock_run,
             ):
                 result = SubprocessCommandRunner().run(command)
 
@@ -117,9 +117,9 @@ class EvaluatorTests(unittest.TestCase):
             command = CheckCommand(name="pytest", argv=["pytest"], cwd=".")
 
             with (
-                patch("app.evaluator.service.shutil.which", return_value=None),
-                patch("app.evaluator.service.sys.executable", str(runtime_python)),
-                patch("app.evaluator.service.subprocess.run") as mock_run,
+                patch("app.features.verify.service.shutil.which", return_value=None),
+                patch("app.features.verify.service.sys.executable", str(runtime_python)),
+                patch("app.features.verify.service.subprocess.run") as mock_run,
             ):
                 result = SubprocessCommandRunner().run(command)
 
@@ -133,8 +133,8 @@ class EvaluatorTests(unittest.TestCase):
         completed = CompletedProcess(command.argv, 0, stdout=None, stderr=None)
 
         with (
-            patch("app.evaluator.service.shutil.which", return_value="ruff"),
-            patch("app.evaluator.service.subprocess.run", return_value=completed) as mock_run,
+            patch("app.features.verify.service.shutil.which", return_value="ruff"),
+            patch("app.features.verify.service.subprocess.run", return_value=completed) as mock_run,
         ):
             result = SubprocessCommandRunner().run(command)
 
@@ -150,8 +150,8 @@ class EvaluatorTests(unittest.TestCase):
         timeout = TimeoutExpired(command.argv, 60, output=b"partial", stderr=b"still running")
 
         with (
-            patch("app.evaluator.service.shutil.which", return_value="pytest"),
-            patch("app.evaluator.service.subprocess.run", side_effect=timeout),
+            patch("app.features.verify.service.shutil.which", return_value="pytest"),
+            patch("app.features.verify.service.subprocess.run", side_effect=timeout),
         ):
             result = SubprocessCommandRunner().run(command)
 
@@ -166,8 +166,8 @@ class EvaluatorTests(unittest.TestCase):
         completed = CompletedProcess(command.argv, 5, stdout="no tests ran in 0.01s\n", stderr="")
 
         with (
-            patch("app.evaluator.service.shutil.which", return_value="pytest"),
-            patch("app.evaluator.service.subprocess.run", return_value=completed),
+            patch("app.features.verify.service.shutil.which", return_value="pytest"),
+            patch("app.features.verify.service.subprocess.run", return_value=completed),
         ):
             result = SubprocessCommandRunner().run(command)
 
@@ -180,8 +180,8 @@ class EvaluatorTests(unittest.TestCase):
         completed = CompletedProcess(command.argv, 1, stdout="1 failed in 0.01s\n", stderr="")
 
         with (
-            patch("app.evaluator.service.shutil.which", return_value="pytest"),
-            patch("app.evaluator.service.subprocess.run", return_value=completed),
+            patch("app.features.verify.service.shutil.which", return_value="pytest"),
+            patch("app.features.verify.service.subprocess.run", return_value=completed),
         ):
             result = SubprocessCommandRunner().run(command)
 
@@ -198,8 +198,8 @@ class EvaluatorTests(unittest.TestCase):
         )
 
         with (
-            patch("app.evaluator.service.shutil.which", return_value="pyright"),
-            patch("app.evaluator.service.subprocess.run", return_value=completed),
+            patch("app.features.verify.service.shutil.which", return_value="pyright"),
+            patch("app.features.verify.service.subprocess.run", return_value=completed),
         ):
             result = SubprocessCommandRunner().run(command)
 
@@ -213,8 +213,8 @@ class EvaluatorTests(unittest.TestCase):
         )
 
         with (
-            patch("app.evaluator.service.shutil.which", return_value="pytest"),
-            patch("app.evaluator.service.subprocess.run", return_value=completed),
+            patch("app.features.verify.service.shutil.which", return_value="pytest"),
+            patch("app.features.verify.service.subprocess.run", return_value=completed),
         ):
             result = SubprocessCommandRunner().run(command)
 
@@ -768,7 +768,7 @@ class TestEvaluatorPerformanceInvariants(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        from app.evaluator.check_cache import CHECK_RESULT_CACHE
+        from app.features.verify.check_cache import CHECK_RESULT_CACHE
 
         CHECK_RESULT_CACHE.clear()
         self.addCleanup(CHECK_RESULT_CACHE.clear)
@@ -781,15 +781,15 @@ class TestEvaluatorPerformanceInvariants(unittest.TestCase):
         on, and every test would still pass — while the suite went from two
         minutes back to spawning real pyright for hundreds of fixtures.
         """
-        from app.evaluator import service as evaluator_service
+        from app.features.verify import pipeline as evaluator_pipeline
 
         sentinel = FakeRunner({CheckStatus.PASSED: CheckStatus.PASSED})
-        original = evaluator_service.default_command_runner
-        evaluator_service.default_command_runner = lambda: sentinel
+        original = evaluator_pipeline.default_command_runner
+        evaluator_pipeline.default_command_runner = lambda: sentinel
         try:
             pipeline = EvaluationPipeline()
         finally:
-            evaluator_service.default_command_runner = original
+            evaluator_pipeline.default_command_runner = original
         self.assertIs(pipeline._runner, sentinel)  # noqa: SLF001
 
     def test_external_tools_run_concurrently_not_in_series(self) -> None:
@@ -878,7 +878,7 @@ class TestEvaluatorPerformanceInvariants(unittest.TestCase):
         reaching the eviction together pop the final entry and the second
         `popitem` raises, turning a verification the user asked for into a 500.
         """
-        from app.evaluator.check_cache import CheckResultCache
+        from app.features.verify.check_cache import CheckResultCache
 
         cache = CheckResultCache(max_entries=8)
         sandbox = tempfile.mkdtemp()

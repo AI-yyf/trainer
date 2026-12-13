@@ -1030,7 +1030,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
   };
 
   // ------------------------------------------------------ real library folders
-  // Finder logic: `/library/groups` folders merge seamlessly into the single
+  // Finder logic: `/v1/library/groups` folders merge seamlessly into the single
   // resource tree above, quiet-loading on mount so empty folders and nested
   // subfolders behave natively without a separate folder drawer or blocking error.
   const loadLibraryFolders = (options?: { quiet?: boolean }) => {

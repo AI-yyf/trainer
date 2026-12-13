@@ -69,6 +69,7 @@ export function noteRequestedWorkspaceFileToolResult(
   if (
     name !== 'project_read' &&
     name !== 'library_write' &&
+    name !== 'library_organize' &&
     name !== 'read_workspace_file' &&
     name !== 'import_workspace_file'
   ) {
@@ -226,7 +227,11 @@ export async function buildWorkspaceFileSnapshot(
       return { is_remote: true, root_uri: folder.uri.toString(), files: [], contents: {} };
     }
   } else {
-    listed = await vscode.workspace.findFiles(INCLUDE_GLOB, EXCLUDE_GLOB, listLimit);
+    const pattern =
+      typeof vscode.RelativePattern === 'function'
+        ? new vscode.RelativePattern(folder, INCLUDE_GLOB)
+        : INCLUDE_GLOB;
+    listed = await vscode.workspace.findFiles(pattern, EXCLUDE_GLOB, listLimit);
   }
 
   const files: Array<{ path: string; size?: number }> = [];

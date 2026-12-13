@@ -22,55 +22,52 @@ from typing import Any
 import pytest
 
 from app.core.models import MemorySnapshot, TurnRequest, UserProfile
-from app.llm.agent_tool_context import _build_agent_tool_context_extra
-from app.llm.prompts import _build_learner_context_block, build_coaching_messages
-from app.llm.tools import ToolContext, ToolRegistry, build_default_tool_registry
-from app.pedagogy.service import PedagogyService
-from app.pedagogy.turn_decision import (
+from app.features.learning.pedagogy.service import PedagogyService
+from app.features.learning.pedagogy.turn_decision import (
     TurnFacts,
     decide_turn,
     resolve_teaching_depth,
     resolve_teaching_depth_skill_state,
 )
-from app.resources.models import ResourceChunk, ResourceKind
-from app.resources.models import ResourceRecord as RegistryResourceRecord
-from app.training.card_request import message_requests_rubric_review
+from app.features.learning.training.card_request import message_requests_rubric_review
+from app.features.library.resources.models import ResourceChunk, ResourceKind
+from app.features.library.resources.models import ResourceRecord as RegistryResourceRecord
+from app.llm.agent_tool_context import _build_agent_tool_context_extra
+from app.llm.prompts import _build_learner_context_block, build_coaching_messages
+from app.llm.tools import ToolContext, ToolRegistry, build_default_tool_registry
 
 # ---------------------------------------------------------------------------
 # Restored from test_teaching_depth.py (commit df0a3e2a^)
 # ---------------------------------------------------------------------------
 
 
-def test_direct_answer_request_overrides_to_level_zero() -> None:
-    for message in (
-        "直接告诉我答案，别问我问题。",
-        "Just tell me the answer, no exercises please.",
-        "把代码直接给我。",
-    ):
-        decision = resolve_teaching_depth(
-            message=message,
-            skill_state="repeat_verified",
-        )
-        assert decision.level == 0, message
-        assert decision.direct_answer_override is True
-        assert decision.offer_light_practice is False
-        assert any("direct_answer_request" in item for item in decision.evidence)
+def test_direct_answer_mode_overrides_to_level_zero() -> None:
+    decision = resolve_teaching_depth(
+        message="请解释一下",
+        skill_state="repeat_verified",
+        answer_mode="direct",
+    )
+    assert decision.level == 0
+    assert decision.direct_answer_override is True
+    assert decision.offer_light_practice is False
+    assert "direct_answer_mode" in decision.evidence
 
 
 def test_urgent_rescue_is_fix_first_with_optional_practice_offer() -> None:
-    for message in (
-        "线上服务挂了，赶紧帮我定位这个报错！",
-        "Urgent: production is down, help me debug this stack trace now.",
+    for kwargs in (
+        {"affect_urgency": "high", "needs_rescue": False},
+        {"affect_urgency": None, "needs_rescue": True},
     ):
         decision = resolve_teaching_depth(
-            message=message,
+            message="Trace failure context",
             skill_state="independent",
+            **kwargs,
         )
-        assert decision.level == 0, message
+        assert decision.level == 0
         assert decision.direct_answer_override is False, (
             "rescue asks to fix, not to be told the answer"
         )
-        assert decision.offer_light_practice is True, message
+        assert decision.offer_light_practice is True
         assert any("urgent_rescue" in item for item in decision.evidence)
 
 
@@ -95,16 +92,19 @@ def test_skill_ladder_maps_to_depth_levels(skill_state: str | None, expected_lev
     assert decision.offer_light_practice is False
 
 
-def test_definition_question_is_capped_even_for_strong_learners() -> None:
+def test_natural_language_depth_cues_do_not_hijack_skill_ladder() -> None:
     for message in (
         "什么是装饰器？",
-        "What is a decorator? Just a quick definition.",
+        "直接告诉我答案",
+        "线上服务挂了",
+        "What is a decorator?",
+        "Just tell me the answer",
     ):
         decision = resolve_teaching_depth(
             message=message,
             skill_state="repeat_verified",
         )
-        assert decision.level <= 1, message
+        assert decision.level == 5, message
         assert decision.direct_answer_override is False
 
 
@@ -119,7 +119,11 @@ def test_high_independent_skill_without_cues_stays_on_the_ladder() -> None:
 
 def test_decide_teaching_surfaces_depth_fields() -> None:
     service = PedagogyService()
-    request = TurnRequest(message="直接告诉我这个报错是什么意思。", current_file=None)
+    request = TurnRequest(
+        message="这个报错是什么意思。",
+        current_file=None,
+        answer_mode="direct",
+    )
     learner_state = service.infer_learner_state(
         request=request,
         profile=UserProfile(),
@@ -270,8 +274,9 @@ def test_direct_answer_request_suppresses_question_exercise_and_plan() -> None:
 
     service = PedagogyService()
     request = TurnRequest(
-        message="直接告诉我答案，别反问：Python 元组里的列表为什么还能修改？",
+        message="Python 元组里的列表为什么还能修改？",
         intent="coach",
+        answer_mode="direct",
     )
     profile = UserProfile(long_term_goal="Build reliable distributed systems")
     memory = MemorySnapshot()
@@ -292,13 +297,37 @@ def test_direct_answer_request_suppresses_question_exercise_and_plan() -> None:
 
 
 def test_central_decision_direct_answer_has_no_formal_actions() -> None:
-    decision = decide_turn(TurnFacts(message="直接告诉我答案，别反问。"))
+    decision = decide_turn(TurnFacts(message="回答我这个问题。", answer_mode="direct"))
     assert decision.mode == "direct_answer"
     assert decision.confidence == "known"
     assert decision.allow_question is False
     assert decision.allow_formal_task is False
     assert decision.allow_formal_plan is False
     assert decision.allow_review is False
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "直接告诉我答案，把代码给我",
+        "给我出一个练习，带我练",
+        "制定学习计划",
+        "考考我，帮我复习",
+        "テストして",
+        "연습 문제 내줘",
+        "Créer un plan d'apprentissage",
+        "Erstelle mir einen Lernplan",
+        "Crie um plano de estudos",
+        "Hazme un examen de repaso",
+    ],
+)
+def test_turn_decision_remains_identical_across_all_8_locales_without_explicit_ui_state(phrase: str) -> None:
+    decision = decide_turn(TurnFacts(message=phrase, answer_mode="guided", intent_source="inferred"))
+    assert decision.mode == "teach"
+    assert decision.allow_formal_task is False
+    assert decision.allow_formal_plan is False
+    assert decision.allow_review is False
+    assert decision.closed_book_assessment is False
 
 
 def test_inferred_task_intent_cannot_start_formal_practice() -> None:
@@ -344,9 +373,9 @@ def test_proactive_review_does_not_interrupt_a_blocked_activity() -> None:
             activity_in_progress=True,
         )
     )
-    assert decision.mode == "chat"
+    assert decision.mode == "teach"
     assert decision.allow_review is False
-    assert decision.evidence[-1] == "turn_context:unknown"
+    assert decision.may_interrupt is False
 
 
 def test_due_review_can_be_offered_when_not_blocked() -> None:
@@ -362,13 +391,19 @@ def test_due_review_can_be_offered_when_not_blocked() -> None:
     assert decision.may_interrupt is True
 
 
-def test_unknown_turn_stays_conversational_and_does_not_invent_mastery() -> None:
-    decision = decide_turn(TurnFacts(message="I have been thinking about this."))
-    assert decision.mode == "chat"
-    assert decision.source == "unknown"
-    assert decision.confidence == "unknown"
-    assert decision.allow_formal_task is False
-    assert decision.allow_formal_plan is False
+def test_empty_turn_stays_chat_unknown_and_non_smalltalk_stays_free_of_formal_state() -> None:
+    empty_turn = decide_turn(TurnFacts(message=""))
+    assert empty_turn.mode == "chat"
+    assert empty_turn.source == "unknown"
+    assert empty_turn.confidence == "unknown"
+    assert empty_turn.allow_formal_task is False
+    assert empty_turn.allow_formal_plan is False
+
+    free_turn = decide_turn(TurnFacts(message="I have been thinking about this."))
+    assert free_turn.mode == "teach"
+    assert free_turn.allow_formal_task is False
+    assert free_turn.allow_formal_plan is False
+    assert free_turn.allow_review is False
 
 
 def test_needs_rescue_is_fix_first_without_formal_task() -> None:

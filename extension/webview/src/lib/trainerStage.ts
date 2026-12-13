@@ -120,16 +120,24 @@ const STAGE_COPY: Record<ComposerLanguage, StageCopy> = {
 };
 
 const TOOL_STAGES: Record<string, TrainerStageKind> = {
-  // 8 dual-domain orthogonal primitives (Trainer 2.0)
+  // Canonical 15 Trainer tools
   project_read: "retrieve",
   project_verify: "retrieve",
   library_read: "retrieve",
   library_write: "organize",
   library_exec: "organize",
+  library_organize: "organize",
   web_fetch: "retrieve",
   learning_inspect: "retrieve",
+  record_learning_note: "organize",
+  save_lecture_note: "organize",
+  save_formal_plan: "finalize",
+  manage_learning_task: "finalize",
+  remember_personal_memory: "organize",
+  invoke_skill: "reason",
+  generate_image: "finalize",
+  // Legacy alias & transcript compatibility
   learning_action: "finalize",
-  // Legacy transcript compatibility
   search_resources: "retrieve",
   list_resources: "retrieve",
   read_resource_excerpt: "retrieve",
@@ -146,7 +154,6 @@ const TOOL_STAGES: Record<string, TrainerStageKind> = {
   fetch_web_page: "retrieve",
   list_library_folders: "retrieve",
   list_skills: "retrieve",
-  invoke_skill: "reason",
   inspect_current_file: "retrieve",
   recall_memory: "retrieve",
   inspect_plan: "retrieve",
@@ -165,14 +172,10 @@ const TOOL_STAGES: Record<string, TrainerStageKind> = {
   refresh_resource_index: "organize",
   write_sandbox_file: "organize",
   index_sandbox_file: "organize",
-  save_lecture_note: "organize",
-  record_learning_note: "organize",
-  generate_image: "finalize",
   generate_training_card: "cards",
   generate_cards: "cards",
   card_generation: "cards",
   coach_finalize: "finalize",
-  save_formal_plan: "finalize",
   specify_task: "finalize",
   next_task: "finalize",
 };

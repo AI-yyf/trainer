@@ -26,14 +26,14 @@ from ...core.models import (
 from ...core.workspace_live_identity import (
     live_training_why_this_card,
 )
-from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
-from ...llm.prompts import infer_learner_signal as infer_message_learner_signal
-from ...workspace.classifier import (
+from ...features.workspace.classifier import (
     is_code_like_current_file,
 )
-from ...workspace.provisioning import (
+from ...features.workspace.provisioning import (
     ProjectProvisioningIntegrityError,
 )
+from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
+from ...llm.prompts import infer_learner_signal as infer_message_learner_signal
 from .._helpers import (
     localized_text,
     prefers_chinese,
@@ -916,25 +916,9 @@ def infer_learner_signal(
 
 
 def message_requests_project_sourcing(message: str | None) -> bool:
-    lowered = " ".join(str(message or "").casefold().split())
-    return any(
-        marker in lowered
-        for marker in (
-            "public project source",
-            "source project",
-            "reference repo",
-            "reference repository",
-            "reference project",
-            "training repo",
-            "training repository",
-            "find a repo",
-            "\u516c\u5f00\u9879\u76ee",
-            "\u627e\u9879\u76ee",
-            "\u627e\u4ee3\u7801\u5e93",
-            "\u627e\u53c2\u8003\u5b9e\u73b0",
-            "\u9002\u5408\u8bad\u7ec3\u7684\u9879\u76ee",
-        )
-    )
+    """Explicit slash command or structured signal only; no keyword hijacking."""
+    _ = message
+    return False
 
 
 def infer_coaching_scenario(
@@ -952,11 +936,11 @@ def infer_coaching_scenario(
             return "task"
         if request.intent == "next_task":
             return "next_task"
+        if request.intent == "resources":
+            return "resources"
 
     if evaluation_summary:
         return "review"
-    if message_requests_project_sourcing(request.message):
-        return "project_sourcing"
     current_file = normalize_current_file_payload(getattr(request, "current_file", None))
     inferred = infer_message_coaching_scenario(
         request.message,

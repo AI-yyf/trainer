@@ -15,13 +15,21 @@
   "extensionKind": [
     "ui"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Local read-only PDF study viewing and onboarding guidance work in untrusted workspaces; sidecar execution and workspace verification require workspace trust."
+    }
+  },
   "categories": [
     "Other",
     "Testing",
     "Education"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onView:trainer.sidebar",
+    "onCustomEditor:trainer.pdfViewer",
+    "onUri"
   ],
   "main": "./dist/extension/src/extension.js",
   "contributes": {
@@ -273,18 +281,6 @@
       {
         "command": "trainer.browserCapture.revokePairing",
         "title": "Trainer: Revoke Browser Pairing"
-      },
-      {
-        "command": "trainer.browser.openLoginProfile",
-        "title": "Trainer: Open Built-in Browser to Sign In"
-      },
-      {
-        "command": "trainer.browser.importCookies",
-        "title": "Trainer: Import Login Cookies"
-      },
-      {
-        "command": "trainer.browser.clearCookies",
-        "title": "Trainer: Clear Login Cookies"
       },
       {
         "command": "trainer.chat.export",
@@ -597,14 +593,6 @@
           "when": "false"
         },
         {
-          "command": "trainer.browser.openLoginProfile",
-          "when": "false"
-        },
-        {
-          "command": "trainer.browser.clearCookies",
-          "when": "false"
-        },
-        {
           "command": "trainer.chat.export",
           "when": "false"
         },
@@ -695,7 +683,7 @@
             "filenamePattern": "*.pdf"
           }
         ],
-        "priority": "default"
+        "priority": "option"
       }
     ]
   },
@@ -710,7 +698,7 @@
     "build:remote-companion": "node ./node_modules/typescript/bin/tsc -p ../remote-extension/tsconfig.json",
     "package:remote-companion": "npm run build:remote-companion && npm run package:vsix --prefix ../remote-extension && node ./scripts/copy-remote-companion.mjs",
     "vscode:prepublish": "node ./scripts/prepublish-vsix.mjs",
-    "build": "npm run sync:server && npm run clean && tsc -p tsconfig.json",
+    "build": "npm run sync:server && npm run clean && tsc -p tsconfig.json && node ./scripts/stage-runtime-assets.mjs",
     "build:webview": "node ./scripts/build-webview-package.mjs",
     "check": "tsc -p tsconfig.json --noEmit",
     "lint": "tsc -p tsconfig.json --noEmit",
@@ -722,8 +710,10 @@
     "@types/vscode": "^1.96.0",
     "ignore": "^7.0.16",
     "linkedom": "^0.18.15",
+    "pdfjs-dist": "^6.5.438",
     "typescript": "^5.8.3"
   },
   "license": "MIT",
-  "author": "ai-yyf"
+  "author": "ai-yyf",
+  "dependencies": {}
 }

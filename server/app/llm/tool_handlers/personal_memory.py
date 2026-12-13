@@ -178,6 +178,11 @@ async def _handle_inspect_personal_memory(
         limit = 8
 
     memory_scope, allowed_project_scopes = _resolve_personal_memory_scope_policy(context)
+    if requested_scope and requested_scope.lower() in {"workspace", "current_workspace", "project"}:
+        if allowed_project_scopes:
+            requested_scope = sorted(allowed_project_scopes)[0]
+        elif context.workspace_id:
+            requested_scope = f"project:{context.workspace_id}"
     sorted_allowed_projects = sorted(allowed_project_scopes)
 
     # Enforce strict project-scope isolation: model-supplied `scope` can NEVER read another project's memory.
@@ -350,7 +355,28 @@ async def _handle_inspect_personal_memory(
                         continue
                     items.append(s)
 
-    return {"ok": True, "query": query, "count": len(items[:limit]), "items": items[:limit]}
+    profile_payload: dict[str, Any] | None = None
+    if runtime is not None:
+        memory_svc = getattr(runtime, "memory_service", None)
+        repo = getattr(runtime, "repository", None)
+        raw_profile = None
+        if memory_svc is not None and callable(getattr(memory_svc, "global_user_profile", None)):
+            raw_profile = memory_svc.global_user_profile()
+        elif repo is not None and callable(getattr(repo, "get_global_user_profile", None)):
+            raw_profile = repo.get_global_user_profile()
+        if raw_profile is not None:
+            dump_fn = getattr(raw_profile, "model_dump", None)
+            dumped = dump_fn(mode="json") if callable(dump_fn) else raw_profile
+            if isinstance(dumped, dict) and dumped:
+                profile_payload = dumped
+
+    return {
+        "ok": True,
+        "query": query,
+        "count": len(items[:limit]),
+        "items": items[:limit],
+        **({"profile": profile_payload} if profile_payload is not None else {}),
+    }
 
 
 #: A memory counts as the learner's own statement only when the tool can prove it:
@@ -396,6 +422,11 @@ async def _handle_remember_personal_memory(
         evidence_summary = f"Learner said: {verified_quote}"
 
     memory_scope, allowed_project_scopes = _resolve_personal_memory_scope_policy(context)
+    if raw_scope_arg.lower() in {"workspace", "current_workspace", "project"}:
+        if allowed_project_scopes:
+            raw_scope_arg = sorted(allowed_project_scopes)[0]
+        elif context.workspace_id:
+            raw_scope_arg = f"project:{context.workspace_id}"
     if memory_scope == "project":
         if not raw_scope_arg:
             if not allowed_project_scopes:

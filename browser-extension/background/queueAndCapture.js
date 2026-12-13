@@ -110,9 +110,21 @@ function resolveCaptureTarget(menuId, info, tab) {
 
   // A click on a link saves the link; everywhere else the page is the target.
   const linkUrl = String(info.linkUrl || '').trim();
-  const sourceUrl = linkUrl || pageUrl;
+  let sourceUrl = linkUrl || pageUrl;
   if (!TrainerCapture.httpUrlOnly(sourceUrl)) {
     return null;
+  }
+  if (download) {
+    const label = TrainerCapture.repoLabel(sourceUrl);
+    if (label) {
+      try {
+        const parsedRepoUrl = new URL(sourceUrl);
+        const cleanHost = parsedRepoUrl.hostname.replace(/^www\./i, '').toLowerCase();
+        sourceUrl = `https://${cleanHost}/${label}`;
+      } catch (_error) {
+        // Keep original URL if parsing fails.
+      }
+    }
   }
   const kind = TrainerCapture.detectKind(sourceUrl);
   const isLink = Boolean(linkUrl);
@@ -154,7 +166,7 @@ async function sendCaptureWithRecovery(payload, auth) {
   if (!recoveredBaseUrl) {
     return result;
   }
-  await TrainerCapture.saveAuth(recoveredBaseUrl, auth.credential);
+  await TrainerCapture.saveAuth(recoveredBaseUrl, auth.credential, auth.workspaceId);
   result = await TrainerCapture.sendCapture(recoveredBaseUrl, auth.credential, payload);
   return result;
 }
@@ -181,7 +193,10 @@ function trainerDedupKey(target) {
     url: target.url,
     kind: target.kind,
     download: target.download,
-    targetDir: target.targetDir
+    targetDir: target.targetDir,
+    workspaceId: target.workspaceId,
+    captureMode: target.captureMode,
+    selection: target.selection
   });
 }
 
@@ -254,7 +269,10 @@ async function runCapture(target, options) {
   if (download && !normalizedTarget.targetDir) {
     normalizedTarget.targetDir = storedTargetDir || TrainerCapture.DEFAULT_TARGET_DIR;
   }
-  const dedupKey = trainerDedupKey(normalizedTarget);
+  const dedupKey = trainerDedupKey({
+    ...normalizedTarget,
+    workspaceId: auth.workspaceId || ''
+  });
   const clientCaptureId = TrainerCapture.createClientCaptureId();
 
   const label = TrainerCapture.captureLabel(normalizedTarget) || url;
@@ -362,7 +380,16 @@ async function runCapture(target, options) {
     );
   }
 
-  const response = await sendCaptureWithRecovery(payload, auth);
+  let response = await sendCaptureWithRecovery(payload, auth);
+
+  if (response.unauthorized) {
+    const recoveredBaseUrl = await findPairedBaseUrl(auth);
+    if (recoveredBaseUrl && recoveredBaseUrl !== auth.baseUrl) {
+      await TrainerCapture.saveAuth(recoveredBaseUrl, auth.credential, auth.workspaceId);
+      auth = { ...auth, baseUrl: recoveredBaseUrl };
+      response = await sendCaptureWithRecovery(payload, auth);
+    }
+  }
 
   if (response.ok) {
     const status = response.deduped ? 'duplicated' : 'ok';
@@ -427,6 +454,10 @@ async function runCapture(target, options) {
     kind,
     title: normalizedTarget.title,
     selection: normalizedTarget.selection,
+    captureMode: normalizedTarget.captureMode,
+    bindFocusId: normalizedTarget.bindFocusId,
+    bindPlanId: normalizedTarget.bindPlanId,
+    bindPlanRevision: normalizedTarget.bindPlanRevision,
     download: normalizedTarget.download,
     targetDir: normalizedTarget.targetDir,
     clientCaptureId,
@@ -599,7 +630,7 @@ async function flushQueueLocked(options) {
     if (response.unauthorized) {
       const recoveredBaseUrl = await findPairedBaseUrl(auth);
       if (recoveredBaseUrl && recoveredBaseUrl !== auth.baseUrl) {
-        await TrainerCapture.saveAuth(recoveredBaseUrl, auth.credential);
+        await TrainerCapture.saveAuth(recoveredBaseUrl, auth.credential, auth.workspaceId);
         auth = { ...auth, baseUrl: recoveredBaseUrl };
         queue = TrainerCapture.markQueueAttempt(queue, item.clientCaptureId, response.message);
         continue;

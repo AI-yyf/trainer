@@ -21,7 +21,7 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 from typing import Any, cast
 
-from ..db.sqlite import open_sqlite_connection
+from ..platform.db import open_sqlite_connection
 from .models import EventLedgerEntry, EventReversibility, utc_now_iso
 
 _EPOCH_BUMP_EVENT_TYPES = frozenset({"workspace_reset", "sandbox_workspace_cleared"})

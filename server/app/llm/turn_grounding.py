@@ -54,7 +54,7 @@ R2 additions (2026-10-13):
   ``MemoryService.record_turn_reflection``.
 
 Symbol extraction mirrors the acceptance-criteria signal rule in
-``app/training/card_generator.py`` (``_criterion_code_signals``): a backticked
+``app/features/learning/training/card_generator.py`` (``_criterion_code_signals``): a backticked
 literal or a bare snake_case/camelCase identifier counts as a code symbol;
 free-form prose without any code symbol never does.
 """
@@ -1028,7 +1028,10 @@ def _evaluate_claims(
         )
         if verdict == VERDICT_GROUNDED and apply_demand_guard and demand_context:
             backing = domain_backing(facts, claim_domain(fact))
-            if backing in ("", BACKING_LEARNER_PROVIDED):
+            has_workspace_or_code_backing = bool(
+                facts.workspace_verified or facts.code_text.strip() or facts.history_text.strip()
+            )
+            if has_workspace_or_code_backing and backing in ("", BACKING_LEARNER_PROVIDED):
                 # Repeat-asking a fact the learner already provided, or
                 # demanding a fact no workspace/learner fact backs at all
                 # (DESIGN.md §2.5③) — the reply merely claiming it does not

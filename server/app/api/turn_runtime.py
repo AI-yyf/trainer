@@ -346,7 +346,7 @@ class TurnRuntime:
             shared_payload: dict[str, object]
             if kind == "wait":
                 assert shared_future is not None
-                shared_payload = cast("dict[str, object]", await shared_future)
+                shared_payload = cast("dict[str, object]", await asyncio.shield(shared_future))
             else:
                 assert cached_response is not None
                 shared_payload = cached_response

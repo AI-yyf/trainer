@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 
 from app.core.models import ResourceIndexRequest, ResourceUploadRequest
-from app.db.repository import TrainerRepository
-from app.memory.semantic import SemanticMemory
-from app.resources.ingest import IngestService
-from app.resources.service import ResourceService
-from app.sandbox.service import SandboxService
-from app.workspace.authority import (
+from app.features.learning.memory.semantic import SemanticMemory
+from app.features.library.resources.ingest import IngestService
+from app.features.library.resources.service import ResourceService
+from app.features.library.sandbox.service import SandboxService
+from app.features.repository import TrainerRepository
+from app.features.workspace.authority import (
     OPERATION_PERMISSION_MAP,
     OperationType,
     PermissionLevel,
@@ -798,7 +798,7 @@ def test_resource_delete_requires_trash_for_active_workspace_artifacts(tmp_path:
 
 
 def test_library_search_index_unifies_across_workspaces_and_supports_filters(tmp_path: Path) -> None:
-    from app.resources.search import SearchFilters
+    from app.features.library.resources.search import SearchFilters
 
     repository = TrainerRepository(tmp_path / "db.sqlite3")
     resource_service = ResourceService(

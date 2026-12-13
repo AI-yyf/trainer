@@ -149,79 +149,10 @@ test('lifecycle.mjs buildWorkspace, prepublish-vsix.mjs, and cross-platform-veri
 });
 
 // ---------------------------------------------------------------------------
-// 2. Cookie import command, Settings UI hygiene & 8-locale copy
+// 2. Settings UI hygiene & 8-locale copy (Cookie Vault / Login Profile removed)
 // ---------------------------------------------------------------------------
 
-test('trainer.browser.importCookies is declared, registered, and exposes 8-locale host & webview copy', () => {
-  const { COMMAND_IDS } = loadWithVscodeMock(
-    path.join(repoRoot, 'extension', 'dist', 'extension', 'src', 'core', 'constants.js'),
-    {},
-  );
-  const { trainerCommands } = loadWebviewModule('../../../shared/src/commands.ts');
-  assert.equal(trainerCommands.importBrowserCookies, 'trainer.browser.importCookies');
-  assert.equal(COMMAND_IDS.browserImportCookies, 'trainer.browser.importCookies');
-
-  const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'extension', 'package.json'), 'utf8'));
-  const declared = manifest.contributes.commands.map((c) => c.command);
-  assert.ok(declared.includes('trainer.browser.importCookies'));
-
-  // Host copy covers all 8 locales for cookie import messages.
-  const hostCopy = loadWithVscodeMock(
-    path.join(repoRoot, 'extension', 'dist', 'extension', 'src', 'browserCapture', 'hostCopy.js'),
-    {},
-  );
-  for (const locale of LOCALES) {
-    for (const key of ['cookieImportPlaceholder', 'cookieImportFromFile', 'cookieImportDone', 'cookieClearDone']) {
-      const text = hostCopy.browserCaptureHostCopy(locale, key, { count: 2, domains: 1 });
-      assert.ok(typeof text === 'string' && text.length > 0, `${locale}.${key} missing`);
-    }
-  }
-
-  // Register commands with vscode mock and verify trainer.browser.importCookies is registered.
-  const registered = [];
-  const vscodeMock = {
-    Uri: { joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) }) },
-    window: {
-      createOutputChannel: () => ({ appendLine() {} }),
-      showQuickPick: async () => undefined,
-      showInformationMessage: async () => undefined,
-      showWarningMessage: async () => undefined,
-      showErrorMessage: async () => undefined,
-      showOpenDialog: async () => undefined,
-      showInputBox: async () => undefined,
-    },
-    env: { clipboard: { readText: async () => '', writeText: async () => undefined } },
-    commands: {
-      registerCommand: (id) => {
-        registered.push(id);
-        return { dispose() {} };
-      },
-      executeCommand: async () => undefined,
-    },
-    workspace: { isTrusted: true },
-  };
-  const { registerCommands } = loadWithVscodeMock(
-    path.join(repoRoot, 'extension', 'dist', 'extension', 'src', 'commands', 'index.js'),
-    vscodeMock,
-  );
-  registerCommands(
-    { subscriptions: [], extensionUri: { fsPath: path.join(repoRoot, 'extension') } },
-    {
-      outputChannel: { appendLine() {} },
-      sidecarClient: {},
-      getHostState: () => ({ workspace: {}, bootstrap: { memory: { workspace: {} } } }),
-      workbench: {
-        show: async () => undefined,
-        syncState: async () => undefined,
-        postMessage: async () => undefined,
-        setRefreshHandler: () => undefined,
-      },
-    },
-  );
-  assert.ok(registered.includes('trainer.browser.importCookies'));
-});
-
-test('Settings Preferences section removes misleading launch button and renders 1-click Cookie import & status across locales', () => {
+test('Settings Preferences section removes misleading launch button and cookie UI across locales', () => {
   withFakeWindow(() => {
     const { PreferencesSettingsSection } = loadWebviewModule(
       'components/settings/sections/TeachingAndPreferencesSection.tsx',
@@ -236,7 +167,8 @@ test('Settings Preferences section removes misleading launch button and renders 
     for (const lang of LOCALES) {
       const browserCaptureCopy = browserCaptureSettingsCopy(lang);
       assert.equal('launch' in browserCaptureCopy, false, `${lang}: misleading launch label must be removed`);
-      assert.ok(browserCaptureCopy.importCookies && browserCaptureCopy.cookiesTitle);
+      assert.equal('importCookies' in browserCaptureCopy, false, `${lang}: cookie UI copy must be removed`);
+      assert.ok(browserCaptureCopy.title && browserCaptureCopy.extensionTitle);
 
       const html = renderToStaticMarkup(
         React.createElement(PreferencesSettingsSection, {
@@ -246,12 +178,6 @@ test('Settings Preferences section removes misleading launch button and renders 
             copy: resolveCopy(lang),
             settingsGlobalCopy: resolveCopy(lang).settings,
             browserCaptureCopy,
-            browserCookieStatus: {
-              ok: true,
-              total_count: 3,
-              domains: [{ domain: 'arxiv.org', count: 3 }],
-              updated_at: '2026-12-02T00:00:00Z',
-            },
             surfaceAlignmentCopy: {},
             memoryScope: 'personal',
             workingSetMode: 'balanced',
@@ -293,14 +219,12 @@ test('Settings Preferences section removes misleading launch button and renders 
             editSoul: () => undefined,
           },
           onInstallBrowserCapture: () => undefined,
-          onImportBrowserCookies: () => undefined,
-          onOpenBrowserLoginProfile: () => undefined,
         }),
       );
       assert.ok(html.includes('data-testid="settings-browser-install-extension"'));
-      assert.ok(html.includes('data-testid="settings-browser-cookie-status"'));
-      assert.ok(html.includes('data-testid="settings-browser-import-cookies"'));
-      assert.ok(html.includes('data-testid="settings-browser-open-login-profile"'));
+      assert.equal(html.includes('settings-browser-cookie-status'), false);
+      assert.equal(html.includes('settings-browser-import-cookies'), false);
+      assert.equal(html.includes('settings-browser-open-login-profile'), false);
       assert.equal(html.includes('data-browser-capture-action="launch"'), false);
       assert.equal(html.includes('一键启动适配浏览器'), false);
     }
@@ -308,14 +232,14 @@ test('Settings Preferences section removes misleading launch button and renders 
 });
 
 // ---------------------------------------------------------------------------
-// 3. Chrome extension manifest cookies permission, popup & background controls
+// 3. Chrome extension manifest, popup & background sidePanel controls
 // ---------------------------------------------------------------------------
 
-test('Chrome extension manifest, popup, and background wire cookies import and sidePanel controls cleanly', async () => {
+test('Chrome extension manifest, popup, and background drop cookies permission and wire sidePanel controls cleanly', async () => {
   const manifest = JSON.parse(
     fs.readFileSync(path.join(repoRoot, 'browser-extension', 'manifest.json'), 'utf8'),
   );
-  assert.ok(manifest.permissions.includes('cookies'), 'manifest.json must declare cookies permission');
+  assert.equal(manifest.permissions.includes('cookies'), false, 'manifest.json must not declare cookies permission');
   assert.ok(manifest.permissions.includes('sidePanel'), 'manifest.json must declare sidePanel permission');
 
   const popupHtml = fs.readFileSync(
@@ -324,8 +248,8 @@ test('Chrome extension manifest, popup, and background wire cookies import and s
   );
   assert.ok(popupHtml.includes('id="open-trainer"'));
   assert.ok(popupHtml.includes('id="panel-action-toggle"'));
-  assert.ok(popupHtml.includes('id="import-cookies"'));
-  assert.ok(popupHtml.includes('id="cookies-result"'));
+  assert.equal(popupHtml.includes('id="import-cookies"'), false);
+  assert.equal(popupHtml.includes('id="cookies-result"'), false);
 
   const sharedSrc = fs.readFileSync(path.join(repoRoot, 'browser-extension', 'shared.js'), 'utf8');
   const bgSrc = fs.readFileSync(path.join(repoRoot, 'browser-extension', 'background.js'), 'utf8');
@@ -336,7 +260,6 @@ test('Chrome extension manifest, popup, and background wire cookies import and s
     'trainerCapture.workspaceId': 'ws-ext',
     'trainerCapture.workspaceName': 'ExtWS',
   };
-  const postedRequests = [];
   const panelBehaviorCalls = [];
   let messageListener = null;
 
@@ -375,37 +298,9 @@ test('Chrome extension manifest, popup, and background wire cookies import and s
         setPanelBehavior: async (opts) => panelBehaviorCalls.push(opts),
         open: async () => {},
       },
-      cookies: {
-        getAll: async ({ url }) => {
-          assert.equal(url, 'https://docs.example/guide');
-          return [
-            {
-              name: 'sid',
-              value: 'secret-ext-cookie',
-              domain: '.docs.example',
-              path: '/',
-              httpOnly: true,
-              secure: true,
-              sameSite: 'lax',
-              expirationDate: Math.floor(Date.now() / 1000) + 3600,
-            },
-          ];
-        },
-      },
       scripting: {},
     },
-    fetch: async (url, init = {}) => {
-      postedRequests.push({ url: String(url), method: init.method || 'GET', body: init.body });
-      if (String(url).endsWith('/browser/cookies/import')) {
-        return {
-          ok: true,
-          status: 200,
-          text: async () => JSON.stringify({ ok: true, imported_count: 1, total_count: 1, domains: ['docs.example'] }),
-          json: async () => ({ ok: true, imported_count: 1, total_count: 1, domains: ['docs.example'] }),
-        };
-      }
-      return { ok: true, status: 200, text: async () => '{}', json: async () => ({}) };
-    },
+    fetch: async () => ({ ok: true, status: 200, text: async () => '{}', json: async () => ({}) }),
     importScripts: (...files) => {
       for (const file of files) {
         if (file === 'shared.js' && context.TrainerCapture) {
@@ -422,25 +317,14 @@ test('Chrome extension manifest, popup, and background wire cookies import and s
   vm.runInContext(sharedSrc, context);
   vm.runInContext(bgSrc, context);
 
-  // Verify 8-locale copy inside browser-extension/shared.js includes new Wave 6 keys.
+  // Verify 8-locale copy inside browser-extension/shared.js exposes side panel copy cleanly.
   for (const locale of LOCALES) {
     const tbl = context.TrainerCapture.copyFor(locale);
-    assert.ok(tbl.openSidePanel && tbl.openPanelOnClickLabel && tbl.importSiteCookies, `${locale} popup copy missing`);
+    assert.ok(tbl.openSidePanel && tbl.openPanelOnClickLabel, `${locale} popup copy missing`);
+    assert.equal('importSiteCookies' in tbl, false, `${locale} importSiteCookies should be removed`);
   }
 
   assert.equal(typeof messageListener, 'function');
-  const cookieReply = await new Promise((resolve) => {
-    messageListener(
-      { type: 'trainer:import-site-cookies', url: 'https://docs.example/guide' },
-      { id: 'abcdefghijklmnopabcdefghijklmnop' },
-      resolve,
-    );
-  });
-  assert.equal(cookieReply.ok, true, JSON.stringify(cookieReply));
-  const importCall = postedRequests.find((req) => req.url.endsWith('/browser/cookies/import'));
-  assert.ok(importCall, 'background must POST to /browser/cookies/import');
-  assert.match(importCall.body, /docs\.example/);
-
   const panelReply = await new Promise((resolve) => {
     messageListener(
       { type: 'trainer:set-panel-behavior', openPanelOnActionClick: true },
@@ -454,40 +338,6 @@ test('Chrome extension manifest, popup, and background wire cookies import and s
     JSON.parse(JSON.stringify(panelBehaviorCalls.at(-1))),
     { openPanelOnActionClick: true },
   );
-});
-
-test('chromeSidePanelTransport dispatches trainer.browser.importCookies and parses multi-line SSE + stage events', async () => {
-  const { createChromeSidePanelTransport } = await loadWebviewModuleAsync('src/lib/chromeSidePanelTransport.ts');
-  const sentRuntime = [];
-  const emitted = [];
-  const transport = createChromeSidePanelTransport({
-    platform: {
-      storageGet: async (defaults) => ({
-        ...defaults,
-        'trainerCapture.baseUrl': 'http://127.0.0.1:8765',
-        'trainerCapture.credential': 'tok-sp',
-        'trainerCapture.workspaceId': 'ws-sp',
-        'trainerCapture.workspaceName': 'SPWS',
-      }),
-      storageSet: async () => {},
-      sendRuntimeMessage: async (msg) => {
-        sentRuntime.push(msg);
-        return { ok: true, importedCount: 2, totalCount: 5, domains: ['arxiv.org'], message: 'Imported 2 cookies' };
-      },
-      queryActiveTab: async () => ({ id: 9, url: 'https://arxiv.org/abs/2409.18869' }),
-      fetchFn: async () => ({ ok: true, status: 200, json: async () => ({}) }),
-    },
-  });
-  const unsub = transport.subscribe((msg) => emitted.push(msg));
-  transport.postMessage({
-    type: 'command/execute',
-    payload: { commandId: 'trainer.browser.importCookies', payload: { requestId: 'req-ck-1' } },
-  });
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(sentRuntime.filter((message) => message.type === 'trainer:import-site-cookies').length, 1);
-  const ack = emitted.find((m) => m.type === 'training/persistenceAck');
-  assert.ok(ack && ack.payload.ok === true && ack.payload.commandId === 'trainer.browser.importCookies');
-  unsub();
 });
 
 // ---------------------------------------------------------------------------
@@ -704,10 +554,10 @@ test('openResourceCommand opens PDFs with trainer.pdfViewer, supports openMarkdo
   }
 });
 
-test('PdfStudyEditorProvider renders PDF study reader webview wired to /resource/pdf/{info,page,text,search}', async () => {
-  const providerModPath = path.join(repoRoot, 'extension', 'dist', 'extension', 'src', 'pdf', 'pdfStudyEditorProvider.js');
+test('PdfStudyEditorProvider renders local pdfjs-dist study reader webview without sidecar PDF routes', async () => {
+  const providerModPath = path.join(repoRoot, 'extension', 'dist', 'extension', 'src', 'features', 'pdf', 'pdfjsViewer.js');
   const { PDF_STUDY_VIEW_TYPE, PdfStudyEditorProvider } = loadWithVscodeMock(providerModPath, {
-    Uri: { file: (v) => ({ scheme: 'file', fsPath: v, path: v }) },
+    Uri: { file: (v) => ({ scheme: 'file', fsPath: v, path: v, toString: () => `file://${v}` }) },
     Disposable: class { dispose() {} },
   });
   assert.equal(PDF_STUDY_VIEW_TYPE, 'trainer.pdfViewer');
@@ -718,18 +568,22 @@ test('PdfStudyEditorProvider renders PDF study reader webview wired to /resource
       workspace: { workspaceFolder: '/tmp/ws' },
       bootstrap: { workspaceId: 'ws-1', resources: [] },
     }),
-    sidecarManager: { ensureRunning: async () => ({ lifecycle: 'ready', host: '127.0.0.1', port: 8765 }) },
-    sidecarClient: {},
-    workbench: { postMessage: async () => undefined },
+    workbench: { show: async () => undefined, postMessage: async () => undefined },
   });
 
-  const doc = provider.openCustomDocument({ scheme: 'file', fsPath: '/tmp/ws/lecture.pdf', path: '/tmp/ws/lecture.pdf' });
+  const doc = provider.openCustomDocument({
+    scheme: 'file',
+    fsPath: '/tmp/ws/lecture.pdf',
+    path: '/tmp/ws/lecture.pdf',
+    toString: () => 'file:///tmp/ws/lecture.pdf',
+  });
   let messageListener = null;
   const fakePanel = {
     webview: {
       cspSource: 'vscode-webview://pdf',
       options: {},
       html: '',
+      asWebviewUri: (u) => ({ toString: () => `vscode-webview://local${u.fsPath || u.path}` }),
       onDidReceiveMessage: (fn) => {
         messageListener = fn;
         return { dispose() {} };
@@ -742,14 +596,7 @@ test('PdfStudyEditorProvider renders PDF study reader webview wired to /resource
   assert.match(fakePanel.webview.html, /<html/i);
   assert.match(fakePanel.webview.html, /lecture\.pdf/);
   assert.equal(typeof messageListener, 'function');
-
-  const providerSrc = fs.readFileSync(
-    path.join(repoRoot, 'extension', 'src', 'pdf', 'pdfStudyEditorProvider.ts'),
-    'utf8',
-  );
-  for (const route of ['/resource/pdf/info', '/resource/pdf/page', '/resource/pdf/text', '/resource/pdf/search']) {
-    assert.ok(providerSrc.includes(route), `PdfStudyEditorProvider must integrate ${route}`);
-  }
+  assert.equal(fakePanel.webview.html.includes('/resource/pdf/page'), false);
 });
 
 test('useWorkbenchState protects live agentActivity & streamedReasoning across same-scope state/patch user-append races', () => {

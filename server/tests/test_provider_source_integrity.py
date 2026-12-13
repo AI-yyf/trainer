@@ -78,44 +78,40 @@ SOURCE_PAIRS = (
         REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "api" / "_singleflight.py",
     ),
     (
-        SERVER_ROOT / "app" / "memory" / "snapshot_derivation.py",
+        SERVER_ROOT / "app" / "features" / "learning" / "memory" / "snapshot_derivation.py",
         REPOSITORY_ROOT
-        / "extension"
-        / "bundled"
-        / "server"
-        / "app"
-        / "memory"
-        / "snapshot_derivation.py",
+        / "extension" / "bundled" / "server" / "app"
+        / "features" / "learning" / "memory" / "snapshot_derivation.py",
     ),
     (
-        SERVER_ROOT / "app" / "training" / "handoff_return.py",
+        SERVER_ROOT / "app" / "features" / "learning" / "training" / "handoff_return.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
         / "app"
+        / "features"
+        / "learning"
         / "training"
         / "handoff_return.py",
     ),
     (
-        SERVER_ROOT / "app" / "training" / "reliability.py",
+        SERVER_ROOT / "app" / "features" / "learning" / "training" / "reliability.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
         / "app"
+        / "features"
+        / "learning"
         / "training"
         / "reliability.py",
     ),
     (
-        SERVER_ROOT / "app" / "memory" / "teaching_assets.py",
+        SERVER_ROOT / "app" / "features" / "learning" / "memory" / "teaching_assets.py",
         REPOSITORY_ROOT
-        / "extension"
-        / "bundled"
-        / "server"
-        / "app"
-        / "memory"
-        / "teaching_assets.py",
+        / "extension" / "bundled" / "server" / "app"
+        / "features" / "learning" / "memory" / "teaching_assets.py",
     ),
     PROVIDER_SOURCES,
     COACHING_RECOVERY_SOURCES,
@@ -126,38 +122,32 @@ SOURCE_PAIRS = (
         REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "llm" / "prompts.py",
     ),
     (
-        SERVER_ROOT / "app" / "workspace" / "adoption_index.py",
+        SERVER_ROOT / "app" / "features" / "workspace" / "adoption_index.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
-        / "app"
+        / "app" / "features"
         / "workspace"
         / "adoption_index.py",
     ),
     (
-        SERVER_ROOT / "app" / "pedagogy" / "workspace_understanding.py",
+        SERVER_ROOT / "app" / "features" / "learning" / "pedagogy" / "workspace_understanding.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
-        / "app"
-        / "pedagogy"
-        / "workspace_understanding.py",
+        / "app" / "features" / "learning" / "pedagogy" / "workspace_understanding.py",
     ),
     (
-        SERVER_ROOT / "app" / "pedagogy" / "service.py",
-        REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "pedagogy" / "service.py",
+        SERVER_ROOT / "app" / "features" / "learning" / "pedagogy" / "service.py",
+        REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "features" / "learning" / "pedagogy" / "service.py",
     ),
     (
-        SERVER_ROOT / "app" / "memory" / "review_scheduler.py",
+        SERVER_ROOT / "app" / "features" / "learning" / "memory" / "review_scheduler.py",
         REPOSITORY_ROOT
-        / "extension"
-        / "bundled"
-        / "server"
-        / "app"
-        / "memory"
-        / "review_scheduler.py",
+        / "extension" / "bundled" / "server" / "app"
+        / "features" / "learning" / "memory" / "review_scheduler.py",
     ),
 )
 MOJIBAKE_SOURCE_MARKERS = (
@@ -296,8 +286,16 @@ def _looks_like_gbk_mojibake_literal(value: str) -> bool:
     )
 
 
-@pytest.mark.parametrize("source_path", PROVIDER_SOURCES, ids=("server", "bundled"))
-def test_raw_provider_source_keeps_zh_cn_fallbacks_compact_and_clean(source_path: Path) -> None:
+@pytest.mark.parametrize("source_key", ("server", "bundled"))
+def test_raw_provider_source_keeps_zh_cn_fallbacks_compact_and_clean(
+    source_key: str,
+    staged_bundled_server_root: Path,
+) -> None:
+    source_path = (
+        PROVIDER_SOURCES[0]
+        if source_key == "server"
+        else _staged_bundled_target(PROVIDER_SOURCES[1], staged_bundled_server_root)
+    )
     module = _load_provider_from_raw_source(source_path)
     service = module["ProviderService"](api_key="sk-test-key")
 
@@ -326,9 +324,18 @@ def test_raw_provider_source_keeps_zh_cn_fallbacks_compact_and_clean(source_path
         _assert_clean_chinese_reply(reply)
 
 
-def test_bundled_provider_source_matches_server_semantics() -> None:
+def _staged_bundled_target(original_bundled: Path, staged_bundled_server_root: Path) -> Path:
+    bundled_root = REPOSITORY_ROOT / "extension" / "bundled" / "server"
+    rel = original_bundled.relative_to(bundled_root)
+    return staged_bundled_server_root / rel
+
+
+def test_bundled_provider_source_matches_server_semantics(
+    staged_bundled_server_root: Path,
+) -> None:
     server_tree = ast.parse(PROVIDER_SOURCES[0].read_text(encoding="utf-8"))
-    bundled_tree = ast.parse(PROVIDER_SOURCES[1].read_text(encoding="utf-8"))
+    bundled_path = _staged_bundled_target(PROVIDER_SOURCES[1], staged_bundled_server_root)
+    bundled_tree = ast.parse(bundled_path.read_text(encoding="utf-8"))
 
     assert ast.dump(server_tree, include_attributes=False) == ast.dump(
         bundled_tree,
@@ -340,11 +347,13 @@ def test_bundled_provider_source_matches_server_semantics() -> None:
 def test_shipped_coach_sources_are_clean_and_in_sync(
     server_source: Path,
     bundled_source: Path,
+    staged_bundled_server_root: Path,
 ) -> None:
+    resolved_bundled = _staged_bundled_target(bundled_source, staged_bundled_server_root)
     server_text = server_source.read_text(encoding="utf-8")
-    bundled_text = bundled_source.read_text(encoding="utf-8")
+    bundled_text = resolved_bundled.read_text(encoding="utf-8")
 
-    for source_path, text in ((server_source, server_text), (bundled_source, bundled_text)):
+    for source_path, text in ((server_source, server_text), (resolved_bundled, bundled_text)):
         assert not any("\ue000" <= character <= "\uf8ff" for character in text), source_path
         assert not any(marker in text for marker in MOJIBAKE_SOURCE_MARKERS), source_path
         assert not any(marker in text for marker in UNFRIENDLY_VISIBLE_COPY_MARKERS), source_path
@@ -373,8 +382,10 @@ def test_shipped_coach_sources_are_clean_and_in_sync(
 def test_bundled_non_python_config_matches_server_bytes(
     server_source: Path,
     bundled_source: Path,
+    staged_bundled_server_root: Path,
 ) -> None:
     """Config parity (pyproject) cannot go through SOURCE_PAIRS: that test ast-parses Python sources."""
-    assert server_source.read_text(encoding="utf-8") == bundled_source.read_text(
+    resolved_bundled = _staged_bundled_target(bundled_source, staged_bundled_server_root)
+    assert server_source.read_text(encoding="utf-8") == resolved_bundled.read_text(
         encoding="utf-8"
     ), "bundled/server/pyproject.toml has drifted from server/pyproject.toml"

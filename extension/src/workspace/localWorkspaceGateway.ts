@@ -180,7 +180,7 @@ export class LocalWorkspaceGateway extends WorkspaceProtocolGatewayBase implemen
     })));
   }
 
-  async environment(): Promise<WorkspaceEnvironment> {
+  async environment(_uri?: vscode.Uri): Promise<WorkspaceEnvironment> {
     const location = this.location();
     return {
       remote_name: vscode.env.remoteName || undefined,

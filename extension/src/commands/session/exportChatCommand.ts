@@ -107,7 +107,7 @@ export async function exportChatCommand(
     try {
       const rendered = await context.sidecarClient.postBytes(
         status.port,
-        '/resource/export/render',
+        '/v1/library/export/render',
         {
           markdown,
           title,

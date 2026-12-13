@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 from pathlib import Path
 
@@ -12,10 +14,39 @@ import pytest
 from app.core.models import SessionMessageRequest
 from app.llm.provider_service import redact_provider_error
 
+_LAZY_BUNDLED_SERVER_DIR: Path | None = None
+
+
+def _ensure_bundled_server_dir(repo_root: Path) -> Path:
+    global _LAZY_BUNDLED_SERVER_DIR
+    bundled_server_dir = repo_root / "extension" / "bundled" / "server"
+    if (bundled_server_dir / "app").is_dir():
+        return bundled_server_dir
+    if _LAZY_BUNDLED_SERVER_DIR is not None and (_LAZY_BUNDLED_SERVER_DIR / "app").is_dir():
+        return _LAZY_BUNDLED_SERVER_DIR
+    staging_root = Path(tempfile.mkdtemp(prefix="trainer-bundled-smoke-"))
+    staged_ext = staging_root / "extension"
+    staged_ext.mkdir(parents=True, exist_ok=True)
+    node_bin = shutil.which("node") or "node"
+    script = (
+        "import { bundleSidecar } from './extension/scripts/bundle-sidecar.mjs';"
+        "await bundleSidecar({ extensionDir: process.argv[1], repoRoot: process.argv[2] });"
+    )
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", script, str(staged_ext), str(repo_root)],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"bundleSidecar failed: {proc.stderr or proc.stdout}"
+    _LAZY_BUNDLED_SERVER_DIR = staged_ext / "bundled" / "server"
+    return _LAZY_BUNDLED_SERVER_DIR
+
 
 def _run_bundled_script(script: str, *args: str) -> subprocess.CompletedProcess[str]:
     repo_root = Path(__file__).resolve().parents[2]
-    bundled_server_dir = repo_root / "extension" / "bundled" / "server"
+    bundled_server_dir = _ensure_bundled_server_dir(repo_root)
     tests_dir = repo_root / "server" / "tests"
     environment = os.environ.copy()
     environment["PYTHONPATH"] = os.pathsep.join(
@@ -33,7 +64,7 @@ def _run_bundled_script(script: str, *args: str) -> subprocess.CompletedProcess[
 
 def _bundled_stream_error_payload(endpoint: str, failure_kind: str) -> dict[str, object]:
     # Some library imports print to stdout on POSIX (e.g. PyMuPDF >= 1.28 emits
-    # "warning: The `fitz` API is deprecated..." when `app.resources.ingest` imports
+    # "warning: The `fitz` API is deprecated..." when `app.features.library.resources.ingest` imports
     # `fitz`). The child therefore prints a unique sentinel line before the
     # JSON payload and the parent slices on it, so startup noise can never
     # corrupt the parity payload.
@@ -633,12 +664,15 @@ def test_bundled_conversation_gap_generation_switches_active_training_lane(tmp_p
             model="gpt-4o-mini",
             capabilities={"tools": True, "streaming": True},
         )
+        from app.features.learning.training.card_generator import CardGenerationService
+
         runtime = app.state.runtime
         runtime.provider_config = provider
         runtime.provider_api_key = api_key
         runtime.provider_service = ProviderService(config=provider, api_key=api_key)
         runtime.provider_service_cache.clear()
         seed_verified_capabilities(runtime, provider, api_key)
+        CardGenerationService._has_usable_llm_provider = lambda self: False
 
         with TestClient(app) as client:
             workspace_id = "bundled-sequential-lane-switch"

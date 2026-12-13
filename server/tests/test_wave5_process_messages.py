@@ -736,8 +736,8 @@ def test_agent_loop_nudges_unfulfilled_tool_promise_into_real_tool_execution(
 
     plain_prefix = build_static_coaching_prefix(response_language="zh-CN", agent_loop_enabled=False)
     agent_prefix = build_static_coaching_prefix(response_language="zh-CN", agent_loop_enabled=True)
-    assert "When calling tools" not in plain_prefix
-    assert "MUST emit the tool call in the same turn" in agent_prefix
+    assert "## Agent Loop & Tools" not in plain_prefix
+    assert "emit the tool call in the same turn." in agent_prefix
 
     project_root = tmp_path / "promise_ws"
     project_root.mkdir()

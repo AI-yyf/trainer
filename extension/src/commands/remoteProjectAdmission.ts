@@ -34,7 +34,7 @@ export async function provisionRemoteProject(
   }
   const [stat, environment] = await Promise.all([
     context.workspaceGateway.stat(observedRoot),
-    context.workspaceGateway.environment(),
+    context.workspaceGateway.environment(observedRoot),
   ]);
   if ((stat.type & vscode.FileType.Directory) === 0 || !scopeIsCurrent()) {
     throw new Error(hostCommandCopy(lang, 'remoteAdoptDirUnverified'));

@@ -229,7 +229,7 @@ try {
     index_status: index.json?.index_status ?? null,
   });
 
-  const search = await request('POST', '/resource/search', {
+  const search = await request('POST', '/v1/library/search', {
     session_id: sessionA,
     workspace_id: 'journey-structural-a',
     query: 'threading Lock',
@@ -407,7 +407,7 @@ try {
     workspace_id: 'journey-structural-b',
     workspace_name: 'Journey Structural B',
   });
-  const searchB = await request('POST', '/resource/search', {
+  const searchB = await request('POST', '/v1/library/search', {
     session_id: startB.json?.session_id,
     workspace_id: 'journey-structural-b',
     query: 'threading Lock',

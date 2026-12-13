@@ -1,12 +1,4 @@
-"""``library_exec`` must report the file that exists after auto-indexing.
-
-Auto-indexing canonicalises a non-Markdown file in place (``demo/run.py`` becomes
-``demo/run.md``) and removes the requested one. ``library_write`` has always handed
-back the surviving path; ``library_exec`` used to answer with the path indexing had
-just deleted, so the coach's next read, edit or run of a file it had only just
-created answered "not found" and nothing in the tool result said where it went.
-The learner's code project must stay byte-identical either way.
-"""
+"""``library_exec`` preserves original executed scripts on disk while indexing FTS5."""
 
 from __future__ import annotations
 
@@ -51,7 +43,7 @@ def _snapshot(root: Path) -> dict[str, bytes]:
     }
 
 
-async def test_exec_reports_the_file_that_exists_after_indexing(tmp_path: Path) -> None:
+async def test_exec_preserves_original_script_path_and_indexes_fts5(tmp_path: Path) -> None:
     _runtime, ctx, project_root, library_root = _setup_ctx(tmp_path)
     registry = build_default_tool_registry()
     before = _snapshot(project_root)
@@ -66,23 +58,12 @@ async def test_exec_reports_the_file_that_exists_after_indexing(tmp_path: Path) 
         return
 
     assert executed["ok"] is True, executed
-    # Indexing canonicalised the file the command wrote and removed the original.
-    assert not (library_root / "demo" / "run.py").exists()
-    assert (library_root / "demo" / "run.md").is_file()
+    assert (library_root / "demo" / "run.py").is_file()
+    assert not (library_root / "demo" / "run.md").exists()
+    assert "demo/run.py" in executed["auto_indexed_paths"], executed
 
-    # The result must name the surviving path, never the one indexing deleted, and
-    # every path it does name has to be on disk.
-    assert "demo/run.md" in executed["auto_indexed_paths"], executed
-    assert "demo/run.py" not in executed["auto_indexed_paths"], executed
-    for reported in executed["auto_indexed_paths"]:
-        assert (library_root / reported).is_file(), (reported, executed)
-    assert {"requested_path": "demo/run.py", "path": "demo/run.md"} in executed[
-        "auto_indexed_renames"
-    ], executed
-
-    # And the coach can actually use the path it was handed.
     read_back = await registry.invoke(
-        ctx, "library_read", {"action": "read_file", "path": "demo/run.md"}
+        ctx, "library_read", {"action": "read_file", "path": "demo/run.py"}
     )
     assert read_back["ok"] is True, read_back
     assert "print(1)" in read_back["content"]

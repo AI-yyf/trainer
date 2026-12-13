@@ -50,12 +50,9 @@ from app.core.workspace_scope_runtime import (
     PLAN_RUNTIME_KEY,
     scope_evidence_queue_to_runtime_step,
 )
-from app.db.repository import TrainerRepository
-from app.llm.provider_service import ProviderService
-from app.main import create_app
-from app.memory.service import MemoryService
-from app.memory.transfer_skills import should_promote_transferable_skill
-from app.pedagogy.evidence_controls import (
+from app.features.learning.memory.service import MemoryService
+from app.features.learning.memory.transfer_skills import should_promote_transferable_skill
+from app.features.learning.pedagogy.evidence_controls import (
     LearningEvidenceSignals,
     analyze_learning_evidence,
     apply_controls_to_card,
@@ -65,10 +62,13 @@ from app.pedagogy.evidence_controls import (
     routing_learner_overrides,
     streak_adapts_without_inventing_live_objects,
 )
-from app.planner.service import PlannerService
-from app.training.attempt_store import AttemptStore
-from app.training.evidence import build_evidence_queue_snapshot
-from app.training.skill_projection import project_skills
+from app.features.learning.plan.service import PlannerService
+from app.features.learning.training.attempt_store import AttemptStore
+from app.features.learning.training.evidence import build_evidence_queue_snapshot
+from app.features.learning.training.skill_projection import project_skills
+from app.features.repository import TrainerRepository
+from app.llm.provider_service import ProviderService
+from app.main import create_app
 from tests.client_fixtures import build_client, make_app_settings
 from tests.client_fixtures import runtime_of as _runtime
 
@@ -88,7 +88,7 @@ class EvidenceEnqueueTests(unittest.TestCase):
     """Test enqueue creates evidence with id and timestamp."""
 
     def setUp(self) -> None:
-        self.database_path = Path(f".tmp-test/evidence-enqueue-{id(self)}.db")
+        self.database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / f".tmp-test/evidence-enqueue-{id(self)}.db"
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         _cleanup_db(self.database_path)
         self.repository = TrainerRepository(self.database_path)
@@ -124,7 +124,7 @@ class EvidenceQueueSnapshotTests(unittest.TestCase):
     """Test evidence_queue returns correct snapshot."""
 
     def setUp(self) -> None:
-        self.database_path = Path(f".tmp-test/evidence-queue-{id(self)}.db")
+        self.database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / f".tmp-test/evidence-queue-{id(self)}.db"
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         _cleanup_db(self.database_path)
         self.repository = TrainerRepository(self.database_path)
@@ -172,7 +172,7 @@ class EvidenceAdoptTests(unittest.TestCase):
     """Test adopt moves evidence from pending to adopted."""
 
     def setUp(self) -> None:
-        self.database_path = Path(f".tmp-test/evidence-adopt-{id(self)}.db")
+        self.database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / f".tmp-test/evidence-adopt-{id(self)}.db"
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         _cleanup_db(self.database_path)
         self.repository = TrainerRepository(self.database_path)
@@ -253,7 +253,7 @@ class EvidenceRejectTests(unittest.TestCase):
     """Test reject removes from pending."""
 
     def setUp(self) -> None:
-        self.database_path = Path(f".tmp-test/evidence-reject-{id(self)}.db")
+        self.database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / f".tmp-test/evidence-reject-{id(self)}.db"
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         _cleanup_db(self.database_path)
         self.repository = TrainerRepository(self.database_path)
@@ -744,7 +744,7 @@ def _seed_reflected_handoff(
 
 class TrainingEvidenceProvenanceTests(unittest.TestCase):
     def setUp(self) -> None:
-        database_path = Path(f".tmp-test/evidence-provenance-{id(self)}.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / f".tmp-test/evidence-provenance-{id(self)}.db"
         database_path.parent.mkdir(parents=True, exist_ok=True)
         database_path.unlink(missing_ok=True)
         self.repository = TrainerRepository(database_path)
@@ -1137,7 +1137,7 @@ class PlanPersistenceAfterEvidenceAdoptTests(unittest.TestCase):
     """Test that adopt_evidence actually persists plan changes to the repository."""
 
     def setUp(self) -> None:
-        self.database_path = Path(f".tmp-test/evidence-plan-persist-{id(self)}.db")
+        self.database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / f".tmp-test/evidence-plan-persist-{id(self)}.db"
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         _cleanup_db(self.database_path)
         self.repository = TrainerRepository(self.database_path)
@@ -1739,7 +1739,7 @@ def test_flashcard_recall_advances_only_after_a_real_delay(
 
 
 def test_review_queue_done_without_an_answer_does_not_grade_fsrs(tmp_path) -> None:
-    from app.memory.models import MasteryRecord, WeaknessRecord
+    from app.features.learning.memory.models import MasteryRecord, WeaknessRecord
 
     with build_client(tmp_path) as client:
         runtime = _runtime(client)
@@ -1863,7 +1863,7 @@ def test_return_card_controlled_pass_counts_as_transfer(
 
 
 def test_unified_evidence_preserves_evidence_kind_and_delay() -> None:
-    from app.training.evidence import evidence_from_attempt
+    from app.features.learning.training.evidence import evidence_from_attempt
 
     item = evidence_from_attempt(
         {

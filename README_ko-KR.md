@@ -126,8 +126,7 @@ Trainer가 저장한 강의 노트, PDF 논문, 웹 클립, 프로젝트 파일�
 **Chrome, Edge, Arc, Brave, Opera, Vivaldi**용 **브라우저 확장 & 사이드 패널**과 함께하세요:
 
 - **브라우저 사이드 패널에서 바로 질문**: arXiv 논문, 공식 문서, GitHub 저장소를 보면서 VS Code 프로젝트와 동기화된 Trainer에게 즉시 물어보세요.
-- **원클릭 저장**: 웹 문서, 선택한 문단, PDF를 클릭 한 번으로 라이브러리에 저장합니다.
-- **로그인이 필요한 사이트도 간편하게**: Trainer 창에서 바로 로그인하거나 현재 사이트 로그인 상태를 1클릭 동기화합니다.
+- **원클릭 저장(쿠키 접근 없음)**: 웹 문서, 선택한 문단, PDF를 클릭 한 번으로 라이브러리에 저장하며 사이트 쿠키를 읽거나 동기화하지 않습니다.
 - **한 번 설치하면 영구 자동 업데이트**: 설정에서 고정 폴더 `~/.trainer/browser-capture`를 한 번만 불러오면, 앞으로 Trainer를 업그레이드할 때마다 브라우저 확장도 자동으로 동기화·업데이트됩니다.
 
 <div align="center">
@@ -139,7 +138,7 @@ Trainer가 저장한 강의 노트, PDF 논문, 웹 클립, 프로젝트 파일�
     </td>
     <td align="center" width="46%" valign="middle">
       <img src="assets/screenshots/ko-KR/browser-capture.png" alt="브라우저 확장 팝업" width="280" />
-      <br /><sub><strong>브라우저 팝업</strong> — 사이드 패널 열기, 페이지/PDF 저장, 로그인 동기화를 1클릭으로.</sub>
+      <br /><sub><strong>브라우저 팝업</strong> — 사이드 패널 열기 및 페이지/PDF 저장을 1클릭으로.</sub>
     </td>
   </tr>
 </table>
@@ -194,9 +193,9 @@ Trainer가 저장한 강의 노트, PDF 논문, 웹 클립, 프로젝트 파일�
 
 ## 개인정보 및 보안
 
-- **프로젝트 저장소는 철저히 읽기 전용**: Trainer는 가르치고 검증하기 위해 읽기만 하며, 소스 코드를 수정하거나 숨김 설정 폴더를 만들지 않습니다.
-- **API 키는 OS 키체인에 보관**: VS Code 기본 `SecretStorage`에만 저장되며 프로젝트, 노트, 로그에 절대 기록되지 않습니다.
-- **OS 샌드박스 기반 학습 공간**: 학습 라이브러리 내 실행은 운영체제 커널 샌드박스 아래에서만 수행됩니다.
+- **프로젝트 저장소는 철저히 읽기 전용**: Trainer는 격리된 임시 디렉터리에서 검증을 수행하며(macOS `sandbox-exec`·Linux `bwrap`에서는 커널 읽기 전용 보호 적용, Windows에서는 커널 보호 없는 임시 복사본 격리로 정직하게 표시), 소스 코드를 수정하거나 숨김 설정 폴더를 만들지 않습니다.
+- **API 키 안전 보호(쿠키 접근 없음)**: API 키는 VS Code `SecretStorage`에 보관되어 평문으로 디스크에 기록되지 않으며, 브라우저 사이트 쿠키는 읽거나 저장·동기화하지 않습니다.
+- **OS 샌드박스 기반 학습 공간**: 학습 라이브러리 내 실행은 macOS(`sandbox-exec`)와 Linux(`bwrap`) 커널 샌드박스 아래에서만 수행되며, 커널 샌드박스가 없는 Windows에서는 `echo` 외 실행이 안전하게 차단(fail-closed)됩니다.
 - **기본 텔레메트리 완전 비활성화**: 명시적으로 켜지 않는 한 꺼져 있으며, 소스 코드·경로·프롬프트는 절대 수집하지 않습니다.
 - **완전한 파일 소유권**: 모든 노트와 자료는 `~/TrainerLibrary`에 표준 로컬 파일로 저장됩니다.
 
@@ -209,7 +208,7 @@ Trainer가 저장한 강의 노트, PDF 논문, 웹 클립, 프로젝트 파일�
 git clone https://github.com/AI-yyf/trainer.git
 cd trainer
 npm install && npm --prefix extension install && npm --prefix extension/webview install
-python3 -m venv server/.venv && server/.venv/bin/pip install -r server/requirements.txt
+uv sync --project server --frozen --extra dev --python 3.12
 npm run build && npm run verify
 ```
 

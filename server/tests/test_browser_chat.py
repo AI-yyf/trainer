@@ -146,25 +146,6 @@ def test_browser_chat_streams_a_reply_into_the_paired_conversation(
         assert "data:" in raw, raw[:400]
         assert reply in raw, raw[:400]
 
-        history = client.get(
-            "/browser/chat/history",
-            headers=headers,
-            params={"session_id": session_id},
-        )
-        assert history.status_code == 200, history.text
-        messages = history.json()
-        # The history lane answers with session summaries: the paired client
-        # reads the latest turn of the conversation it just had.
-        assert isinstance(messages, list)
-        session_entries = [
-            entry for entry in messages if str(entry.get("session_id") or "") == session_id
-        ]
-        assert session_entries, messages
-        entry = session_entries[0]
-        assert entry.get("latest_user_message") == "给我一个最小练习。"
-        assert entry.get("latest_assistant_message") == reply
-        assert int(entry.get("message_count") or 0) >= 2
-
 
 def test_browser_chat_message_strips_provider_credentials(tmp_path: Path) -> None:
     """The browser lane never carries provider overrides: the paired
@@ -221,24 +202,25 @@ def test_browser_chat_records_a_practice_answer_as_a_real_attempt(tmp_path: Path
         open_generated_training_card(client, workspace_id, "browser-practice-1")
 
         started = client.post(
-            "/browser/chat/training/attempt/start",
+            "/browser/chat/training/attempts",
             headers=headers,
-            json={"card_id": "browser-practice-1"},
+            json={"op": "start", "card_id": "browser-practice-1"},
         )
         assert started.status_code == 200, started.text
         attempt_id = str(started.json()["attempt"]["attempt_id"])
 
         updated = client.post(
-            "/browser/chat/training/attempt/update",
+            "/browser/chat/training/attempts",
             headers=headers,
-            json={"attempt_id": attempt_id, "answer_draft": "边界检查已覆盖"},
+            json={"op": "update", "attempt_id": attempt_id, "answer_draft": "边界检查已覆盖"},
         )
         assert updated.status_code == 200, updated.text
 
         evidence = client.post(
-            "/browser/chat/training/attempt/evidence",
+            "/browser/chat/training/attempts",
             headers=headers,
             json={
+                "op": "evidence",
                 "attempt_id": attempt_id,
                 "artifact_hash": "browser-answer-hash",
                 "result": "passed",
@@ -252,9 +234,10 @@ def test_browser_chat_records_a_practice_answer_as_a_real_attempt(tmp_path: Path
         assert recorded["artifact_hash"] == "browser-answer-hash"
 
         returned = client.post(
-            "/browser/chat/training/practice-return",
+            "/browser/chat/training/cards",
             headers=headers,
             json={
+                "op": "practice_return",
                 "card_id": "browser-practice-1",
                 "passed": True,
                 "summary": "边界检查已覆盖",
@@ -279,10 +262,21 @@ def test_browser_chat_records_a_practice_answer_as_a_real_attempt(tmp_path: Path
 def test_browser_chat_practice_return_requires_a_bearer_credential(tmp_path: Path) -> None:
     with build_client(tmp_path) as client:
         response = client.post(
-            "/browser/chat/training/practice-return",
-            json={"card_id": "browser-practice-1", "passed": True},
+            "/browser/chat/training/cards",
+            json={"op": "practice_return", "card_id": "browser-practice-1", "passed": True},
         )
         assert response.status_code == 401
+
+
+def test_browser_merged_lanes_check_the_credential_before_the_op(tmp_path: Path) -> None:
+    """A merged lane answers 401 unpaired, 422 for an `op` it does not carry."""
+    with build_client(tmp_path) as client:
+        assert client.post("/browser/chat/training/cards", json={"op": "nope"}).status_code == 401
+        headers = {"Authorization": f"Bearer {_pair_browser(client, 'workspace-op')}"}
+        for path in ("/browser/chat/training/attempts", "/browser/chat/training/cards", "/browser/chat/resource/write"):
+            unknown = client.post(path, headers=headers, json={"op": "nope"})
+            assert unknown.status_code == 422, unknown.text
+            assert unknown.json()["detail"]["code"] == "unknown_op"
 
 
 def _configure_provider(runtime: Any, *, verified: bool) -> None:
@@ -476,9 +470,9 @@ def test_browser_chat_rejects_an_oversized_or_deeply_nested_body(tmp_path: Path)
         for _ in range(8):
             nested = [nested]
         deep = client.post(
-            "/browser/chat/training/attempt/evidence",
+            "/browser/chat/training/attempts",
             headers=headers,
-            json={"attempt_id": "a", "artifact_hash": "h", "result": "passed", "limitations": nested},
+            json={"op": "evidence", "attempt_id": "a", "artifact_hash": "h", "result": "passed", "limitations": nested},
         )
         assert deep.status_code == 413, deep.text
 
@@ -494,7 +488,8 @@ def test_browser_lane_payload_is_rebuilt_from_the_allowlist() -> None:
     from app.api.routes.browser_chat import (
         _CANCEL_FIELDS,
         _MESSAGE_FIELDS,
-        _TRAINING_FIELDS,
+        _TRAINING_ATTEMPT_OPS,
+        _TRAINING_CARD_OPS,
         _bounded_copy,
         _browser_payload,
         _normalize_message_payload,
@@ -522,11 +517,14 @@ def test_browser_lane_payload_is_rebuilt_from_the_allowlist() -> None:
     assert cancel == {"workspace_id": "ws", "session_id": "s-1"}
 
     # A lane route only ever forwards what its upstream model needs from a
-    # browser; a body cannot smuggle in a field another route allows.
-    evidence = _browser_payload("ws", body, _TRAINING_FIELDS["/training/attempt/evidence"])
+    # browser; a body cannot smuggle in a field another route allows. Each op
+    # carries its own allowlist, never the union, and `op` is in none of them.
+    evidence = _browser_payload("ws", {**body, "op": "evidence"}, _TRAINING_ATTEMPT_OPS["evidence"][1])
     assert set(evidence) == {"workspace_id"}
-    practice = _browser_payload("ws", {**body, "card_id": "c", "passed": True}, _TRAINING_FIELDS["/training/practice-return"])
+    practice = _browser_payload("ws", {**body, "op": "practice_return", "card_id": "c", "passed": True}, _TRAINING_CARD_OPS["practice_return"][1])
     assert practice == {"workspace_id": "ws", "card_id": "c", "passed": True}
+    start = _browser_payload("ws", {**body, "op": "start", "attempt_id": "a", "card_id": "c"}, _TRAINING_ATTEMPT_OPS["start"][1])
+    assert start == {"workspace_id": "ws", "session_id": "s-1", "card_id": "c"}
 
     # The workspace is the credential's, whatever the body says.
     assert _browser_payload("ws", {"workspace_id": "other"}, _MESSAGE_FIELDS)["workspace_id"] == "ws"

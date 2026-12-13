@@ -16,6 +16,10 @@ type UnifiedComposerIntent =
 
 const COMMANDS = [
   { en: "/continue", zh: "/继续", kind: "continue" },
+  { en: "/plan", zh: "/计划", kind: "plan" },
+  { en: "/task", zh: "/任务", kind: "message" },
+  { en: "/next", zh: "/下一步", kind: "message" },
+  { en: "/review", zh: "/检查", kind: "message" },
   { en: "/practice", zh: "/练习", kind: "practice" },
   { en: "/recall", zh: "/复习", kind: "review" },
   { en: "/verify", zh: "/验证", kind: "verify" },

@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 from ..core.models import EvaluateCurrentFileRequest
 from ..core.workspace_scope_runtime import PLAN_RUNTIME_KEY, select_plan_runtime_for_scope
-from ..training.attempt_store import content_hash
+from ..features.learning.training.attempt_store import content_hash
 
 _LEFTOVER_NOT_LIVE_MISMATCH = (
     "Recovered training card is leftover-not-live or does not match live "

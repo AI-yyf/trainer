@@ -37,8 +37,8 @@ from canonical_doc_fixtures import _docx_bytes
 from fastapi.testclient import TestClient
 
 from app.core.config import AppSettings
+from app.features.library.resources.canonical_store import original_dir_for
 from app.main import create_app
-from app.resources.canonical_store import original_dir_for
 from tests.test_restored_canonical_pipeline import (
     LAYOUTS,
     _runtime,
@@ -107,7 +107,7 @@ def upload_and_index(
 
 def migrate(client: TestClient, workspace_id: str, *, dry_run: bool, confirm: bool) -> dict:
     response = client.post(
-        "/resource/md-only/migrate",
+        "/v1/library/migration/markdown-only",
         json={
             "workspace_id": workspace_id,
             "dry_run": dry_run,

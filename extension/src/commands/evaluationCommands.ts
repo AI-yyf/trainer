@@ -55,7 +55,7 @@ export async function evaluateCurrentFileCommand(
   }
 
   const evaluationPayload = extractEvaluationPayload(payload);
-  const editor = vscode.window.activeTextEditor;
+  const editor = vscode.window.activeTextEditor ?? context.trustGuard?.getLastActiveEditor?.();
   const editorWorkspaceFolder = editor
     ? vscode.workspace?.getWorkspaceFolder?.(editor.document.uri)?.uri.fsPath
     : undefined;
@@ -140,7 +140,7 @@ export async function evaluateSelectionCommand(
     };
   }
 
-  const editor = vscode.window.activeTextEditor;
+  const editor = vscode.window.activeTextEditor ?? context.trustGuard?.getLastActiveEditor?.();
   if (!editor) {
     return { ok: false, message: trainingHostCopy(lang, 'noActiveEditor') };
   }

@@ -338,7 +338,7 @@ test('Bug 2: vscode-preview.html enforces restrictive Content-Security-Policy', 
 test('Bug 3: withPreviewSidecarTokenHeaders, cancelBrowserPreviewStream, and runBrowserPreviewChatExport attach x-trainer-token', async () => {
   const adapterMod = loadWebviewModule('src/lib/browserPreviewAdapter.ts', { cache: false });
   const shareMod = loadWebviewModule('src/lib/shareUtils.ts', { cache: false });
-  const sidecarMod = loadWebviewModule('src/lib/browserSidecar.ts', { cache: false });
+  const sidecarMod = loadWebviewModule('preview/browserSidecar.ts', { cache: false });
 
   await withFakeWindow(async (win) => {
     win.__TRAINER_SIDECAR_TOKEN__ = 'tok-live-secret-123';
@@ -375,7 +375,7 @@ test('Bug 3: withPreviewSidecarTokenHeaders, cancelBrowserPreviewStream, and run
       assert.ok(cancelCall, 'expected /stream/cancel fetch');
       assert.equal(cancelCall.init.headers['x-trainer-token'], 'tok-live-secret-123');
 
-      // 3. runBrowserPreviewChatExport sends x-trainer-token on /resource/export/render.
+      // 3. runBrowserPreviewChatExport sends x-trainer-token on /v1/library/export/render.
       const outcome = await shareMod.runBrowserPreviewChatExport({
         format: 'pdf',
         title: 'Notes',
@@ -386,8 +386,8 @@ test('Bug 3: withPreviewSidecarTokenHeaders, cancelBrowserPreviewStream, and run
         ensureSidecarBaseUrl: async () => 'http://127.0.0.1:8765',
       });
       assert.equal(outcome.tone, 'success');
-      const exportCall = capturedFetches.find((entry) => entry.url.endsWith('/resource/export/render'));
-      assert.ok(exportCall, 'expected /resource/export/render fetch');
+      const exportCall = capturedFetches.find((entry) => entry.url.endsWith('/v1/library/export/render'));
+      assert.ok(exportCall, 'expected /v1/library/export/render fetch');
       assert.equal(exportCall.init.headers['x-trainer-token'], 'tok-live-secret-123');
     } finally {
       globalThis.fetch = origFetch;
@@ -416,7 +416,7 @@ test('Bug 3: standalone/preview sidecar fetch call sites all wire token headers 
     assert.match(snippet, /withPreviewSidecarTokenHeaders/, `missing token headers near offset ${idx}: ${snippet}`);
   }
 
-  const harnessSrc = fs.readFileSync(path.join(repoRoot, 'extension/webview/src/lib/browserPreviewHarness.ts'), 'utf8');
+  const harnessSrc = fs.readFileSync(path.join(repoRoot, 'extension/webview/preview/browserPreviewHarness.ts'), 'utf8');
   assert.doesNotMatch(
     harnessSrc,
     /const requestHeaders = \{\s*"content-type":\s*"application\/json"\s*\};/,
@@ -695,7 +695,7 @@ test('Bug 6: Side Panel handles resourceHandoff, remoteCompanion.state, skills.g
       storageSet: async (items) => { Object.assign(storage, items); },
       queryActiveTab: async () => null,
       sendRuntimeMessage: async () => ({ workspaceName: 'Alpha Project' }),
-      fetchFn: async (url) => {
+      fetchFn: async (url, init) => {
         const parsed = new URL(String(url));
         fetchedPaths.push(`${parsed.pathname}${parsed.search}`);
         if (parsed.pathname === '/browser/chat/bootstrap') {
@@ -706,7 +706,10 @@ test('Bug 6: Side Panel handles resourceHandoff, remoteCompanion.state, skills.g
             workspace_training_state: { selectedCardId: 'card-res-1' },
           });
         }
-        if (parsed.pathname === '/browser/chat/training/generate-card') {
+        if (parsed.pathname === '/browser/chat/training/cards') {
+          // One path per lane family plus an `op` discriminator: the retired
+          // /browser/chat/training/generate-card must not come back.
+          assert.equal(JSON.parse(String(init?.body ?? '{}')).op, 'generate');
           return jsonResponse({
             success: true,
             card: { card_id: 'card-res-1', card_type: 'practice' },
@@ -1294,9 +1297,10 @@ test('Bug 6 hardening: resource training handoff loads paired auth lazily before
       storageSet: async (items) => { Object.assign(storage, items); },
       queryActiveTab: async () => null,
       sendRuntimeMessage: async () => ({ workspaceName: 'Alpha Project' }),
-      fetchFn: async (url) => {
+      fetchFn: async (url, init) => {
         const pathname = new URL(String(url)).pathname;
-        if (pathname === '/browser/chat/training/generate-card') {
+        if (pathname === '/browser/chat/training/cards') {
+          assert.equal(JSON.parse(String(init?.body ?? '{}')).op, 'generate');
           return jsonResponse({
             success: true,
             card: { card_id: 'card-lazy-1', card_type: 'practice' },

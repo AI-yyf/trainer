@@ -7,10 +7,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.features.library.resources.ingest import IngestionRequest, IngestService, ResourceIngestor
+from app.features.library.resources.models import ResourceKind
+from app.features.library.resources.service import ResourceRegistry
 from app.network_fetch import ControlledFetchResponse
-from app.resources.ingest import IngestionRequest, IngestService, ResourceIngestor
-from app.resources.models import ResourceKind
-from app.resources.service import ResourceRegistry
 
 
 class ResourceIngestorTests(unittest.TestCase):
@@ -36,7 +36,7 @@ class ResourceIngestorTests(unittest.TestCase):
         self.assertTrue(result.warnings)
         self.assertIsNone(result.vision_payload)
 
-    @patch("app.resources.ingest.fetch_url")
+    @patch("app.features.library.resources.ingest_network.fetch_url")
     def test_url_ingest_fetches_html_body_when_enable_network_true_and_url_allowed(self, mock_fetch_url) -> None:
         mock_fetch_url.return_value = ControlledFetchResponse(
             body=b"<html><body><main><h1>Trainer</h1><p>Coach the next patch.</p></main></body></html>",
@@ -57,7 +57,7 @@ class ResourceIngestorTests(unittest.TestCase):
         self.assertIn("Coach the next patch.", result.summary.text_preview)
         self.assertFalse(result.warnings)
 
-    @patch("app.resources.ingest.fetch_url")
+    @patch("app.features.library.resources.ingest_network.fetch_url")
     def test_url_ingest_requires_global_network_configuration(self, mock_fetch_url) -> None:
         registry = ResourceRegistry()
         ingestor = ResourceIngestor(registry, IngestService(network_fetch_enabled=False))
@@ -110,7 +110,7 @@ if __name__ == "__main__":
 
 class HtmlExtractionNoiseTests(unittest.TestCase):
     def test_script_and_style_bodies_never_reach_extracted_text(self) -> None:
-        from app.resources.ingest import _html_to_text
+        from app.features.library.resources.ingest import _html_to_text
 
         raw = (
             "<html><head><title>Notes</title>"
@@ -138,7 +138,7 @@ class UrlIngestMarkdownTests(unittest.TestCase):
             headers={"content-type": "text/html"},
             fetched_at="2026-01-01T00:00:00+00:00",
         )
-        with patch("app.resources.ingest.fetch_url", return_value=response):
+        with patch("app.features.library.resources.ingest_network.fetch_url", return_value=response):
             text, warnings, provenance = IngestService(network_fetch_enabled=True)._extract_text_for_request(
                 IngestionRequest(
                     source_uri="https://example.org/lesson",

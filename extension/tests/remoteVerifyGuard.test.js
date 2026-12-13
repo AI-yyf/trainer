@@ -60,7 +60,7 @@ async function remoteVerifyStart(spec) {
   });
 }
 
-test('remote verify_start rejects shells, destructive commands, and mutating inline scripts', async () => {
+test('remote verify_start rejects shells, destructive commands, inline eval, and arbitrary scripts', async () => {
   for (const executable of ['bash', '/bin/sh', 'zsh', 'rm', 'git', 'curl', 'sudo']) {
     const res = await remoteVerifyStart({ executable, args: ['-c', 'echo hi'], cwd: workspaceRoot });
     assert.equal(res.ok, false, executable);
@@ -77,7 +77,7 @@ test('remote verify_start rejects shells, destructive commands, and mutating inl
     cwd: workspaceRoot,
   });
   assert.equal(mutatingNode.ok, false);
-  assert.match(mutatingNode.error?.detail ?? '', /disallowed mutating/i);
+  assert.match(mutatingNode.error?.detail ?? '', /not allowed/i);
 
   const mutatingPython = await remoteVerifyStart({
     executable: 'python3',
@@ -85,7 +85,31 @@ test('remote verify_start rejects shells, destructive commands, and mutating inl
     cwd: workspaceRoot,
   });
   assert.equal(mutatingPython.ok, false);
-  assert.match(mutatingPython.error?.detail ?? '', /disallowed mutating/i);
+  assert.match(mutatingPython.error?.detail ?? '', /not allowed/i);
+
+  const compileallPython = await remoteVerifyStart({
+    executable: 'python3',
+    args: ['-m', 'compileall', '.'],
+    cwd: workspaceRoot,
+  });
+  assert.equal(compileallPython.ok, false);
+  assert.match(compileallPython.error?.detail ?? '', /not allowed/i);
+
+  const arbitraryPyScript = await remoteVerifyStart({
+    executable: 'python3',
+    args: ['sample.py'],
+    cwd: workspaceRoot,
+  });
+  assert.equal(arbitraryPyScript.ok, false);
+  assert.match(arbitraryPyScript.error?.detail ?? '', /not allowed/i);
+
+  const arbitraryNodeScript = await remoteVerifyStart({
+    executable: process.execPath,
+    args: ['evil.js'],
+    cwd: workspaceRoot,
+  });
+  assert.equal(arbitraryNodeScript.ok, false);
+  assert.match(arbitraryNodeScript.error?.detail ?? '', /not allowed/i);
 });
 
 test('remote verify_start rejects runners whose arguments name code to execute', async () => {
@@ -129,6 +153,9 @@ test('remote verify_start refuses a checker option that writes to the workspace'
     ['vitest', ['run', '-u'], /not allowed/i],
     ['jest', ['--updateSnapshot'], /not allowed/i],
     ['mypy', ['.', '--output-file', 'out.txt'], /not allowed/i],
+    ['pytest', ['-o', 'cache_dir=/tmp/x'], /not allowed/i],
+    ['pytest', ['--basetemp=/tmp/x'], /not allowed/i],
+    ['pytest', ['--cache-dir=/tmp/x'], /not allowed/i],
   ]) {
     const res = await remoteVerifyStart({ executable, args, cwd: workspaceRoot });
     assert.equal(res.ok, false, `${executable} ${args.join(' ')} must be refused`);
@@ -159,19 +186,21 @@ test('remote verify_start needs a trusted workspace', async () => {
   }
 });
 
-test('remote verify_start runs read-only checks with PYTHONDONTWRITEBYTECODE=1 without polluting workspace', async () => {
+test('remote verify_start runs allowlisted node --test with PYTHONDONTWRITEBYTECODE=1 without polluting workspace', async () => {
+  const testFile = path.join(fixture, 'env_check.test.cjs');
+  fs.writeFileSync(
+    testFile,
+    "const test = require('node:test'); const assert = require('node:assert/strict'); test('bytecode env', () => { assert.equal(process.env.PYTHONDONTWRITEBYTECODE, '1'); });\n",
+  );
   const started = await remoteVerifyStart({
     executable: process.execPath,
-    args: ['-e', 'process.stdout.write(process.env.PYTHONDONTWRITEBYTECODE || "")'],
+    args: ['--test', testFile],
     cwd: workspaceRoot,
   });
   assert.equal(started.ok, true, started.error?.detail);
   const sessionId = started.verification_session.session_id;
   const handler = handlers.get('trainer.remote.request');
   let status;
-  // The check runs as a child process. On a loaded machine the spawn and the
-  // run take far longer than the work itself, so the poll budget has to cover
-  // the wait, not just the work.
   for (let i = 0; i < 240; i += 1) {
     const polled = await handler({
       protocol_version: 2,
@@ -188,7 +217,6 @@ test('remote verify_start runs read-only checks with PYTHONDONTWRITEBYTECODE=1 w
   }
   assert.equal(status.state, 'completed');
   assert.equal(status.result, 'passed');
-  assert.equal(status.stdout_chunk, '1');
 });
 
 test.after(async () => {

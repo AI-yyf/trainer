@@ -108,7 +108,7 @@ function createFakeSidecar(sessions, latestSessionId) {
         }
         return sessionSnapshot(session);
       }
-      if (String(requestPath).startsWith('/resource/trash')) {
+      if (String(requestPath).startsWith('/v1/library/trash')) {
         return { workspace_id: WORKSPACE, items: [] };
       }
       return {};
@@ -223,7 +223,7 @@ test('a stale stored session id self-heals to the workspace latest thread', asyn
       '/session/activate',
       '/session/start',
       `/memory/summary?workspace_id=${encodeURIComponent(WORKSPACE)}&session_id=session-latest`,
-      `/resource/trash?workspace_id=${encodeURIComponent(WORKSPACE)}`,
+      `/v1/library/trash?workspace_id=${encodeURIComponent(WORKSPACE)}`,
     ],
   );
 });

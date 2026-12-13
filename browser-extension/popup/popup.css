@@ -96,11 +96,6 @@ button:hover:not(:disabled), .preference:hover { background: var(--hover); }
   background: color-mix(in srgb, var(--error) 12%, transparent);
 }
 
-.action-line--cookie {
-  margin-top: 4px;
-  padding-top: 2px;
-  border-top: 0;
-}
 .row--subtle {
   color: var(--fg);
   font-size: 12.5px;

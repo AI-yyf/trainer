@@ -1,8 +1,8 @@
 """Pure workspace scope, plan-runtime selection, evidence scoping, and card-open helpers.
 
-Extracted from ``app.memory.workspace_recovery_domains`` in Batch 2 so leaf modules
-across ``core``, ``api``, ``pedagogy``, ``llm.tool_handlers``, and ``memory`` can
-depend on ``app.core`` directly with zero dependency on ``app.memory.workspace_recovery``.
+Extracted from the memory package in Batch 2 so leaf modules across ``core``, ``api``,
+``features.learning``, and ``llm.tool_handlers`` can depend on ``app.core`` directly
+with zero dependency on ``app.features.learning.memory``.
 """
 
 from __future__ import annotations

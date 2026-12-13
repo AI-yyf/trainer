@@ -123,7 +123,7 @@ def current_snapshot(domain: DomainState, session_id: str | None = None, workspa
     )
     # Hydration may rebuild card routing; a recovered runtime step remains
     # authoritative for the visible training next hop.
-    from ...pedagogy.turn_decision import is_bogus_smalltalk_step
+    from ...features.learning.pedagogy.turn_decision import is_bogus_smalltalk_step
 
     workspace = snapshot.memory.workspace if snapshot.memory is not None else {}
     runtime_record = workspace.get("latest_plan_runtime") if isinstance(workspace, dict) else None
@@ -336,7 +336,7 @@ def hydrate_snapshot(domain: DomainState,
                 status["plan_id"] = None
                 status.pop("planId", None)
             snapshot.plan_runtime_status = status
-    from ...pedagogy.coach_orientation import (
+    from ...features.learning.pedagogy.coach_orientation import (
         build_coach_orientation_from_snapshot,
         normalize_coach_orientation,
     )
@@ -1006,7 +1006,7 @@ def hydrate_snapshot(domain: DomainState,
         "userRelationshipMaturity": continuity_probe["maturity_tier"],
         "topicThreadState": continuity_probe["topic_thread_state"],
     }
-    from ...pedagogy.stage_material_composer import stage_material_state
+    from ...features.learning.pedagogy.stage_material_composer import stage_material_state
 
     snapshot.stage_materials = stage_material_state(
         snapshot.plan,
@@ -1489,7 +1489,11 @@ def persist_turn_reflection(runtime: TrainerRuntime,
     attempt_store = getattr(runtime, "attempt_store", None)
     if attempt_store is not None and not recovery_without_learning_evidence:
         reply_obj = coach_turn_data.get("reply")
-        reply_text = str(getattr(reply_obj, "content", "") or "")
+        reply_text = str(
+            reply_content
+            if reply_content is not None
+            else (getattr(reply_obj, "content", "") or "")
+        )
         revealed_answer = bool(
             isinstance(coach_context, dict)
             and coach_context.get("assessment_revealed_answer") is True

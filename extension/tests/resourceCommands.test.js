@@ -176,7 +176,7 @@ function createContext() {
       },
       async getJson(port, requestPath) {
         gets.push({ port, requestPath });
-        if (requestPath.startsWith('/resource/trash?')) {
+        if (requestPath.startsWith('/v1/library/trash?')) {
           return {
             workspace_id: 'F:\\trainer\\workspace-a',
             items: [
@@ -459,7 +459,7 @@ function createManagedDataFolderContext(selectedFolder) {
       },
       async getJson(port, requestPath) {
         gets.push({ port, requestPath });
-        if (requestPath.startsWith('/resource/trash?')) {
+        if (requestPath.startsWith('/v1/library/trash?')) {
           return {
             workspace_id: 'F:\\trainer\\workspace-a',
             items: [],
@@ -525,7 +525,7 @@ test('deleteResourceCommand ignores the UI operation id when it removes the boot
   assert.equal(context.__requests.length, 1);
   assert.deepEqual(context.__requests[0], {
     port: 34891,
-    requestPath: '/resource/delete',
+    requestPath: '/v1/library/resources/delete',
     body: {
       session_id: 'session-1',
       workspace_id: 'F:\\trainer\\workspace-a',
@@ -539,7 +539,7 @@ test('deleteResourceCommand ignores the UI operation id when it removes the boot
     },
     {
       port: 34891,
-      requestPath: '/resource/trash?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1',
+      requestPath: '/v1/library/trash?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1',
     },
   ]);
   assert.equal(context.__patches.length, 1);
@@ -610,7 +610,7 @@ test('refreshResourceTrashCommand preserves the last known Trash when a matching
   assert.deepEqual(context.__gets, [
     {
       port: 34891,
-      requestPath: '/resource/trash?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1',
+      requestPath: '/v1/library/trash?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1',
     },
   ]);
   assert.deepEqual(context.__patches, []);
@@ -690,7 +690,7 @@ test('deleteResourceCommand reports an unconfirmed result when the Trash belongs
   context.getHostState().bootstrap.deletedResources = lastKnownDeletedResources;
   context.sidecarClient.getJson = async (port, requestPath) => {
     context.__gets.push({ port, requestPath });
-    if (requestPath.startsWith('/resource/trash?')) {
+    if (requestPath.startsWith('/v1/library/trash?')) {
       return { workspace_id: 'F:\\trainer\\workspace-stale', items: [] };
     }
     return { memory: { recent_summary: 'Summary refreshed.' } };
@@ -741,7 +741,7 @@ test('restoreResourceCommand reports an unconfirmed result when the Trash belong
   };
   context.sidecarClient.getJson = async (port, requestPath) => {
     context.__gets.push({ port, requestPath });
-    if (requestPath.startsWith('/resource/trash?')) {
+    if (requestPath.startsWith('/v1/library/trash?')) {
       return { workspaceId: 'F:\\trainer\\workspace-stale', items: [] };
     }
     return { memory: { resources: context.getHostState().bootstrap.resources } };
@@ -764,7 +764,7 @@ test('deleteResourceCommand normalizes IDs before its local fallback when summar
   const { deleteResourceCommand } = loadWithVscodeMock(resourceCommandsModulePath, vscodeMock);
   const context = createContext();
   context.sidecarClient.getJson = async (port, requestPath) => {
-    if (requestPath.startsWith('/resource/trash?')) {
+    if (requestPath.startsWith('/v1/library/trash?')) {
       return {
         workspace_id: 'F:\\trainer\\workspace-a',
         items: [
@@ -873,7 +873,7 @@ test('deleteResourceCommand serializes overlapping deletes and does not revive a
   };
   context.sidecarClient.postJson = async (port, requestPath, body) => {
     context.__requests.push({ port, requestPath, body });
-    assert.equal(requestPath, '/resource/delete');
+    assert.equal(requestPath, '/v1/library/resources/delete');
     if (body.resource_id === 'resource-1') {
       markFirstDeleteStarted();
       await firstDeleteGate;
@@ -883,7 +883,7 @@ test('deleteResourceCommand serializes overlapping deletes and does not revive a
   };
   context.sidecarClient.getJson = async (port, requestPath) => {
     context.__gets.push({ port, requestPath });
-    if (requestPath.startsWith('/resource/trash?')) {
+    if (requestPath.startsWith('/v1/library/trash?')) {
       return {
         workspace_id: 'F:\\trainer\\workspace-a',
         items: [...serverDeletedIds].map((resourceId) => ({
@@ -957,7 +957,7 @@ test('restoreResourceCommand restores a deleted record and refreshes governed wo
   const context = createContext();
   context.sidecarClient.postJson = async (port, requestPath, body) => {
     context.__requests.push({ port, requestPath, body });
-    assert.equal(requestPath, '/resource/restore');
+    assert.equal(requestPath, '/v1/library/resources/restore');
     return {
       restored: true,
       reindex_required: true,
@@ -985,7 +985,7 @@ test('restoreResourceCommand restores a deleted record and refreshes governed wo
   };
   context.sidecarClient.getJson = async (port, requestPath) => {
     context.__gets.push({ port, requestPath });
-    if (requestPath.startsWith('/resource/trash?')) {
+    if (requestPath.startsWith('/v1/library/trash?')) {
       return { workspace_id: 'F:\\trainer\\workspace-a', items: [] };
     }
     return {
@@ -1002,7 +1002,7 @@ test('restoreResourceCommand restores a deleted record and refreshes governed wo
   assert.deepEqual(context.__requests, [
     {
       port: 34891,
-      requestPath: '/resource/restore',
+      requestPath: '/v1/library/resources/restore',
       body: {
         session_id: 'session-1',
         workspace_id: 'F:\\trainer\\workspace-a',
@@ -1049,7 +1049,7 @@ test('searchResourcesCommand uses the managed workspace context for sidecar stat
 
   assert.equal(result.ok, true);
   assert.equal(context.__requests.length, 1);
-  assert.equal(context.__requests[0].requestPath, '/resource/search');
+  assert.equal(context.__requests[0].requestPath, '/v1/library/search');
   assert.equal(context.__requests[0].body.workspace_id, managedContextId);
 });
 
@@ -1181,7 +1181,7 @@ test('searchResourcesCommand ignores legacy rerank flags and keeps real filters'
   assert.equal(result.ok, true);
   assert.deepEqual(context.__requests[0], {
     port: 34891,
-    requestPath: '/resource/search',
+    requestPath: '/v1/library/search',
     body: {
       session_id: 'session-1',
       workspace_id: 'F:\\trainer\\workspace-a',
@@ -1348,10 +1348,10 @@ test('uploadResourceCommand accepts inline uploads without opening picker UI', a
     if (requestPath === '/resource/index') {
       indexTimeouts.push(options?.timeoutMs);
     }
-    if (requestPath === '/resource/canonicalize/analyze') {
+    if (requestPath === '/v1/library/canonicalize/analyze') {
       return { ok: true, items: [{ resource_id: 'resource-inline-1', ok: true, image_count: 0, table_count: 0 }] };
     }
-    if (requestPath === '/resource/canonicalize/materialize') {
+    if (requestPath === '/v1/library/canonicalize/materialize') {
       return { ok: true, items: [{ resource_id: 'resource-inline-1', ok: true, asset_count: 0, table_count: 0 }] };
     }
     if (requestPath === '/resource/upload') {
@@ -1421,7 +1421,7 @@ test('uploadResourceCommand accepts inline uploads without opening picker UI', a
     },
     {
       port: 34891,
-      requestPath: '/resource/canonicalize/analyze',
+      requestPath: '/v1/library/canonicalize/analyze',
       body: {
         session_id: 'session-1',
         workspace_id: 'F:\\trainer\\workspace-a',
@@ -1430,7 +1430,7 @@ test('uploadResourceCommand accepts inline uploads without opening picker UI', a
     },
     {
       port: 34891,
-      requestPath: '/resource/canonicalize/materialize',
+      requestPath: '/v1/library/canonicalize/materialize',
       body: {
         session_id: 'session-1',
         workspace_id: 'F:\\trainer\\workspace-a',
@@ -1487,10 +1487,10 @@ test('uploadResourceCommand preserves earlier files when a later upload fails', 
     if (requestPath === '/resource/upload' && body.name === 'second.md') {
       throw new Error('Sidecar request failed (500): C:\\private\\trainer-resource-error');
     }
-    if (requestPath === '/resource/canonicalize/analyze') {
+    if (requestPath === '/v1/library/canonicalize/analyze') {
       return { ok: true, items: [{ resource_id: 'resource-first', ok: true }] };
     }
-    if (requestPath === '/resource/canonicalize/materialize') {
+    if (requestPath === '/v1/library/canonicalize/materialize') {
       return { ok: true, items: [{ resource_id: 'resource-first', ok: true, asset_count: 0, table_count: 0 }] };
     }
     if (requestPath === '/resource/index' && body.resource_id === 'resource-first') {
@@ -1524,8 +1524,8 @@ test('uploadResourceCommand preserves earlier files when a later upload fails', 
     [
       ['/resource/upload', 'first.md'],
       ['/resource/upload', 'second.md'],
-      ['/resource/canonicalize/analyze', undefined],
-      ['/resource/canonicalize/materialize', undefined],
+      ['/v1/library/canonicalize/analyze', undefined],
+      ['/v1/library/canonicalize/materialize', undefined],
       ['/resource/index', 'resource-first'],
     ],
   );
@@ -2183,7 +2183,7 @@ test('chooseManagedDataFolderCommand restarts the backend and reinitializes the 
   assert.ok(getPaths.includes('/user/memory'));
   assert.ok(getPaths.includes('/user/identity-files?include_content=true'));
   assert.ok(getPaths.includes('/user/capability'));
-  assert.ok(getPaths.includes('/resource/trash?workspace_id=F%3A%5Ctrainer%5Cworkspace-a'));
+  assert.ok(getPaths.includes('/v1/library/trash?workspace_id=F%3A%5Ctrainer%5Cworkspace-a'));
   assert.ok(context.__gets.every((entry) => entry.port === 34891));
 });
 
@@ -2313,7 +2313,7 @@ test('browse and ignored admissions keep resource search available as a read-onl
     assert.deepEqual(context.__requests, [
       {
         port: 34891,
-        requestPath: '/resource/search',
+        requestPath: '/v1/library/search',
         body: {
           session_id: 'session-1',
           workspace_id: 'F:\\trainer\\workspace-a',

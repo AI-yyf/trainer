@@ -126,15 +126,15 @@ from app.core.workspace_snapshot_overlay import (
     live_training_lane_copy,
     live_training_persist_chrome,
 )
-from app.db.repository import TrainerRepository
+from app.features.learning.memory.service import MemoryService
+from app.features.learning.pedagogy.coach_orientation import build_coach_orientation_from_snapshot
+from app.features.learning.plan.service import PlannerService
+from app.features.library.sandbox.service import SandboxService
+from app.features.repository import TrainerRepository
+from app.features.workspace.classifier import classify_heuristic
 from app.llm.agent_loop import AgentProvider, CoachAgentLoop
 from app.llm.provider_service import ProviderService
 from app.llm.tools import ToolContext, ToolDefinition, ToolRegistry
-from app.memory.service import MemoryService
-from app.pedagogy.coach_orientation import build_coach_orientation_from_snapshot
-from app.planner.service import PlannerService
-from app.sandbox.service import SandboxService
-from app.workspace.classifier import classify_heuristic
 from tests.client_fixtures import build_client
 
 # ---------------------------------------------------------------------------

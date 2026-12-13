@@ -386,7 +386,7 @@ export const SHIPPED_SUBJECT_PROFILES = [
   "german-grammar",
   "japanese-learning",
 ];
-const SUBJECT_PROFILES_RELATIVE_DIR = path.join("app", "training", "profiles");
+const SUBJECT_PROFILES_RELATIVE_DIR = path.join("app", "features", "learning", "training", "profiles");
 
 function isNonEmptyFile(filePath) {
   try {
@@ -507,6 +507,40 @@ export function verifyRemoteCompanionBundle({ extensionDir } = {}) {
   };
 }
 
+function findExternalExtensionRuntimeRequires(extensionDir) {
+  const roots = [
+    path.join(extensionDir, "dist", "extension", "src"),
+    path.join(extensionDir, "dist", "shared", "src"),
+  ];
+  const disallowed = [];
+  const builtins = new Set([
+    "assert", "buffer", "child_process", "crypto", "dgram", "dns", "events", "fs",
+    "http", "https", "module", "net", "os", "path", "perf_hooks", "process",
+    "querystring", "readline", "stream", "string_decoder", "timers", "tls", "tty",
+    "url", "util", "v8", "vm", "worker_threads", "zlib",
+  ]);
+  for (const root of roots) {
+    if (!fs.existsSync(root)) continue;
+    for (const filePath of walkSidecarFiles(root, { skip: () => false })) {
+      if (!filePath.endsWith(".js") && !filePath.endsWith(".cjs")) continue;
+      const content = fs.readFileSync(filePath, "utf8");
+      for (const match of content.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)) {
+        const spec = match[1];
+        if (spec.startsWith(".") || spec.startsWith("/") || spec.startsWith("node:") || spec === "vscode") {
+          continue;
+        }
+        const bare = spec.split("/")[0];
+        if (builtins.has(bare)) continue;
+        disallowed.push({
+          file: normalizeSidecarRelativePath(path.relative(extensionDir, filePath)),
+          specifier: spec,
+        });
+      }
+    }
+  }
+  return disallowed;
+}
+
 export function verifyPackage({
   extensionDir = path.resolve(__dirname, ".."),
   repoRoot = path.resolve(extensionDir, ".."),
@@ -525,6 +559,14 @@ export function verifyPackage({
     {
       label: "extension entrypoint",
       path: path.join(extensionDir, "dist", "extension", "src", "extension.js"),
+    },
+    {
+      label: "bundled pdfjs module",
+      path: path.join(extensionDir, "dist", "pdfjs", "pdf.mjs"),
+    },
+    {
+      label: "bundled pdfjs worker",
+      path: path.join(extensionDir, "dist", "pdfjs", "pdf.worker.mjs"),
     },
     {
       label: "webview bundle html",
@@ -583,8 +625,11 @@ export function verifyPackage({
     })),
   ];
 
+  const externalRuntimeRequires = findExternalExtensionRuntimeRequires(extensionDir);
+
   const ok =
     missingRequiredPaths.length === 0 &&
+    externalRuntimeRequires.length === 0 &&
     webviewDist.ok &&
     remoteCompanion.ok &&
     subjectProfiles.ok &&
@@ -600,6 +645,7 @@ export function verifyPackage({
     extensionDir,
     repoRoot,
     missingRequiredPaths,
+    externalRuntimeRequires,
     webviewDist,
     remoteCompanion,
     subjectProfiles,
@@ -632,6 +678,9 @@ export function formatPackageVerificationErrors(report) {
   const lines = [];
   for (const item of report.missingRequiredPaths) {
     lines.push(`- Missing ${item.label}: ${item.relativePath}`);
+  }
+  for (const item of report.externalRuntimeRequires ?? []) {
+    lines.push(`- Unbundled external require("${item.specifier}") in ${item.file} (VSIX strips node_modules)`);
   }
   for (const entry of report.webviewDist?.missingEntries ?? []) {
     lines.push(`- Missing webview entry: webview/dist/${entry}`);

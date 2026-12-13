@@ -192,15 +192,18 @@ const COMPOSER_QUEUE_BUTTON_PARKED_COPY: Record<
   "pt-BR": { ariaLabel: "Enfileirar mensagem para enviar depois", title: "Enfileirar" },
 };
 
-const COMPOSER_CLOSED_BOOK_COPY: Record<ComposerLanguage, { label: string; reveal: string }> = {
-  "zh-CN": { label: "闭卷自测中 · 先凭记忆作答", reveal: "直接看答案" },
-  "en-US": { label: "Closed-book check — answer from memory", reveal: "Show answer" },
-  "es-ES": { label: "Repaso a libro cerrado: responde de memoria", reveal: "Ver respuesta" },
-  "fr-FR": { label: "Interrogation à livre fermé — répondez de mémoire", reveal: "Voir la réponse" },
-  "de-DE": { label: "Geschlossener Test – antworte aus dem Gedächtnis", reveal: "Antwort anzeigen" },
-  "ja-JP": { label: "閉巻テスト中 − 先に自分で答えてください", reveal: "答えを見る" },
-  "ko-KR": { label: "닫힌 책 평가 중 — 기억으로 답하세요", reveal: "정답 보기" },
-  "pt-BR": { label: "Verificação a livro fechado — responda de memória", reveal: "Ver resposta" },
+export const COMPOSER_CLOSED_BOOK_COPY: Record<
+  ComposerLanguage,
+  { label: string; reveal: string; toggle: string; exit: string }
+> = {
+  "zh-CN": { label: "闭卷自测中 · 先凭记忆作答", reveal: "直接看答案", toggle: "闭卷自测", exit: "退出闭卷" },
+  "en-US": { label: "Closed-book check — answer from memory", reveal: "Show answer", toggle: "Closed-book check", exit: "Exit closed-book" },
+  "es-ES": { label: "Repaso a libro cerrado: responde de memoria", reveal: "Ver respuesta", toggle: "Evaluación a libro cerrado", exit: "Salir de libro cerrado" },
+  "fr-FR": { label: "Interrogation à livre fermé — répondez de mémoire", reveal: "Voir la réponse", toggle: "Test à livre fermé", exit: "Quitter le livre fermé" },
+  "de-DE": { label: "Geschlossener Test – antworte aus dem Gedächtnis", reveal: "Antwort anzeigen", toggle: "Geschlossener Test", exit: "Test beenden" },
+  "ja-JP": { label: "閉巻テスト中 − 先に自分で答えてください", reveal: "答えを見る", toggle: "閉巻テスト", exit: "閉巻を終了" },
+  "ko-KR": { label: "닫힌 책 평가 중 — 기억으로 답하세요", reveal: "정답 보기", toggle: "닫힌 책 테스트", exit: "닫힌 책 종료" },
+  "pt-BR": { label: "Verificação a livro fechado — responda de memória", reveal: "Ver resposta", toggle: "Modo livro fechado", exit: "Sair do livro fechado" },
 };
 
 const PAGE_CONTEXT_COPY: Record<ComposerLanguage, { selection: string; page: string; dismiss: string }> = {

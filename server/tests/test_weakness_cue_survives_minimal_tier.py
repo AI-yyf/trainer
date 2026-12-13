@@ -27,9 +27,9 @@ from app.core.models import (
     ProviderTestResponse,
     UserProfile,
 )
+from app.features.learning.memory.proactive_review import match_diagnostic_to_weakness
 from app.llm.provider_service import ProviderService
 from app.main import create_app
-from app.memory.proactive_review import match_diagnostic_to_weakness
 from tests.client_fixtures import runtime_of as _runtime
 
 

@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from ..training.attempt_store import content_hash
-from ..training.evidence import pinned_card_resource
-from ..training.skill_projection import (
+from ..features.learning.training.attempt_store import content_hash
+from ..features.learning.training.evidence import pinned_card_resource
+from ..features.learning.training.skill_projection import (
     DIMENSION_REGISTRY,
     project_skills,
 )
@@ -26,7 +26,7 @@ def _card_subject_family(card: Any) -> str:
     """
     if card is None:
         return "code"
-    from ..training.subject_taxonomy import classify_learning_subject
+    from ..features.learning.training.subject_taxonomy import classify_learning_subject
 
     subject = classify_learning_subject(
         getattr(card, "title", ""),

@@ -44,14 +44,13 @@ from app.core.models import (
     TrainingCardCandidateSnapshot,
     WorkspaceAuthoritySummary,
 )
-from app.db.repository import TrainerRepository
-from app.memory.semantic import SemanticMemory
-from app.resources import library_downloads
-from app.resources.ingest import IngestService
-from app.resources.library_downloads import DownloadError, _extract_repository_archive
-from app.resources.service import ResourceService
-from app.sandbox.service import SandboxService
-from app.workspace.authority import PermissionLevel, WorkspaceAuthority
+from app.features.learning.memory.semantic import SemanticMemory
+from app.features.library.resources import library_downloads
+from app.features.library.resources.ingest import IngestService
+from app.features.library.resources.service import ResourceService
+from app.features.library.sandbox.service import SandboxService
+from app.features.repository import TrainerRepository
+from app.features.workspace.authority import PermissionLevel, WorkspaceAuthority
 
 # ---------------------------------------------------------------------------
 # Restored from test_sandbox_service.py (commit df0a3e2a^)
@@ -1588,16 +1587,16 @@ def test_parent_traversal_is_refused_and_nothing_escapes(tmp_path: Path) -> None
             "repo-main/../../escape.txt": b"pwned",
         }
     )
-    with pytest.raises(DownloadError):
-        _extract_repository_archive(payload, destination)
+    with pytest.raises(library_downloads.DownloadError):
+        library_downloads._extract_repository_archive(payload, destination)
     assert not destination.exists()
     assert not (tmp_path.parent / "escape.txt").exists()
 
 
 def test_absolute_paths_are_refused(tmp_path: Path) -> None:
     payload = _zip({"/tmp/trainer-escape.txt": b"pwned"})
-    with pytest.raises(DownloadError):
-        _extract_repository_archive(payload, tmp_path / "repo")
+    with pytest.raises(library_downloads.DownloadError):
+        library_downloads._extract_repository_archive(payload, tmp_path / "repo")
     assert not Path("/tmp/trainer-escape.txt").exists()
 
 
@@ -1607,7 +1606,7 @@ def test_symlink_entries_are_skipped(tmp_path: Path) -> None:
         symlinks=("repo-main/evil-link",),
     )
     destination = tmp_path / "repo"
-    _extract_repository_archive(payload, destination)
+    library_downloads._extract_repository_archive(payload, destination)
     link = destination / "evil-link"
     assert not link.exists()
     assert (destination / "README.md").read_bytes() == b"ok"
@@ -1616,8 +1615,8 @@ def test_symlink_entries_are_skipped(tmp_path: Path) -> None:
 def test_archive_entry_budget_is_enforced(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(library_downloads, "MAX_ARCHIVE_ENTRIES", 2)
     entries = {f"repo-main/file-{index}.txt": b"x" for index in range(5)}
-    with pytest.raises(DownloadError):
-        _extract_repository_archive(_zip(entries), tmp_path / "repo")
+    with pytest.raises(library_downloads.DownloadError):
+        library_downloads._extract_repository_archive(_zip(entries), tmp_path / "repo")
     assert not (tmp_path / "repo").exists()
 
 
@@ -1627,8 +1626,8 @@ def test_extracted_byte_budget_is_enforced(monkeypatch, tmp_path: Path) -> None:
         "repo-main/a.txt": b"x" * 32,
         "repo-main/b.txt": b"y" * 32,
     }
-    with pytest.raises(DownloadError):
-        _extract_repository_archive(_zip(entries), tmp_path / "repo")
+    with pytest.raises(library_downloads.DownloadError):
+        library_downloads._extract_repository_archive(_zip(entries), tmp_path / "repo")
     assert not (tmp_path / "repo").exists()
 
 
@@ -1638,8 +1637,8 @@ def test_existing_destination_is_never_overwritten(tmp_path: Path) -> None:
     marker = destination / "keep.txt"
     marker.write_text("mine", encoding="utf-8")
     payload = _zip({"repo-main/README.md": b"ok"})
-    with pytest.raises(DownloadError):
-        _extract_repository_archive(payload, destination)
+    with pytest.raises(library_downloads.DownloadError):
+        library_downloads._extract_repository_archive(payload, destination)
     assert marker.read_text(encoding="utf-8") == "mine"
 
 

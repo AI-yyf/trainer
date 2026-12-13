@@ -29,9 +29,9 @@ from app.core.models import (
     PlanStage,
     TrainingCardCandidateSnapshot,
 )
-from app.db.repository import TrainerRepository
+from app.features.learning.training.card_router import CardRouterService
+from app.features.repository import TrainerRepository
 from app.llm.provider_service import ProviderService
-from app.training.card_router import CardRouterService
 from tests.client_fixtures import build_client
 from tests.client_fixtures import runtime_of as _runtime
 

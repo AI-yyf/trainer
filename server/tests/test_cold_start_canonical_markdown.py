@@ -20,9 +20,9 @@ import pytest
 from canonical_doc_fixtures import _docx_bytes
 
 from app.core.config import Settings
+from app.features.library.resources.canonical import read_front_matter
+from app.features.library.resources.canonical_store import managed_workspace_root
 from app.main import create_app
-from app.resources.canonical import read_front_matter
-from app.resources.canonical_store import managed_workspace_root
 
 CANONICAL_PREFIX = "Trainer Library/.trainer-resources/markdown/"
 
@@ -93,7 +93,7 @@ async def _search(app: Any, workspace_id: str, session_id: str, query: str) -> d
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
     ) as client:
         response = await client.post(
-            "/resource/search",
+            "/v1/library/search",
             json={"workspace_id": workspace_id, "session_id": session_id, "query": query, "top_k": 5},
         )
         assert response.status_code == 200, response.text

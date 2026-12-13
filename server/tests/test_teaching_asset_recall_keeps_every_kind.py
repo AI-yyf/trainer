@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.core.models import TeachingKnowledgeAsset
-from app.db.repository import TrainerRepository
-from app.memory.service import MemoryService
+from app.features.learning.memory.service import MemoryService
+from app.features.repository import TrainerRepository
 
 _WORKSPACE_ID = "workspace-asset-kinds"
 _SOURCE_KEY = "resource-digest::res-1::hash"

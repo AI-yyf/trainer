@@ -257,179 +257,78 @@ export function learningSurfaceAlignmentCopy(language: ComposerLanguage): {
   }
 }
 
-export interface BrowserCookieDomainView {
-  domain: string;
-  count: number;
-  updated_at?: string;
-}
-
-export interface BrowserCookieStatusView {
-  ok: boolean;
-  total_count: number;
-  domains: BrowserCookieDomainView[];
-  updated_at: string | null;
-}
-
 export function browserCaptureSettingsCopy(language: ComposerLanguage): {
   title: string;
   extensionTitle: string;
   body: string;
   install: string;
   hint: string;
-  cookiesTitle: string;
-  cookiesBody: string;
-  importCookies: string;
-  openLoginWindow: string;
-  openLoginWindowNote: string;
-  cookiesEmpty: string;
 } {
   switch (language) {
     case "zh-CN":
       return {
-        title: "浏览器侧边栏与网站登录态",
-        extensionTitle: "1. 安装浏览器侧边栏扩展",
-        body: "在浏览器侧边栏直接问 Trainer、一键采集网页/PDF，并在弹窗主界面 1 秒同步当前网站登录态。支持 Chrome、Edge、Brave、Arc、Opera、Vivaldi。",
+        title: "浏览器侧边栏扩展",
+        extensionTitle: "安装浏览器侧边栏扩展",
+        body: "在浏览器侧边栏直接问 Trainer、一键采集当前已打开网页或 PDF。支持 Chrome、Edge、Brave、Arc、Opera、Vivaldi。",
         install: "一键生成桌面 .zip 并打开扩展页",
         hint: "点一下按钮会自动完成：生成带免密配对凭据的桌面 trainer-browser-capture.zip、高亮访达/资源管理器并打开浏览器扩展页。确认右上角「开发者模式」开启后，把桌面 .zip 直接拖进浏览器即装即连。",
-        cookiesTitle: "2. 网站登录态（直接登录或扩展 1 秒同步）",
-        cookiesBody: "需要读取登录态网页或课程时，推荐直接点下方「打开网站直接登录」（像 ChatGPT 一样登录一次即自动记住，无需导文件）；也可在日常浏览器点 Trainer 扩展图标 →「导入本站登录 Cookie」1 秒同步。凭据仅保存在 ~/.trainer/runtime/（0o600），绝不写入代码仓。",
-        importCookies: "更多同步 / 导入方式",
-        openLoginWindow: "打开网站直接登录（推荐）",
-        openLoginWindowNote: "输入网址（或留空直接打开窗口）登录一次即可，支持密码、扫码与 SSO，完全免导出 Cookie 文件。",
-        cookiesEmpty: "尚未同步网站登录态",
       };
     case "es-ES":
       return {
-        title: "Panel lateral del navegador e inicio de sesión",
-        extensionTitle: "1. Instalar la extensión del panel lateral",
-        body: "Usa el panel lateral de Trainer, captura páginas/PDF y sincroniza tu sesión web en 1 clic en Chrome, Edge, Brave, Arc, Opera o Vivaldi.",
+        title: "Extensión del panel lateral",
+        extensionTitle: "Instalar la extensión del panel lateral",
+        body: "Usa el panel lateral de Trainer y captura páginas o PDF abiertos en 1 clic en Chrome, Edge, Brave, Arc, Opera o Vivaldi.",
         install: "Crear .zip en Escritorio y abrir extensiones",
         hint: "Un clic crea trainer-browser-capture.zip en el Escritorio (con enlace automático), lo selecciona y abre la página de extensiones: activa el modo desarrollador y arrastra el .zip para instalar y conectar al instante.",
-        cookiesTitle: "2. Sesión en sitios web (acceso directo o sincronización en 1 clic)",
-        cookiesBody: "Para leer páginas con sesión iniciada, pulsa «Iniciar sesión en el sitio» (sin exportar archivos) o usa «Importar cookies de sesión del sitio» directamente desde el popup de la extensión. Todo se guarda en ~/.trainer/runtime/ (0o600), nunca en el proyecto.",
-        importCookies: "Más opciones de sincronización",
-        openLoginWindow: "Iniciar sesión en el sitio (Recomendado)",
-        openLoginWindowNote: "Introduce una URL (o pulsa Intro) e inicia sesión normalmente; Trainer reutiliza esa sesión automáticamente.",
-        cookiesEmpty: "Sin sesiones web sincronizadas",
       };
     case "fr-FR":
       return {
-        title: "Panneau latéral du navigateur et connexion aux sites",
-        extensionTitle: "1. Installer l’extension du panneau latéral",
-        body: "Accédez au panneau latéral Trainer, capturez pages/PDF et synchronisez votre session web en 1 clic dans Chrome, Edge, Brave, Arc, Opera ou Vivaldi.",
+        title: "Extension du panneau latéral",
+        extensionTitle: "Installer l’extension du panneau latéral",
+        body: "Accédez au panneau latéral Trainer et capturez pages ou PDF ouverts en 1 clic dans Chrome, Edge, Brave, Arc, Opera ou Vivaldi.",
         install: "Créer le .zip sur le Bureau et ouvrir les extensions",
         hint: "Un clic génère trainer-browser-capture.zip sur le Bureau (avec connexion auto), le sélectionne et ouvre la page des extensions : activez le mode développeur puis glissez-déposez le .zip pour installer et connecter automatiquement.",
-        cookiesTitle: "2. Connexion aux sites (connexion directe ou synchro 1 clic)",
-        cookiesBody: "Pour lire des pages authentifiées, cliquez sur « Se connecter sur le site » (sans exporter de fichier) ou utilisez le bouton direct « Importer les cookies de connexion du site » dans la fenêtre de l’extension. Stockage local dans ~/.trainer/runtime/ (0o600), jamais dans le projet.",
-        importCookies: "Autres options de synchro / import",
-        openLoginWindow: "Se connecter sur le site (Recommandé)",
-        openLoginWindowNote: "Saisissez une URL (ou Entrée) et connectez-vous normalement : Trainer réutilise automatiquement la session.",
-        cookiesEmpty: "Aucune session web synchronisée",
       };
     case "de-DE":
       return {
-        title: "Browser-Seitenleiste & Website-Anmeldung",
-        extensionTitle: "1. Seitenleisten-Erweiterung installieren",
-        body: "Nutze die Trainer-Seitenleiste, Seiten-/PDF-Erfassung und 1-Klick-Login-Sync direkt in Chrome, Edge, Brave, Arc, Opera oder Vivaldi.",
+        title: "Browser-Seitenleisten-Erweiterung",
+        extensionTitle: "Seitenleisten-Erweiterung installieren",
+        body: "Nutze die Trainer-Seitenleiste und erfasse geöffnete Seiten oder PDFs mit 1 Klick direkt in Chrome, Edge, Brave, Arc, Opera oder Vivaldi.",
         install: "Desktop-.zip erstellen & Erweiterungsseite öffnen",
         hint: "Ein Klick speichert trainer-browser-capture.zip auf dem Desktop (inkl. Auto-Verbindung), markiert es und öffnet die Erweiterungsseite: Entwicklermodus aktivieren und die .zip-Datei hineinziehen – fertig.",
-        cookiesTitle: "2. Website-Anmeldung (Direkt-Login oder 1-Klick-Sync)",
-        cookiesBody: "Für geschützte Seiten klicke auf „Direkt auf Website anmelden“ (ganz ohne Cookie-Export) oder nutze den 1-Klick-Button direkt im Erweiterungs-Popup. Gespeichert unter ~/.trainer/runtime/ (0o600), niemals im Workspace.",
-        importCookies: "Weitere Sync-/Import-Optionen",
-        openLoginWindow: "Direkt auf Website anmelden (Empfohlen)",
-        openLoginWindowNote: "URL eingeben (oder Enter drücken) und normal anmelden – Trainer nutzt die Sitzung sofort weiter.",
-        cookiesEmpty: "Keine Website-Anmeldung synchronisiert",
       };
     case "ja-JP":
       return {
-        title: "ブラウザーサイドパネルとサイトログイン状態",
-        extensionTitle: "1. サイドパネル拡張機能をインストール",
-        body: "Chrome、Edge、Brave、Arc、Opera、Vivaldi で Trainer サイドパネル、Web/PDF 取り込み、サイトログインの 1 クリック同期が使えます。",
+        title: "ブラウザーサイドパネル拡張機能",
+        extensionTitle: "サイドパネル拡張機能をインストール",
+        body: "Chrome、Edge、Brave、Arc、Opera、Vivaldi で Trainer サイドパネルと開いている Web/PDF の 1 クリック取り込みが使えます。",
         install: "デスクトップに .zip を生成して拡張ページを開く",
         hint: "1 クリックで自動接続トークン入りの trainer-browser-capture.zip をデスクトップに生成し、選択表示しつつ拡張機能ページも自動で開きます。デベロッパーモードをオンにして .zip をドラッグするだけで導入完了です。",
-        cookiesTitle: "2. サイトログイン連携（直接ログインまたは 1 クリック同期）",
-        cookiesBody: "ログインが必要なページは「サイトを開いて直接ログイン」（書き出し不要）が最も簡単です。普段のブラウザー拡張ポップアップから 1 クリック同期も可能です。~/.trainer/runtime/（0o600）のみに保存され、ワークスペースには書き込まれません。",
-        importCookies: "その他の同期・取り込み",
-        openLoginWindow: "サイトを開いて直接ログイン（推奨）",
-        openLoginWindowNote: "URL を入力（空欄のまま Enter も可）して通常通りログインするだけで自動的に引き継がれます。",
-        cookiesEmpty: "同期済みサイトログインなし",
       };
     case "ko-KR":
       return {
-        title: "브라우저 사이드 패널 및 사이트 로그인",
-        extensionTitle: "1. 브라우저 사이드 패널 확장 설치",
-        body: "Chrome, Edge, Brave, Arc, Opera, Vivaldi에서 Trainer 사이드 패널, 웹/PDF 캡처 및 사이트 로그인 원클릭 동기화를 사용하세요.",
+        title: "브라우저 사이드 패널 확장",
+        extensionTitle: "브라우저 사이드 패널 확장 설치",
+        body: "Chrome, Edge, Brave, Arc, Opera, Vivaldi에서 Trainer 사이드 패널과 열린 웹/PDF 1클릭 캡처를 사용하세요.",
         install: "바탕화면에 .zip 생성하고 확장 페이지 열기",
         hint: "한 번 클릭하면 자동 연결 토큰이 담긴 trainer-browser-capture.zip을 바탕화면에 생성·선택하고 브라우저 확장 페이지까지 자동으로 엽니다. 개발자 모드를 켜고 .zip을 끌어다 놓으면 즉시 설치 및 연결됩니다.",
-        cookiesTitle: "2. 사이트 로그인 연동 (직접 로그인 또는 확장 원클릭 동기화)",
-        cookiesBody: "로그인이 필요한 페이지는 ‘웹사이트에서 바로 로그인’(파일 내보내기 불필요)이 가장 간편하며, 브라우저 확장 팝업에서도 1클릭으로 동기화할 수 있습니다. ~/.trainer/runtime/(0o600)에만 안전하게 보관됩니다.",
-        importCookies: "추가 동기화 / 가져오기",
-        openLoginWindow: "웹사이트에서 바로 로그인 (권장)",
-        openLoginWindowNote: "URL을 입력(또는 Enter)해 평소처럼 로그인하면 별도 쿠키 파일 없이 바로 유지됩니다.",
-        cookiesEmpty: "동기화된 사이트 로그인 없음",
       };
     case "pt-BR":
       return {
-        title: "Painel lateral do navegador e sessão em sites",
-        extensionTitle: "1. Instalar extensão do painel lateral",
-        body: "Use o painel lateral do Trainer, captura de páginas/PDF e sincronização de login em 1 clique no Chrome, Edge, Brave, Arc, Opera ou Vivaldi.",
+        title: "Extensão do painel lateral",
+        extensionTitle: "Instalar extensão do painel lateral",
+        body: "Use o painel lateral do Trainer e capture páginas ou PDFs abertos em 1 clique no Chrome, Edge, Brave, Arc, Opera ou Vivaldi.",
         install: "Gerar .zip na Área de Trabalho e abrir extensões",
         hint: "Um clique salva trainer-browser-capture.zip na Área de Trabalho (com conexão automática), destaca o arquivo e abre a página de extensões: ative o modo desenvolvedor e arraste o .zip para instalar na hora.",
-        cookiesTitle: "2. Login de sites (entrar direto ou sincronizar em 1 clique)",
-        cookiesBody: "Para páginas com login, clique em «Entrar direto no site» (sem exportar arquivos) ou use o botão direto no popup da extensão. Os dados ficam apenas em ~/.trainer/runtime/ (0o600), nunca no projeto.",
-        importCookies: "Mais opções de sincronização",
-        openLoginWindow: "Entrar direto no site (Recomendado)",
-        openLoginWindowNote: "Informe uma URL (ou aperte Enter) e entre normalmente — o Trainer reutiliza a sessão sem exportar cookies.",
-        cookiesEmpty: "Nenhuma sessão de site sincronizada",
       };
     default:
       return {
-        title: "Browser Side Panel & Site Sign-In",
-        extensionTitle: "1. Install Browser Side Panel Extension",
-        body: "Use the full Trainer side panel, web/PDF capture, and 1-click site login sync in Chrome, Edge, Brave, Arc, Opera, or Vivaldi.",
+        title: "Browser Side Panel Extension",
+        extensionTitle: "Install Browser Side Panel Extension",
+        body: "Use the full Trainer side panel and 1-click active web/PDF capture in Chrome, Edge, Brave, Arc, Opera, or Vivaldi.",
         install: "Save .zip to Desktop & Open Extensions Page",
         hint: "One click saves trainer-browser-capture.zip to your Desktop (with zero-code pairing embedded), highlights it, and opens your browser's extensions page: turn on Developer mode and drag the .zip straight onto the page.",
-        cookiesTitle: "2. Website Sign-In (Direct Login or 1-Click Extension Sync)",
-        cookiesBody: "To read authenticated pages, click “Sign In Directly on Site” (no cookie files to export) or click “Import site login cookies” right on the browser extension card. Stored strictly in ~/.trainer/runtime/ (0o600), never inside your workspace.",
-        importCookies: "More Sync / Import Options",
-        openLoginWindow: "Sign In Directly on Site (Recommended)",
-        openLoginWindowNote: "Enter a URL (or press Enter) and sign in normally — works with passwords, QR codes, and SSO with zero manual cookie exports.",
-        cookiesEmpty: "No website sign-in synced yet",
       };
-  }
-}
-
-export function formatBrowserCookieStatusSummary(
-  language: ComposerLanguage,
-  status: BrowserCookieStatusView | null | undefined,
-): string {
-  const total = status?.total_count ?? 0;
-  const domains = Array.isArray(status?.domains) ? status.domains : [];
-  if (!total || domains.length === 0) {
-    return browserCaptureSettingsCopy(language).cookiesEmpty;
-  }
-  const preview = domains
-    .slice(0, 3)
-    .map((item) => `${item.domain} (${item.count})`)
-    .join(", ");
-  const overflow = domains.length > 3 ? ` +${domains.length - 3}` : "";
-  switch (language) {
-    case "zh-CN":
-      return `已同步 ${total} 条 Cookie（${domains.length} 个域名：${preview}${overflow}）`;
-    case "es-ES":
-      return `${total} cookies sincronizadas (${domains.length} dominio(s): ${preview}${overflow})`;
-    case "fr-FR":
-      return `${total} cookies synchronisés (${domains.length} domaine(s) : ${preview}${overflow})`;
-    case "de-DE":
-      return `${total} Cookies synchronisiert (${domains.length} Domain(s): ${preview}${overflow})`;
-    case "ja-JP":
-      return `${total} 件の Cookie を同期済み（${domains.length} ドメイン: ${preview}${overflow}）`;
-    case "ko-KR":
-      return `쿠키 ${total}개 동기화됨 (${domains.length}개 도메인: ${preview}${overflow})`;
-    case "pt-BR":
-      return `${total} cookies sincronizados (${domains.length} domínio(s): ${preview}${overflow})`;
-    default:
-      return `${total} cookies synced (${domains.length} domain(s): ${preview}${overflow})`;
   }
 }
 

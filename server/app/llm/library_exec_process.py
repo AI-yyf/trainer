@@ -129,14 +129,21 @@ def sidecar_secret_deny_paths() -> tuple[list[Path], list[Path]]:
     data dir was configured, including inside ``<LibraryRoot>``. The kernel profile is the
     boundary here; the static command validator is only defense-in-depth.
     """
-    from ..resources.browser_cookies import (
-        active_cookie_vault_data_dir,
-        active_cookie_vault_path,
-    )
+    from ..platform.db import active_runtime_data_dir
 
-    data_dir = active_cookie_vault_data_dir()
+    data_dir = active_runtime_data_dir()
     roots = [_resolved_or_raw(Path(data_dir))] if data_dir is not None else []
-    return roots, [_resolved_or_raw(Path(active_cookie_vault_path()))]
+    vault_dir = data_dir or (Path.home() / ".trainer" / "runtime")
+    vault_files = [
+        _resolved_or_raw(vault_dir / "browser-cookies.json"),
+        _resolved_or_raw(vault_dir / "browser-cookies.enc.json"),
+        _resolved_or_raw(vault_dir / "browser_cookies.json"),
+        _resolved_or_raw(vault_dir / "browser_cookies.enc.json"),
+    ]
+    env_vault = os.environ.get("TRAINER_BROWSER_COOKIES_FILE", "").strip()
+    if env_vault:
+        vault_files.append(_resolved_or_raw(Path(env_vault).expanduser()))
+    return roots, vault_files
 
 
 def _is_within(candidate: Path, root: Path) -> bool:

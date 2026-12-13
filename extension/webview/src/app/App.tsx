@@ -17,7 +17,7 @@ import {
   resolveTrainerSkillText,
 } from "../../../../shared/src/skillCatalog";
 import { CoachHistoryDrawer } from "../components/coach/CoachHistoryDrawer";
-import { CoachComposer, type ComposerContextChipItem } from "../components/composer/CoachComposer";
+import { CoachComposer, COMPOSER_CLOSED_BOOK_COPY, type ComposerContextChipItem } from "../components/composer/CoachComposer";
 import { ComposerModelSwitchButton } from "../components/composer/ComposerContextRing";
 import {
   CheckMarkIcon,
@@ -302,6 +302,8 @@ export function App() {
     cancelProviderTest,
     composerUsesTrainingFlow,
     revealClosedBookAnswer,
+    closedBookOverride,
+    setClosedBookOverride,
     matchingLocalSkills,
     imageAttachmentSendBlocked,
     imageAttachmentBlockedReason,
@@ -1014,7 +1016,7 @@ export function App() {
               }
               closedBook={
                 !composerUsesTrainingFlow &&
-                (data.teachingDecision?.closedBookAssessment ?? false) === true
+                (closedBookOverride ?? (data.teachingDecision?.closedBookAssessment ?? false) === true)
               }
               onRevealAnswer={revealClosedBookAnswer}
               branchDraft={branchDraft}
@@ -1218,6 +1220,31 @@ export function App() {
                     requestCoachComposerFocus();
                   },
                 },
+                ...(() => {
+                  const closedBookCopy =
+                    COMPOSER_CLOSED_BOOK_COPY[layout.composerLanguage] ??
+                    COMPOSER_CLOSED_BOOK_COPY["en-US"];
+                  const serverClosedBook = data.teachingDecision?.closedBookAssessment === true;
+                  const active = closedBookOverride ?? serverClosedBook;
+                  return [
+                    {
+                      id: "composer-closed-book",
+                      label: active ? closedBookCopy.exit : closedBookCopy.toggle,
+                      icon: <SkillCubeIcon size={16} />,
+                      active,
+                      focusComposer: true,
+                      onClick: () => {
+                        setActiveView("coach");
+                        if (active) {
+                          setClosedBookOverride(serverClosedBook ? false : undefined);
+                        } else {
+                          setClosedBookOverride(true);
+                        }
+                        requestCoachComposerFocus();
+                      },
+                    },
+                  ];
+                })(),
                 {
                   id: "create-skill",
                   label: appUiCopy(layout.composerLanguage, "创建技能"),

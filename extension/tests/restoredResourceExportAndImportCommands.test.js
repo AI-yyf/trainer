@@ -226,7 +226,7 @@ test('uploadResourceCommand files uploads into requested targetFolder using set_
             source: body.source,
           };
         }
-        if (route === '/resource/organize') {
+        if (route === '/v1/library/resources/organize') {
           organizeCalls.push(body);
           return {
             id: body.resource_id,

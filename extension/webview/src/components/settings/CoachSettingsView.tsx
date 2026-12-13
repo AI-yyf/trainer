@@ -255,18 +255,6 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
       payload: { commandId: trainerCommands.installBrowserCapture },
     });
 
-  const handleImportBrowserCookies = () =>
-    postWebviewMessage({
-      type: "command/execute",
-      payload: { commandId: trainerCommands.importBrowserCookies },
-    });
-
-  const handleOpenBrowserLoginProfile = () =>
-    postWebviewMessage({
-      type: "command/execute",
-      payload: { commandId: trainerCommands.openBrowserLoginProfile },
-    });
-
   return (
     <section className={classes} aria-labelledby="coach-settings-view-title" ref={settingsRootRef}>
       <span id="coach-settings-view-title" hidden>
@@ -307,9 +295,6 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
                     compact
                     hideBrowsersLine
                     onInstallBrowserCapture={handleInstallBrowserCapture}
-                    browserCookieStatus={controller.browserCookieStatus}
-                    onImportBrowserCookies={handleImportBrowserCookies}
-                    onOpenBrowserLoginWindow={handleOpenBrowserLoginProfile}
                   />
                 </div>
               ) : null}
@@ -441,8 +426,6 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
                 <PreferencesSettingsSection
                   controller={controller}
                   onInstallBrowserCapture={handleInstallBrowserCapture}
-                  onImportBrowserCookies={handleImportBrowserCookies}
-                  onOpenBrowserLoginProfile={handleOpenBrowserLoginProfile}
                 />
               </section>
             ) : null}

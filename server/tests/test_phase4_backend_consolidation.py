@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ast
+import shutil
+import subprocess
 import types
 from pathlib import Path
 
@@ -9,22 +11,21 @@ import pytest
 from app.core.models import ProviderConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SERVER_APP = REPO_ROOT / "server" / "app"
-BUNDLED_APP = REPO_ROOT / "extension" / "bundled" / "server" / "app"
+SERVER_ROOT = REPO_ROOT / "server"
+SERVER_APP = SERVER_ROOT / "app"
 
 FORMER_MONOLITH_CEILINGS = {
-    "memory/service.py": 2000,
+    "features/learning/memory/service.py": 2000,
     "llm/provider_service.py": 2250,
-    "sandbox/service.py": 2200,
+    "features/library/sandbox/service.py": 2200,
     "llm/tools.py": 900,
-    "training/card_generator.py": 2000,
-    "resources/service.py": 2000,
+    "features/learning/training/card_generator.py": 2000,
+    "features/library/resources/service.py": 2000,
     "core/models.py": 2000,
     "llm/prompts.py": 2000,
     "llm/agent_binding.py": 2000,
-    "db/repository.py": 2000,
     "api/domains/training.py": 2000,
-    "pedagogy/service.py": 2000,
+    "features/learning/pedagogy/service.py": 2000,
     "api/routes/core_streaming.py": 1200,
     "llm/agent_loop.py": 1700,
 }
@@ -41,10 +42,10 @@ STRICT_2K_MODULES = (
     "core/workspace_runtime_checkpoints.py",
     "core/workspace_runtime_records.py",
     "core/workspace_snapshot_overlay.py",
-    "resources/governance.py",
-    "resources/preview.py",
-    "resources/search.py",
-    "resources/web_research.py",
+    "features/library/resources/governance.py",
+    "features/library/resources/preview.py",
+    "features/library/resources/search.py",
+    "features/library/resources/web_research.py",
     "core/model_domains/foundations_and_provider.py",
     "core/model_domains/resources_and_training.py",
     "core/model_domains/memory_and_coach.py",
@@ -55,18 +56,17 @@ STRICT_2K_MODULES = (
     "llm/provider/agentic_execution.py",
     "llm/provider/coaching_reply.py",
     "llm/provider/connectivity_and_probes.py",
-    "db/repository_assets_and_transfer_mixin.py",
     "api/domains/training_activation.py",
-    "memory/proactive_review.py",
-    "memory/snapshot_derivation.py",
-    "memory/teaching_assets.py",
-    "memory/turn_memory.py",
-    "training/card_lifecycle.py",
-    "training/card_templates.py",
-    "training/drills_and_labs.py",
-    "training/guided_packs.py",
-    "training/outcomes.py",
-    "training/plan_runtime.py",
+    "features/learning/memory/proactive_review.py",
+    "features/learning/memory/snapshot_derivation.py",
+    "features/learning/memory/teaching_assets.py",
+    "features/learning/memory/turn_memory.py",
+    "features/learning/training/card_lifecycle.py",
+    "features/learning/training/card_templates.py",
+    "features/learning/training/drills_and_labs.py",
+    "features/learning/training/guided_packs.py",
+    "features/learning/training/outcomes.py",
+    "features/learning/training/plan_runtime.py",
 )
 
 
@@ -129,15 +129,34 @@ def test_phase4_backend_module_line_ceilings() -> None:
     assert over_2600 == [], f"No server/app module may reach 2600 lines: {over_2600}"
 
 
-def test_bundled_server_app_python_mirror_parity() -> None:
+def test_bundled_server_app_python_mirror_parity(tmp_path: Path) -> None:
+    staged_ext = tmp_path / "extension"
+    staged_ext.mkdir(parents=True, exist_ok=True)
+    node_bin = shutil.which("node") or "node"
+    script = (
+        "import { bundleSidecar } from './extension/scripts/bundle-sidecar.mjs';"
+        "await bundleSidecar({ extensionDir: process.argv[1], repoRoot: process.argv[2] });"
+    )
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", script, str(staged_ext), str(REPO_ROOT)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"bundleSidecar failed: {proc.stderr or proc.stdout}"
+
+    staged_bundled_app = staged_ext / "bundled" / "server" / "app"
     server_files = {p.relative_to(SERVER_APP).as_posix() for p in SERVER_APP.rglob("*.py")}
-    bundled_files = {p.relative_to(BUNDLED_APP).as_posix() for p in BUNDLED_APP.rglob("*.py")}
+    bundled_files = {
+        p.relative_to(staged_bundled_app).as_posix() for p in staged_bundled_app.rglob("*.py")
+    }
     assert server_files == bundled_files
 
     mismatched = [
         rel
         for rel in sorted(server_files)
-        if (SERVER_APP / rel).read_bytes() != (BUNDLED_APP / rel).read_bytes()
+        if (SERVER_APP / rel).read_bytes() != (staged_bundled_app / rel).read_bytes()
     ]
     assert mismatched == [], f"Out-of-sync bundled server Python files: {mismatched}"
 
@@ -190,3 +209,31 @@ def test_workspace_recovery_retired() -> None:
                     if "workspace_recovery" in alias.name:
                         offenders.append(f"{py_path.relative_to(SERVER_APP).as_posix()}:{node.lineno}")
     assert offenders == [], f"Legacy workspace_recovery imports still exist: {offenders}"
+
+
+def _resolved_app_module(py_path: Path, node: ast.ImportFrom) -> str:
+    """Resolve a possibly-relative import to its dotted path under server/app."""
+    if node.level == 0:
+        return node.module or ""
+    parts = list(py_path.relative_to(SERVER_APP).with_suffix("").parts)
+    package = parts[:-1]
+    base = package[: len(package) - (node.level - 1)] if node.level > 1 else package
+    tail = node.module.split(".") if node.module else []
+    return ".".join([*base, *tail])
+
+
+def test_db_package_retired() -> None:
+    assert not (SERVER_APP / "db").exists()
+    offenders: list[str] = []
+    for py_path in sorted(SERVER_APP.rglob("*.py")):
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                module = _resolved_app_module(py_path, node)
+                if module == "db" or module.startswith("db.") or module.startswith("app.db"):
+                    offenders.append(f"{py_path.relative_to(SERVER_APP).as_posix()}:{node.lineno}")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "db" or alias.name.startswith("db.") or alias.name.startswith("app.db"):
+                        offenders.append(f"{py_path.relative_to(SERVER_APP).as_posix()}:{node.lineno}")
+    assert offenders == [], f"Retired app.db imports still exist: {offenders}"

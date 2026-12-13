@@ -9,7 +9,8 @@ import pytest
 from app.core.event_ledger import EventLedgerService
 from app.core.event_ledger_store import EventLedgerStore
 from app.core.identity import IdentityService
-from app.db.repository import TrainerRepository
+from app.features.learning.memory.personal_memory import PersonalMemoryService
+from app.features.repository import TrainerRepository
 from app.llm.harness_memory_extraction import (
     _build_extraction_excerpt,
     _parse_extracted_memory_candidates,
@@ -17,7 +18,6 @@ from app.llm.harness_memory_extraction import (
     reset_memory_extraction_stats,
     run_memory_extraction_hook,
 )
-from app.memory.personal_memory import PersonalMemoryService
 
 
 def _build_memory_stack(tmp_path: Path) -> tuple[TrainerRepository, PersonalMemoryService]:

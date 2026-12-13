@@ -23,11 +23,11 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.core.config import AppSettings
+from app.features.library.resources.canonical import read_front_matter
+from app.features.library.resources.canonical_store import managed_workspace_root
+from app.features.library.resources.capture import PDF_FETCH_TIMEOUT_SECONDS, PDF_MAX_RESPONSE_BYTES
 from app.main import create_app
 from app.network_fetch import ControlledFetchResponse
-from app.resources.canonical import read_front_matter
-from app.resources.canonical_store import managed_workspace_root
-from app.resources.capture import PDF_FETCH_TIMEOUT_SECONDS, PDF_MAX_RESPONSE_BYTES
 
 # ---------------------------------------------------------------------------
 # Restored from test_resource_sidecar_routes.py (df0a3e2a^)
@@ -97,7 +97,7 @@ def test_workspace_path_keeps_managed_artifacts_under_sidecar_data_root(tmp_path
         sandbox_path = Path(indexed_payload["sandbox_path"]).resolve(strict=False)
         expected_sandbox_root = (data_root / "sandboxes" / workspace_id).resolve(strict=False)
         sandbox_path.relative_to(expected_sandbox_root)
-        assert sandbox_path.suffix == ".md"
+        assert sandbox_path.suffix == ".csv"
         assert (data_root / "search-indexes" / "library" / "index.sqlite3").exists()
         assert not (workspace_root / ".trainer" / "search" / "index.sqlite3").exists()
 
@@ -207,7 +207,7 @@ def test_pdf_capture_downloads_bounded_bytes_and_uses_existing_pdf_ingest(
         )
         return _readonly_response(pdf_body, url, "application/pdf")
 
-    monkeypatch.setattr("app.resources.capture.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.features.library.resources.capture_network.fetch_url", fake_fetch)
 
     with build_capture_client(tmp_path) as client:
         session = client.post(

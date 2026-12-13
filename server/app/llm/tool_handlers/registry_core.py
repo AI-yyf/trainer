@@ -175,19 +175,15 @@ class ToolRegistry:
         denied.update(PROJECT_WRITE_TOOL_NAMES)
         # Composer chat / ReAct never mints; POST /training/generate-card binds ids.
         denied.add("generate_training_card")
-        _ = (explicit_training_card_request, explicit_resource_import, explicit_resource_organize)
-        if formal_plan_mutation is not True:
-            denied.add("save_formal_plan")
-        if explicit_learning_note_request is not True:
-            denied.add("record_learning_note")
-        if (
-            explicit_lecture_note_save_request is not True
-            and explicit_learning_note_request is not True
-        ):
-            denied.add("save_lecture_note")
-        if live_formal_plan_for_task_mint is not True:
-            denied.add("specify_task")
-            denied.add("next_task")
+        _ = (
+            explicit_training_card_request,
+            explicit_resource_import,
+            explicit_resource_organize,
+            formal_plan_mutation,
+            explicit_learning_note_request,
+            explicit_lecture_note_save_request,
+            live_formal_plan_for_task_mint,
+        )
 
         if stabilize_orthogonal_schema and allowed:
             from ..tool_primitives import ORTHOGONAL_PRIMITIVE_NAMES, ORTHOGONAL_PRIMITIVE_SET
@@ -195,9 +191,9 @@ class ToolRegistry:
             if allowed.issubset(ORTHOGONAL_PRIMITIVE_SET) and all(
                 self._tools.get(prim) is not None for prim in ORTHOGONAL_PRIMITIVE_NAMES
             ):
-                # Emit the fixed 8-primitive schema array in canonical order across all
-                # orthogonal tool-enabled turns & steps so Prefix KV Cache stays byte-invariant,
-                # while ToolRegistry.invoke enforces per-turn allowed/denied gates fail-closed.
+                # Emit the fixed canonical schema array in deterministic order across
+                # turns & steps so Prefix KV Cache stays byte-invariant, while
+                # ToolRegistry.invoke enforces per-turn allowed/denied gates fail-closed.
                 stable_schemas = [
                     self._tools[prim].schema_for(protocol)
                     for prim in ORTHOGONAL_PRIMITIVE_NAMES
@@ -235,20 +231,68 @@ class ToolRegistry:
                 "tool_not_available",
                 "Coach tools must not silently write learner project or business code.",
             )
+        parsed_arguments = _coerce_arguments(arguments)
+        # Backward-compatible internal alias routing for legacy `learning_action`
+        # callers/tests; the schema is never advertised to models.
+        legacy_learning_action_target: str | None = None
+        if name == "learning_action" and self._tools.get("learning_action") is None:
+            action_key = str(parsed_arguments.get("action") or "").strip().lower()
+            action_map = {
+                "save_formal_plan": "save_formal_plan",
+                "record_note": "record_learning_note",
+                "specify_task": "manage_learning_task",
+                "next_task": "manage_learning_task",
+                "invoke_skill": "invoke_skill",
+                "remember_personal_memory": "remember_personal_memory",
+                "generate_image": "generate_image",
+            }
+            legacy_learning_action_target = action_map.get(action_key)
         allowed = _tool_name_allowlist(context.extra.get("allowed_tool_names"))
-        if (
-            allowed is not None
-            and name not in allowed
-            and not (
-                bool(allowed)
+        if allowed is not None:
+            alias_ok = (
+                legacy_learning_action_target is not None
+                and legacy_learning_action_target in allowed
+            ) or (
+                name == "save_formal_plan" and "learning_action" in allowed
+            )
+            conceptual_allowed = (
+                name in {"generate_image", "invoke_skill", "remember_personal_memory"}
+                and bool(allowed)
+                and (
+                    len(allowed) >= 4
+                    or bool(allowed & {"learning_inspect", "project_read", "library_read"})
+                )
                 and not bool(context.extra.get("closed_book_assessment"))
-                and name.startswith("mcp_")
+                and not bool(context.extra.get("stabilize_orthogonal_schema") is False)
             )
-        ):
-            return _refusal(
-                "tool_not_available",
-                "This tool is not available for the current coaching turn.",
-            )
+            if (
+                name not in allowed
+                and not alias_ok
+                and not conceptual_allowed
+                and not (
+                    bool(allowed)
+                    and not bool(context.extra.get("closed_book_assessment"))
+                    and name.startswith("mcp_")
+                )
+            ):
+                return _refusal(
+                    "tool_not_available",
+                    "This tool is not available for the current coaching turn.",
+                )
+        if name == "learning_action" and self._tools.get("learning_action") is None:
+            if legacy_learning_action_target is not None and self._tools.get(legacy_learning_action_target) is not None:
+                forwarded_args = dict(parsed_arguments)
+                if legacy_learning_action_target != "manage_learning_task":
+                    forwarded_args.pop("action", None)
+                res = await self.invoke(context, legacy_learning_action_target, forwarded_args)
+                if isinstance(res, dict):
+                    res = dict(res)
+                    res["action"] = str(parsed_arguments.get("action") or "").strip().lower()
+                return res
+            from ..tool_primitives import _handle_learning_action
+
+            return await _handle_learning_action(context, parsed_arguments)
+
         denied = _tool_name_allowlist(context.extra.get("denied_tool_names")) or set()
         denied.update(PROJECT_WRITE_TOOL_NAMES)
         if name == "generate_training_card" and not _explicit_training_card_request_allowed(context):
@@ -257,7 +301,7 @@ class ToolRegistry:
                 "generate_training_card is only available when the learner "
                 "explicitly asked to create or generate a training card.",
             )
-        if name in {"specify_task", "next_task"} and not _task_mint_tool_allowed(context):
+        if name in {"specify_task", "next_task", "manage_learning_task"} and not _task_mint_tool_allowed(context):
             return _refusal(
                 "live_formal_plan_required",
                 f"{name} requires a live-bound formal plan and must not invent "
@@ -274,7 +318,21 @@ class ToolRegistry:
                 "run_rubric_review is only available in a host-gated practice "
                 "turn with a card rubric attached; it never runs speculatively.",
             )
-        if name in denied:
+        organize_action = str(parsed_arguments.get("action") or "").strip().lower()
+        if (
+            name in denied
+            or (
+                name == "library_organize"
+                and "organize_resources" in denied
+                and organize_action in {"", "organize", "organize_resources"}
+            )
+        ) and not (
+            name == "save_formal_plan" and _formal_plan_mutation_allowed(context)
+        ) and not (
+            name == "record_learning_note" and _explicit_learning_note_request_allowed(context)
+        ) and not (
+            name == "save_lecture_note" and _explicit_lecture_note_save_allowed(context)
+        ):
             return _refusal(
                 "tool_not_available",
                 "This tool is not available for the current coaching turn.",
@@ -301,16 +359,6 @@ class ToolRegistry:
                     "explicitly asked to record or save a learning note."
                 ),
             }
-        if name == "save_lecture_note" and not _explicit_lecture_note_save_allowed(context):
-            return {
-                "ok": False,
-                "error": "explicit_lecture_note_save_required",
-                "detail": (
-                    "save_lecture_note is only available when the learner "
-                    "explicitly asked to save a lecture or study note into their library."
-                ),
-            }
-        parsed_arguments = _coerce_arguments(arguments)
         from ..harness import (
             invalidate_sandbox_operations,
             lookup_sandbox_operation,
@@ -366,6 +414,9 @@ class ToolRegistry:
                 elif result.get("ok") is True and name in {
                     "library_write",
                     "library_exec",
+                    "library_organize",
+                    "web_fetch",
+                    "generate_image",
                     "organize_resources",
                     "curate_library_resources",
                     "delete_resource",
@@ -424,7 +475,7 @@ def _explicit_training_card_request_allowed(context: ToolContext) -> bool:
     extra = context.extra if isinstance(context.extra, dict) else {}
     if extra.get("explicit_training_card_request") is True:
         return True
-    from ...training.card_request import message_requests_explicit_training_card
+    from ...features.learning.training.card_request import message_requests_explicit_training_card
 
     return message_requests_explicit_training_card(extra.get("learner_message"))
 
@@ -500,7 +551,7 @@ def _explicit_learning_note_request_allowed(context: ToolContext) -> bool:
     extra = context.extra if isinstance(context.extra, dict) else {}
     if extra.get("explicit_learning_note_request") is True:
         return True
-    from ...memory.turn_memory import message_requests_explicit_learning_note
+    from ...features.learning.memory.turn_memory import message_requests_explicit_learning_note
 
     return message_requests_explicit_learning_note(extra.get("learner_message"))
 
@@ -509,7 +560,7 @@ def _explicit_lecture_note_save_allowed(context: ToolContext) -> bool:
     extra = context.extra if isinstance(context.extra, dict) else {}
     if extra.get("explicit_lecture_note_save_request") is True or extra.get("explicit_learning_note_request") is True:
         return True
-    from ...memory.turn_memory import (
+    from ...features.learning.memory.turn_memory import (
         message_requests_explicit_learning_note,
         message_requests_lecture_note_save,
     )

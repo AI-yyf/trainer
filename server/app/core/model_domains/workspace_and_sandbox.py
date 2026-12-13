@@ -250,7 +250,7 @@ class ResourceCaptureRequest(BaseModel):
 
     The extension stays a pure data channel — it never injects scripts and never
     sends page bodies. The sidecar performs the controlled fetch and extraction
-    for every kind (see ``app.resources.capture``).
+    for every kind (see ``app.features.library.resources.capture``).
     """
 
     session_id: str | None = None
@@ -394,6 +394,8 @@ class EvaluateCurrentFileRequest(BaseModel):
     acceptance_criteria: list[str] = Field(default_factory=list)
     learner_deliverables: list[str] = Field(default_factory=list)
     expected_symbols: list[str] = Field(default_factory=list)
+    rubric_items: list[dict[str, Any]] = Field(default_factory=list)
+    anchor_text: str | None = None
 
 
 class EvaluateSnippetRequest(BaseModel):
@@ -410,6 +412,8 @@ class EvaluateSnippetRequest(BaseModel):
     acceptance_criteria: list[str] = Field(default_factory=list)
     learner_deliverables: list[str] = Field(default_factory=list)
     expected_symbols: list[str] = Field(default_factory=list)
+    rubric_items: list[dict[str, Any]] = Field(default_factory=list)
+    anchor_text: str | None = None
 
 
 class LearningSignalRequest(BaseModel):

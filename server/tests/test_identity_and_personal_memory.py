@@ -24,18 +24,18 @@ from app.core.event_ledger import (
 from app.core.event_ledger_store import EventLedgerStore
 from app.core.identity import AUTO_GENERATED_BANNER, DEFAULT_SOUL_MARKDOWN, IdentityService
 from app.core.models import GlobalMemory, LocalOwner, TrainerRoot, UserProfile
-from app.db.repository import TrainerRepository
-from app.db.sqlite import managed_sqlite_connection
+from app.features.learning.memory.personal_memory import PersonalMemoryService
+from app.features.learning.memory.service import MemoryService
+from app.features.learning.memory.structured_memory_service import StructuredMemoryService
+from app.features.library.sandbox.service import SandboxService
+from app.features.repository import TrainerRepository
 from app.llm.library_exec_process import (
     protected_library_read_deny_reason,
     protected_library_relpath_reason,
 )
 from app.llm.prompt_domains.messages_and_turn_signals import build_static_coaching_prefix
 from app.llm.tools import ToolContext, build_default_tool_registry
-from app.memory.personal_memory import PersonalMemoryService
-from app.memory.service import MemoryService
-from app.memory.structured_memory_service import StructuredMemoryService
-from app.sandbox.service import SandboxService
+from app.platform.db import managed_sqlite_connection
 
 
 def _build_services(tmp_path: Path) -> tuple[TrainerRepository, EventLedgerService, IdentityService, PersonalMemoryService, MemoryService, Path]:

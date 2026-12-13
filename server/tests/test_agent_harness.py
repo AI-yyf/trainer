@@ -481,7 +481,7 @@ def test_core_prompt_stays_until_done_and_library_skill_is_gated() -> None:
     )
     core_messages = build_coaching_messages(profile, "Explain FastAPI depends", agent_loop_enabled=True)
     core_system = core_messages[0]["content"]
-    assert "continue until the library or coaching question is settled" in core_system
+    assert "When tools are needed, continue until settled; stop once evidence is sufficient." in core_system
     assert "project_read" in core_system
     assert "library_write" in core_system
     assert "coach_finalize" not in core_system
@@ -1326,7 +1326,7 @@ async def test_wave3_sqlite_thread_local_pool_and_event_loop_offloading(tmp_path
     import threading
 
     from app.core.models import UserProfile
-    from app.db.repository import TrainerRepository
+    from app.features.repository import TrainerRepository
 
     repo = TrainerRepository(tmp_path / "wave3.sqlite3")
     try:

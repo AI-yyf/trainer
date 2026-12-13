@@ -45,13 +45,17 @@ import {
 type SubmitRef = {
   current: ((
     confirmedActionKey?: string,
-    overrideSubmission?: { text: string; attachments?: MessageAttachment[] },
+    overrideSubmission?: { text: string; attachments?: MessageAttachment[]; closedBookAssessment?: boolean },
     options?: { steer?: boolean },
   ) => Promise<void>) | null;
 };
 
 /** Send an editor-triggered question directly without overwriting any unsent composer draft. */
-function submitPrefilledDraft(draft: string, handleSubmitRef: SubmitRef): void {
+function submitPrefilledDraft(
+  draft: string,
+  handleSubmitRef: SubmitRef,
+  options?: { closedBookAssessment?: boolean },
+): void {
   const text = draft.trim();
   if (!text) {
     return;
@@ -61,7 +65,16 @@ function submitPrefilledDraft(draft: string, handleSubmitRef: SubmitRef): void {
     if (handleSubmitRef.current) {
       // Never a steering interjection: a question asked from the editor is a
       // turn of its own, whatever reply happens to be running.
-      void handleSubmitRef.current(undefined, { text }, { steer: false });
+      void handleSubmitRef.current(
+        undefined,
+        {
+          text,
+          ...(typeof options?.closedBookAssessment === "boolean"
+            ? { closedBookAssessment: options.closedBookAssessment }
+            : {}),
+        },
+        { steer: false },
+      );
       return;
     }
     if (tries < 40) {
@@ -104,6 +117,7 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
     resolveLibraryMigrationOperation,
     syncIdentity,
     setDismissedComposerDeck,
+    setClosedBookOverride,
     isBrowserPreview,
     activeView,
     setComposerModelActionDensity,
@@ -262,7 +276,11 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
           // A selection the learner asked about from the editor is a question
           // already asked: send it as soon as the composer holds it, the way
           // typing it and pressing Enter would.
-          submitPrefilledDraft(resolvedMessage.payload.draft, handleSubmitRef);
+          submitPrefilledDraft(resolvedMessage.payload.draft, handleSubmitRef, {
+            closedBookAssessment: resolvedMessage.payload.closedBookAssessment,
+          });
+        } else if (typeof resolvedMessage.payload.closedBookAssessment === "boolean") {
+          setClosedBookOverride(resolvedMessage.payload.closedBookAssessment);
         }
       }
       // Browser-captured drafts land in the same composer (prefilled, not sent).
@@ -291,6 +309,7 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
       resolveResourceOperationStatus,
       resolveResourceTrainingHandoffMessage,
       resolveTrainingPersistenceAck,
+      setClosedBookOverride,
       settingsActionState,
     ],
   );

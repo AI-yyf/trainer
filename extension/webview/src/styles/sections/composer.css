@@ -120,10 +120,6 @@
   margin-inline-start: 0;
 }
 
-.composer-shell--quiet .composer-iconbar {
-  gap: var(--composer-dock-gap);
-}
-
 .composer-shell--quiet .composer__leading-actions,
 .composer-shell--quiet .composer__buttons {
   align-items: center;
@@ -232,11 +228,6 @@
   max-width: none;
 }
 
-.composer-shell--quiet .composer__clear-btn svg {
-  width: 16px;
-  height: 16px;
-}
-
 .composer-shell--quiet .composer__toolbar-divider {
   height: 16px;
   align-self: center;
@@ -295,23 +286,6 @@ button.composer__context-pill:hover,
 .composer__context-pill--assessment {
   border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
   background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-
-.composer__context-pill-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.composer__context-pill-action {
-  border: 0;
-  padding: 0 2px;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  cursor: pointer;
-  white-space: nowrap;
 }
 
 .composer__context-pill-remove {
@@ -545,11 +519,6 @@ button.composer__page-context-chip:focus-visible {
 .composer--compact .composer__send {
   width: 30px;
   height: 30px;
-}
-
-.composer--compact .composer__clear-btn {
-  width: 28px;
-  height: 28px;
 }
 
 .composer--compact .composer__toolbar-divider {
@@ -1088,15 +1057,6 @@ button.composer__page-context-chip:focus-visible {
   background: color-mix(in srgb, var(--line) 82%, transparent);
 }
 
-.composer-iconbar {
-  display: flex;
-  gap: var(--space-1);
-}
-
-.composer-iconbar--footer {
-  align-items: center;
-}
-
 .composer-context-strip {
   display: flex;
   flex-direction: column;
@@ -1177,88 +1137,6 @@ button.composer__page-context-chip:focus-visible {
   .composer__drop-prompt-pulse {
     animation: none;
   }
-}
-
-.composer-training-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 0 1px 7px;
-  min-width: 0;
-}
-
-.composer-context-strip__chips--training {
-  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
-}
-
-.composer-context-strip__chips--training-choice {
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-}
-
-.composer-context-strip__chips {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
-  align-items: stretch;
-  gap: var(--space-1);
-  min-width: 0;
-  overflow: hidden;
-}
-
-.composer-context-chip {
-  appearance: none;
-  min-width: 0;
-  width: auto;
-  max-width: 100%;
-  min-height: var(--composer-dock-hit, 28px);
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-1);
-  padding: 3px 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
-  background: transparent;
-  color: var(--fg-muted);
-  cursor: pointer;
-  box-shadow: none;
-}
-
-.composer-context-chip span,
-.composer-context-chip__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--trainer-font-3xs);
-  line-height: 1.2;
-}
-
-.composer-context-chip__label {
-  color: var(--fg-muted);
-  font-weight: 400;
-}
-
-.composer-context-chip:hover,
-.composer-context-chip:focus-visible {
-  color: var(--fg-0);
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
-  background: color-mix(in srgb, var(--bg-2) 50%, transparent);
-  outline: none;
-}
-
-.composer-context-chip.is-enabled {
-  color: var(--fg-1);
-  border-color: color-mix(in srgb, var(--line) 62%, transparent);
-}
-
-.composer-context-chip.is-active {
-  color: var(--fg-0);
-  border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
-}
-
-.composer-context-chip.is-active .composer-context-chip__label {
-  color: var(--fg-0);
 }
 
 .composer-presencebar {
@@ -1359,56 +1237,6 @@ button.composer__page-context-chip:focus-visible {
   line-height: 1.25;
 }
 
-.composer-presencebar__provider {
-  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
-  appearance: none;
-  min-width: 0;
-  max-width: min(100%, 220px);
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-  padding: 3px 7px;
-  border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
-  background: color-mix(in srgb, var(--bg-1) 92%, transparent);
-  color: var(--fg-0);
-  cursor: pointer;
-  box-shadow: none;
-}
-
-.composer-presencebar__provider:hover,
-.composer-presencebar__provider:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 16%, var(--line));
-  background: color-mix(in srgb, var(--accent) 4%, var(--bg-1));
-  outline: none;
-}
-
-.composer-presencebar__provider.is-active {
-  border-color: color-mix(in srgb, var(--accent) 18%, var(--line));
-  background: color-mix(in srgb, var(--accent) 5%, var(--bg-1));
-}
-
-.composer-presencebar__provider span,
-.composer-presencebar__provider strong {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--trainer-font-2xs);
-  line-height: 1.25;
-}
-
-.composer-presencebar__provider span {
-  color: var(--fg-muted);
-}
-
-.composer-presencebar__provider strong {
-  color: var(--fg-1);
-  font-weight: 400;
-}
-
 .inline-note {
   font-size: var(--trainer-font-3xs);
   color: var(--fg-muted);
@@ -1441,12 +1269,6 @@ button.composer__page-context-chip:focus-visible {
   border-bottom: 1px solid color-mix(in srgb, var(--line) 34%, transparent);
 }
 
-.composer-menu-panel__header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
 .composer-menu-panel__section {
   margin-bottom: 0;
   padding: 6px 0 0;
@@ -1460,24 +1282,11 @@ button.composer__page-context-chip:focus-visible {
   border-top: 1px solid color-mix(in srgb, var(--line) 22%, transparent);
 }
 
-.composer-menu-panel__section .composer-context-strip__chips {
-  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
-}
-
 .composer-menu-panel__hint {
   font-size: var(--trainer-font-3xs);
   color: var(--fg-muted);
   margin-top: 6px;
   line-height: 1.4;
-}
-
-.composer-menu-panel__search {
-  margin-top: 2px;
-}
-
-.composer-menu-panel__search input {
-  min-height: 28px;
-  font-size: var(--trainer-font-2xs);
 }
 
 .composer-menu-panel--provider .composer-menu-panel__header strong {
@@ -1487,15 +1296,6 @@ button.composer__page-context-chip:focus-visible {
   white-space: nowrap;
   font-size: var(--trainer-font-2xs);
   font-weight: 400;
-}
-
-.composer-provider-summary {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 5px;
-  min-width: 0;
 }
 
 .composer-provider-list {
@@ -1510,19 +1310,6 @@ button.composer__page-context-chip:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-}
-
-.composer-provider-group {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.composer-provider-group__header {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  padding: 0 1px;
 }
 
 .composer-provider-list__item {
@@ -1558,29 +1345,6 @@ button.composer__page-context-chip:focus-visible {
   flex: 1 1 auto;
 }
 
-.composer-provider-list__detail {
-  min-width: 0;
-  font-size: var(--trainer-font-3xs);
-  line-height: 1.25;
-  color: var(--fg-3);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.composer-provider-badge {
-  display: inline-flex;
-  align-items: center;
-  min-height: 18px;
-  padding: 0 5px;
-  border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
-  background: color-mix(in srgb, var(--bg-2) 46%, transparent);
-  color: var(--fg-muted);
-  font-size: var(--trainer-font-3xs);
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
 .composer-provider-list__item:hover,
 .composer-provider-list__item:focus-visible {
   border-color: color-mix(in srgb, var(--line) 52%, transparent);
@@ -1612,11 +1376,6 @@ button.composer__page-context-chip:focus-visible {
 .composer-provider-list__model {
   color: var(--fg-1);
   font-weight: 400;
-}
-
-.composer-provider-list__item.is-active .composer-provider-badge {
-  border-color: color-mix(in srgb, var(--line) 52%, transparent);
-  color: var(--fg-1);
 }
 
 .composer-provider-list__state {
@@ -1977,65 +1736,6 @@ button.composer__page-context-chip:focus-visible {
   box-shadow: none;
 }
 
-.composer-thinking {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding-top: var(--space-2);
-}
-
-.composer-thinking__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.composer-thinking__state {
-  font-size: var(--trainer-font-3xs);
-  color: var(--fg-muted);
-}
-
-.composer-thinking__modes {
-  display: inline-flex;
-  align-items: stretch;
-  gap: 3px;
-  padding: 3px;
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--line) 30%, transparent);
-  background: color-mix(in srgb, var(--bg-1) 70%, transparent);
-  align-self: flex-start;
-}
-
-.composer-thinking__mode {
-  appearance: none;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--fg-muted);
-  font-size: var(--trainer-font-3xs);
-  line-height: 1.2;
-  padding: var(--space-1) 10px;
-  border-radius: calc(var(--radius-md) - 3px);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.composer-thinking__mode:hover,
-.composer-thinking__mode:focus-visible {
-  color: var(--fg-0);
-  outline: none;
-}
-
-.composer-thinking__mode.is-active {
-  background: color-mix(in srgb, var(--accent) 14%, var(--bg-1));
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-  color: var(--fg-0);
-}
-
-.composer-thinking__modes--effort {
-  opacity: 0.92;
-}
-
 .composer-context-ring {
   display: block;
   transition: color 220ms var(--ease-out);
@@ -2087,28 +1787,12 @@ button.composer__page-context-chip:focus-visible {
   color: var(--fg-1);
 }
 
-
 .composer__accessory .command-deck__header {
   display: none;
 }
 
 /* r1-g0-2: first-run task suggestion chips — quiet secondary buttons sitting
    above the single coach input. No banner surface, no second input. */
-.composer-suggestion-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-  padding: 0 2px 6px;
-}
-
-.composer-suggestion-chip {
-  max-inline-size: 100%;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* T-0022: on short windows the dock must never squeeze out the learning
    content or hide the primary send action. Collapse secondary dock chrome
@@ -2181,8 +1865,6 @@ button.composer__page-context-chip:focus-visible {
   font-weight: 400;
   color: var(--fg-0);
 }
-
-
 
 .coach-goal-bar__paused {
   flex: none;

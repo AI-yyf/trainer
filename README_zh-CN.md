@@ -126,8 +126,7 @@ Trainer 为你整理好的 Markdown 学习讲稿、你拖进来的论文 PDF、�
 学习不只发生在编辑器里。装上 Trainer 的**浏览器扩展与侧边栏**，支持 **Chrome、Edge、Arc、Brave、Opera、Vivaldi**：
 
 - **浏览器原生侧边栏对话**：逛 arXiv、读官方文档或看开源仓库时，直接唤出侧边栏围绕当前页面向 Trainer 提问，与你的 VS Code 项目无缝同步。
-- **一键收藏网页与 PDF**：看到好文章、核心段落或论文 PDF，点一下直接收进你的个人资料库。
-- **需要登录的网站也能轻松读**：支持在独立窗口直接登录目标网站，或 1 秒一键同步当前站点登录态，无需手动导出 Cookie 文件。
+- **一键收藏网页与 PDF（零 Cookie 访问）**：看到好文章、核心段落或论文 PDF，点一下直接收进个人资料库；仅在你主动点击收录或侧边栏提问时读取当前可见正文，不读取也不同步任何网站 Cookie。
 - **装一次，永久自动更新**：在设置里一键准备固定目录 `~/.trainer/browser-capture` 并加载一次，之后每次升级 VS Code 里的 Trainer，浏览器扩展都会自动同步并热更新，告别反复重装。
 
 <div align="center">
@@ -138,8 +137,8 @@ Trainer 为你整理好的 Markdown 学习讲稿、你拖进来的论文 PDF、�
       <br /><sub><strong>装一次永久自动更新</strong> — 设置页一键准备固定目录，后续升级自动同步生效。</sub>
     </td>
     <td align="center" width="46%" valign="middle">
-      <img src="assets/screenshots/zh-CN/browser-capture.png" alt="浏览器扩展弹窗：打开侧边栏、加入资料库与一键同步登录态" width="280" />
-      <br /><sub><strong>浏览器快捷弹窗</strong> — 一键唤出侧边栏、收录网页/PDF、或同步当前站点登录态。</sub>
+      <img src="assets/screenshots/zh-CN/browser-capture.png" alt="浏览器扩展弹窗：打开侧边栏与一键加入资料库" width="280" />
+      <br /><sub><strong>浏览器快捷弹窗</strong> — 一键唤出侧边栏、收录网页或 PDF 到个人资料库。</sub>
     </td>
   </tr>
 </table>
@@ -210,9 +209,9 @@ Trainer 为你整理好的 Markdown 学习讲稿、你拖进来的论文 PDF、�
 
 ## 隐私与安全承诺
 
-- **绝不擅动你的项目代码**：Trainer 读取你的代码和诊断信息用于教学，并在临时只读沙箱与操作系统内核只读限制（macOS `sandbox-exec` / Linux `bwrap`）下完成核验，绝不修改项目源码，也不会在项目里留下一堆隐藏配置目录。
-- **密钥锁在操作系统钥匙串中**：所有 API Key 均通过 VS Code 原生安全存储保存，绝不写入项目文件夹、笔记或日志。
-- **学习沙箱与扩展边界受系统级隔离保护**：Trainer 在学习资料库中执行脚本全程处于操作系统内核沙箱保护之下（缺少内核沙箱环境直接拒绝执行）；网页抓取强制 SSRF / DNS-Rebinding / Fake-IP 防护，Chromium MV3 扩展严格校验同源 `sender.id` 与深链协议白名单。
+- **绝不擅动你的项目代码**：Trainer 读取你的代码和诊断信息用于教学，并在隔离临时目录中完成核验——在 macOS（`sandbox-exec`）与 Linux（`bwrap`）上额外启用操作系统内核只读限制，在 Windows 上采用临时副本隔离并如实标注无内核只读挂载（`sandbox_backend: "none"`）——绝不修改项目源码，也不会在项目里留下一堆隐藏配置目录。
+- **密钥系统钥匙串保护、零 Cookie 读取**：所有 API Key 均通过 VS Code 原生 `SecretStorage` 保存在系统钥匙串/DPAPI 中，绝不明文落盘或写入项目/日志；Trainer 不读取、不保存也不同步任何浏览器网站 Cookie。
+- **学习沙箱与扩展边界受系统级隔离保护**：在 macOS（`sandbox-exec`）与 Linux（`bwrap`）下，学习资料库中的命令全程处于操作系统内核沙箱保护之下；在缺少内核沙箱的平台（当前 Windows 仅允许裸 `echo`，其余命令直接 fail-closed 拒绝执行）绝不假装存在沙箱；网页抓取强制 SSRF / DNS-Rebinding / Fake-IP 防护，Chromium MV3 扩展严格校验同源 `sender.id` 与深链协议白名单。
 - **默认零遥测**：遥测默认彻底关闭，仅在你主动开启时记录极简计数，绝不上传任何源码、路径或对话内容。
 - **数据完全归你所有**：所有笔记、记忆和资料都以标准本地文件存放在 `~/TrainerLibrary` 中，随时可备份、可查看、零平台锁定。
 
@@ -238,7 +237,7 @@ Trainer 以完全本地化、开箱即用的架构交付：
 - **VS Code 扩展宿主（`extension/src/`）** — 生命周期管理、系统钥匙串凭据、工作区信任门禁、Remote-SSH 桥接与浏览器扩展自动同步。
 - **React 统一界面（`extension/webview/src/`）** — 同一套前端同时驱动 VS Code 侧栏与浏览器侧边栏，内置 KaTeX、Shiki、Mermaid、PDF/DOCX 预览与 8 种完整本地化。
 - **本地 FastAPI 后端（`server/app/`）** — 极简 Pi 风格教练运行时、8 个边界清晰的工具、FSRS 间隔复习引擎、SQLite FTS5 全文检索、系统级内核沙箱与 7 语言只读代码核验器。
-- **Chromium MV3 浏览器扩展（`browser-extension/`）** — 侧边栏托管、一键网页/PDF 采集、离线队列、一键站点登录态同步与带防抖保护的升级自动重载。
+- **Chromium MV3 浏览器扩展（`browser-extension/`）** — 侧边栏托管、一键网页/PDF 采集、离线队列与带防抖保护的升级自动重载（零 Cookie 访问）。
 - **Remote-SSH 远端伴侣（`remote-extension/`）** — 轻量远端工作区插件，负责 SSH 环境下的只读查阅与代码核验。
 
 更多工程架构与设计约束详见 [`AGENTS.md`](AGENTS.md)。
@@ -254,9 +253,8 @@ npm install
 npm --prefix extension install
 npm --prefix extension/webview install
 
-# 配置 Python 后端虚拟环境（Python 3.11+）
-python3 -m venv server/.venv
-server/.venv/bin/pip install -r server/requirements.txt
+# 配置 Python 后端虚拟环境（Python 3.12+，使用 uv 安装锁定依赖与测试工具）
+uv sync --project server --frozen --extra dev --python 3.12
 
 # 构建并运行完整验证套件
 npm run build

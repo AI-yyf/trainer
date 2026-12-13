@@ -95,11 +95,11 @@ test('BUG-05: PreferencesSettingsSection does not render duplicate project path 
       settingsLanguage: '语言',
     },
     browserCaptureCopy: {
-      sectionTitle: '浏览器侧边栏与网站登录态',
-      cookieSectionTitle: '网站登录态与 Cookie（可选）',
-      installAction: '准备扩展目录并复制路径',
-      importCookiesAction: '导入 Cookie',
-      openLoginProfileAction: '打开登录窗口',
+      title: '浏览器侧边栏扩展',
+      extensionTitle: '安装浏览器侧边栏扩展',
+      body: '在浏览器侧边栏直接问 Trainer',
+      install: '一键生成桌面 .zip 并打开扩展页',
+      hint: '点一下按钮会自动完成',
     },
     surfaceAlignmentCopy: {
       label: '内容位置',
@@ -126,7 +126,7 @@ test('BUG-05: PreferencesSettingsSection does not render duplicate project path 
 test('BUG-08: saveCoachSettings is in SILENT_SUCCESS_COMMAND_IDS so autosave does not emit ghost Action completed banner', () => {
   const fs = require('node:fs');
   const path = require('node:path');
-  const src = fs.readFileSync(path.join(__dirname, '../src/core/webviewBridge.ts'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '../src/host/hostCommandReceipts.ts'), 'utf8');
   const block = src.slice(src.indexOf('SILENT_SUCCESS_COMMAND_IDS'), src.indexOf('TRAINING_PERSISTENCE_COMMAND_IDS'));
   assert.match(block, /COMMAND_IDS\.saveCoachSettings/);
 });

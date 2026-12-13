@@ -11,11 +11,8 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import math
 import os
-import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncIterator
@@ -27,7 +24,6 @@ from fastapi.testclient import TestClient
 from app.api.domains.coach_context import resolve_continuity_prompt_inputs
 from app.core.config import (
     SIDECAR_SECRET_ENV_VARS,
-    AppSettings,
     Settings,
     child_process_environment,
 )
@@ -35,7 +31,11 @@ from app.core.event_ledger import EventLedgerService
 from app.core.event_ledger_store import EventLedgerStore
 from app.core.identity import IdentityService
 from app.core.models import TrainerRoot
-from app.db.repository import TrainerRepository
+from app.features.learning.memory.personal_memory import PersonalMemoryService
+from app.features.learning.memory.service import MemoryService
+from app.features.library.resources import canonical_store
+from app.features.library.resources.web_research import WebSearchClient
+from app.features.repository import TrainerRepository
 from app.llm.agent_loop import (
     FirstOutputBudgetExceeded,
     ProviderStreamStalledError,
@@ -51,29 +51,12 @@ from app.llm.tool_primitives import (
 )
 from app.llm.tools import ToolContext, build_default_tool_registry
 from app.main import create_app
-from app.memory.personal_memory import PersonalMemoryService
-from app.memory.service import MemoryService
-from app.network_fetch import ControlledFetchError
-from app.resources import browser_fetch
-from app.resources.browser_cookies import (
-    BrowserCookieVault,
-    parse_cookies_input,
+from app.platform.http_safe import (
     redact_headers,
     redact_sensitive_text,
     redact_url_secrets,
-    resolve_cookie_vault_path,
-    set_active_cookie_vault_dir,
     wrap_untrusted_web_page_context,
 )
-from app.resources.browser_fetch import (
-    BrowserFetchResult,
-    BrowserRelayHub,
-    _cdp_fetch_page,
-    fetch_page_via_browser,
-    get_browser_relay_hub,
-)
-from app.resources.canonical_store import managed_workspace_root, run_markdown_only_migration
-from app.resources.web_research import WebSearchClient
 from tests.canonical_doc_fixtures import _docx_bytes
 from tests.client_fixtures import make_app_settings
 
@@ -678,165 +661,6 @@ async def test_wave6_web_tools_delimit_and_escape_untrusted_page_context(
 # ---------------------------------------------------------------------------
 
 
-class _RedirectScriptedCdpSocket:
-    def __init__(self, evaluate_value: dict[str, Any]) -> None:
-        self._evaluate_value = evaluate_value
-        self._responses: list[str] = []
-        self.closed_targets: list[str] = []
-
-    def __enter__(self) -> _RedirectScriptedCdpSocket:
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        return None
-
-    def send(self, raw: str) -> None:
-        msg = json.loads(raw)
-        call_id = msg.get("id")
-        method = str(msg.get("method") or "")
-        if method == "Target.createTarget":
-            self._responses.append(json.dumps({"id": call_id, "result": {"targetId": "tgt-redirect"}}))
-        elif method == "Target.attachToTarget":
-            self._responses.append(
-                json.dumps({"id": call_id, "result": {"sessionId": "cdp-sess-redirect"}})
-            )
-        elif method in {"Page.enable", "Runtime.enable", "Fetch.enable", "Network.enable", "Network.setCookies"}:
-            self._responses.append(json.dumps({"id": call_id, "result": {}}))
-        elif method == "Page.navigate":
-            self._responses.append(json.dumps({"id": call_id, "result": {"frameId": "frame-1"}}))
-            self._responses.append(
-                json.dumps({"method": "Page.loadEventFired", "sessionId": "cdp-sess-redirect"})
-            )
-        elif method == "Runtime.evaluate":
-            self._responses.append(
-                json.dumps(
-                    {
-                        "id": call_id,
-                        "result": {"result": {"type": "object", "value": self._evaluate_value}},
-                    }
-                )
-            )
-        elif method == "Target.closeTarget":
-            params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
-            self.closed_targets.append(str(params.get("targetId") or ""))
-
-    def recv(self, timeout: float | None = None) -> str:
-        del timeout
-        if not self._responses:
-            raise TimeoutError("no scripted CDP response")
-        return self._responses.pop(0)
-
-
-def test_wave6_browser_redirect_ssrf_fails_closed_across_relay_cdp_and_web_research(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    hub = BrowserRelayHub()
-    delivered: list[BrowserFetchResult] = []
-    worker = threading.Thread(
-        target=lambda: delivered.append(
-            hub.submit_task("fetch", "https://public.example/start", timeout_seconds=5.0)
-        ),
-        daemon=True,
-    )
-    worker.start()
-    polled = hub.poll_next(wait_seconds=2.0)
-    assert polled is not None
-    assert hub.submit_result(
-        str(polled["task_id"]),
-        {
-            "ok": True,
-            "final_url": "http://127.0.0.1/internal-admin",
-            "title": "Admin",
-            "text": "ADMIN_SECRET_BODY",
-            "status_code": 200,
-        },
-    )
-    worker.join(timeout=3.0)
-    assert len(delivered) == 1
-    assert delivered[0].ok is False
-    assert delivered[0].error.startswith("blocked_redirect_target")
-    assert delivered[0].text == ""
-    assert delivered[0].final_url == ""
-
-    # _cdp_fetch_page also fails closed on redirect to link-local metadata IP and closes target tab.
-    import websockets.sync.client as ws_client
-
-    fake_ws = _RedirectScriptedCdpSocket(
-        {
-            "final_url": "http://169.254.169.254/latest/meta-data/",
-            "title": "Metadata",
-            "text": "IAM_ROLE_CREDENTIALS",
-            "links": [],
-            "auth_gate": "",
-        }
-    )
-    monkeypatch.setattr(ws_client, "connect", lambda *_args, **_kwargs: fake_ws)
-    cdp_res = _cdp_fetch_page(
-        "ws://127.0.0.1:9222/devtools/browser/fake",
-        "https://public.example/redirect",
-        via="chrome_cdp",
-        timeout_seconds=5.0,
-    )
-    assert cdp_res.ok is False
-    assert cdp_res.error.startswith("blocked_redirect_target")
-    assert cdp_res.text == ""
-    assert fake_ws.closed_targets == ["tgt-redirect"]
-
-    # fetch_page_via_browser stops on relay blocked_redirect_target without falling through to CDP.
-    global_hub = get_browser_relay_hub()
-    global_hub.reset()
-    try:
-        cdp_probed: list[str] = []
-        monkeypatch.setattr(
-            browser_fetch,
-            "discover_cdp_endpoint",
-            lambda **_kwargs: (cdp_probed.append("cdp") or None, None),
-        )
-        # Mark relay connected via active poller thread.
-        def _relay_responder() -> None:
-            task = global_hub.poll_next(wait_seconds=2.0)
-            if task is not None:
-                global_hub.submit_result(
-                    str(task["task_id"]),
-                    {
-                        "ok": True,
-                        "final_url": "http://localhost:8080/secret",
-                        "text": "LOCAL_SECRET",
-                    },
-                )
-
-        t = threading.Thread(target=_relay_responder, daemon=True)
-        t.start()
-        time.sleep(0.05)
-        via_res = fetch_page_via_browser("https://public.example/go", timeout_seconds=3.0)
-        t.join(timeout=3.0)
-        assert via_res.ok is False
-        assert via_res.error.startswith("blocked_redirect_target")
-        assert cdp_probed == []
-    finally:
-        global_hub.reset()
-
-    # WebSearchClient.fetch_page_excerpt surfaces blocked_redirect_target cleanly.
-    monkeypatch.setattr(
-        "app.resources.web_research.fetch_url",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            ControlledFetchError("http_status", "HTTP 403 Forbidden", status_code=403)
-        ),
-    )
-    monkeypatch.setattr(
-        "app.resources.web_research.fetch_page_via_browser",
-        lambda *_args, **_kwargs: BrowserFetchResult(
-            ok=False,
-            via="chrome_relay",
-            url="https://public.example/go",
-            error="blocked_redirect_target: blocked_address",
-        ),
-    )
-    with pytest.raises(ControlledFetchError) as raised:
-        WebSearchClient(network_enabled=True).fetch_page_excerpt("https://public.example/go")
-    assert raised.value.code == "blocked_redirect_target"
-
-
 def test_wave6_secret_redaction_and_untrusted_web_context_wrapper() -> None:
     raw_url = "https://alice:top-secret-pw@docs.example/path?token=tok123&api_key=sk-999&page=2#sec"
     redacted_url = redact_url_secrets(raw_url)
@@ -887,274 +711,7 @@ def test_wave6_secret_redaction_and_untrusted_web_context_wrapper() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 7. Cookie vault parsers, 0o600 runtime storage & /browser/cookies/* routes
-# ---------------------------------------------------------------------------
-
-
-def test_wave6_cookie_vault_parses_three_formats_stores_0600_and_isolates_workspace(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    future_ts = time.time() + 3600
-    past_ts = time.time() - 3600
-
-    chrome_json = json.dumps(
-        [
-            {
-                "name": "session_token",
-                "value": "val_chrome_secret",
-                "domain": ".example.com",
-                "path": "/docs",
-                "expirationDate": future_ts,
-                "httpOnly": True,
-                "secure": True,
-                "sameSite": "Lax",
-            },
-            {
-                "name": "expired_tok",
-                "value": "old",
-                "domain": "example.com",
-                "path": "/",
-                "expirationDate": past_ts,
-            },
-            {
-                "name": "local_bad",
-                "value": "bad",
-                "domain": "localhost",
-                "path": "/",
-            },
-        ]
-    )
-    parsed_chrome = parse_cookies_input(chrome_json)
-    assert parsed_chrome.detected_format == "chrome_json"
-    assert len(parsed_chrome.cookies) == 1
-    assert parsed_chrome.expired_count == 1
-    assert parsed_chrome.skipped_count == 2
-
-    playwright_json = json.dumps(
-        {
-            "cookies": [
-                {
-                    "name": "pw_auth",
-                    "value": "val_playwright_secret",
-                    "domain": "arxiv.org",
-                    "path": "/",
-                    "expires": future_ts,
-                    "httpOnly": True,
-                    "secure": True,
-                    "sameSite": "None",
-                }
-            ],
-            "origins": [],
-        }
-    )
-    parsed_pw = parse_cookies_input(playwright_json)
-    assert parsed_pw.detected_format == "playwright_storage_state"
-    assert len(parsed_pw.cookies) == 1
-    assert parsed_pw.cookies[0].same_site == "None"
-
-    netscape_txt = "\n".join(
-        [
-            "# Netscape HTTP Cookie File",
-            f"#HttpOnly_.coursera.org\tTRUE\t/\tTRUE\t{int(future_ts)}\tCAUTH\tval_netscape_secret",
-            f".expired.org\tTRUE\t/\tTRUE\t{int(past_ts)}\tOLD\texpired_val",
-        ]
-    )
-    parsed_ns = parse_cookies_input(netscape_txt)
-    assert parsed_ns.detected_format == "netscape"
-    assert len(parsed_ns.cookies) == 1
-    assert parsed_ns.cookies[0].http_only is True
-    assert parsed_ns.expired_count == 1
-
-    # Storage path never lands inside a project workspace directory.
-    monkeypatch.delenv("TRAINER_BROWSER_COOKIES_FILE", raising=False)
-    project_ws = tmp_path / "learner_project"
-    project_ws.mkdir()
-    inside_ws_path = resolve_cookie_vault_path(
-        project_ws / ".trainer",
-        workspace_root=project_ws,
-    )
-    assert not inside_ws_path.resolve(strict=False).is_relative_to(project_ws.resolve(strict=False))
-
-    runtime_dir = tmp_path / "runtime"
-    vault_path = resolve_cookie_vault_path(runtime_dir, workspace_root=project_ws)
-    assert vault_path == runtime_dir / "browser-cookies.json"
-
-    vault = BrowserCookieVault(vault_path)
-    vault.import_cookies(chrome_json)
-    vault.import_cookies(playwright_json)
-    vault.import_cookies(netscape_txt)
-
-    assert vault_path.is_file()
-    if os.name != "nt":
-        assert (vault_path.stat().st_mode & 0o777) == 0o600
-
-    # URL matching & WebSearchClient header injection.
-    assert "session_token=val_chrome_secret" in vault.cookie_header_for_url("https://sub.example.com/docs/intro")
-    assert vault.cookie_header_for_url("http://sub.example.com/docs/intro") == ""
-    assert "CAUTH=val_netscape_secret" in vault.cookie_header_for_url("https://www.coursera.org/learn")
-
-    set_active_cookie_vault_dir(runtime_dir)
-    try:
-        merged_headers = WebSearchClient(network_enabled=True)._inject_vault_cookies(
-            "https://arxiv.org/abs/2409.18869",
-            {"User-Agent": "TrainerTest"},
-        )
-        assert "pw_auth=val_playwright_secret" in merged_headers.get("Cookie", "")
-    finally:
-        set_active_cookie_vault_dir(None)
-
-
-def test_wave6_cookie_routes_enforce_auth_and_never_echo_secrets(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    host_token = "host-token-wave6-cookies"
-    host_headers = {"x-trainer-token": host_token}
-    monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", host_token)
-    monkeypatch.delenv("TRAINER_BROWSER_COOKIES_FILE", raising=False)
-
-    synced_batches: list[list[str]] = []
-    cleared_calls: list[bool] = []
-    monkeypatch.setattr(
-        "app.api.routes.browser.sync_cookies_to_cdp",
-        lambda cookies: synced_batches.append([c.name for c in cookies]) or True,
-    )
-    monkeypatch.setattr(
-        "app.api.routes.browser.clear_cdp_cookies",
-        lambda **_kwargs: cleared_calls.append(True) or True,
-    )
-
-    settings = AppSettings(
-        app_name="Trainer Wave 6 Cookie Test",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=tmp_path,
-        database_name="trainer-wave6-cookies.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
-        enable_network_fetch=False,
-    )
-    app = create_app(settings)
-    try:
-        with TestClient(app) as client:
-            # 1. Missing auth is rejected across all cookie routes.
-            assert client.post("/browser/cookies/import", json=[]).status_code == 401
-            assert client.get("/browser/cookies/status").status_code == 401
-            assert client.delete("/browser/cookies").status_code == 401
-
-            # 2. Pair a real browser extension credential.
-            started = client.post(
-                "/session/start",
-                headers=host_headers,
-                json={"workspace_id": "ws-cookies", "workspace_name": "Cookie WS"},
-            )
-            assert started.status_code == 200
-            reg = client.post(
-                "/browser/pair-code",
-                headers=host_headers,
-                json={
-                    "code": "778899",
-                    "expires_in": 600,
-                    "session_id": started.json()["session_id"],
-                    "workspace_id": "ws-cookies",
-                },
-            )
-            assert reg.status_code == 200
-            cred = client.post("/browser/pair", json={"code": "778899"}).json()["credential"]
-            bearer_headers = {"Authorization": f"Bearer {cred}"}
-
-            # Host-only routes refuse Bearer tokens.
-            assert client.get("/browser/cookies/status", headers=bearer_headers).status_code in {401, 403}
-            assert client.delete("/browser/cookies", headers=bearer_headers).status_code in {401, 403}
-
-            future_ts = time.time() + 3600
-            secret_a = "ULTRA_SECRET_COOKIE_VAL_ALPHA"
-            secret_b = "ULTRA_SECRET_COOKIE_VAL_BETA"
-
-            # 3. Bearer caller imports Chrome JSON array.
-            imp_bearer = client.post(
-                "/browser/cookies/import",
-                headers=bearer_headers,
-                json=[
-                    {
-                        "name": "secret_cookie_name_alpha",
-                        "value": secret_a,
-                        "domain": ".docs.example",
-                        "path": "/",
-                        "expirationDate": future_ts,
-                        "secure": True,
-                    }
-                ],
-            )
-            assert imp_bearer.status_code == 200, imp_bearer.text
-            imp_bearer_body = imp_bearer.json()
-            assert imp_bearer_body["ok"] is True
-            assert imp_bearer_body["format"] == "chrome_json"
-            assert imp_bearer_body["imported_count"] == 1
-            assert imp_bearer_body["cdp_synced"] is True
-            assert imp_bearer_body["domains"] == ["docs.example"]
-            assert secret_a not in imp_bearer.text
-            assert "secret_cookie_name_alpha" not in imp_bearer.text
-
-            # 4. Host caller imports Playwright storageState JSON.
-            imp_host = client.post(
-                "/browser/cookies/import",
-                headers=host_headers,
-                json={
-                    "cookies": [
-                        {
-                            "name": "secret_cookie_name_beta",
-                            "value": secret_b,
-                            "domain": "arxiv.org",
-                            "path": "/",
-                            "expires": future_ts,
-                            "secure": True,
-                        }
-                    ],
-                    "origins": [],
-                },
-            )
-            assert imp_host.status_code == 200, imp_host.text
-            assert imp_host.json()["format"] == "playwright_storage_state"
-            assert imp_host.json()["total_count"] == 2
-            assert secret_b not in imp_host.text
-
-            # 5. GET /browser/cookies/status returns ONLY counts & domains — zero secrets or names.
-            status_res = client.get("/browser/cookies/status", headers=host_headers)
-            assert status_res.status_code == 200, status_res.text
-            status_body = status_res.json()
-            assert status_body["ok"] is True
-            assert status_body["total_count"] == 2
-            assert [d["domain"] for d in status_body["domains"]] == ["arxiv.org", "docs.example"]
-            assert secret_a not in status_res.text
-            assert secret_b not in status_res.text
-            assert "secret_cookie_name_alpha" not in status_res.text
-            assert "secret_cookie_name_beta" not in status_res.text
-
-            # 6. DELETE /browser/cookies?domain=docs.example clears selectively; DELETE clears all.
-            del_one = client.delete(
-                "/browser/cookies",
-                params={"domain": "docs.example"},
-                headers=host_headers,
-            )
-            assert del_one.status_code == 200, del_one.text
-            assert del_one.json()["cleared_count"] == 1
-            assert del_one.json()["remaining_count"] == 1
-            assert del_one.json()["cdp_cleared"] is True
-
-            del_all = client.delete("/browser/cookies", headers=host_headers)
-            assert del_all.status_code == 200, del_all.text
-            assert del_all.json()["cleared_count"] == 1
-            assert del_all.json()["remaining_count"] == 0
-            assert len(cleared_calls) == 2
-            assert len(synced_batches) == 2
-    finally:
-        set_active_cookie_vault_dir(None)
-        app.state.runtime.resource_service.close()
-        app.state.runtime.repository.close()
-
-
-# ---------------------------------------------------------------------------
-# 8. Wave 6 PDF binary preservation & /resource/pdf/* security/study APIs
+# 7. Wave 6 PDF binary preservation & /resource/pdf/* security/study APIs
 # ---------------------------------------------------------------------------
 
 
@@ -1251,7 +808,7 @@ def test_wave6_pdf_preserves_original_binary_while_docx_stays_markdown_only(
             assert docx_idx.status_code == 200, docx_idx.text
             docx_rec = docx_idx.json()
 
-            carrier_root = managed_workspace_root(data_dir, workspace_id)
+            carrier_root = canonical_store.managed_workspace_root(data_dir, workspace_id)
             assert pdf_rec["kind"] == "pdf"
             assert pdf_rec["source_type"] == "pdf"
             pdf_orig_rel = str(pdf_rec["canonical_original_path"])
@@ -1271,7 +828,7 @@ def test_wave6_pdf_preserves_original_binary_while_docx_stays_markdown_only(
             assert not docx_orig_dir.exists() or list(docx_orig_dir.rglob("*")) == []
 
             # Confirmed md-only migration preserves PDF originals and metadata.
-            migration = run_markdown_only_migration(
+            migration = canonical_store.run_markdown_only_migration(
                 repository=runtime.repository,
                 data_root=data_dir,
                 writable_root=carrier_root,
@@ -1294,161 +851,24 @@ def test_wave6_pdf_preserves_original_binary_while_docx_stays_markdown_only(
 
 
 def test_wave6_pdf_viewer_endpoints_and_security_guards(tmp_path: Path) -> None:
-    workspace_id = "ws-wave6-pdf-viewer"
+    """Backend /resource/pdf/* viewer routes were removed in favor of local pdfjs-dist."""
     data_dir = tmp_path / "data"
-    workspace_root = tmp_path / "project"
-    workspace_root.mkdir(parents=True, exist_ok=True)
-    outside_dir = tmp_path / "outside"
-    outside_dir.mkdir(parents=True, exist_ok=True)
-
-    pdf_src = _build_wave6_study_pdf(workspace_root / "phase_space.pdf")
-    local_ws_pdf = _build_wave6_study_pdf(workspace_root / "in_workspace.pdf")
-    outside_pdf = _build_wave6_study_pdf(outside_dir / "secret.pdf")
-    non_pdf = workspace_root / "notes.txt"
-    non_pdf.write_text("not a pdf", encoding="utf-8")
-
     settings = make_app_settings(
         data_dir,
-        app_name="Trainer Wave 6 PDF Viewer Test",
+        app_name="Trainer Wave 6 PDF Viewer Removal Test",
         database_name="trainer-wave6-pdf-viewer.db",
         enable_network_fetch=False,
     )
     app = create_app(settings)
     try:
         with TestClient(app) as client:
-            started = client.post(
-                "/session/start",
-                json={
-                    "workspace_id": workspace_id,
-                    "workspace_name": "Wave 6 PDF Viewer WS",
-                    "workspace_path": str(workspace_root),
-                },
-            )
-            assert started.status_code == 200, started.text
-            session_id = str(started.json()["session_id"])
-
-            uploaded = client.post(
-                "/resource/upload",
-                json={
-                    "workspace_id": workspace_id,
-                    "kind": "pdf",
-                    "name": "Phase Space Reader",
-                    "source": str(pdf_src),
-                },
-            )
-            assert uploaded.status_code == 200, uploaded.text
-            resource_id = str(uploaded.json()["id"])
-            indexed = client.post(
-                "/resource/index",
-                json={
-                    "workspace_id": workspace_id,
-                    "resource_id": resource_id,
-                    "enable_network": False,
-                },
-            )
-            assert indexed.status_code == 200, indexed.text
-
-            # 1. Info by resource_id includes outline, page_count, and linked Markdown flag.
-            info_res = client.get(
+            for endpoint in (
                 "/resource/pdf/info",
-                params={"workspace_id": workspace_id, "session_id": session_id, "resource_id": resource_id},
-            )
-            assert info_res.status_code == 200, info_res.text
-            info_body = info_res.json()
-            assert info_body["ok"] is True
-            assert info_body["page_count"] == 2
-            assert info_body["resource_id"] == resource_id
-            assert info_body["has_markdown"] is True
-            assert info_body["outline"] == [
-                {"title": "Intro", "page": 1, "level": 1},
-                {"title": "Details", "page": 2, "level": 1},
-            ]
-
-            # 2. Info by direct authorized path inside workspace_root succeeds.
-            ws_info = client.get(
-                "/resource/pdf/info",
-                params={"workspace_id": workspace_id, "path": str(local_ws_pdf)},
-            )
-            assert ws_info.status_code == 200, ws_info.text
-            assert ws_info.json()["page_count"] == 2
-
-            # 3. Render PNG page 2 with private caching headers.
-            page_res = client.get(
                 "/resource/pdf/page",
-                params={"workspace_id": workspace_id, "resource_id": resource_id, "page": 2, "scale": 1.5},
-            )
-            assert page_res.status_code == 200, page_res.text
-            assert page_res.headers["content-type"] == "image/png"
-            assert page_res.headers["cache-control"] == "private, max-age=60"
-            assert page_res.content.startswith(b"\x89PNG\r\n\x1a\n")
-
-            # 4. Extract text & bounding blocks for page 2.
-            text_res = client.get(
                 "/resource/pdf/text",
-                params={"workspace_id": workspace_id, "resource_id": resource_id, "page": 2},
-            )
-            assert text_res.status_code == 200, text_res.text
-            text_body = text_res.json()
-            assert text_body["ok"] is True
-            assert text_body["page"] == 2
-            assert "Hamiltonian Phase Space Token" in text_body["text"]
-            assert len(text_body["blocks"]) >= 1
-            assert len(text_body["blocks"][0]["bbox"]) == 4
-
-            # 5. Full-document search matches page 2 snippet.
-            search_res = client.get(
                 "/resource/pdf/search",
-                params={"workspace_id": workspace_id, "resource_id": resource_id, "q": "Hamiltonian"},
-            )
-            assert search_res.status_code == 200, search_res.text
-            search_body = search_res.json()
-            assert search_body["ok"] is True
-            assert search_body["query"] == "Hamiltonian"
-            assert [m["page"] for m in search_body["matches"]] == [2]
-            assert "Hamiltonian" in search_body["matches"][0]["snippet"]
-
-            # 6. Security & validation guards (fail closed).
-            trav = client.get(
-                "/resource/pdf/info",
-                params={"workspace_id": workspace_id, "path": "../../../etc/passwd.pdf"},
-            )
-            assert trav.status_code == 403
-            assert trav.json()["detail"]["code"] == "path_traversal_blocked"
-
-            outside = client.get(
-                "/resource/pdf/info",
-                params={"workspace_id": workspace_id, "path": str(outside_pdf)},
-            )
-            assert outside.status_code == 403
-            assert outside.json()["detail"]["code"] == "outside_authorized_roots"
-
-            remote = client.get(
-                "/resource/pdf/info",
-                params={"workspace_id": workspace_id, "path": "https://evil.example/paper.pdf"},
-            )
-            assert remote.status_code == 422
-            assert remote.json()["detail"]["code"] == "remote_url_unsupported"
-
-            missing = client.get(
-                "/resource/pdf/info",
-                params={"workspace_id": workspace_id, "resource_id": "missing-pdf-resource"},
-            )
-            assert missing.status_code == 404
-            assert missing.json()["detail"]["code"] == "resource_not_found"
-
-            bad_ext = client.get(
-                "/resource/pdf/info",
-                params={"workspace_id": workspace_id, "path": str(non_pdf)},
-            )
-            assert bad_ext.status_code == 400
-            assert bad_ext.json()["detail"]["code"] == "not_a_pdf"
-
-            bad_page = client.get(
-                "/resource/pdf/page",
-                params={"workspace_id": workspace_id, "resource_id": resource_id, "page": 99},
-            )
-            assert bad_page.status_code == 400
-            assert bad_page.json()["detail"]["code"] == "invalid_page"
+            ):
+                assert client.get(endpoint).status_code == 404
     finally:
         app.state.runtime.resource_service.close()
         app.state.runtime.repository.close()

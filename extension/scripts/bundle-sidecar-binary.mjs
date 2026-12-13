@@ -163,7 +163,7 @@ function runPyInstaller(paths) {
     "--name",
     "trainer-sidecar",
     "--collect-data",
-    "app.training",
+    "app.features.learning.training",
     "--distpath",
     distRoot,
     "--workpath",
@@ -190,6 +190,16 @@ function runPyInstaller(paths) {
     "openai._base_client",
     "--hidden-import",
     "openai.types",
+    // `tiktoken` loads its encoding plugins out of the `tiktoken_ext`
+    // namespace package with `pkgutil.iter_modules` plus a dynamic import,
+    // which PyInstaller's static analysis cannot see, and `import tiktoken`
+    // itself needs that namespace package to exist in the frozen binary.
+    "--hidden-import",
+    "tiktoken",
+    "--hidden-import",
+    "tiktoken_ext",
+    "--hidden-import",
+    "tiktoken_ext.openai_public",
     // The sidecar app, standalone study mode, and isolated PDF worker are
     // imported lazily by the launcher; name all of them for PyInstaller.
     "--hidden-import",
@@ -197,9 +207,51 @@ function runPyInstaller(paths) {
     "--hidden-import",
     "app.standalone",
     "--hidden-import",
-    "app.resources.pdf_worker",
+    "app.features.library.resources.pdf_worker",
+    // Loaded through `importlib.import_module` / `optional_import` at call
+    // time, so PyInstaller's static analysis cannot see them and the frozen
+    // sidecar would silently lose the capability. `server/tests/
+    // test_frozen_sidecar_packaging_guardrails.py` keeps this list honest.
+    "--hidden-import",
+    "trafilatura",
+    "--hidden-import",
+    "markitdown",
+    "--hidden-import",
+    "tree_sitter",
+    "--hidden-import",
+    "tree_sitter_python",
+    "--hidden-import",
+    "tree_sitter_language_pack",
+    "--hidden-import",
+    "yaml",
+    // PyInstaller bundles modules, not `.dist-info` directories. These
+    // distributions read their own metadata while being imported
+    // (`pydantic_ai` and `genai_prices` build `__version__` from
+    // `importlib.metadata.version`, `pydantic_ai.workspaces._host` reads the
+    // `anyio` version, `httpx2` / `httpcore2` / `trafilatura` read their own),
+    // so without their metadata the frozen sidecar dies at import with
+    // `PackageNotFoundError` while every source-level gate stays green.
+    // `server/tests/test_frozen_sidecar_metadata_guardrails.py` keeps this list honest.
+    "--copy-metadata",
+    "anyio",
+    "--copy-metadata",
+    "genai_prices",
+    "--copy-metadata",
+    "httpcore2",
+    "--copy-metadata",
+    "httpx2",
+    "--copy-metadata",
+    "pydantic_ai_slim",
+    "--copy-metadata",
+    "trafilatura",
     // Exclude dev-only, unused, or heavy optional modules so the frozen binary
     // ships fewer native libraries and pays far less cold-start OS scanning.
+    //
+    // `numpy`, `onnxruntime` and `pytz` used to be excluded here, which made
+    // two shipped capabilities unimportable in the frozen sidecar:
+    // `markitdown` hard-depends on `magika`, which imports numpy and
+    // onnxruntime at import time, and `trafilatura` pulls `dateparser`, which
+    // imports pytz. Both are named in `--hidden-import` above.
     ...[
       "watchfiles",
       "uvloop",
@@ -207,8 +259,6 @@ function runPyInstaller(paths) {
       "wsproto",
       "qdrant_client",
       "grpc",
-      "onnxruntime",
-      "numpy",
       "scipy",
       "pytest",
       "hypothesis",
@@ -222,7 +272,6 @@ function runPyInstaller(paths) {
       "pip",
       "setuptools",
       "wheel",
-      "pytz",
     ].flatMap((mod) => ["--exclude-module", mod]),
     launcherPath,
   ];
@@ -245,7 +294,7 @@ function copyBundle(paths) {
   ensureExists(sourceDir, "built sidecar directory");
   ensureExists(sourceExecutable, "built sidecar executable");
   ensureExists(
-    path.join(sourceDir, "_internal", "app", "training", "guided_training_scenario_packs.json"),
+    path.join(sourceDir, "_internal", "app", "features", "learning", "training", "guided_training_scenario_packs.json"),
     "bundled training scenario catalog",
   );
 

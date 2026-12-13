@@ -6,6 +6,10 @@ collided that way: browser auto-pair candidates, browser-chat user profile,
 browser-chat global memory and browser-chat user memory. Each is now registered
 once per method with an explicit id, and every method must stay reachable.
 
+The browser-chat global memory lane has since been retired and the profile and
+user-memory lanes lost the update verbs no paired client called, so the pinned
+set below is what still carries several methods.
+
 ``POST /resource/digest`` had no caller in the extension, the tests or the docs,
 so the route and its request model are gone; the teaching-digestion service path
 stays reachable through the organizer sweep.
@@ -21,9 +25,8 @@ from app.main import create_app
 
 _SPLIT_PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("/browser/auto-pair/candidates", ("get", "post")),
-    ("/browser/chat/user/profile", ("put", "patch")),
-    ("/browser/chat/memory/global", ("post", "put")),
-    ("/browser/chat/user/memory/{memory_id}", ("patch", "put")),
+    ("/browser/chat/user/profile", ("get", "put")),
+    ("/browser/chat/user/memory/{memory_id}", ("delete", "patch")),
 )
 
 
@@ -79,5 +82,44 @@ def test_dead_digest_route_is_not_published(tmp_path: Path) -> None:
         "/learner/state",
         "/plan/context",
         "/mcp/status",
+        # Retired in the dead-route sweep: no caller on any client surface
+        # (host, webview, preview harness, browser extension, remote companion,
+        # scripts) and no server-internal dispatch. Five further candidates that
+        # only contract tests and the live-verification script exercise stay
+        # mounted until they are rebuilt under /v1 or retired with their tests:
+        # /user/skills/{skill_id}, /user/memory/{memory_id}/supersede,
+        # /workspace/identity and both reconcile routes.
+        "/assets",
+        "/assets/{asset_id}",
+        "/assets/{asset_id}/archive",
+        "/assets/{asset_id}/restore",
+        "/browser/chat/history",
+        "/browser/chat/memory/global",
+        "/browser/chat/resource/trash",
+        "/browser/chat/training/card-status",
+        "/browser/chat/user/memory/{memory_id}/supersede",
+        "/browser/chat/user/skills/{skill_id}",
+        # Retired when the side panel's lanes were folded into one path per
+        # family plus an `op` discriminator: ten paths became three
+        # (/browser/chat/training/attempts, /browser/chat/training/cards,
+        # /browser/chat/resource/write). Each op keeps its own allowlist, so a
+        # merged path must never grow back into a path-per-verb.
+        "/browser/chat/resource/delete",
+        "/browser/chat/resource/organize",
+        "/browser/chat/resource/restore",
+        "/browser/chat/training/attempt/evidence",
+        "/browser/chat/training/attempt/start",
+        "/browser/chat/training/attempt/update",
+        "/browser/chat/training/card/library",
+        "/browser/chat/training/flashcard/answer",
+        "/browser/chat/training/generate-card",
+        "/browser/chat/training/practice-return",
+        "/memory/profile",
+        "/plan/{plan_id}/stages/{stage_id}/materials",
+        "/project/import/github",
+        "/project/import/local",
+        "/session/checkpoints/{checkpoint_id}/read",
+        "/skill/retry",
+        "/training/attempt/{attempt_id}",
     ):
         assert retired not in paths, retired

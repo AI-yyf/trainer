@@ -44,7 +44,8 @@ test("the browser training lane carries the whole attempt", async () => {
     "request-1",
     "en-US",
   );
-  assert.equal(start.lanePath, "/training/attempt/start");
+  assert.equal(start.lanePath, "/training/attempts");
+  assert.equal(start.body.op, "start");
   assert.equal(start.body.card_id, "card-1");
 
   const update = transport.buildTrainingLaneRequest(
@@ -54,7 +55,8 @@ test("the browser training lane carries the whole attempt", async () => {
     "request-2",
     "en-US",
   );
-  assert.equal(update.lanePath, "/training/attempt/update");
+  assert.equal(update.lanePath, "/training/attempts");
+  assert.equal(update.body.op, "update");
   assert.equal(update.body.attempt_id, "attempt-1");
   assert.equal(update.body.answer_draft, "the boundary check");
 
@@ -72,7 +74,8 @@ test("the browser training lane carries the whole attempt", async () => {
     "request-3",
     "en-US",
   );
-  assert.equal(evidence.lanePath, "/training/attempt/evidence");
+  assert.equal(evidence.lanePath, "/training/attempts");
+  assert.equal(evidence.body.op, "evidence");
   assert.equal(evidence.body.attempt_id, "attempt-1");
   assert.equal(evidence.body.artifact_hash, "sha256:abc");
   assert.equal(evidence.body.result, "passed");
@@ -85,7 +88,8 @@ test("the browser training lane carries the whole attempt", async () => {
     "request-4",
     "en-US",
   );
-  assert.equal(returned.lanePath, "/training/practice-return");
+  assert.equal(returned.lanePath, "/training/cards");
+  assert.equal(returned.body.op, "practice_return");
   assert.equal(returned.body.card_id, "card-1");
 });
 
@@ -100,7 +104,8 @@ test("the browser lane can start a card, so a minted practice can be shown", asy
     "request-5",
     "en-US",
   );
-  assert.equal(start.lanePath, "/training/card/library");
+  assert.equal(start.lanePath, "/training/cards");
+  assert.equal(start.body.op, "library");
   assert.equal(start.body.card_id, "card-9");
   assert.equal(start.body.action, "start");
 });

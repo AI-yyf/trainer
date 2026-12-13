@@ -159,8 +159,11 @@ export class RemoteWorkspaceGateway implements WorkspaceGateway {
     return response.diagnostics ?? [];
   }
 
-  async environment(): Promise<WorkspaceEnvironment> {
-    const response = await this.request({ operation: 'environment' });
+  async environment(uri?: vscode.Uri): Promise<WorkspaceEnvironment> {
+    const response = await this.request({
+      operation: 'environment',
+      ...(uri ? { uri: uri.toString(true) } : {}),
+    });
     if (!response.environment) throw new Error('Remote companion omitted environment.');
     return response.environment;
   }

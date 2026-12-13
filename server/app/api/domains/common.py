@@ -185,6 +185,7 @@ DETERMINISTIC_LANE_SCENARIOS = {
 NON_LEARNING_RECOVERY_STOP_REASONS = {
     *PROVIDER_REPLY_STOP_REASONS,
     "empty_response",
+    "formal_plan_commit_missing",
     "max_steps",
     "no_progress",
     "provider_error",
@@ -1201,10 +1202,17 @@ def localized_agent_tool_label(
         "project_verify": ("project verification", "练习与诊断核验"),
         "library_read": ("library search", "资料库检索"),
         "library_write": ("library update", "资料库更新"),
+        "library_organize": ("library organization", "资料库整理"),
+        "save_lecture_note": ("lecture note save", "讲稿保存"),
         "library_exec": ("library script", "资料库批处理"),
         "web_fetch": ("web research", "联网检索"),
         "learning_inspect": ("learning state check", "学习档案核对"),
         "learning_action": ("learning state update", "学习动作执行"),
+        "save_formal_plan": ("formal plan save", "正式计划保存"),
+        "remember_personal_memory": ("personal memory update", "个人记忆更新"),
+        "manage_learning_task": ("practice task setup", "练习任务安排"),
+        "invoke_skill": ("skill run", "教学技能调用"),
+        "generate_image": ("diagram generation", "教学配图生成"),
         "search_resources": ("resource search", "资料搜索"),
         "read_workspace_file": ("file read", "代码读取"),
         "list_workspace_files": ("file listing", "文件浏览"),
@@ -1282,7 +1290,7 @@ def save_plan_or_conflict(runtime: TrainerRuntime,
     """Optimistic-lock plan persistence: 409 with the current revision
     when another writer moved the plan between this request's read and
     write (design §9)."""
-    from ...training.plan_revision import PlanRevisionConflict, save_plan_checked
+    from ...features.learning.training.plan_revision import PlanRevisionConflict, save_plan_checked
 
     try:
         saved = save_plan_checked(

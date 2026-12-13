@@ -332,7 +332,7 @@ async def test_wave2_zero_post_stream_mutation_control_role_and_kv_cache_tool_sc
         extra={
             "allow_coach_only_tools": True,
             "formal_plan_mutation": True,
-            "allowed_tool_names": ["learning_inspect", "learning_action", "web_fetch"],
+            "allowed_tool_names": ["learning_inspect", "save_formal_plan", "web_fetch"],
         },
     )
     loop = CoachAgentLoop(
@@ -408,7 +408,7 @@ async def test_wave2_zero_post_stream_mutation_control_role_and_kv_cache_tool_sc
         assert json.dumps(proj_loop_schemas, sort_keys=True) == json.dumps(
             lib_loop_schemas, sort_keys=True
         )
-        assert len(proj_loop_schemas) == len(ORTHOGONAL_PRIMITIVE_NAMES) == 8
+        assert len(proj_loop_schemas) == len(ORTHOGONAL_PRIMITIVE_NAMES) == 15
 
     # Runtime ToolRegistry.invoke still strictly enforces per-turn allowed_tool_names fail-closed
     # (e.g. closed-book recall turns disallow library_exec even though wire schemas stay invariant).

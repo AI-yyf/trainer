@@ -337,11 +337,36 @@ async def _default_llm_memory_extraction(
     if not candidates:
         return []
 
+    memory_scope = "personal"
+    coach_defaults = extra_map.get("coach_defaults")
+    if isinstance(coach_defaults, dict):
+        if str(coach_defaults.get("memory_scope") or coach_defaults.get("memoryScope") or "").strip().lower() == "project":
+            memory_scope = "project"
+    if (
+        memory_scope != "project"
+        and memory_svc is not None
+        and callable(getattr(memory_svc, "snapshot", None))
+        and workspace_id
+    ):
+        try:
+            ws_payload = getattr(memory_svc.snapshot(workspace_id), "workspace", None)
+            if isinstance(ws_payload, dict):
+                snap_defaults = ws_payload.get("coach_defaults")
+                raw_scope = (
+                    snap_defaults.get("memory_scope")
+                    if isinstance(snap_defaults, dict)
+                    else None
+                ) or ws_payload.get("memory_scope")
+                if str(raw_scope or "").strip().lower() == "project":
+                    memory_scope = "project"
+        except Exception as exc:
+            logger.debug("Memory scope lookup skipped in extraction: %s", exc)
+
     saved_items: list[Any] = []
     for item in candidates:
         resolved_scope = (
             f"project:{workspace_id}"
-            if item["scope"] == "project" and workspace_id
+            if workspace_id and (memory_scope == "project" or item["scope"] == "project")
             else "global"
         )
         try:

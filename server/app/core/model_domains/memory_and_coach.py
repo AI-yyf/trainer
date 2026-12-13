@@ -1040,6 +1040,10 @@ class CurrentFilePayload(BaseModel):
     recent_files: list[str] = Field(default_factory=list)
     recent_edited_files: list[str] = Field(default_factory=list)
     related_files: list[dict[str, str]] = Field(default_factory=list)
+    rubric_items: list[dict[str, Any]] = Field(default_factory=list)
+    card_config: dict[str, Any] | None = None
+    anchor_text: str | None = None
+    subject_family: str | None = None
 
 
 class MessageAttachment(BaseModel):

@@ -11,8 +11,8 @@ from app.core.models import LearningPlan as ApiLearningPlan
 from app.core.models import MemorySnapshot as ApiMemorySnapshot
 from app.core.models import PlanPhase as ApiPlanPhase
 from app.core.models import PlanStage, ReviewQueueItem, UserProfile
-from app.memory.models import MasteryRecord, WeaknessRecord, utc_now
-from app.planner import NextTaskContext, PlannerService, TrainingPlannerService
+from app.features.learning.memory.models import MasteryRecord, WeaknessRecord, utc_now
+from app.features.learning.plan import NextTaskContext, PlannerService, TrainingPlannerService
 
 
 class PlannerTests(unittest.TestCase):

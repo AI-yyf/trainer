@@ -112,14 +112,11 @@ import {
 } from './remoteVerificationCommands';
 import {
   browserCapturePairingCodeCommand,
-  browserCookieStatusCommand,
-  importBrowserCookiesCommand,
   launchBrowserCaptureCommand,
   installBrowserCaptureCommand,
   installBrowserCaptureForBrowserCommand,
   browserCaptureStatusCommand,
   openBrowserExtensionsPageCommand,
-  openBrowserLoginProfileCommand,
   revokeBrowserCapturePairingCommand,
 } from './browserCaptureCommands';
 import {
@@ -526,29 +523,6 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
       commandId: COMMAND_IDS.deleteSession,
       register: (ctx, payload) =>
         deleteSessionCommand(ctx, payload as Parameters<typeof deleteSessionCommand>[1]),
-    },
-    // Persistent browser login profile command (registered last to preserve historical order).
-    {
-      commandId: COMMAND_IDS.browserOpenLoginProfile,
-      register: (ctx, payload) => openBrowserLoginProfileCommand(ctx, payload),
-    },
-    {
-      commandId: COMMAND_IDS.browserImportCookies,
-      register: (ctx, payload) => importBrowserCookiesCommand(ctx, payload),
-    },
-    {
-      commandId: COMMAND_IDS.browserCookieStatus,
-      register: (ctx, payload) => browserCookieStatusCommand(ctx, payload),
-    },
-    {
-      commandId: COMMAND_IDS.browserClearCookies,
-      register: (ctx, payload) =>
-        importBrowserCookiesCommand(ctx, {
-          ...(payload && typeof payload === 'object' && !Array.isArray(payload)
-            ? (payload as Record<string, unknown>)
-            : {}),
-          mode: 'clear',
-        }),
     },
     {
       commandId: COMMAND_IDS.exportChat,

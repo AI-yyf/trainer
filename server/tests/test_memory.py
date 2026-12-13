@@ -17,9 +17,9 @@ from app.core.models import (
     WorkspaceUnderstandingSnapshot,
 )
 from app.core.models import ResourceRecord as ApiResourceRecord
-from app.db.repository import TrainerRepository
-from app.memory import MemoryDocument, SemanticMemoryService, StructuredMemoryService
-from app.memory.service import MemoryService
+from app.features.learning.memory import MemoryDocument, SemanticMemoryService
+from app.features.learning.memory.service import MemoryService, StructuredMemoryService
+from app.features.repository import TrainerRepository
 
 
 class MemoryServiceTests(unittest.TestCase):
@@ -54,9 +54,9 @@ class MemoryServiceTests(unittest.TestCase):
 
     def test_semantic_memory_fts5_persistence_is_seed_stable(self) -> None:
         """SQLite FTS5 semantic search order stays deterministic across restarts."""
-        from app.memory.semantic import SemanticMemory
+        from app.features.learning.memory.semantic import SemanticMemory
 
-        index_dir = Path(".tmp-test/semantic-stable-fts5")
+        index_dir = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/semantic-stable-fts5"
         if index_dir.exists():
             import shutil
             shutil.rmtree(index_dir, ignore_errors=True)
@@ -93,7 +93,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(snapshot.weaknesses[0].concept, "testing")
 
     def test_memory_snapshot_exposes_structured_coach_fields(self) -> None:
-        database_path = Path(".tmp-test/memory-structured.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-structured.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -158,7 +158,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertIsNotNone(snapshot.due_reviews[0].interval_days)
 
     def test_dependency_training_views_follow_response_language(self) -> None:
-        database_path = Path(".tmp-test/memory-dependency-language.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-dependency-language.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -214,7 +214,7 @@ class MemoryServiceTests(unittest.TestCase):
             self.assertNotIn("????", value)
 
     def test_workspace_understanding_with_only_first_look_is_preserved(self) -> None:
-        database_path = Path(".tmp-test/memory-first-look.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-first-look.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -245,7 +245,7 @@ class MemoryServiceTests(unittest.TestCase):
         )
 
     def test_new_workspace_snapshot_hides_synthetic_bootstrap_review_noise(self) -> None:
-        database_path = Path(".tmp-test/memory-bootstrap-clean.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-bootstrap-clean.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -263,7 +263,7 @@ class MemoryServiceTests(unittest.TestCase):
         )
 
     def test_first_turn_implementation_snapshot_hides_immediate_live_thread_due_reviews(self) -> None:
-        database_path = Path(".tmp-test/memory-first-turn-live-thread.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-first-turn-live-thread.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -303,7 +303,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(snapshot.due_reviews, [])
 
     def test_structured_memory_is_isolated_per_workspace(self) -> None:
-        database_path = Path(".tmp-test/memory-isolated.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-isolated.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -346,7 +346,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertIn("Refactor one panel state.", snapshot_b.current_focus)
 
     def test_structured_memory_persists_across_service_rebuild(self) -> None:
-        database_path = Path(".tmp-test/memory-persisted.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-persisted.db"
         for suffix in ("", "-journal", "-wal", "-shm"):
             stale_path = Path(f"{database_path}{suffix}")
             if stale_path.exists():
@@ -398,7 +398,7 @@ class MemoryServiceTests(unittest.TestCase):
         )
 
     def test_active_thread_is_persisted_and_restored(self) -> None:
-        database_path = Path(".tmp-test/memory-active-thread.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-active-thread.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-active-thread"
@@ -433,7 +433,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertTrue(any("Latest finalized decision:" in item for item in snapshot.memory_evidence))
 
     def test_turn_memory_does_not_regex_scrape_onboarding_profile_fields(self) -> None:
-        database_path = Path(".tmp-test/memory-intake-fields.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-intake-fields.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-intake-fields"
@@ -462,7 +462,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertIsNone(profile)
 
     def test_learning_outcome_repeated_failure_increases_weakness_pressure(self) -> None:
-        database_path = Path(".tmp-test/memory-learning-outcome-failure.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-learning-outcome-failure.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-learning-outcome-failure"
@@ -507,7 +507,7 @@ class MemoryServiceTests(unittest.TestCase):
         assert any("稳定错误模式" in item or "Recurring blocker pattern" in item for item in snapshot.teaching_observations)
 
     def test_blocked_learning_outcome_without_reason_persists_canonical_blocker(self) -> None:
-        database_path = Path(".tmp-test/memory-learning-outcome-blocked-default.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-learning-outcome-blocked-default.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-learning-outcome-blocked-default"
@@ -524,7 +524,7 @@ class MemoryServiceTests(unittest.TestCase):
         assert snapshot.workspace["latest_learning_blocker"] == "The current slice is blocked."
 
     def test_learning_outcome_success_updates_mastery_and_teaching_assets(self) -> None:
-        database_path = Path(".tmp-test/memory-learning-outcome-success.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-learning-outcome-success.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-learning-outcome-success"
@@ -556,7 +556,7 @@ class MemoryServiceTests(unittest.TestCase):
         assert any(asset.kind == "implementation_pattern" for asset in snapshot.teaching_assets)
 
     def test_learning_outcome_records_teaching_strategy_effectiveness(self) -> None:
-        database_path = Path(".tmp-test/memory-strategy-effectiveness.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-strategy-effectiveness.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-strategy-effectiveness"
@@ -592,7 +592,7 @@ class MemoryServiceTests(unittest.TestCase):
         assert latest.next_step_bias == "widen"
 
     def test_select_teaching_assets_prefers_focus_and_scenario_match_and_tracks_usage(self) -> None:
-        database_path = Path(".tmp-test/memory-select-assets.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-select-assets.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-select-assets"
@@ -647,7 +647,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertIsNotNone(rebuilt_asset.last_used_at)
 
     def test_recalled_coaching_memories_prefers_relevant_effective_assets_and_excludes_selected(self) -> None:
-        database_path = Path(".tmp-test/memory-recalled-assets.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-recalled-assets.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-recalled-assets"
@@ -722,7 +722,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertNotIn(selected.id, [item["id"] for item in recalled_memories])
 
     def test_learning_outcome_updates_teaching_asset_effectiveness_and_future_ranking(self) -> None:
-        database_path = Path(".tmp-test/memory-asset-effectiveness.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-asset-effectiveness.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-asset-effectiveness"
@@ -832,7 +832,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertGreater(success_rank, failure_rank)
 
     def test_teaching_knowledge_catalog_groups_assets_by_scope_kind_and_origin(self) -> None:
-        database_path = Path(".tmp-test/memory-knowledge-catalog.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-knowledge-catalog.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-knowledge-catalog"
@@ -880,7 +880,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(catalog["top_assets"][0]["kind"], "implementation_pattern")
 
     def test_memory_evidence_prioritizes_verified_result_blocker_and_next_step(self) -> None:
-        database_path = Path(".tmp-test/memory-evidence-priority.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-evidence-priority.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-evidence-priority"
@@ -910,7 +910,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(snapshot.memory_evidence[:4], evidence)
 
     def test_explicit_global_profile_and_personal_memory_persist_across_workspaces(self) -> None:
-        database_path = Path(".tmp-test/memory-onboarding-signals.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-onboarding-signals.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-onboarding-signals"
@@ -944,7 +944,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertTrue(any("session restore" in hit.item.content for hit in recalled))
 
     def test_active_thread_continues_same_mainline_across_three_turns(self) -> None:
-        database_path = Path(".tmp-test/memory-mainline-three-turns.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-mainline-three-turns.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-mainline-three-turns"
@@ -998,7 +998,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertIn("session continuity", str(snapshot.workspace.get("latest_turn_continuity_note", "")).lower())
 
     def test_followup_turn_keeps_verified_result_on_same_mainline(self) -> None:
-        database_path = Path(".tmp-test/memory-preserve-verified-result.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-preserve-verified-result.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-preserve-verified-result"
@@ -1042,7 +1042,7 @@ class MemoryServiceTests(unittest.TestCase):
         )
 
     def test_personal_memory_recalls_authorized_preferences_after_restart(self) -> None:
-        database_path = Path(".tmp-test/memory-personal-long-term.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-personal-long-term.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -1102,7 +1102,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertNotIn("recurring blocker pattern", joined_observations.lower())
 
     def test_personal_memory_stays_isolated_without_grant(self) -> None:
-        database_path = Path(".tmp-test/memory-cross-workspace-priority.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-cross-workspace-priority.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -1138,7 +1138,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertFalse(any("api boundaries" in item.lower() for item in snapshot.teaching_observations))
 
     def test_coach_defaults_shape_memory_scope_and_toggles(self) -> None:
-        database_path = Path(".tmp-test/memory-coach-defaults.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-coach-defaults.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -1182,7 +1182,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertTrue(all("remembered preference" not in item.lower() for item in snapshot.teaching_observations))
 
     def test_personal_memory_aggregates_across_workspaces(self) -> None:
-        database_path = Path(".tmp-test/memory-personal-aggregate.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-personal-aggregate.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -1266,7 +1266,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertTrue(any(hit.item.source_workspace_id == "workspace-a" for hit in hits))
 
     def test_personal_memory_items_update_supersede_and_delete(self) -> None:
-        database_path = Path(".tmp-test/memory-personal-lifecycle.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-personal-lifecycle.db"
         if database_path.exists():
             database_path.unlink()
         service = MemoryService(TrainerRepository(database_path))
@@ -1293,7 +1293,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(rebuilt.search_personal_memories("architecture diagrams"), [])
 
     def test_project_scope_current_focus_stays_concise_when_thread_next_step_is_already_present(self) -> None:
-        database_path = Path(".tmp-test/memory-project-focus-compact.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-project-focus-compact.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -1318,7 +1318,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertNotIn("memory scope is project", snapshot.current_focus.lower())
 
     def test_project_scope_current_focus_strips_prefixed_next_step_labels(self) -> None:
-        database_path = Path(".tmp-test/memory-project-focus-next-step-prefix.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-project-focus-next-step-prefix.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -1345,7 +1345,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertNotIn("下一步：下一步：", snapshot.current_focus)
 
     def test_personal_memory_keeps_workspace_state_isolated_after_service_rebuild(self) -> None:
-        database_path = Path(".tmp-test/memory-personal-persist.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-personal-persist.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)
@@ -1391,7 +1391,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertNotIn("api boundaries", " ".join(snapshot.teaching_observations).lower())
 
     def test_workspace_defaults_and_active_thread_survive_service_rebuild_together(self) -> None:
-        database_path = Path(".tmp-test/memory-defaults-thread-rebuild.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-defaults-thread-rebuild.db"
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-defaults-thread-rebuild"
@@ -1425,7 +1425,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertIn("Resume the same tiny verified slice after restart.", snapshot.active_thread.next_step)
 
     def test_review_rhythm_continues_across_followup_turns_for_same_active_thread(self) -> None:
-        database_path = Path(".tmp-test/memory-review-rhythm-continuity.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-review-rhythm-continuity.db"
         if database_path.exists():
             database_path.unlink()
         repository = TrainerRepository(database_path)

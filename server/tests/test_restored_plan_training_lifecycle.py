@@ -15,7 +15,6 @@ objects; nothing here asserts on source text or code shape):
   * server/tests/test_card_acceptance_criteria.py
   * server/tests/test_card_taxonomy.py
   * server/tests/test_planner_properties.py
-  * server/tests/test_course_pack.py
   * server/tests/test_training_handoff.py
   * server/tests/test_dependency_skill_maps.py
   * server/tests/test_training_reliability.py
@@ -62,7 +61,6 @@ from app.core.models import (
     CardStatusTransitionResponse,
     LearningPlan,
     PlanStage,
-    ResourceRecord,
     TrainingCardCandidateSnapshot,
     TrainingCardStatus,
     TrainingCardType,
@@ -72,38 +70,26 @@ from app.core.workspace_scope_runtime import (
     PLAN_RUNTIME_KEY,
     leftover_formal_plan_is_live_for_fill,
 )
-from app.db.repository import TrainerRepository
-from app.evaluator.service import EvaluatorService
-from app.evaluator.verifiers import verifier_pack_for
-from app.llm.coaching_replies import _practice_verification_requested_or_claimed
-from app.llm.provider_service import _build_agent_tool_context_extra
-from app.llm.tools import _explicit_formal_plan_stage_count
-from app.main import create_app
-from app.memory.models import MasteryRecord, WeaknessRecord, utc_now
-from app.memory.service import MemoryService
-from app.memory.transfer_skills import (
+from app.features.learning.memory.models import MasteryRecord, WeaknessRecord, utc_now
+from app.features.learning.memory.service import MemoryService
+from app.features.learning.memory.transfer_skills import (
     apply_transfer_skill_to_coach_orientation,
     build_transfer_skill_state_record,
     resolve_skill_scene_key,
     should_promote_transferable_skill,
 )
-from app.memory.turn_memory import message_requests_explicit_learning_note
-from app.planner import NextTaskContext, TrainingPlannerService
-from app.planner.models import TaskDifficulty
-from app.training.attempt_store import AttemptStore, content_hash
-from app.training.card_generator import (
+from app.features.learning.memory.turn_memory import message_requests_explicit_learning_note
+from app.features.learning.plan import NextTaskContext, TrainingPlannerService
+from app.features.learning.plan.models import TaskDifficulty
+from app.features.learning.training import classify_learning_subject, verifier_subject_family
+from app.features.learning.training.attempt_store import AttemptStore, content_hash
+from app.features.learning.training.card_generator import (
     CardGenerationService,
     _build_prompt,
     derive_acceptance_criteria,
 )
-from app.training.card_request import message_requests_explicit_training_card
-from app.training.course_pack import (
-    COURSE_MANIFEST_TYPE,
-    COURSE_MANIFEST_VERSION,
-    build_course_manifest,
-    inspect_course_manifest,
-)
-from app.training.handoff import (
+from app.features.learning.training.card_request import message_requests_explicit_training_card
+from app.features.learning.training.handoff import (
     EvidenceRecord,
     HandoffStatus,
     ProjectHandoff,
@@ -111,8 +97,8 @@ from app.training.handoff import (
     TrainingHandoffGenerator,
     TrainingPhase,
 )
-from app.training.plan_revision import validated_mint_binding
-from app.training.reliability import (
+from app.features.learning.training.plan_revision import validated_mint_binding
+from app.features.learning.training.reliability import (
     begin_record,
     can_transition,
     expire_if_needed,
@@ -124,8 +110,14 @@ from app.training.reliability import (
     should_replay,
     transition,
 )
-from app.training.skill_projection import project_skills
-from app.training.subject_taxonomy import classify_learning_subject, verifier_subject_family
+from app.features.learning.training.skill_projection import project_skills
+from app.features.repository import TrainerRepository
+from app.features.verify.service import EvaluatorService
+from app.features.verify.verifiers import verifier_pack_for
+from app.llm.coaching_replies import _practice_verification_requested_or_claimed
+from app.llm.provider_service import _build_agent_tool_context_extra
+from app.llm.tools import _explicit_formal_plan_stage_count
+from app.main import create_app
 from tests.client_fixtures import build_client, make_app_settings
 
 # ---------------------------------------------------------------------------
@@ -153,7 +145,7 @@ class CardStatusTransitionUnitTests(unittest.TestCase):
     """Unit tests for MemoryService.transition_card_status."""
 
     def setUp(self) -> None:
-        database_path = Path(f".tmp-test/card-transition-{uuid4().hex}.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / f".tmp-test/card-transition-{uuid4().hex}.db"
         if database_path.exists():
             database_path.unlink()
         self.repository = TrainerRepository(database_path)
@@ -1621,133 +1613,6 @@ class TestPlannerProperties:
             assert len(phase.objective) > 0
 
 
-# ---------------------------------------------------------------------------
-# Restored from test_course_pack.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
-
-
-def _manifest(**overrides: Any) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "_type": COURSE_MANIFEST_TYPE,
-        "version": COURSE_MANIFEST_VERSION,
-        "title": "现代文学精读：从鲁迅到张爱玲",
-        "subject_family": "literature",
-        "summary": "三阶段精读计划",
-        "stages": [
-            {"id": "stage-1", "title": "精读《呐喊》", "goal": "建立细读方法", "outcomes": ["批注 3 处"]},
-            {"id": "stage-2", "title": "仿写练习", "goal": "迁移叙事视角", "outcomes": []},
-        ],
-        "resources": [
-            {"name": "呐喊.pdf", "kind": "pdf", "source": "resources/nahan.pdf", "contentHash": "abc123"}
-        ],
-        "card_pack": [
-            {
-                "card_type": "practice",
-                "title": "批注练习",
-                "learning_family": "literature",
-                "acceptance_criteria": ["指出叙事视角"],
-                "rubric": [
-                    {"statement": "引用原文作为批注", "anchor": "他没有说自己不平"},
-                    "说明修辞效果",
-                ],
-            }
-        ],
-    }
-    payload.update(overrides)
-    return payload
-
-
-def test_import_rejects_unknown_manifest_type() -> None:
-    with pytest.raises(ValueError, match="unsupported course manifest _type"):
-        inspect_course_manifest(_manifest(_type="other.pack"))
-
-
-def test_import_rejects_unknown_version() -> None:
-    with pytest.raises(ValueError, match="unsupported course manifest version"):
-        inspect_course_manifest(_manifest(version=99))
-
-
-def test_import_requires_title_and_stage() -> None:
-    with pytest.raises(ValueError, match="non-empty title"):
-        inspect_course_manifest(_manifest(title="   "))
-    with pytest.raises(ValueError, match="at least one stage"):
-        inspect_course_manifest(_manifest(stages=[]))
-    with pytest.raises(ValueError, match="non-empty title"):
-        inspect_course_manifest(_manifest(stages=[{"title": " "}]))
-
-
-def test_import_rejects_unsupported_resource_kind() -> None:
-    with pytest.raises(ValueError, match="unsupported kind 'exe'"):
-        inspect_course_manifest(
-            _manifest(resources=[{"name": "tool", "kind": "exe", "source": "x"}])
-        )
-
-
-def test_import_reports_anchor_trust() -> None:
-    inspection = inspect_course_manifest(_manifest())
-    trust = inspection.trust
-    assert (trust.stages, trust.resources, trust.cards) == (2, 1, 1)
-    assert trust.anchored_rubric_entries == 1
-    assert trust.self_reported_rubric_entries == 1
-    assert trust.downgraded_cards == ["批注练习"]
-    assert any("self_reported" in note for note in trust.notes)
-    assert any("never become verified evidence" in note for note in trust.notes)
-
-
-def test_import_resolves_subject_family_through_the_registry() -> None:
-    matched = inspect_course_manifest(_manifest())
-    assert matched.trust.declared_subject_family == "literature"
-    assert matched.trust.resolved_subject_family == "literature"
-    assert matched.trust.subject_family_matched is True
-
-    unknown = inspect_course_manifest(_manifest(subject_family="linguistics"))
-    assert unknown.trust.resolved_subject_family == "code"
-    assert unknown.trust.subject_family_matched is False
-    assert any("falls back to 'code'" in note for note in unknown.trust.notes)
-    # The resolution must equal what the registry itself would do.
-    assert unknown.trust.resolved_subject_family == verifier_pack_for("linguistics").subject_family
-
-
-def test_build_then_inspect_round_trip() -> None:
-    stages = [
-        PlanStage(id="s1", title="精读", goal="方法", outcomes=["批注"], resources=["res-1"]),
-        PlanStage(id="s2", title="仿写", goal="迁移", outcomes=[]),
-    ]
-    resources = [
-        ResourceRecord(
-            id="res-1",
-            kind="pdf",
-            name="呐喊.pdf",
-            source="library/nahan.pdf",
-            content_hash="abc123",
-            tags=["精读"],
-            summary="短篇小说集",
-        )
-    ]
-    manifest = build_course_manifest(
-        title="现代文学精读",
-        subject_family="literature",
-        summary="三阶段",
-        stages=stages,
-        resources=resources,
-    )
-    assert manifest["_type"] == COURSE_MANIFEST_TYPE
-    assert manifest["version"] == COURSE_MANIFEST_VERSION
-    assert manifest["stages"][0]["resources"] == ["res-1"]
-    assert manifest["resources"][0]["name"] == "呐喊.pdf"
-    assert manifest["resources"][0]["contentHash"] == "abc123"
-    assert manifest["resources"][0]["tags"] == ["精读"]
-
-    inspection = inspect_course_manifest(manifest)
-    assert inspection.manifest.title == "现代文学精读"
-    assert inspection.manifest.subject_family == "literature"
-    assert inspection.trust.stages == 2
-    assert inspection.trust.resources == 1
-    assert inspection.trust.subject_family_matched is True
-    assert inspection.trust.self_reported_rubric_entries == 0
-    assert inspection.trust.downgraded_cards == []
-
-
 def test_classify_literature_family() -> None:
     assert classify_learning_subject("精读《呐喊》第一篇").family == "literature"
     assert classify_learning_subject("精读《呐喊》第一篇").subtype == "reading"
@@ -2689,7 +2554,7 @@ class TrainingActionEndpointTests(unittest.TestCase):
     """Unit tests for training action service methods used by API endpoints."""
 
     def setUp(self) -> None:
-        database_path = Path(f".tmp-test/training-actions-{id(self)}.db")
+        database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / f".tmp-test/training-actions-{id(self)}.db"
         if database_path.exists():
             database_path.unlink()
         self.repository = TrainerRepository(database_path)
@@ -3809,7 +3674,7 @@ def test_unexecuted_success_cannot_verify_capability(trust: str, assistance: str
 
 
 def test_verified_attempt_is_resumed_until_explicit_return(tmp_path: Path) -> None:
-    from app.training.attempt_store import AttemptStore
+    from app.features.learning.training.attempt_store import AttemptStore
 
     store = AttemptStore(tmp_path / "attempts.db")
     original = store.start_attempt(workspace_id="ws", card_id="card", file_hash="hash", file_version=3)

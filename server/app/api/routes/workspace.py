@@ -11,10 +11,9 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 
-from ...llm.provider_service import ProviderService
-from ...workspace.adoption_index import ProjectAdoptionJobRecord
-from ...workspace.authority import PermissionLevel, WorkspaceAuthority
-from ...workspace.classifier import (
+from ...features.workspace.adoption_index import ProjectAdoptionJobRecord
+from ...features.workspace.authority import PermissionLevel, WorkspaceAuthority
+from ...features.workspace.classifier import (
     ProjectDiscovery,
     classify_heuristic,
     classify_with_llm,
@@ -22,14 +21,15 @@ from ...workspace.classifier import (
     discover_project,
     resolve_project_discovery,
 )
-from ...workspace.provisioning import (
+from ...features.workspace.provisioning import (
     ProjectProvisioningConflictError,
     ProjectProvisioningIntegrityError,
     canonical_study_project_uri,
     is_virtual_study_project_path,
 )
-from ...workspace.remote_identity import validate_remote_project_identity
-from ...workspace.subject_scan import normalize_subject_family
+from ...features.workspace.remote_identity import validate_remote_project_identity
+from ...features.workspace.subject_scan import normalize_subject_family
+from ...llm.provider_service import ProviderService
 from ..domains.resources import persist_first_look_summary
 from ..domains.training import effective_response_language
 from ..domains.workspace import current_workspace_id, normalize_trainer_root_path
@@ -475,6 +475,10 @@ def build_workspace_router(runtime: TrainerRuntime) -> APIRouter:
             raise HTTPException(status_code=409, detail=message) from exc
 
         if decision != "adopt":
+            runtime.set_workspace_admission_mode(
+                workspace_id,
+                "browse" if decision == "browse" else "ignored",
+            )
             with project_discoveries_guard:
                 project_discoveries[discovery_id] = (workspace_id, resolved, root_selection)
             return {"project_discovery": resolved.to_payload()}
@@ -505,6 +509,8 @@ def build_workspace_router(runtime: TrainerRuntime) -> APIRouter:
                 provisioning.adoption_artifacts(),
             )
             persist_first_look_summary(runtime, provisioning.workspace_id, adopted.summary)
+            runtime.set_workspace_admission_mode(workspace_id, "managed")
+            runtime.set_workspace_admission_mode(provisioning.workspace_id, "managed")
             with project_discoveries_guard:
                 project_discoveries[discovery_id] = (workspace_id, adopted, root_selection)
             return {

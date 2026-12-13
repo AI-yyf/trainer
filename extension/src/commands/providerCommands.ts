@@ -621,7 +621,7 @@ export async function configureProviderCommand(
     return { ok: false, message: providerMemoryHostCopy(language, 'providerConfigCancelled') };
   }
 
-  const normalizedBaseUrl = normalizeBaseUrl(baseUrl);
+  const normalizedBaseUrl = normalizeBaseUrl(baseUrl, protocol);
   const sameConnection = providerConnectionMatches(existing, {
     baseUrl: normalizedBaseUrl,
     protocol,
@@ -683,7 +683,7 @@ export async function configureProviderCommand(
   );
   await context.workbench.syncState();
 
-  vscode.window.showInformationMessage(
+  vscode.window?.showInformationMessage?.(
     providerMemoryHostCopy(language, 'providerConfigSavedToast'),
   );
   return {

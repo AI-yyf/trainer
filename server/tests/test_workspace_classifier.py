@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.core.models import FirstLookSummary, WorkspaceUnderstandingSnapshot
-from app.workspace.authority import PermissionLevel, WorkspaceAuthority
-from app.workspace.classifier import (
+from app.features.workspace.authority import PermissionLevel, WorkspaceAuthority
+from app.features.workspace.classifier import (
     _classify_folder_role,
     _guess_project_type,
     _parse_llm_response,

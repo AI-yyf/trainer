@@ -1,16 +1,20 @@
 import { isComposerLanguage, type ComposerLanguage } from '../../../shared/src/types';
 import type { CommandContext } from '../core/commandContext';
 import { getWebviewPreferredLanguage } from './hostLanguageState';
-import { ADMISSION_AND_REMOTE_HOST_COPY } from './hostCopy/admissionAndRemoteCopy';
-import { BROWSER_SESSION_AND_SHELL_HOST_COPY } from './hostCopy/browserSessionAndShellCopy';
-import { FILES_AND_EDITOR_HOST_COPY } from './hostCopy/filesAndEditorCopy';
-import { RESOURCES_AND_SANDBOX_HOST_COPY } from './hostCopy/resourcesAndSandboxCopy';
 import { hostUiLanguage } from './providerHostCopy';
+import deDE from '../../l10n/bundle.l10n.de.json';
+import enUS from '../../l10n/bundle.l10n.json';
+import esES from '../../l10n/bundle.l10n.es.json';
+import frFR from '../../l10n/bundle.l10n.fr.json';
+import jaJP from '../../l10n/bundle.l10n.ja.json';
+import koKR from '../../l10n/bundle.l10n.ko.json';
+import ptBR from '../../l10n/bundle.l10n.pt-br.json';
+import zhCN from '../../l10n/bundle.l10n.zh-cn.json';
 
 /**
  * The editor API, loaded lazily.
  *
- * This module is a pure copy table. Requiring `vscode` at load time made every
+ * This module is a pure copy lookup. Requiring `vscode` at load time made every
  * command module that imports it unusable outside the editor, including the
  * restored behavioural tests that load those modules directly.
  */
@@ -24,15 +28,29 @@ function vscodeApi(): VscodeApi | undefined {
   }
 }
 
+type HostCommandCopyKey = keyof typeof enUS;
 
-export const HOST_COMMAND_COPY = {
-  ...ADMISSION_AND_REMOTE_HOST_COPY,
-  ...RESOURCES_AND_SANDBOX_HOST_COPY,
-  ...FILES_AND_EDITOR_HOST_COPY,
-  ...BROWSER_SESSION_AND_SHELL_HOST_COPY,
-} as const satisfies Record<string, Record<ComposerLanguage, string>>;
-
-type HostCommandCopyKey = keyof typeof HOST_COMMAND_COPY;
+/**
+ * One `@vscode/l10n` bundle per trainer language, keyed by the same stable keys
+ * the hand-written tables used, so every call site keeps its compile-time key
+ * check.
+ *
+ * The lookup cannot go through `l10n.t()`: that follows the editor's display
+ * language, while these strings follow the learner's `responseLanguage` (see
+ * `resolveHostCommandLanguage`). Typing the record against the English bundle
+ * turns a locale that lost a key into a compile error; the i18n gate rejects a
+ * locale that gained one.
+ */
+const HOST_COMMAND_BUNDLES: Record<ComposerLanguage, typeof enUS> = {
+  'zh-CN': zhCN,
+  'en-US': enUS,
+  'es-ES': esES,
+  'fr-FR': frFR,
+  'de-DE': deDE,
+  'ja-JP': jaJP,
+  'ko-KR': koKR,
+  'pt-BR': ptBR,
+};
 
 function readSettingResponseLanguage(): string | undefined {
   try {
@@ -65,8 +83,8 @@ export function hostCommandCopy(
   key: HostCommandCopyKey,
   params?: Record<string, string | number>,
 ): string {
-  const entry = HOST_COMMAND_COPY[key];
-  let text: string = entry[language ?? 'en-US'] ?? entry['en-US'];
+  const bundle = HOST_COMMAND_BUNDLES[language ?? 'en-US'] ?? enUS;
+  let text: string = bundle[key] ?? enUS[key] ?? '';
   if (params) {
     for (const [name, value] of Object.entries(params)) {
       text = text.split(`{${name}}`).join(String(value));

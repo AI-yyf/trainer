@@ -24,25 +24,25 @@ from pathlib import Path
 import pytest
 
 from app.core.models import FirstLookSummary
-from app.evaluator.hooks import (
+from app.features.learning.training.subject_profile import (
+    get_subject_profile,
+    load_subject_profiles,
+    validate_subject_profile,
+)
+from app.features.learning.training.subject_taxonomy import verifier_subject_family
+from app.features.library.resources.ingest import IngestionRequest, IngestService
+from app.features.library.resources.models import ResourceKind
+from app.features.verify.hooks import (
     SUPPORTED_HOOK_LOCALES,
     QuoteBalanceHook,
     hooks_from_card_config,
     normalize_hook_locale,
     unit_count,
 )
-from app.evaluator.models import CheckStatus
-from app.evaluator.verifiers import VERIFIER_REGISTRY
-from app.resources.ingest import IngestionRequest, IngestService
-from app.resources.models import ResourceKind
-from app.training.subject_profile import (
-    get_subject_profile,
-    load_subject_profiles,
-    validate_subject_profile,
-)
-from app.training.subject_taxonomy import verifier_subject_family
-from app.workspace.classifier import classify_heuristic
-from app.workspace.subject_scan import LITERATURE_DIR_MARKERS, detect_workspace_subject_family
+from app.features.verify.models import CheckStatus
+from app.features.verify.verifiers import VERIFIER_REGISTRY
+from app.features.workspace import LITERATURE_DIR_MARKERS, detect_workspace_subject_family
+from app.features.workspace.classifier import classify_heuristic
 
 # ---------------------------------------------------------------------------
 # Restored from test_workspace_subject_family.py (commit df0a3e2a^)
@@ -165,7 +165,7 @@ async def test_llm_refinement_preserves_heuristic_subject_family() -> None:
     # The LLM refines copy only; the family stays a heuristic decision.
     # build a literature heuristic result through a real tmp corpus, then
     # simulate an LLM response that tries to rewrite every field.
-    from app.workspace.classifier import _parse_llm_response
+    from app.features.workspace.classifier import _parse_llm_response
 
     base = FirstLookSummary(
         folder_role="learning_materials",

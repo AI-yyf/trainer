@@ -25,14 +25,14 @@ from app.core.models import (
     TurnRequest,
     UserProfile,
 )
+from app.features.library.resources.asset_library import AssetLibraryService
+from app.features.library.resources.governance import classify_resource_provenance
+from app.features.providers.skills.registry import SkillRegistry
+from app.features.providers.skills.runtime import select_active_skills
 from app.llm.provider_service import ProviderService
 from app.llm.tool_handlers.workspace_memory_and_plan import _handle_invoke_skill
 from app.llm.tools import ToolContext
 from app.main import create_app
-from app.resources.asset_library import AssetLibraryService
-from app.resources.governance import classify_resource_provenance
-from app.skills.registry import SkillRegistry
-from app.skills.runtime import select_active_skills
 from tests.client_fixtures import build_client
 from tests.client_fixtures import runtime_of as _runtime
 from tests.test_browser_chat import _pair_browser, seed_verified_capabilities
@@ -296,29 +296,18 @@ def test_browser_auto_pair_follows_host_focus_and_chat_events_stream(
                 json={"workspace_id": "ws-b", "code": "654321"},
             )
             assert pair_code.status_code == 200
-            paired = await client.post(
-                "/browser/pair",
-                headers={"Origin": ext_origin},
-                json={"code": "654321"},
-            )
+            paired = await client.post("/browser/pair", headers={"Origin": ext_origin}, json={"code": "654321"})
             assert paired.status_code == 200
-
+            ext_auth_headers = {"Origin": ext_origin, "Authorization": f"Bearer {paired.json()['credential']}"}
+            assert (await client.post("/browser/auto-pair", headers={"Origin": ext_origin}, json={})).status_code == 403
             # Host switches window focus to Alpha (ws-a)
-            focus = await client.post(
-                "/browser/host-focus",
-                headers={"x-trainer-token": host_token},
-                json={"workspace_id": "ws-a"},
-            )
+            focus = await client.post("/browser/host-focus", headers={"x-trainer-token": host_token}, json={"workspace_id": "ws-a"})
             assert focus.status_code == 200
-
-            cand = await client.get("/browser/auto-pair/candidates", headers={"Origin": ext_origin})
-            assert cand.status_code == 200
-            assert cand.json()["workspace_id"] == "ws-a"
-            cand_post = await client.post("/browser/auto-pair/candidates", headers={"Origin": ext_origin}, json={})
-            assert cand_post.status_code == 200
-            assert cand_post.json()["workspace_id"] == "ws-a"
-
-            auto = await client.post("/browser/auto-pair", headers={"Origin": ext_origin}, json={})
+            cand = await client.get("/browser/auto-pair/candidates", headers=ext_auth_headers)
+            assert cand.status_code == 200 and cand.json()["workspace_id"] == "ws-a"
+            cand_post = await client.post("/browser/auto-pair/candidates", headers=ext_auth_headers, json={})
+            assert cand_post.status_code == 200 and cand_post.json()["workspace_id"] == "ws-a"
+            auto = await client.post("/browser/auto-pair", headers=ext_auth_headers, json={})
             assert auto.status_code == 200
             assert auto.json()["workspace_id"] == "ws-a"
             token_a = auto.json()["credential"]

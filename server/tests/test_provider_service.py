@@ -2782,9 +2782,10 @@ def test_agent_prompt_prefers_direct_intake_when_no_evidence_lookup_was_requeste
         agent_loop_enabled=True,
     )
 
-    assert "skipping tools is the normal path" in prompt
+    assert "<ProjectRoot>` is strictly read-only" in prompt
     assert "library_read" in prompt
-    assert "Never write or edit `<ProjectRoot>` business code" in prompt
+    assert "skip tools for greetings and pure Q&A." in prompt
+    assert "coach_finalize" not in prompt
 
 
 def test_nonofficial_anthropic_intake_hides_unneeded_agent_tools() -> None:
@@ -2848,7 +2849,7 @@ def test_confirmed_formal_plan_can_research_and_save_without_practice_tools() ->
     assert extra["allow_coach_only_tools"] is True
     available = set(extra["allowed_tool_names"]) - set(extra["denied_tool_names"])
     assert {
-        "learning_inspect", "learning_action", "project_read", "library_read", "web_fetch",
+        "learning_inspect", "save_formal_plan", "manage_learning_task", "project_read", "library_read", "web_fetch",
     } <= available
     assert available.isdisjoint({"project_verify", "library_exec", "generate_training_card"})
 
@@ -2922,9 +2923,8 @@ def test_system_prompt_tells_grounded_principle_turn_to_answer_resource_question
 def test_system_prompt_agent_loop_discourages_repeated_evidence_probing() -> None:
     profile = _make_profile()
     prompt = build_coaching_system_prompt(profile, agent_loop_enabled=True)
-    assert "When you already have enough evidence, close it cleanly instead of probing again." in prompt
-    assert "continue until the library or coaching question is settled" in prompt
-    assert "never wrap rich answers in metadata envelopes" in prompt
+    assert "When tools are needed, continue until settled; stop once evidence is sufficient." in prompt
+    assert "never leak internal tool names, resource IDs, anchors, or raw JSON" in prompt
     assert "coach_finalize" not in prompt
 
 
@@ -3031,79 +3031,27 @@ def test_extract_coaching_context_tolerates_missing_active_view() -> None:
 
 
 
-def test_infer_coaching_scenario_handles_chinese_keywords() -> None:
-    assert infer_coaching_scenario("请帮我复盘这个报", default="general") == "review"
-    assert infer_coaching_scenario("把这个现有项目改造一", default="general") == "project_adaptation"
-    assert infer_coaching_scenario("我想提炼一个练什么都能用的小练习", default="general") == "project_idea"
-    assert infer_coaching_scenario("下一题该怎么", default="general") == "next_task"
+def test_infer_coaching_scenario_uses_structured_signals_only() -> None:
     assert infer_coaching_scenario("只是随便聊聊", default="general") == "general"
-
-
-def test_infer_coaching_scenario_diagnose_why_fail_is_review_not_principle() -> None:
+    assert infer_coaching_scenario("请帮我复盘这个报", default="general") == "general"
     assert infer_coaching_scenario(
-        "Help me diagnose why auth.py fails before we generate a plan or a task.",
+        "请帮我复盘这个报",
+        {"diagnostics": ["TypeError: expected int"]},
         default="general",
     ) == "review"
-
-
-def test_infer_coaching_scenario_prefers_guided_domain_lanes() -> None:
     assert infer_coaching_scenario(
-        "Teach me VS Code Remote SSH step by step before you test me.",
+        "Teach me VS Code Remote SSH",
+        {"is_remote_workspace": True},
         default="general",
     ) == "remote_workspace"
     assert infer_coaching_scenario(
-        "Teach me how to debug Python in VS Code with one breakpoint first.",
-        default="general",
-    ) == "debug_loop"
-    assert infer_coaching_scenario(
-        "Teach me signature help and function hints in VS Code before any quiz.",
-        default="general",
-    ) == "function_guidance"
-
-
-def test_infer_coaching_scenario_prefers_guided_domain_lanes_in_chinese() -> None:
-    assert infer_coaching_scenario(
-        "请先教我 VS Code 远程 SSH 和 dev container 的工作区边界。",
-        default="general",
-    ) == "remote_workspace"
-    assert infer_coaching_scenario(
-        "请先教我怎么在 VS Code 里调试 Python，只盯住一个断点和调用栈。",
-        default="general",
-    ) == "debug_loop"
-    assert infer_coaching_scenario(
-        "请先教我看懂这个函数的参数提示、签名和定义，先看一个调用点。",
+        "Help me inspect this function",
+        coach_context={"scenario": "function_guidance"},
         default="general",
     ) == "function_guidance"
     assert infer_coaching_scenario(
-        "请陪我把一个现有项目改造到新的目标上，先分清哪些必须保持不变。",
-        default="general",
-    ) == "project_adaptation"
-
-
-def test_infer_coaching_scenario_uses_code_anchor_for_function_guidance() -> None:
-    assert infer_coaching_scenario(
-        "请教我如何判断一个 TypeScript 函数的 contract。先学习，再让我做一个很小的 try。",
-        {
-            "path": "src/demo.ts",
-            "language_id": "typescript",
-            "selection_text": (
-                "export async function fetchLesson(lessonId: string, policy: RetryPolicy): Promise<Response> {\n"
-                "  return request(`/api/lessons/${lessonId}`, policy);\n"
-                "}"
-            ),
-            "content_excerpt": (
-                "export async function fetchLesson(lessonId: string, policy: RetryPolicy): Promise<Response> {\n"
-                "  return request(`/api/lessons/${lessonId}`, policy);\n"
-                "}"
-            ),
-        },
-        default="general",
-    ) == "function_guidance"
-
-
-def test_infer_coaching_scenario_routes_direct_resource_doc_question_to_principle() -> None:
-    assert infer_coaching_scenario(
-        "我刚导入了一份设计文档。请直接告诉我 Resources 视图的 first viewport promise，以及它绝不能变成什么。",
+        "Explain this design principle",
+        coach_context={"scenario": "principle"},
         default="general",
     ) == "principle"
 
@@ -3162,10 +3110,11 @@ def test_generic_current_file_question_is_not_always_practice_verification() -> 
     ) is False
 
 
-def test_infer_learner_signal_handles_chinese_keywords() -> None:
-    assert infer_learner_signal("我卡住了，搞不定") == "blocked"
-    assert infer_learner_signal("我不确定，大概还差一") == "uncertain"
-    assert infer_learner_signal("我想试试这个原理") == "curious"
+def test_infer_learner_signal_uses_structured_diagnostics_and_explicit_signal() -> None:
+    assert infer_learner_signal("我卡住了，搞不定") == "steady"
+    assert infer_learner_signal("我想试试这个原理") == "steady"
+    assert infer_learner_signal("help", {"diagnostics": ["E001"]}) == "blocked"
+    assert infer_learner_signal("help", coach_context={"learner_signal": "uncertain"}) == "uncertain"
 
 
 def test_build_coaching_messages_structure() -> None:
@@ -3262,6 +3211,7 @@ def test_build_coaching_messages_ignores_html_preview_current_file_for_function_
         profile,
         "Help me understand this function contract before I edit it.",
         current_file=current_file,
+        coach_context={"scenario": "function_guidance"},
     )
     system_content = messages[0]["content"]
     user_content = messages[1]["content"]

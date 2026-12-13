@@ -58,10 +58,6 @@
   background: currentColor;
 }
 
-.status-pill__dot {
-  display: none;
-}
-
 .status-pill--connected {
   color: color-mix(in srgb, var(--success) 68%, var(--fg-0));
   border-color: color-mix(in srgb, var(--success) 16%, var(--line));

@@ -172,7 +172,7 @@ async def test_cold_start_resource_import_stays_searchable_and_out_of_the_code_p
         )
         assert indexed.status_code == 200, indexed.text
         searched = await client.post(
-            "/resource/search",
+            "/v1/library/search",
             json={
                 "session_id": session_id,
                 "workspace_id": ctx.workspace_id,

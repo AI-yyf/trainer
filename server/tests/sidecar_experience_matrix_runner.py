@@ -469,7 +469,7 @@ async def _run_matrix() -> dict[str, Any]:
                 json={"workspace_id": "ws-matrix-main", "resource_id": res_id, "enable_network": False},
             )
             search_a = await client.post(
-                "/resource/search",
+                "/v1/library/search",
                 json={"session_id": session_main, "workspace_id": "ws-matrix-main", "query": "randomized election"},
             )
             hits_a = [h.get("id") or h.get("resource_id") for h in (search_a.json().get("hits") or [])]
@@ -480,7 +480,7 @@ async def _run_matrix() -> dict[str, Any]:
                 json={"workspace_id": "ws-matrix-isolated", "workspace_name": "Isolated B"},
             )
             search_b = await client.post(
-                "/resource/search",
+                "/v1/library/search",
                 json={
                     "session_id": start_b.json()["session_id"],
                     "workspace_id": "ws-matrix-isolated",

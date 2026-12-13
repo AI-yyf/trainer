@@ -18,6 +18,7 @@ logger = logging.getLogger("trainer.llm.harness")
 IDEMPOTENT_SANDBOX_TOOLS: frozenset[str] = frozenset(
     {
         "library_write",
+        "save_lecture_note",
         "write_sandbox_file",
     }
 )

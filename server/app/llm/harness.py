@@ -285,10 +285,14 @@ TOOL_OUTPUT_LIMITS: dict[str, int] = {
     "project_verify": 30_000,
     "library_read": 100_000,
     "library_write": 20_000,
+    "library_organize": 20_000,
     "library_exec": 30_000,
     "web_fetch": 30_000,
     "learning_inspect": 24_000,
     "learning_action": 24_000,
+    "record_learning_note": 16_000,
+    "remember_personal_memory": 16_000,
+    "manage_learning_task": 16_000,
     "read_sandbox_file": 100_000,
     "read_workspace_file": 100_000,
     "inspect_current_file": 50_000,
@@ -324,7 +328,6 @@ PRUNED_TOOL_RESULT_MARK = "…[earlier tool result pruned]"
 READ_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "project_read",
-        "project_verify",
         "library_read",
         "learning_inspect",
         "search_resources",
@@ -343,7 +346,6 @@ READ_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
         "inspect_learning_truth",
         "recall_memory",
         "run_diagnostics",
-        "verify_practice_current_file",
     }
 )
 

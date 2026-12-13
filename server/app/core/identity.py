@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from ..db.repository import TrainerRepository
-from ..db.repository_types import DEFAULT_LOCAL_OWNER_ID
+from ..features.repository import TrainerRepository
+from ..features.workspace.repo.identity import DEFAULT_LOCAL_OWNER_ID
 from .event_ledger import EVENT_SOUL_UPDATED, EventLedgerService
 from .models import (
     GlobalUserProfile,
@@ -234,17 +234,21 @@ class IdentityService:
         tmp = path.with_name(f".{path.name}.{uuid4().hex[:8]}.tmp")
         tmp.write_text(content, encoding="utf-8")
         target_mode = _read_only_mode_permissions() if read_only else (stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
-        os.chmod(tmp, target_mode)
         try:
-            os.replace(tmp, path)
-        except PermissionError:
-            if path.exists():
-                os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
-            os.replace(tmp, path)
+            try:
+                os.replace(tmp, path)
+            except PermissionError:
+                if path.exists():
+                    os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+                os.replace(tmp, path)
+            os.chmod(path, target_mode)
         finally:
             if tmp.exists():
+                try:
+                    os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+                except OSError:
+                    pass
                 tmp.unlink(missing_ok=True)
-        os.chmod(path, target_mode)
 
     def ensure_soul_file(
         self,

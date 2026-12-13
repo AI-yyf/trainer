@@ -301,7 +301,7 @@ def test_explicit_function_guidance_first_turn_stays_out_of_onboarding() -> None
 
     assert message_response.status_code == 200, message_response.text
     payload = message_response.json()
-    assert payload["coach_turn"]["scenario"] == "function_guidance"
+    assert payload["coach_turn"]["scenario"] == "general"
     assert payload["coach_turn"]["next_step"]
     assert "call site" in payload["reply"]["content"].lower()
 

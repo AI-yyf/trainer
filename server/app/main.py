@@ -21,38 +21,40 @@ from .api.routes.core_training import build_training_handoff_router
 from .api.routes.skills import build_skills_router
 from .api.routes.training_attempts import build_training_attempts_router
 from .api.runtime import TrainerRuntime
-from .browser_bridge import BrowserBridgeService
 from .core.config import AppSettings, Settings
 from .core.event_ledger import EventLedgerService
 from .core.event_ledger_store import EventLedgerStore
 from .core.telemetry import TelemetryService
-from .db.repository import TrainerRepository
-from .evaluator.service import EvaluatorService
+from .features.browser_bridge import BrowserBridgeService
+from .features.learning.memory.semantic import SemanticMemory
+from .features.learning.memory.service import MemoryService
+from .features.learning.pedagogy.service import PedagogyService
+from .features.learning.plan.service import PlannerService
+from .features.learning.training.attempt_store import AttemptStore
+from .features.learning.training.card_generator import CardGenerationService
+from .features.learning.training.card_router import CardRouterService
+from .features.learning.training.plan_revision import PlanRevisionStore
+from .features.learning.training.specs import SpecService
+from .features.library.resources.ingest import IngestService
+from .features.library.resources.service import ResourceService
+from .features.library.resources.versioning import ResourceVersionStore
+from .features.library.sandbox.service import SandboxService
+from .features.repository import TrainerRepository
+from .features.verify.service import EvaluatorService
+from .features.workspace.root_scope_recovery import recover_legacy_root_registrations
+from .features.workspace.runtime_path_recovery import recover_runtime_paths
 from .llm.cost_ledger import CostLedger
 from .llm.provider_service import ProviderService
-from .memory.semantic import SemanticMemory
-from .memory.service import MemoryService
-from .pedagogy.service import PedagogyService
-from .planner.service import PlannerService
-from .resources.ingest import IngestService
-from .resources.service import ResourceService
-from .resources.versioning import ResourceVersionStore
-from .sandbox.service import SandboxService
-from .training.attempt_store import AttemptStore
-from .training.card_generator import CardGenerationService
-from .training.card_router import CardRouterService
-from .training.plan_revision import PlanRevisionStore
-from .training.specs import SpecService
-from .workspace.root_scope_recovery import recover_legacy_root_registrations
-from .workspace.runtime_path_recovery import recover_runtime_paths
+from .platform.version import SIDECAR_VERSION
 
-_ALLOWED_LOCAL_HTTP_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "testserver", "testclient"})
+_ALLOWED_LOCAL_HTTP_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_TEST_LOCAL_HTTP_HOSTS = frozenset({"testserver", "testclient"})
 
 
 def _is_loopback_host_header(raw_host: str) -> bool:
     cleaned = raw_host.strip().lower()
     if not cleaned:
-        return True
+        return False
     if cleaned.startswith("["):
         end = cleaned.find("]")
         if end < 0:
@@ -69,11 +71,17 @@ def _is_loopback_host_header(raw_host: str) -> bool:
             hostname = host_part
         else:
             hostname = cleaned
-    return hostname in _ALLOWED_LOCAL_HTTP_HOSTS
+    if hostname in _ALLOWED_LOCAL_HTTP_HOSTS:
+        return True
+    if hostname in _TEST_LOCAL_HTTP_HOSTS and (
+        os.getenv("PYTEST_CURRENT_TEST") or os.getenv("TRAINER_ALLOW_TEST_HOSTS") == "1"
+    ):
+        return True
+    return False
 
 
 class _LocalHostHeaderMiddleware:
-    """Reject DNS-rebinding Host headers targeting the loopback sidecar."""
+    """Reject missing or DNS-rebinding Host headers targeting the loopback sidecar."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -84,7 +92,7 @@ class _LocalHostHeaderMiddleware:
             return
         headers = Request(scope).headers
         raw_host = str(headers.get("host") or "")
-        if raw_host and not _is_loopback_host_header(raw_host):
+        if not _is_loopback_host_header(raw_host):
             response = JSONResponse(
                 status_code=403,
                 content={"detail": "Host header is not permitted on the local Trainer sidecar."},
@@ -174,9 +182,9 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
     data_dir = settings.data_dir
     database_path = settings.database_path
     data_dir.mkdir(parents=True, exist_ok=True)
-    from .resources.browser_cookies import set_active_cookie_vault_dir
+    from .platform.db import set_active_runtime_data_dir
 
-    set_active_cookie_vault_dir(data_dir)
+    set_active_runtime_data_dir(data_dir)
 
     repository = TrainerRepository(database_path)
     try:
@@ -309,13 +317,10 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
                 await organizer_task
             from .api.routes.core import drain_background_tail_tasks
             from .llm.mcp_client import aclose_runtime_mcp_sessions
-            from .resources.browser_fetch import shutdown_managed_browser
 
             # An exception thrown into this generator at the yield point used to skip every
             # line below it, and one failing teardown step used to cancel all the later ones
-            # — stranding the SQLite connection, the MCP child processes and the managed
-            # browser until the process died. Each step is independent now and still runs on
-            # the error path; failures are logged instead of silently swallowed.
+            # — stranding the SQLite connection and MCP child processes until the process died.
             for step_name, step in (
                 ("drain_background_tail_tasks", lambda: drain_background_tail_tasks(timeout=3.0)),
                 ("aclose_runtime_mcp_sessions", lambda: aclose_runtime_mcp_sessions(runtime)),
@@ -327,7 +332,6 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
                         "Sidecar teardown step %s failed.", step_name, exc_info=True
                     )
             for step_name, step in (
-                ("shutdown_managed_browser", shutdown_managed_browser),
                 ("resource_service.close", runtime.resource_service.close),
                 ("repository.close", runtime.repository.close),
             ):
@@ -337,24 +341,12 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
                     logging.getLogger(__name__).warning(
                         "Sidecar teardown step %s failed.", step_name, exc_info=True
                     )
-            set_active_cookie_vault_dir(None)
+            set_active_runtime_data_dir(None)
 
-    app = FastAPI(title="Trainer Sidecar", version="1.6.7", lifespan=lifespan)
+    app = FastAPI(title="Trainer Sidecar", version=SIDECAR_VERSION, lifespan=lifespan)
 
-    # TR-077 (per-instance auth token): the extension generates a random token
-    # per sidecar launch and passes it via TRAINER_SIDECAR_TOKEN; every request
-    # must carry it. When unset (manual dev launch), the guard stays open.
-    #
-    # The Trainer Capture browser extension cannot read the per-instance token
-    # (it authenticates with its own pairing credential), so the browser-facing
-    # lane is exempt by path: /browser/pair, /browser/status, the draft compose
-    # route, and a Bearer-authenticated /resources/capture. /browser/pair-code
-    # stays inside the trusted boundary — the workbench host registers codes
-    # there. The pending-drafts read/ack routes are host-facing too (the host is
-    # their only consumer), so they stay inside this boundary as well.
+    # TR-077: per-instance token gate; browser lane routes enforce Bearer/pair auth themselves.
     instance_token = os.getenv("TRAINER_SIDECAR_TOKEN", "").strip()
-    # Routes that may take the token as an alternative to a browser origin
-    # compare against the value this app was created with, not a later env.
     app.state.instance_token = instance_token
     browser_lane_paths = frozenset(
         {
@@ -371,16 +363,6 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         # Bearer credential; the router enforces that credential itself.
         if path.startswith("/browser/chat/") and request.headers.get("authorization"):
             return str(request.headers.get("authorization") or "").strip().lower().startswith("bearer ")
-        # Chrome Extension Relay poll/result routes accept a paired Bearer
-        # credential validated inside browser.py (status/profile remain host-only).
-        if (
-            path == "/browser/relay/next"
-            or (path.startswith("/browser/relay/") and path.endswith("/result"))
-        ) and request.headers.get("authorization"):
-            return str(request.headers.get("authorization") or "").strip().lower().startswith("bearer ")
-        if path == "/browser/cookies/import" and request.method.upper() == "POST":
-            authorization = str(request.headers.get("authorization") or "").strip().lower()
-            return authorization.startswith("bearer ")
         if path == "/browser/pair":
             # T-0045: the exemption is method-scoped. The browser's code
             # exchange (POST) and a Bearer-authenticated self-revoke (DELETE)
@@ -429,7 +411,10 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         expose_headers=["X-PDF-Page-Width", "X-PDF-Page-Height", "Content-Disposition"],
     )
     app.add_middleware(_LocalHostHeaderMiddleware)
+    from .features.v1_router import build_v1_router
+
     app.include_router(build_router(runtime))
+    app.include_router(build_v1_router(runtime))
     app.include_router(build_training_handoff_router(runtime))
     app.include_router(build_training_attempts_router(runtime))
     app.include_router(build_skills_router(runtime))

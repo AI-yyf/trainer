@@ -14,7 +14,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
-from ...skills.registry import SkillRegistry
+from ...features.providers.skills.registry import SkillRegistry
 from ..runtime import TrainerRuntime
 
 
@@ -132,22 +132,6 @@ def build_skills_router(runtime: TrainerRuntime) -> APIRouter:
             raise HTTPException(status_code=400, detail="skill_id is required.")
         try:
             record = _registry().deactivate(
-                skill_id,
-                workspace_id=str(payload.get("workspace_id") or payload.get("workspaceId") or "").strip(),
-            )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"ok": True, "skill": record.to_payload()}
-
-    @router.post("/skill/retry")
-    def skill_retry(payload: dict) -> dict[str, Any]:
-        """可重试恢复: 清除失败 streak, 技能重新参与自动选择."""
-
-        skill_id = str(payload.get("skill_id") or "").strip()
-        if not skill_id:
-            raise HTTPException(status_code=400, detail="skill_id is required.")
-        try:
-            record = _registry().retry(
                 skill_id,
                 workspace_id=str(payload.get("workspace_id") or payload.get("workspaceId") or "").strip(),
             )

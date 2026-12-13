@@ -31,12 +31,12 @@ from fastapi.testclient import TestClient
 
 from app.core.config import AppSettings
 from app.core.models import GlobalPlan, TaskSpecifyRequest, UserProfile
-from app.db.repository import TrainerRepository
+from app.features.learning.memory.models import TeachingStrategyEffectivenessRecord
+from app.features.learning.memory.service import MemoryService, StructuredMemoryService
+from app.features.learning.training import SpecService, TaskSpecGenerator, TaskSpecificationRequest
+from app.features.repository import TrainerRepository
+from app.features.workspace.provisioning import ProjectProvisioningConflictError
 from app.main import create_app
-from app.memory.models import TeachingStrategyEffectivenessRecord
-from app.memory.service import MemoryService, StructuredMemoryService
-from app.training.specs import SpecService, TaskSpecGenerator, TaskSpecificationRequest
-from app.workspace.provisioning import ProjectProvisioningConflictError
 
 # ---------------------------------------------------------------------------
 # Restored from test_scenario_lab.py (commit df0a3e2a^)

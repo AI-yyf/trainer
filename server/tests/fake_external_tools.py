@@ -26,7 +26,7 @@ import os
 
 import pytest
 
-from app.evaluator.models import CheckCommand, CheckResult, CheckStatus
+from app.features.verify.models import CheckCommand, CheckResult, CheckStatus
 
 #: Marker that puts a test back on the real subprocess path.
 REAL_TOOLS_MARKER = "real_tools"
@@ -165,11 +165,11 @@ def _use_deterministic_tools(request):
         yield
         return
 
-    from app.evaluator import service as evaluator_service
+    from app.features.verify import pipeline as evaluator_pipeline
 
-    original = evaluator_service.default_command_runner
-    evaluator_service.default_command_runner = DeterministicToolRunner
+    original = evaluator_pipeline.default_command_runner
+    evaluator_pipeline.default_command_runner = DeterministicToolRunner
     try:
         yield
     finally:
-        evaluator_service.default_command_runner = original
+        evaluator_pipeline.default_command_runner = original

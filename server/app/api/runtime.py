@@ -31,26 +31,26 @@ from ..core.workspace_live_identity import (
 from ..core.workspace_scope_runtime import (
     stamp_produced_workspace_record,
 )
-from ..db.repository import TrainerRepository
-from ..evaluator.service import EvaluatorService
-from ..goal.service import GoalService
+from ..features.learning.goal.service import GoalService
+from ..features.learning.memory.service import MemoryService
+from ..features.learning.pedagogy.service import PedagogyService
+from ..features.learning.plan.service import PlannerService
+from ..features.learning.training.attempt_store import AttemptStore
+from ..features.learning.training.card_generator import CardGenerationService
+from ..features.learning.training.card_router import CardRouterService
+from ..features.learning.training.plan_revision import PlanRevisionStore
+from ..features.learning.training.specs import SpecService
+from ..features.library.resources.service import ResourceService
+from ..features.library.resources.versioning import ResourceVersionStore
+from ..features.library.resources.web_research import WebResearchService
+from ..features.repository import TrainerRepository
+from ..features.verify.service import EvaluatorService
+from ..features.workspace import ProjectAdoptionIndexService, ProjectAdoptionJobRecord
+from ..features.workspace.authority import PermissionLevel, WorkspaceAuthority
+from ..features.workspace.provisioning import ProjectProvisioningService
+from ..features.workspace.remote_identity import RemoteProjectIdentity
 from ..learner_state import LearnerStateService
 from ..llm.provider_service import ProviderService
-from ..memory.service import MemoryService
-from ..pedagogy.service import PedagogyService
-from ..planner.service import PlannerService
-from ..resources.service import ResourceService
-from ..resources.versioning import ResourceVersionStore
-from ..resources.web_research import WebResearchService
-from ..training.attempt_store import AttemptStore
-from ..training.card_generator import CardGenerationService
-from ..training.card_router import CardRouterService
-from ..training.plan_revision import PlanRevisionStore
-from ..training.specs import SpecService
-from ..workspace.adoption_index import ProjectAdoptionIndexService, ProjectAdoptionJobRecord
-from ..workspace.authority import PermissionLevel, WorkspaceAuthority
-from ..workspace.provisioning import ProjectProvisioningService
-from ..workspace.remote_identity import RemoteProjectIdentity
 from . import runtime_provider_cache as _provider_cache
 from . import runtime_resource_organizer as _resource_organizer
 from .domains.state import turn_memory_snapshot
@@ -74,8 +74,8 @@ from .runtime_resource_organizer import (
 )
 
 if TYPE_CHECKING:
-    from ..browser_bridge import BrowserBridgeService
-    from ..sandbox.service import SandboxService
+    from ..features.browser_bridge import BrowserBridgeService
+    from ..features.library.sandbox.service import SandboxService
 
 logger = logging.getLogger("trainer.runtime")
 
@@ -92,6 +92,10 @@ _NO_TASK = _NoTask()
 
 DEFAULT_WORKSPACE_ID = "workspace-default"
 DEFAULT_WORKSPACE_NAME = "Trainer"
+
+#: Upper bound on memoized workspace admission lookups. Workspace ids arrive from a
+#: request header, so the cache must not grow one entry per request.
+_ADMISSION_MODE_CACHE_MAX_ENTRIES = 256
 
 
 class WorkspaceBindingError(ValueError):
@@ -402,6 +406,54 @@ class TrainerRuntime:
     _held_session_locks_guard: Lock = field(
         default_factory=Lock, init=False, repr=False, compare=False
     )
+    _workspace_admission_modes: dict[str, str | None] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+
+    def set_workspace_admission_mode(self, workspace_id: str, mode: str) -> None:
+        normalized_ws = str(workspace_id or "").strip()
+        normalized_mode = str(mode or "").strip().lower()
+        if not normalized_ws or normalized_mode not in {"managed", "browse", "ignored"}:
+            return
+        canonical = self.repository.resolve_context_id(normalized_ws) or normalized_ws
+        self._workspace_admission_modes[normalized_ws] = normalized_mode
+        self._workspace_admission_modes[canonical] = normalized_mode
+        # SQLite is the authority, not this cache: a restarted sidecar must keep refusing
+        # writes to a workspace the learner opened read-only, before the host re-reports
+        # anything. Without persistence the admission state silently reset to "unknown"
+        # on every restart and the read-only gate stopped applying.
+        self.repository.save_workspace_admission_mode(normalized_ws, normalized_mode)
+        if canonical != normalized_ws:
+            self.repository.save_workspace_admission_mode(canonical, normalized_mode)
+
+    def get_workspace_admission_mode(self, workspace_id: str) -> str | None:
+        normalized_ws = str(workspace_id or "").strip()
+        if not normalized_ws:
+            return None
+        if normalized_ws in self._workspace_admission_modes:
+            return self._workspace_admission_modes[normalized_ws]
+        canonical = self.repository.resolve_context_id(normalized_ws) or normalized_ws
+        for candidate in dict.fromkeys((normalized_ws, canonical)):
+            stored = self.repository.load_workspace_admission_mode(candidate)
+            if stored is not None:
+                self._cache_workspace_admission_mode(normalized_ws, stored)
+                self._cache_workspace_admission_mode(candidate, stored)
+                return stored
+        # Cache the miss too: this runs on every gated request, and an unknown workspace
+        # would otherwise hit SQLite twice per request forever.
+        self._cache_workspace_admission_mode(normalized_ws, None)
+        return None
+
+    def _cache_workspace_admission_mode(self, workspace_id: str, mode: str | None) -> None:
+        """Memoize one lookup, keeping the cache bounded against arbitrary caller ids.
+
+        The workspace id comes from a request header, so an unbounded cache would let a
+        caller grow it one entry per request. SQLite is the authority, so dropping the
+        whole cache is always safe — the next lookup simply reads it again.
+        """
+        if len(self._workspace_admission_modes) >= _ADMISSION_MODE_CACHE_MAX_ENTRIES:
+            self._workspace_admission_modes.clear()
+        self._workspace_admission_modes[workspace_id] = mode
 
     def _session_locks_held_here(self) -> set[str]:
         """The sessions whose lock the current task holds, created on first use."""

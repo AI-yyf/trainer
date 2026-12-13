@@ -126,8 +126,7 @@ Everything Trainer teaches you — generated Markdown study notes, imported PDFs
 Learning doesn't stop when you leave your editor. Pair Trainer with its **Browser Companion** for **Chrome, Edge, Arc, Brave, Opera, and Vivaldi**:
 
 - **Chat in the Browser Side Panel**: Ask Trainer about the arXiv paper, documentation page, or GitHub repo you're reading right now — synced with your active VS Code project.
-- **1-Click Capture**: Save full web articles, selected snippets, or PDF papers straight into your personal library.
-- **Seamless Site Access**: Reading a logged-in course or paywalled article? Sign in directly inside Trainer's login window or sync the current site's session in 1 click.
+- **1-Click Capture & On-Demand Page Context**: Save web articles, selected passages, or PDF papers straight into your personal library — reading visible page text only when you explicitly click Capture or ask from the Side Panel (zero cookies read or synced).
 - **Install Once, Auto-Updates Forever**: Set up the fixed `~/.trainer/browser-capture` folder once in Settings. Every time you upgrade Trainer in VS Code, your browser extension syncs and reloads automatically — no re-downloading or dragging ZIPs ever again.
 
 <div align="center">
@@ -139,7 +138,7 @@ Learning doesn't stop when you leave your editor. Pair Trainer with its **Browse
     </td>
     <td align="center" width="46%" valign="middle">
       <img src="assets/screenshots/en-US/browser-capture.png" alt="Browser Capture extension popup" width="280" />
-      <br /><sub><strong>Browser Companion Popup</strong> — Open the Side Panel, clip the page or PDF, or sync site login in 1 click.</sub>
+      <br /><sub><strong>Browser Companion Popup</strong> — Open the Side Panel or clip the current page or PDF in 1 click.</sub>
     </td>
   </tr>
 </table>
@@ -210,9 +209,9 @@ No subscription lock-in. Connect your own API key or local model in seconds:
 
 ## Built for Privacy & Peace of Mind
 
-- **Your coding repository is strictly read-only**: Trainer reads your files to teach and verifies solutions inside an isolated temporary directory under OS kernel read-only protection (`sandbox-exec` on macOS, `bwrap` on Linux) — never modifying project files or dropping hidden config folders into your repo.
-- **API keys stay in your OS Keychain**: Credentials are stored via VS Code's native `SecretStorage` — never written into workspaces, study notes, or logs.
-- **OS-sandboxed study space & strict transport boundaries**: Scripts run inside your study library execute under OS-level kernel sandboxing (failing closed if unavailable); web fetching enforces SSRF / DNS-rebinding / Fake-IP protection, and the Chromium MV3 companion validates sender identity and allowed deep-link schemes.
+- **Your coding repository is strictly read-only**: Trainer reads your files to teach and verifies solutions inside an isolated temporary directory — reinforced by OS kernel read-only protection on macOS (`sandbox-exec`) and Linux (`bwrap`), and temp-directory copy isolation on Windows (reported honestly as `sandbox_backend: "none"`, without OS kernel read-only mount) — never modifying project files or dropping hidden config folders into your repo.
+- **API keys stay protected & zero cookie vaults**: API keys are stored via VS Code's native `SecretStorage` (OS Keychain/DPAPI) — never written in plaintext into workspaces, study notes, or Git repos. Trainer never reads, stores, or syncs browser site cookies.
+- **OS-sandboxed study space & strict transport boundaries**: Scripts run inside your study library execute under OS-level kernel sandboxing on macOS (`sandbox-exec`) and Linux (`bwrap`), and **fail closed** on platforms without a kernel sandbox (Windows today disables `library_exec` except bare `echo`); web fetching enforces SSRF / DNS-rebinding / Fake-IP protection, and the Chromium MV3 companion validates sender identity and allowed deep-link schemes.
 - **Zero telemetry by default**: Telemetry is completely off unless you explicitly opt in, and never collects source code, file paths, or prompts.
 - **Plain files you truly own**: Your notes, memory, and saved materials live as standard local files inside `~/TrainerLibrary` — easy to back up, inspect, or take anywhere.
 
@@ -238,8 +237,8 @@ Trainer ships as a local, self-contained stack:
 - **VS Code Extension (`extension/src/`)** — Lifecycle management, OS Keychain credentials, workspace trust, Remote-SSH bridge, and automatic browser companion sync.
 - **React Webview (`extension/webview/src/`)** — Shared UI running both in the VS Code sidebar and the Chromium Side Panel, featuring KaTeX, Shiki, Mermaid, PDF/DOCX preview, and 8 full locales.
 - **Local FastAPI Sidecar (`server/app/`)** — Minimal Pi-inspired agent runtime with 8 scoped tools, FSRS spaced repetition, SQLite FTS5 indexing, OS-sandboxed execution, and read-only verifiers across 7 languages.
-- **Chromium MV3 Companion (`browser-extension/`)** — Side Panel host, 1-click page/PDF capture, offline queue, 1-click cookie sync, and loop-guarded auto-reload on upgrade.
-- **Remote-SSH Companion (`remote-extension/`)** — Lightweight remote workspace helper for read-only inspection and verification over SSH.
+- **Chromium MV3 Companion (`browser-extension/`)** — Side Panel host, 1-click page/PDF capture, offline queue, and loop-guarded auto-reload on upgrade (zero cookie access).
+- **Remote-SSH Companion (`remote-extension/`)** — Lightweight remote workspace helper for read-only inspection and controlled verification over SSH.
 
 For deeper engineering conventions and invariants, see [`AGENTS.md`](AGENTS.md).
 
@@ -254,9 +253,8 @@ npm install
 npm --prefix extension install
 npm --prefix extension/webview install
 
-# Set up Python backend environment (Python 3.11+)
-python3 -m venv server/.venv
-server/.venv/bin/pip install -r server/requirements.txt
+# Set up Python backend environment (Python 3.12+ via uv, including dev/test tools)
+uv sync --project server --frozen --extra dev --python 3.12
 
 # Build & run the full verification suite
 npm run build

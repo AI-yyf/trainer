@@ -20,7 +20,7 @@
 - Coach：训练恢复一行 + 至多一个阻塞面 + 会话流 + composer（App.tsx:12377-12413）；首聊空态「你在做什么？」+3 个 starter，只预填不发送（App.tsx:11953-11979）。
 - Learning 抽屉：唯一学习表面，三段式（当前目标 / 到期练习 / 成长进度）共享一次滚动；它是内容区内的平面表面（不是带边框圆角阴影的浮层卡片，也不压住导航行），关闭按钮在面板右上角，输入框留在下方并用一条细线与抽屉分开（components/learning/LearningDrawer.tsx）；当前目标段承载受治理的 plan 卡片（LearningHome），次级动作收进「详情」折叠；plan/training/progress 三个旧路由是兼容 alias，统一落到对话 + 对应抽屉段（lib/workbenchDestinations.ts）。
 - Training：单卡 FocusedPractice 出现在对话消息流内（App.tsx inline-practice-slot），面包屑父级「学习」，卡外仅一个默认关闭「任务详情」折叠、无第二 composer。
-- Resources：hero 搜索+添加菜单+列表（ResourcesWorkbenchView.tsx:2642-2784）；reader 提供 Ask Coach/加入学习/生成练习 + 返回（同文件:3011-3025）。资料库 md-only：canonical Markdown 是唯一产物，行内只开 md、没有「打开原件」（shared/src/resourceOpen.ts 只导出 resolveResourceOpenTarget）；旧库迁移走 `trainer.resource.markdownOnlyMigration`——先 dry-run 预览（数量 + 备份清单），再一次确认才执行，失败的资源被标记而不是静默删除（server/app/resources/service.py markdown_only_migration）。
+- Resources：hero 搜索+添加菜单+列表（ResourcesWorkbenchView.tsx:2642-2784）；reader 提供 Ask Coach/加入学习/生成练习 + 返回（同文件:3011-3025）。资料库 md-only：canonical Markdown 是唯一产物，行内只开 md、没有「打开原件」（shared/src/resourceOpen.ts 只导出 resolveResourceOpenTarget）；旧库迁移走 `trainer.resource.markdownOnlyMigration`——先 dry-run 预览（数量 + 备份清单），再一次确认才执行，失败的资源被标记而不是静默删除（server/app/features/library/resources/service.py markdown_only_migration）。
 - Settings：Index（4 类+一句话状态）→Detail；7 处深链全部先 requestSettingsCategory（App.tsx:4029 等），已配置连接直接落 Connection 详情（CoachSettingsView.tsx:4190-4193）。
 - Progress：成长进度是学习抽屉第三段的四维（理解/实现/调试/迁移）**热力格**——每维一列、3 格按档位自下而上填充（档位名 + 证据数 + 「少→多」图例，渐次淡入动画，尊重 reduced-motion）；独立的 Growth 页面已退役。
 - 隐藏表面保活：路由切换只切 hidden 不卸载（app/WorkbenchSurfaces.tsx:9-15〔复核：文件位于 app/ 目录〕），导航不丢状态。

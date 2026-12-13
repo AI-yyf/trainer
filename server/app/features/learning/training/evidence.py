@@ -1,0 +1,229 @@
+"""evidence helpers: build_evidence_queue_snapshot, recall_rating_for, resolve_recall_assistance_level, schedule_recall_reinforcement, record_recall_evidence."""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING, Any
+
+from ....core.models import (
+    EvidenceItem,
+    EvidenceQueueSnapshot,
+    utc_now_iso,
+)
+from ....core.workspace_scope_runtime import (
+    scope_evidence_items_to_workspace,
+    scope_evidence_queue_to_runtime_step,
+)
+from .assistance import (
+    fsrs_rating_for_outcome,
+    merge_assistance_level,
+    normalize_assistance_level,
+)
+from .attempt_store import content_hash
+from .skill_projection import DELAYED_RECALL_MIN_DAYS
+
+if TYPE_CHECKING:
+    from ....api.runtime import TrainerRuntime
+from .evidence_sources import UnifiedEvidence as UnifiedEvidence
+from .evidence_sources import evidence_from_attempt as evidence_from_attempt
+from .evidence_sources import evidence_from_handoff as evidence_from_handoff
+from .evidence_sources import evidence_from_memory as evidence_from_memory
+from .evidence_sources import finalize_unified_evidence as finalize_unified_evidence
+from .evidence_sources import pinned_card_resource as pinned_card_resource
+
+logger = logging.getLogger(__name__)
+
+
+def build_evidence_queue_snapshot(
+    *,
+    items: list[EvidenceItem],
+    workspace_id: str,
+    recovered: dict[str, Any] | None,
+    recovered_runtime: bool,
+    current_plan_id: str = "",
+    current_stage_id: str = "",
+    current_step: str = "",
+) -> EvidenceQueueSnapshot:
+    pending = [
+        item
+        for item in items
+        if not item.adopted and not item.rejected_at and not item.deferred_at
+    ]
+    deferred = [
+        item
+        for item in items
+        if not item.adopted and not item.rejected_at and bool(item.deferred_at)
+    ]
+    adopted = [item for item in items if item.adopted]
+    rejected = [item for item in items if item.rejected_at]
+    scoped = scope_evidence_queue_to_runtime_step(
+        pending=scope_evidence_items_to_workspace(pending, workspace_id),
+        deferred=scope_evidence_items_to_workspace(deferred, workspace_id),
+        adopted=scope_evidence_items_to_workspace(adopted, workspace_id),
+        rejected=scope_evidence_items_to_workspace(rejected, workspace_id),
+        current_step=current_step,
+        recovered=recovered_runtime,
+        current_plan_id=current_plan_id,
+        current_stage_id=current_stage_id,
+    )
+    return EvidenceQueueSnapshot(
+        pending=list(scoped["pending"]),
+        deferred=list(scoped["deferred"]),
+        adopted=list(scoped["adopted"]),
+        rejected=list(scoped["rejected"]),
+        history=list(scoped["history"]),
+        unscoped=list(scoped.get("unscoped", [])),
+        total_count=len(items),
+    )
+
+
+def recall_rating_for(correct: bool, assistance_level: str) -> str:
+    """Map the observed recall to an FSRS grade, never to independent by default."""
+    return fsrs_rating_for_outcome(correct, assistance_level)
+
+
+def resolve_recall_assistance_level(
+    runtime: "TrainerRuntime",
+    workspace_id: str,
+    card_id: str,
+    requested: object | None = None,
+) -> str:
+    """Resolve the assistance a recall answer may claim (Contract v3).
+
+    ``requested`` is client-declared and optional: the webview answer lane does
+    not send it. The card's active attempt is the server-side record of the help
+    the learner already received on this card (hint ladder, chat demonstration),
+    so the two merge monotonically — the attempt can only raise the claimed
+    level, never lower it. Without an active attempt the declared level stands,
+    so an unassisted review recall keeps its ``independent`` grade.
+    """
+    declared = str(requested).strip() if requested is not None else ""
+    fallback = declared or "independent"
+    store = getattr(runtime, "attempt_store", None)
+    if store is None:
+        return normalize_assistance_level(fallback)
+    attempt = store.find_active_attempt(
+        str(workspace_id or "").strip(), str(card_id or "").strip()
+    )
+    if attempt is None:
+        return normalize_assistance_level(fallback)
+    return merge_assistance_level(attempt.get("assistance_level"), fallback)
+
+
+def schedule_recall_reinforcement(
+    runtime: "TrainerRuntime", *, workspace_id: str, card_id: str
+) -> None:
+    """Bring the card back soon without recording any recall evidence.
+
+    A dependency card whose free-text answer only named the dependency passed the
+    keyword fallback: it is not evidence the learner recalled the concept, so no
+    recall attempt, evidence row, capability projection, or FSRS advance is
+    written. The card is scheduled ``again`` instead, so the next review asks for
+    a concrete answer.
+    """
+    memory = getattr(runtime, "memory_service", None)
+    workspace = str(workspace_id or "").strip()
+    card = str(card_id or "").strip()
+    if memory is None or not workspace or not card:
+        return
+    try:
+        memory.schedule_training_card_recall(
+            workspace, training_card_id=card, passed=False, rating="again"
+        )
+    except (RuntimeError, TypeError, ValueError):
+        logger.warning("recall reinforcement scheduling failed", exc_info=True)
+
+
+def record_recall_evidence(
+    runtime: "TrainerRuntime",
+    *,
+    workspace_id: str,
+    card_id: str,
+    correct: bool,
+    source: str,
+    answer_mode: str = "",
+    detail: str = "",
+    assistance_level: str = "independent",
+    immediate_dimension: str = "comprehension",
+    allow_missing_card: bool = False,
+) -> dict[str, Any] | None:
+    """Persist one answered recall as capability evidence without a parallel store."""
+    workspace = str(workspace_id or "").strip()
+    card = str(card_id or "").strip()
+    if not workspace or not card:
+        return None
+    store = getattr(runtime, "attempt_store", None)
+    memory = getattr(runtime, "memory_service", None)
+    if store is None or memory is None:
+        return None
+    canonical_assistance = normalize_assistance_level(assistance_level)
+    card_record = memory.get_card(workspace, card)
+    scheduled: dict[str, Any] | None = None
+    rating = recall_rating_for(correct, canonical_assistance)
+    if card_record is None:
+        if not allow_missing_card:
+            return None
+        scheduled = None
+    else:
+        try:
+            scheduled = memory.schedule_training_card_recall(
+                workspace,
+                training_card_id=card,
+                passed=correct,
+                rating=rating,
+            )
+        except (RuntimeError, TypeError, ValueError):
+            logger.warning("recall FSRS scheduling failed", exc_info=True)
+    try:
+        delay_days = max(0.0, float((scheduled or {}).get("elapsed_days") or 0.0))
+    except (TypeError, ValueError):
+        delay_days = 0.0
+    delayed = delay_days >= DELAYED_RECALL_MIN_DAYS
+    dimension = "delayed_recall" if delayed else immediate_dimension
+    evidence_kind = "recall" if dimension == "delayed_recall" else f"{source}_check"
+    answer_hash = content_hash(
+        f"recall|{workspace}|{card}|{source}|{answer_mode}|{delay_days:.4f}|{utc_now_iso()}"
+    )
+    attempt = store.start_recall_attempt(
+        workspace_id=workspace,
+        card_id=card,
+        assistance_level=canonical_assistance,
+    )
+    evidence = store.record_evidence(
+        attempt_id=attempt["attempt_id"],
+        caller_workspace_id=workspace,
+        artifact_hash=answer_hash,
+        result="passed" if correct else "failed",
+        trust_level="controlled_check",
+        runner_version=f"trainer-{source}",
+        execution_location="session",
+        dimension=dimension,
+        evidence_kind=evidence_kind,
+        recall_delay_days=delay_days if dimension == "delayed_recall" else None,
+        recall_rating=rating,
+        failure_reason=None if correct else (detail or "The recall answer did not match the answer key."),
+        **pinned_card_resource(card_record),
+    )
+    if evidence is None:
+        return None
+    from ....api.training_skill_evidence import persist_skill_projection
+
+    persist_skill_projection(runtime, workspace, attempt["attempt_id"])
+    if correct and canonical_assistance == "independent":
+        from ..memory.proactive_review_concepts import (
+            mark_pending_verification_concepts_verified,
+        )
+
+        concepts_to_clear = [
+            str(getattr(card_record, field, "") or "")
+            for field in ("focus_area", "title", "target_skill")
+        ] if card_record is not None else []
+        mark_pending_verification_concepts_verified(memory, workspace, concepts_to_clear)
+    return {
+        "evidence_id": evidence.get("evidence_id"),
+        "dimension": dimension,
+        "delay_days": round(delay_days, 4),
+        "delayed_recall": delayed,
+        "rating": rating,
+        "scheduled": scheduled,
+    }

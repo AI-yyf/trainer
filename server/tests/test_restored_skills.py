@@ -25,14 +25,20 @@ from fastapi.testclient import TestClient
 
 from app.core.config import AppSettings
 from app.core.models import ProviderConfig
+from app.features.providers.skills.registry import (
+    MAX_CONSECUTIVE_FAILURES,
+    SkillRegistry,
+    parse_skill_md,
+)
+from app.features.providers.skills.runtime import (
+    build_skill_guidance_block,
+    record_skill_usage,
+    select_active_skills,
+)
 from app.llm.provider_service import ProviderService
 from app.main import create_app
-from app.skills.registry import MAX_CONSECUTIVE_FAILURES, SkillRegistry, parse_skill_md
-from app.skills.runtime import build_skill_guidance_block, record_skill_usage, select_active_skills
 
-# ---------------------------------------------------------------------------
-# Restored from test_skill_registry.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
+# --- Restored from test_skill_registry.py (commit df0a3e2a^) ---
 
 
 SKILL_MD = """---
@@ -179,9 +185,7 @@ def test_review_note_and_hash_survive_restart_and_flag_stale_edits(tmp_path: Pat
     assert reloaded.activate("runner").active is True
 
 
-# ---------------------------------------------------------------------------
-# Restored from test_skill_workspace_scope.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
+# --- Restored from test_skill_workspace_scope.py (commit df0a3e2a^) ---
 
 
 def _distilled(registry: SkillRegistry, workspace_id: str, *, body: str = "Project knowledge body."):
@@ -382,9 +386,7 @@ def test_router_is_mounted_in_the_application(tmp_path: Path) -> None:
         assert client.get("/skill/status").status_code == 200
 
 
-# ---------------------------------------------------------------------------
-# Restored from test_skill_lifecycle.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
+# --- Restored from test_skill_lifecycle.py (commit df0a3e2a^) ---
 
 
 def test_version_increments_on_content_change_and_survives_restart(tmp_path: Path) -> None:
@@ -522,9 +524,7 @@ def test_list_payload_and_selection_share_one_state_source(tmp_path: Path) -> No
     assert payload["retryable"] is True
 
 
-# ---------------------------------------------------------------------------
-# Restored from test_skill_draft.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
+# --- Restored from test_skill_draft.py (commit df0a3e2a^) ---
 
 
 def client_for(tmp_path: Path) -> TestClient:

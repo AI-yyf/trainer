@@ -45,13 +45,7 @@ from app.core.models import (
     SourceIntakeDeclaration,
     SourceIntakeGovernance,
 )
-from app.db.repository import TrainerRepository
-from app.llm.agent_loop import CoachAgentLoop, _shrink_older_tool_history, _tool_message
-from app.llm.harness import tool_output_limit
-from app.llm.provider_service import _agent_loop_max_steps
-from app.main import create_app
-from app.network_fetch import ControlledFetchResponse
-from app.resources.governance import (
+from app.features.library.resources.governance import (
     AssetGovernanceDisposition,
     AssetGovernanceOperation,
     commercial_reuse_eligibility_reason_codes,
@@ -60,8 +54,14 @@ from app.resources.governance import (
     is_commercial_reuse_eligible,
     is_external_reference_source,
 )
-from app.resources.ingest import ExtractedContent
-from app.workspace.remote_identity import canonical_remote_project_uri
+from app.features.library.resources.ingest import ExtractedContent
+from app.features.repository import TrainerRepository
+from app.features.workspace.remote_identity import canonical_remote_project_uri
+from app.llm.agent_loop import CoachAgentLoop, _shrink_older_tool_history, _tool_message
+from app.llm.harness import tool_output_limit
+from app.llm.provider_service import _agent_loop_max_steps
+from app.main import create_app
+from app.network_fetch import ControlledFetchResponse
 from tests.client_fixtures import make_app_settings
 
 # ---------------------------------------------------------------------------
@@ -257,7 +257,7 @@ def test_url_index_persists_governance_without_bypassing_controlled_provenance(t
     app = create_app(settings)
     resource_service = app.state.runtime.resource_service
 
-    with patch("app.resources.ingest.fetch_url", return_value=fetched):
+    with patch("app.features.library.resources.ingest_network.fetch_url", return_value=fetched):
         with TestClient(app) as client:
             uploaded = client.post(
                 "/resource/upload",
@@ -418,7 +418,7 @@ def _capture_page(client: TestClient, monkeypatch, workspace_id: str, url: str) 
             url=value,
         )
 
-    monkeypatch.setattr("app.resources.capture.extract_from_url", fake_extract)
+    monkeypatch.setattr("app.features.library.resources.capture_network.extract_from_url", fake_extract)
     session_id = client.post(
         "/session/start",
         json={"workspace_id": workspace_id, "workspace_name": "Organize"},
@@ -447,7 +447,7 @@ def test_rename_updates_the_display_name_only(tmp_path, monkeypatch) -> None:
         snapshot_existed_before_rename = Path(source_before).is_file()
 
         renamed = client.post(
-            "/resource/organize",
+            "/v1/library/resources/organize",
             json={
                 "workspace_id": workspace_id,
                 "resource_id": captured["id"],
@@ -462,7 +462,7 @@ def test_rename_updates_the_display_name_only(tmp_path, monkeypatch) -> None:
         assert Path(source_before).is_file() == snapshot_existed_before_rename
 
         empty = client.post(
-            "/resource/organize",
+            "/v1/library/resources/organize",
             json={
                 "workspace_id": workspace_id,
                 "resource_id": captured["id"],
@@ -479,7 +479,7 @@ def test_set_tags_dedupes_truncates_and_clears(tmp_path, monkeypatch) -> None:
         captured = _capture_page(client, monkeypatch, workspace_id, "https://docs.example.com/tags")
 
         tagged = client.post(
-            "/resource/organize",
+            "/v1/library/resources/organize",
             json={
                 "workspace_id": workspace_id,
                 "resource_id": captured["id"],
@@ -494,7 +494,7 @@ def test_set_tags_dedupes_truncates_and_clears(tmp_path, monkeypatch) -> None:
         assert len(tags[2]) == 40
 
         cleared = client.post(
-            "/resource/organize",
+            "/v1/library/resources/organize",
             json={
                 "workspace_id": workspace_id,
                 "resource_id": captured["id"],
@@ -514,7 +514,7 @@ def test_group_move_relocates_the_snapshot_and_can_be_cleared(tmp_path, monkeypa
         snapshot_still_exists = original_source.is_file()
 
         grouped = client.post(
-            "/resource/organize",
+            "/v1/library/resources/organize",
             json={
                 "workspace_id": workspace_id,
                 "resource_id": captured["id"],
@@ -538,14 +538,14 @@ def test_group_move_relocates_the_snapshot_and_can_be_cleared(tmp_path, monkeypa
 
         # The moved snapshot is still searchable and still opens/exports.
         found = client.post(
-            "/resource/search",
+            "/v1/library/search",
             json={"workspace_id": workspace_id, "query": "rotation guard"},
         )
         assert found.status_code == 200, found.text
         assert captured["id"] in {hit["id"] for hit in found.json()["hits"]}
 
         exported = client.get(
-            "/resource/export",
+            "/v1/library/resources/export",
             params={"workspace_id": workspace_id, "resource_id": captured["id"]},
         )
         assert exported.status_code == 200, exported.text
@@ -553,7 +553,7 @@ def test_group_move_relocates_the_snapshot_and_can_be_cleared(tmp_path, monkeypa
         assert "rotation guard" in exported.text
 
         ungrouped = client.post(
-            "/resource/organize",
+            "/v1/library/resources/organize",
             json={
                 "workspace_id": workspace_id,
                 "resource_id": captured["id"],
@@ -572,7 +572,7 @@ def test_group_move_refuses_unsafe_and_reserved_names(tmp_path, monkeypatch) -> 
         captured = _capture_page(client, monkeypatch, workspace_id, "https://docs.example.com/guard")
         for group in ("../escape", "a//b", "trainer", ".trainer", "x/../../y"):
             response = client.post(
-                "/resource/organize",
+                "/v1/library/resources/organize",
                 json={
                     "workspace_id": workspace_id,
                     "resource_id": captured["id"],
@@ -590,7 +590,7 @@ def test_organize_refuses_unknown_resources(tmp_path) -> None:
             json={"workspace_id": "workspace-organize-404", "workspace_name": "Organize"},
         )
         response = client.post(
-            "/resource/organize",
+            "/v1/library/resources/organize",
             json={
                 "workspace_id": "workspace-organize-404",
                 "resource_id": "resource-missing",
@@ -621,7 +621,7 @@ def test_export_reports_missing_snapshots_honestly(tmp_path) -> None:
         assert uploaded.status_code == 200, uploaded.text
 
         exported = client.get(
-            "/resource/export",
+            "/v1/library/resources/export",
             params={"workspace_id": workspace_id, "resource_id": uploaded.json()["id"]},
         )
         assert exported.status_code == 409, exported.text
@@ -764,8 +764,8 @@ def test_evaluator_runner_starts_children_without_the_token(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    from app.evaluator.models import CheckCommand
-    from app.evaluator.service import SubprocessCommandRunner
+    from app.features.verify.models import CheckCommand
+    from app.features.verify.service import SubprocessCommandRunner
 
     monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "instance-secret")
     probe = tmp_path / "token_env.py"

@@ -15,8 +15,8 @@ from __future__ import annotations
 
 from app.api.domains.guided_focus import model_learner_state
 from app.core.model_domains.memory_and_coach import MemorySnapshot
+from app.features.learning.pedagogy.service import CurrentFilePayload, PedagogyService, TurnRequest
 from app.llm.prompt_domains.scenario_and_context_blocks import _build_learner_state_block
-from app.pedagogy.service import CurrentFilePayload, PedagogyService, TurnRequest
 
 
 def _production_learner_state() -> dict[str, object]:

@@ -1,0 +1,127 @@
+"""Turn-memory update collection and the text helpers personal memory records rely on."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Literal
+from uuid import uuid4
+
+from ....core.models import (
+    PersonalMemoryItem,
+    PersonalMemoryProvenance,
+)
+
+_TURN_MEMORY_UPDATES_COLLECTOR: ContextVar[list[dict[str, str]] | None] = ContextVar(
+    "trainer_turn_memory_updates_collector",
+    default=None,
+)
+
+_MAX_TURN_MEMORY_UPDATES = 12
+
+_MAX_TURN_MEMORY_UPDATE_CONTENT_CHARS = 240
+
+
+@contextmanager
+def collect_turn_memory_updates() -> Iterator[list[dict[str, str]]]:
+    """Collect compact PersonalMemoryItem add/update records within a coaching turn."""
+    bucket: list[dict[str, str]] = []
+    token = _TURN_MEMORY_UPDATES_COLLECTOR.set(bucket)
+    try:
+        yield bucket
+    finally:
+        _TURN_MEMORY_UPDATES_COLLECTOR.reset(token)
+
+
+def current_turn_memory_updates() -> list[dict[str, str]]:
+    bucket = _TURN_MEMORY_UPDATES_COLLECTOR.get()
+    return [dict(item) for item in bucket] if isinstance(bucket, list) else []
+
+
+def _record_turn_memory_update(
+    item: PersonalMemoryItem,
+    action: Literal["added", "updated"],
+) -> None:
+    bucket = _TURN_MEMORY_UPDATES_COLLECTOR.get()
+    if not isinstance(bucket, list):
+        return
+    item_id = str(item.id or "").strip()
+    content = " ".join(str(item.content or "").split()).strip()[:_MAX_TURN_MEMORY_UPDATE_CONTENT_CHARS]
+    if not item_id or not content:
+        return
+    kind = str(item.kind or "preference").strip() or "preference"
+    for existing in bucket:
+        if existing.get("id") == item_id:
+            existing["kind"] = kind
+            existing["content"] = content
+            # Keep "added" if the item was created in this same turn.
+            if existing.get("action") != "added":
+                existing["action"] = action
+            return
+    if len(bucket) < _MAX_TURN_MEMORY_UPDATES:
+        bucket.append(
+            {
+                "id": item_id,
+                "kind": kind,
+                "content": content,
+                "action": action,
+            }
+        )
+
+
+def _make_memory_id() -> str:
+    return f"pmem-{uuid4().hex[:16]}"
+
+_PROVENANCE_RANK: dict[PersonalMemoryProvenance, int] = {
+    "model_inferred": 1,
+    "verified_outcome": 2,
+    "explicit_user": 3,
+}
+
+_MEMORY_WORD_RE = re.compile(r"[a-z0-9_]+|[\u4e00-\u9fff]+")
+
+
+def _normalize_memory_text(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text or "").casefold()
+    return re.sub(r"\s+", " ", normalized).strip()
+
+
+def _memory_tokens(text: str) -> set[str]:
+    """Bilingual lexical tokens (ASCII words + CJK character bigrams) for consolidation."""
+    normalized = _normalize_memory_text(text)
+    tokens: set[str] = set()
+    for seg in _MEMORY_WORD_RE.findall(normalized):
+        if seg.isascii():
+            if len(seg) >= 2:
+                tokens.add(seg)
+        else:
+            if len(seg) <= 2:
+                tokens.add(seg)
+            else:
+                for idx in range(len(seg) - 1):
+                    tokens.add(seg[idx : idx + 2])
+    return tokens
+
+
+def _memory_jaccard(left: str, right: str) -> float:
+    a = _memory_tokens(left)
+    b = _memory_tokens(right)
+    if not a or not b:
+        return 0.0
+    union = a | b
+    return len(a & b) / len(union)
+
+
+def _merge_evidence_summary(existing: str, incoming: str) -> str:
+    old = existing.strip()
+    new = incoming.strip()
+    if not new:
+        return old
+    if not old or new in old:
+        return old or new
+    if old in new:
+        return new[:160]
+    return f"{old}; {new}"[:160]

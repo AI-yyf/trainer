@@ -13,9 +13,9 @@ from pathlib import Path
 import pytest
 
 from app.core.model_domains.resources_and_training import TrainingCardCandidateSnapshot
-from app.db.repository import TrainerRepository
-from app.memory.service import MemoryService
-from app.training.drills_and_labs import free_text_answer_matches
+from app.features.learning.memory.service import MemoryService
+from app.features.learning.training.drills_and_labs import free_text_answer_matches
+from app.features.repository import TrainerRepository
 
 _KEY = "the cache must be invalidated after every write"
 _PROMPT = "What happens to the cache on write?"

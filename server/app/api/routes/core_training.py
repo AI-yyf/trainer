@@ -30,14 +30,14 @@ from ...core.models import (
     TrainingHandoffReturnRequest,
     TrainingReliabilityControlRequest,
 )
-from ...llm.provider_service import ProviderService, redact_provider_error
-from ...training.card_generator import CardGenerationProviderFailure
-from ...training.evidence import (
+from ...features.learning.training.card_generator import CardGenerationProviderFailure
+from ...features.learning.training.evidence import (
     record_recall_evidence,
     resolve_recall_assistance_level,
     schedule_recall_reinforcement,
 )
-from ...training.reliability import busy_marker, should_replay
+from ...features.learning.training.reliability import busy_marker, should_replay
+from ...llm.provider_service import ProviderService, redact_provider_error
 from .._helpers import localized_text
 from .._singleflight import (
     claim_session_request_singleflight,
@@ -102,7 +102,7 @@ async def _waiter_training_card_stream(
         shared_payload: dict[str, object]
         if kind == "wait":
             assert shared_future is not None
-            shared_payload = cast("dict[str, object]", await shared_future)
+            shared_payload = cast("dict[str, object]", await asyncio.shield(shared_future))
         else:
             assert cached_response is not None
             shared_payload = cached_response

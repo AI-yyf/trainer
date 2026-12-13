@@ -33,7 +33,6 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -42,11 +41,11 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from ..core.config import SIDECAR_SECRET_ENV_VARS
+from ..platform.process import linux_bwrap_bin, macos_seatbelt_bin
 from .learner_code_guard import is_closed_book_turn
 from .library_exec_capability import (
     LibraryExecCapability,
     library_exec_capability,
-    library_exec_tool_description,
 )
 from .library_exec_process import (
     EXEC_OVERFLOW_FACTOR as _EXEC_OVERFLOW_FACTOR,
@@ -100,6 +99,11 @@ from .library_write_dispatch import (
     _handle_library_write,
     _library_mutation_allowed_in_agent_turn,
 )
+from .tool_handlers.excerpt_handlers import (
+    _handle_compare_with_anchor,
+    _handle_read_resource_excerpt,
+    _handle_run_rubric_review,
+)
 from .tool_handlers.organization_and_sandbox import (
     _INDEXABLE_LIBRARY_EXTENSIONS,
     _auto_index_library_path,
@@ -110,14 +114,13 @@ from .tool_handlers.organization_and_sandbox import (
     _safe_sandbox_relative_path,
     _sandbox_service,
 )
+from .tool_handlers.practice_verification import _handle_verify_practice_current_file
 from .tool_handlers.registry_core import (
     ToolContext,
     ToolDefinition,
     ToolRegistry,
-    _enum,
     _explicit_learning_note_request_allowed,
     _formal_plan_mutation_allowed,
-    _string,
     _task_mint_tool_allowed,
 )
 from .tool_handlers.search_and_research import (
@@ -129,13 +132,7 @@ from .tool_handlers.search_and_research import (
     _handle_search_learning_materials,
     _handle_search_resources,
 )
-from .tool_handlers.verification_and_excerpt import (
-    _handle_compare_with_anchor,
-    _handle_read_resource_excerpt,
-    _handle_read_workspace_file,
-    _handle_run_rubric_review,
-    _handle_verify_practice_current_file,
-)
+from .tool_handlers.workspace_file_reader import _handle_read_workspace_file
 from .tool_handlers.workspace_memory_and_plan import (
     _handle_fetch_web_page,
     _handle_generate_image,
@@ -157,21 +154,13 @@ from .tool_handlers.workspace_memory_and_plan import (
     _handle_web_search,
     _network_fetch_enabled,
 )
-
-logger = logging.getLogger("trainer.llm.tool_primitives")
-
-ORTHOGONAL_PRIMITIVE_NAMES: tuple[str, ...] = (
-    "project_read",
-    "project_verify",
-    "library_read",
-    "library_write",
-    "library_exec",
-    "web_fetch",
-    "learning_inspect",
-    "learning_action",
+from .tool_schemas import (
+    ORTHOGONAL_PRIMITIVE_NAMES,
+    ORTHOGONAL_PRIMITIVE_SET,
+    build_focused_tool_definitions,
 )
 
-ORTHOGONAL_PRIMITIVE_SET: frozenset[str] = frozenset(ORTHOGONAL_PRIMITIVE_NAMES)
+logger = logging.getLogger("trainer.llm.tool_primitives")
 
 # Guardrails for library_exec: forbid irreversible deletes, privilege escalation,
 # symlinks, tilde/env home escapes, pipe-to-shell, and path traversal outside <LibraryRoot>.
@@ -372,9 +361,6 @@ _MAX_RAW_CAPTURE_BYTES = 262_144
 # them: a forged or edited trash entry would turn "soft delete" into a lie.
 _TRASH_DIRNAMES = (".trash", "trash", ".trainer-trash")
 
-_MACOS_SANDBOX_USABLE: bool | None = None
-_LINUX_BWRAP_BIN: str | None | bool = False
-
 
 def _is_within_root(root: Path, candidate: Path) -> bool:
     try:
@@ -416,11 +402,11 @@ async def _handle_project_read(context: ToolContext, args: dict[str, Any]) -> di
         mapped = dict(args)
         if not mapped.get("directory") and mapped.get("path"):
             mapped["directory"] = mapped["path"]
+        if mapped.get("max_depth") is None and mapped.get("depth") is not None:
+            mapped["max_depth"] = mapped["depth"]
         if not mapped.get("pattern") and mapped.get("query"):
             query_text = str(mapped["query"]).strip()
-            if raw_action in {"find", "search"} and query_text and not any(
-                ch in query_text for ch in ("*", "?", "[")
-            ):
+            if query_text and not any(ch in query_text for ch in ("*", "?", "[")):
                 mapped["pattern"] = f"*{query_text}*"
             else:
                 mapped["pattern"] = query_text
@@ -609,24 +595,46 @@ def _grep_library_root(
 async def _handle_library_read(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     action = str(args.get("action") or "search").strip().lower()
     if action == "search":
-        result = await _handle_search_resources(context, args)
         raw_ids = args.get("resource_ids")
-        if isinstance(raw_ids, list) and raw_ids and isinstance(result, dict):
-            allowed_ids = {str(rid).strip() for rid in raw_ids if str(rid).strip()}
+        allowed_ids = (
+            {str(rid).strip() for rid in raw_ids if str(rid).strip()}
+            if isinstance(raw_ids, list)
+            else set()
+        )
+        search_args = dict(args)
+        try:
+            requested_limit = max(1, min(int(args.get("limit", 5)), 12))
+        except (TypeError, ValueError):
+            requested_limit = 5
+        if allowed_ids and search_args.get("limit") is None:
+            search_args["limit"] = 12
+        result = await _handle_search_resources(context, search_args)
+        if allowed_ids and isinstance(result, dict):
             hits = result.get("hits")
-            if allowed_ids and isinstance(hits, list):
-                result = dict(result)
-                result["hits"] = [
+            if isinstance(hits, list):
+                filtered_hits = [
                     h
                     for h in hits
                     if isinstance(h, dict)
                     and str(h.get("resource_id") or h.get("id") or "").strip() in allowed_ids
                 ]
+                result = dict(result)
+                result["hits"] = filtered_hits[:requested_limit]
+                result["total"] = len(filtered_hits)
     elif action == "excerpt":
         mapped = dict(args)
         if mapped.get("chars") is None and mapped.get("max_chars") is not None:
             mapped["chars"] = mapped["max_chars"]
         result = await _handle_read_resource_excerpt(context, mapped)
+        if isinstance(result, dict):
+            req_vid = str(args.get("version_id") or "").strip()
+            req_hash = str(args.get("content_hash") or "").strip()
+            if req_vid or req_hash:
+                result = dict(result)
+                if req_vid:
+                    result.setdefault("requested_version_id", req_vid)
+                if req_hash:
+                    result.setdefault("requested_content_hash", req_hash)
     elif action == "list_resources":
         result = await _handle_list_resources(context, args)
     elif action == "list_folders":
@@ -788,51 +796,15 @@ def _ensure_python_audit_guard_dir(library_root: Path) -> Path:
 
 
 def _macos_sandbox_exec_usable() -> bool:
-    global _MACOS_SANDBOX_USABLE
-    if _MACOS_SANDBOX_USABLE is not None:
-        return _MACOS_SANDBOX_USABLE
-    if sys.platform != "darwin":
-        _MACOS_SANDBOX_USABLE = False
-        return False
-    sb = shutil.which("sandbox-exec")
-    if not sb:
-        _MACOS_SANDBOX_USABLE = False
-        return False
-    try:
-        probe = subprocess.run(
-            [sb, "-p", "(version 1)(allow default)", "/usr/bin/true"],
-            capture_output=True,
-            timeout=2.0,
-        )
-        _MACOS_SANDBOX_USABLE = probe.returncode == 0
-    except Exception as exc:
-        logger.debug("Suppressed exception in tool_primitives: %s", exc)
-        _MACOS_SANDBOX_USABLE = False
-    return _MACOS_SANDBOX_USABLE
+    """Thin wrapper kept as the monkeypatch point for the library_exec tests."""
+
+    return macos_seatbelt_bin() is not None
 
 
 def _linux_bwrap_bin() -> str | None:
-    global _LINUX_BWRAP_BIN
-    if _LINUX_BWRAP_BIN is not False:
-        return _LINUX_BWRAP_BIN if isinstance(_LINUX_BWRAP_BIN, str) else None
-    if not sys.platform.startswith("linux"):
-        _LINUX_BWRAP_BIN = None
-        return None
-    bwrap = shutil.which("bwrap")
-    if not bwrap:
-        _LINUX_BWRAP_BIN = None
-        return None
-    try:
-        probe = subprocess.run(
-            [bwrap, "--ro-bind", "/", "/", "/bin/true"],
-            capture_output=True,
-            timeout=2.0,
-        )
-        _LINUX_BWRAP_BIN = bwrap if probe.returncode == 0 else None
-    except Exception as exc:
-        logger.debug("Suppressed exception in tool_primitives: %s", exc)
-        _LINUX_BWRAP_BIN = None
-    return _LINUX_BWRAP_BIN
+    """Thin wrapper kept as the monkeypatch point for the library_exec tests."""
+
+    return linux_bwrap_bin()
 
 
 def _lexical_norm_path(raw: str | Path) -> Path:
@@ -1276,24 +1248,24 @@ def _build_sandboxed_exec_argv(
                     argv.extend(["--ro-bind", str(empty_readonly_dir), str(resolved_proj)])
                 else:
                     argv.extend(["--ro-bind", "/dev/null", str(resolved_proj)])
-        # Private runtime sidecar storage is read- and write-isolated via empty tmpfs;
-        # trash stores and Identity/ stay read-only when present.
         for read_deny_rel in _PROTECTED_LIBRARY_READ_DENY_SUBPATHS:
             deny_path = _lexical_norm_path(resolved_lib / read_deny_rel)
-            deny_exists = False
             with contextlib.suppress(OSError):
-                deny_exists = deny_path.exists()
-            if deny_exists and str(deny_path) not in mounted_targets:
-                mounted_targets.add(str(deny_path))
-                argv.extend(["--tmpfs", str(deny_path)])
+                if deny_path.exists() and str(deny_path) not in mounted_targets:
+                    mounted_targets.add(str(deny_path))
+                    argv.extend(["--tmpfs", str(deny_path)])
+        empty_ro_dir = resolved_lib / ".trainer-runtime" / "empty-readonly"
         for protected_rel in (*_TRASH_DIRNAMES, *_PROTECTED_LIBRARY_SUBPATHS):
             protected_path = _lexical_norm_path(resolved_lib / protected_rel)
-            is_existing = False
-            with contextlib.suppress(OSError):
-                is_existing = protected_path.exists()
-            if is_existing and str(protected_path) not in mounted_targets:
-                mounted_targets.add(str(protected_path))
-                argv.extend(["--ro-bind", str(protected_path), str(protected_path)])
+            if str(protected_path) in mounted_targets:
+                continue
+            mounted_targets.add(str(protected_path))
+            target_src = protected_path if protected_path.exists() else empty_ro_dir
+            if target_src is empty_ro_dir:
+                empty_ro_dir.mkdir(parents=True, exist_ok=True)
+                with contextlib.suppress(OSError):
+                    os.chmod(empty_ro_dir, 0o555)
+            argv.extend(["--ro-bind", str(target_src), str(protected_path)])
         argv.extend(_bwrap_secret_deny_args(resolved_lib))
         argv.extend(["--chdir", str(resolved_lib), "/bin/sh", "-c", command])
         return argv, "linux_bwrap"
@@ -1623,7 +1595,7 @@ async def _handle_web_fetch(context: ToolContext, args: dict[str, Any]) -> dict[
             "error": "research_already_concluded",
             "detail": (
                 "Formal plan research has concluded; stop searching and call "
-                "learning_action(action='save_formal_plan', ...) to commit the plan."
+                "save_formal_plan(...) to commit the plan."
             ),
         }
 
@@ -1656,6 +1628,21 @@ async def _handle_web_fetch(context: ToolContext, args: dict[str, Any]) -> dict[
                 "error": "network_disabled",
                 "detail": (
                     "Live URL import is disabled by Trainer settings (`trainer.research.networkEnabled`)."
+                ),
+            }
+        denied_names = {
+            str(item).strip()
+            for item in (extra.get("denied_tool_names") or [])
+            if str(item).strip()
+        }
+        if "import_resource_url" in denied_names and extra.get("explicit_resource_import") is not True:
+            return {
+                "ok": False,
+                "domain": "web_research",
+                "action": "import_url",
+                "error": "explicit_resource_import_required",
+                "detail": (
+                    "Importing a URL into <LibraryRoot> requires an explicit import request or Resources download turn."
                 ),
             }
         mapped = dict(args)
@@ -1814,285 +1801,86 @@ async def _handle_learning_action(context: ToolContext, args: dict[str, Any]) ->
 # ---------------------------------------------------------------------------
 
 
+async def _handle_library_organize(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    action = str(args.get("action") or "").strip().lower()
+    if action not in {"import_workspace", "organize", "curate", "refresh_index"}:
+        return {
+            "ok": False,
+            "domain": "library_sandbox",
+            "error": "invalid_action",
+            "detail": (
+                f"Unsupported library_organize action {action!r}. "
+                "Use one of: import_workspace, organize, curate, refresh_index."
+            ),
+        }
+    return await _handle_library_write(context, {**args, "action": action})
+
+
+async def _handle_save_lecture_note_tool(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    return await _handle_library_write(context, {**args, "action": "save_lecture_note"})
+
+
+async def _handle_save_formal_plan_tool(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    return await _handle_learning_action(context, {**args, "action": "save_formal_plan"})
+
+
+async def _handle_record_learning_note_tool(
+    context: ToolContext, args: dict[str, Any]
+) -> dict[str, Any]:
+    return await _handle_learning_action(context, {**args, "action": "record_note"})
+
+
+async def _handle_remember_personal_memory_tool(
+    context: ToolContext, args: dict[str, Any]
+) -> dict[str, Any]:
+    return await _handle_learning_action(context, {**args, "action": "remember_personal_memory"})
+
+
+async def _handle_manage_learning_task_tool(
+    context: ToolContext, args: dict[str, Any]
+) -> dict[str, Any]:
+    action = str(args.get("action") or "").strip().lower()
+    if action not in {"specify_task", "next_task"}:
+        return {
+            "ok": False,
+            "domain": "learning_state",
+            "error": "invalid_action",
+            "detail": "manage_learning_task action must be 'specify_task' or 'next_task'.",
+        }
+    return await _handle_learning_action(context, {**args, "action": action})
+
+
+async def _handle_invoke_skill_tool(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    return await _handle_learning_action(context, {**args, "action": "invoke_skill"})
+
+
+async def _handle_generate_image_tool(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    return await _handle_learning_action(context, {**args, "action": "generate_image"})
+
+
 def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
-    """Return the 8 dual-domain orthogonal ToolDefinition primitives (slimmed Pi-style schemas)."""
-    return [
-        ToolDefinition(
-            name="project_read",
-            description="Read-only inspection of <ProjectRoot> (never edits code).",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "action": _enum(
-                        "Operation.",
-                        ["inspect_current", "list", "read", "modules", "symbol", "impact"],
-                    ),
-                    "path": _string("Relative path (read/list)."),
-                    "directory": _string("Subdirectory (list)."),
-                    "pattern": _string("Glob filter (list)."),
-                    "name": _string("Symbol name (symbol)."),
-                    "file": _string("Path filter (symbol)."),
-                    "query": _string("Substring filter (list)."),
-                    "start_line": {"type": "integer"},
-                    "end_line": {"type": "integer"},
-                    "max_chars": {"type": "integer"},
-                    "limit": {"type": "integer"},
-                    "since": _string("Git ref (impact)."),
-                    "depth": {"type": "integer"},
-                    "resource_id": _string("Imported-project resource id."),
-                },
-                "required": ["action"],
-            },
-            handler=_handle_project_read,
-        ),
-        ToolDefinition(
-            name="project_verify",
-            description="Read-only verification in <ProjectRoot>.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "action": _enum(
-                        "Operation.",
-                        ["diagnostics", "verify_practice", "rubric_review", "compare_anchor"],
-                    ),
-                    "path": _string("Relative file path."),
-                    "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
-                    "expected_symbols": {"type": "array", "items": {"type": "string"}},
-                    "submission": _string("Learner submission (compare_anchor/rubric_review)."),
-                    "anchor_text": _string("Inline anchor text (compare_anchor)."),
-                    "resource_id": _string("Library resource id."),
-                    "anchor_id": _string("Anchor id."),
-                },
-                "required": ["action"],
-            },
-            handler=_handle_project_verify,
-        ),
-        ToolDefinition(
-            name="library_read",
-            description="Search or read <LibraryRoot> (auto FTS5 indexed).",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "action": _enum(
-                        "Operation.",
-                        [
-                            "search",
-                            "excerpt",
-                            "list_resources",
-                            "list_folders",
-                            "list_files",
-                            "read_file",
-                            "grep",
-                        ],
-                    ),
-                    "query": _string("Search query or grep pattern."),
-                    "path": _string("Relative path in <LibraryRoot>."),
-                    "resource_id": _string("Resource id (excerpt)."),
-                    "resource_ids": {"type": "array", "items": {"type": "string"}},
-                    "anchor_id": _string("Paragraph anchor id."),
-                    "version_id": _string("Pinned version id."),
-                    "content_hash": _string("Pinned content hash."),
-                    "mode": _enum("Search mode.", ["broad", "narrow", "verify"]),
-                    "start_line": {"type": "integer"},
-                    "end_line": {"type": "integer"},
-                    "limit": {"type": "integer"},
-                    "max_chars": {"type": "integer"},
-                    "include_trash": {"type": "boolean"},
-                },
-                "required": ["action"],
-            },
-            handler=_handle_library_read,
-        ),
-        ToolDefinition(
-            name="library_write",
-            description="Manage files/resources in <LibraryRoot> (FTS5 auto-indexed; soft_delete uses .trash/).",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "action": _enum(
-                        "Operation.",
-                        [
-                            "write",
-                            "edit",
-                            "mkdir",
-                            "rename",
-                            "move",
-                            "soft_delete",
-                            "restore",
-                            "import_workspace",
-                            "organize",
-                            "curate",
-                            "save_lecture_note",
-                            "refresh_index",
-                        ],
-                    ),
-                    "path": _string("Relative path (or project path for import_workspace)."),
-                    "paths": {"type": "array", "items": {"type": "string"}},
-                    "directory": _string("Workspace dir (import_workspace)."),
-                    "new_path": _string("Target path (rename/move)."),
-                    "restore_path": _string("Target path (restore)."),
-                    "content": _string("File or lecture note content."),
-                    "folder": _string("Target folder."),
-                    "old_text": _string("Exact text to replace (edit)."),
-                    "new_text": _string("Replacement text (edit)."),
-                    "replace_all": {"type": "boolean"},
-                    "resource_id": _string("Resource id."),
-                    "title": _string("Title."),
-                    "tags": {"type": "array", "items": {"type": "string"}},
-                    "curate_action": _enum(
-                        "Curate op.",
-                        [
-                            "create_folder",
-                            "rename_folder",
-                            "move_to_folder",
-                            "rename_resource",
-                            "tag_resource",
-                        ],
-                    ),
-                    "folder_path": _string("Folder path (curate)."),
-                    "new_folder_path": _string("New folder path (curate)."),
-                    "operations": {"type": "array", "items": {"type": "object"}},
-                    "undo_id": _string("Undo id (organize)."),
-                },
-                "required": ["action"],
-            },
-            handler=_handle_library_write,
-        ),
-        ToolDefinition(
-            name="library_exec",
-            description=library_exec_tool_description(),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "command": _string("Shell command in <LibraryRoot>."),
-                    "timeout_seconds": {"type": "number"},
-                    "auto_index": {"type": "boolean"},
-                },
-                "required": ["command"],
-            },
-            handler=_handle_library_exec,
-        ),
-        ToolDefinition(
-            name="web_fetch",
-            description="External research and URL import into <LibraryRoot>.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "action": _enum(
-                        "Operation.",
-                        [
-                            "search",
-                            "fetch",
-                            "papers",
-                            "learning_materials",
-                            "assess_evidence",
-                            "import_url",
-                        ],
-                    ),
-                    "query": _string("Search query."),
-                    "url": _string("Target URL (fetch/import_url)."),
-                    "limit": {"type": "integer"},
-                    "max_chars": {"type": "integer"},
-                    "include_github": {"type": "boolean"},
-                    "focus_area": _string("Focus label (learning_materials)."),
-                    "required_facets": {"type": "array", "items": {"type": "string"}},
-                    "preferred_domains": {"type": "array", "items": {"type": "string"}},
-                    "verdict": _enum(
-                        "Sufficiency verdict (assess_evidence).",
-                        ["sufficient", "gaps_remain", "exhausted_with_gaps"],
-                    ),
-                    "evidence_standard": {"type": "object", "description": "Standard (assess_evidence)."},
-                    "facet_assessments": {
-                        "type": "array",
-                        "items": {"type": "object"},
-                        "description": "Facet judgments (assess_evidence).",
-                    },
-                    "title": _string("Title (import_url)."),
-                    "folder": _string("Folder (import_url)."),
-                    "tags": {"type": "array", "items": {"type": "string"}},
-                },
-                "required": ["action"],
-            },
-            handler=_handle_web_fetch,
-        ),
-        ToolDefinition(
-            name="learning_inspect",
-            description="Inspect learning state (plan, truth, unified memory & personal profile, or skills).",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "action": _enum("Target.", ["plan", "truth", "memory", "skills"]),
-                    "query": _string("Lookup query."),
-                    "focus": _string("Focus topic (memory)."),
-                    "section": _enum(
-                        "Section (truth).",
-                        ["all", "profile", "plan", "goal", "evidence", "progress", "mastery", "review", "practice"],
-                    ),
-                    "scope": _string("Memory scope ('global' or 'workspace')."),
-                    "limit": {"type": "integer"},
-                    "evidence_limit": {"type": "integer"},
-                    "kind": _string("Skill or personal memory kind filter."),
-                },
-                "required": ["action"],
-            },
-            handler=_handle_learning_inspect,
-        ),
-        ToolDefinition(
-            name="learning_action",
-            description="Governed learning actions (formal plan, note, task, skill, personal memory, or diagram).",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "action": _enum(
-                        "Operation.",
-                        [
-                            "save_formal_plan",
-                            "record_note",
-                            "specify_task",
-                            "next_task",
-                            "invoke_skill",
-                            "remember_personal_memory",
-                            "generate_image",
-                        ],
-                    ),
-                    "title": _string("Plan/image/memory title."),
-                    "summary": _string("Plan summary."),
-                    "stages": {
-                        "type": "array",
-                        "items": {"type": "object"},
-                        "description": "Plan stages ({title, goal, outcomes?, resources?, status?}).",
-                    },
-                    "cadence": _string("Review cadence."),
-                    "current_step": _string("First concrete step."),
-                    "why_now": _string("Why now."),
-                    "verify_method": {"type": "array", "items": {"type": "string"}},
-                    "blocked_reason": _string("Blocker."),
-                    "next_after_current": _string("Next step."),
-                    "note": _string("Note or memory content."),
-                    "kind": _string("preference|cognitive_habit|shared_episode|coach_correction|teaching_insight"),
-                    "scope": _string("Memory scope ('global' or 'project:<id>')."),
-                    "evidence_summary": _string("Evidence summary."),
-                    "learner_quote": _string(
-                        "Verbatim learner quote from this turn (required for learner-confirmed memory)."
-                    ),
-                    "natural_language_goal": _string("Task objective (specify_task)."),
-                    "focus_area": _string("Focus area (next_task)."),
-                    "skill_id": _string("Skill id/name (invoke_skill)."),
-                    "task_note": _string("Task context (invoke_skill)."),
-                    "prompt": _string("Diagram description (generate_image)."),
-                    "style": _string("Image style (default 'diagram')."),
-                    "aspect_ratio": _string("Aspect ratio (default '16:9')."),
-                    "save_to_library": {"type": "boolean"},
-                },
-                "required": ["action"],
-            },
-            handler=_handle_learning_action,
-        ),
-    ]
+    """Return Trainer's 15 focused, strongly-validated ToolDefinition primitives."""
+    return build_focused_tool_definitions(
+        handle_project_read=_handle_project_read,
+        handle_project_verify=_handle_project_verify,
+        handle_library_read=_handle_library_read,
+        handle_library_write=_handle_library_write,
+        handle_library_organize=_handle_library_organize,
+        handle_save_lecture_note_tool=_handle_save_lecture_note_tool,
+        handle_library_exec=_handle_library_exec,
+        handle_web_fetch=_handle_web_fetch,
+        handle_learning_inspect=_handle_learning_inspect,
+        handle_save_formal_plan_tool=_handle_save_formal_plan_tool,
+        handle_record_learning_note_tool=_handle_record_learning_note_tool,
+        handle_remember_personal_memory_tool=_handle_remember_personal_memory_tool,
+        handle_manage_learning_task_tool=_handle_manage_learning_task_tool,
+        handle_invoke_skill_tool=_handle_invoke_skill_tool,
+        handle_generate_image_tool=_handle_generate_image_tool,
+    )
 
 
 def register_orthogonal_primitives(registry: ToolRegistry) -> None:
-    """Register all 8 dual-domain orthogonal primitives on a ToolRegistry."""
+    """Register all 15 canonical focused tools on a ToolRegistry."""
     for tool in build_orthogonal_primitive_tools():
         if registry.get(tool.name) is None:
             registry.register(tool)

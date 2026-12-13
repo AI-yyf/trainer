@@ -21,16 +21,18 @@ const loadOnce = (entryRelativePath) => loadWebviewModuleAsync(entryRelativePath
 const WAIT_MS = 2000;
 
 // The only training commands with a real browser lane
-// (`/browser/chat/training/...` on the sidecar).
+// (`/browser/chat/training/...` on the sidecar). The lanes were folded into one
+// path per family plus an `op` discriminator, so a lane is a path and an op:
+// a path alone no longer says which upstream route the call reaches.
 const TRAINING_LANES = new Map([
-  ['trainer.training.attempt.start', '/training/attempt/start'],
-  ['trainer.training.attempt.update', '/training/attempt/update'],
-  ['trainer.training.attempt.evidence', '/training/attempt/evidence'],
-  ['trainer.training.flashcardAnswer', '/training/flashcard/answer'],
-  ['trainer.training.practiceReturn', '/training/practice-return'],
-  ['trainer.training.return', '/training/practice-return'],
-  ['trainer.training.generateCard', '/training/generate-card'],
-  ['trainer.trainingCard.libraryAction', '/training/card/library'],
+  ['trainer.training.attempt.start', ['/training/attempts', 'start']],
+  ['trainer.training.attempt.update', ['/training/attempts', 'update']],
+  ['trainer.training.attempt.evidence', ['/training/attempts', 'evidence']],
+  ['trainer.training.flashcardAnswer', ['/training/cards', 'flashcard_answer']],
+  ['trainer.training.practiceReturn', ['/training/cards', 'practice_return']],
+  ['trainer.training.return', ['/training/cards', 'practice_return']],
+  ['trainer.training.generateCard', ['/training/cards', 'generate']],
+  ['trainer.trainingCard.libraryAction', ['/training/cards', 'library']],
 ]);
 
 // Commands `handleCommandExecute` implements itself; everything else in the
@@ -59,9 +61,6 @@ const SUPPORTED_COMMAND_IDS = new Set([
   'trainer.resource.capture',
   'trainer.browserCapture.captureActiveTab',
   'trainer.browserCapture.status',
-  'trainer.browser.importCookies',
-  'trainer.browser.clearCookies',
-  'trainer.browser.openLoginProfile',
   'trainer.resource.export',
   'trainer.chat.export',
   'trainer.config.openWorkspace',
@@ -112,8 +111,9 @@ async function createHarness({ paired = true, respond = () => jsonResponse(200, 
       },
       sendRuntimeMessage: async () => ({}),
       queryActiveTab: async () => undefined,
-      fetchFn: async (url) => {
-        events.push({ kind: 'fetch', url: String(url) });
+      fetchFn: async (url, init) => {
+        const raw = init && init.body ? String(init.body) : '';
+        events.push({ kind: 'fetch', url: String(url), body: raw ? JSON.parse(raw) : null });
         return respond(String(url));
       },
     },
@@ -323,10 +323,12 @@ test('ok:true is emitted for a training/evidence command only after the sidecar 
       assert.equal(ack.payload.data.saved, true, 'the acknowledgement carries the sidecar answer');
       const laneCalls = trainingLaneFetchesBefore(harness, ack);
       assert.equal(laneCalls.length, 1, `${commandId}: ok:true must follow exactly one lane call`);
+      const [lanePath, laneOp] = TRAINING_LANES.get(commandId);
       assert.ok(
-        laneCalls[0].url.endsWith(`/browser/chat${TRAINING_LANES.get(commandId)}`),
+        laneCalls[0].url.endsWith(`/browser/chat${lanePath}`),
         `${commandId}: the lane call must target its sidecar route`,
       );
+      assert.equal(laneCalls[0].body?.op, laneOp, `${commandId}: the lane call must name its op`);
     }
   }
   assert.equal(acknowledgedSaved, TRAINING_LANES.size, 'exactly the lane-backed commands can be acknowledged as saved');

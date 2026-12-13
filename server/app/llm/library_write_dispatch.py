@@ -415,8 +415,7 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
     if action == "import_workspace":
         return _stamp_library_result(await _handle_import_workspace_file(context, args), action)
     if action == "organize":
-        organize_ctx = _with_open_library_context(context, explicit_resource_organize=True)
-        return _stamp_library_result(await _handle_organize_resources(organize_ctx, args), action)
+        return _stamp_library_result(await _handle_organize_resources(context, args), action)
     if action == "curate":
         curate_sub_action = _infer_curate_sub_action(args)
         mapped = dict(args)
@@ -452,10 +451,7 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
                 },
                 action,
             )
-        lecture_ctx = _with_open_library_context(
-            context, explicit_lecture_note_save_request=True
-        )
-        return _stamp_library_result(await _handle_save_lecture_note(lecture_ctx, mapped), action)
+        return _stamp_library_result(await _handle_save_lecture_note(context, mapped), action)
     if action == "refresh_index":
         if args.get("path") and not args.get("resource_id"):
             return _stamp_library_result(await _handle_index_sandbox_file(context, args), action)
@@ -466,8 +462,7 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
         "error": "invalid_action",
         "detail": (
             f"Unsupported library_write action {action!r}. Use one of: write, edit, mkdir, "
-            "rename, move, soft_delete, restore, import_url, import_workspace, organize, curate, "
-            "save_lecture_note, refresh_index."
+            "rename, move, soft_delete, restore."
         ),
     }
 

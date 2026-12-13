@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.browser_bridge.service import BrowserBridgeService, build_coach_draft_text
 from app.core.models import CapabilityFlags, ProviderConfig
+from app.features.browser_bridge.service import BrowserBridgeService, build_coach_draft_text
 from app.llm.provider_service import ProviderService
 from app.main import create_app
 from tests.client_fixtures import make_app_settings
@@ -206,9 +206,9 @@ def test_gitlab_nested_group_and_gitee_capture_canonical_and_version_check(
     tmp_path: Path,
 ) -> None:
     from app.core.models import ResourceRecord
-    from app.resources.canonical import build_canonical_document
-    from app.resources.capture import parse_source_repo
-    from app.resources.version_check import compare_captured_source
+    from app.features.library.resources.canonical import build_canonical_document
+    from app.features.library.resources.capture import parse_source_repo
+    from app.features.library.resources.version_check import compare_captured_source
 
     assert parse_source_repo("https://gitlab.com/org/team/repo") == (
         "gitlab_repo",

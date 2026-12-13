@@ -29,7 +29,7 @@ const path = require('node:path');
 
 const { loadWithVscodeMock } = require('./helpers/loadWithVscodeMock');
 
-const bridgeModulePath = path.resolve(__dirname, '..', 'dist', 'extension', 'src', 'core', 'webviewBridge.js');
+const bridgeModulePath = path.resolve(__dirname, '..', 'dist', 'extension', 'src', 'host', 'webviewHostController.js');
 const metricsModulePath = path.resolve(__dirname, '..', 'dist', 'extension', 'src', 'core', 'runtimeMetrics.js');
 const fixtureHtmlPath = path.resolve(__dirname, 'fixtures', 'webview-index.html');
 

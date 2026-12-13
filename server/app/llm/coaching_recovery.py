@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ..training.subject_taxonomy import classify_learning_subject
+from ..features.learning.training.subject_taxonomy import classify_learning_subject
 from .provider.redaction import _compact_text
 from .provider.text import _looks_like_mojibake_text, _prefers_chinese
 

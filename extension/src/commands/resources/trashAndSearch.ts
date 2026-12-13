@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { formatSearchHitTeachingSummary, normalizeResourceSearchMode, resourceSearchModeRequest } from "../../../../shared/src/resourceSearch";
 import { isPdfPreviewPath, resolveResourceOpenTarget, resolveResourceReadCandidates } from "../../../../shared/src/resourceOpen";
-import { PDF_STUDY_VIEW_TYPE, PdfStudyEditorProvider } from "../../pdf/pdfStudyEditorProvider";
+import { PDF_STUDY_VIEW_TYPE, PdfStudyEditorProvider } from "../../features/pdf/pdfjsViewer";
 import { resolveResearchCitationLine } from "../../../../shared/src/researchBrief";
 import type { CommandContext } from "../../core/commandContext";
 import type { BootstrapData, CommandExecutionResult, ResourceDetailRecordView, ResourceRecordView } from "../../core/types";
@@ -76,14 +76,11 @@ export async function openResourceCommand(
     resource,
   );
   if (!targetUri && !preferMarkdown && isPdfResourceTarget(resource)) {
-    targetUri = await resolveSidecarPdfUri(context, resource.id);
-    if (!targetUri) {
-      targetUri = await resolveExistingResourceUri(
-        context,
-        resolveResourceReadCandidates(resource, { openMarkdown: true }),
-        resource,
-      );
-    }
+    targetUri = await resolveExistingResourceUri(
+      context,
+      resolveResourceReadCandidates(resource, { openMarkdown: true }),
+      resource,
+    );
   }
   if (!targetUri) {
     if (researchCitation) return unavailablePin();
@@ -158,45 +155,6 @@ function isPdfResourceTarget(resource: ResourceRecordView): boolean {
   );
 }
 
-async function resolveSidecarPdfUri(
-  context: CommandContext,
-  resourceId: string,
-): Promise<vscode.Uri | undefined> {
-  if (
-    typeof context.sidecarManager?.ensureRunning !== 'function' ||
-    typeof context.sidecarClient?.getJson !== 'function'
-  ) {
-    return undefined;
-  }
-  try {
-    const status = await context.sidecarManager.ensureRunning();
-    if (status.lifecycle !== 'ready' || !status.port) {
-      return undefined;
-    }
-    const workspaceId = getRuntimeWorkspaceId(context);
-    const info = await context.sidecarClient.getJson<{ path?: unknown }>(
-      status.port,
-      `/resource/pdf/info?workspace_id=${encodeURIComponent(workspaceId)}&resource_id=${encodeURIComponent(resourceId)}`,
-    );
-    const resolvedPath = typeof info?.path === 'string' ? info.path.trim() : '';
-    if (!resolvedPath || !isPdfPreviewPath(resolvedPath)) {
-      return undefined;
-    }
-    // The sidecar runs locally on the UI host and manages <LibraryRoot>, so
-    // resolve locally first (covering absolute, relative, ~/, and file:// paths)
-    // before probing a remote workspace URI.
-    const localUri = await resolveLocalResourceUri(context, [resolvedPath]);
-    if (localUri) {
-      return localUri;
-    }
-    if (isRemoteWorkspaceSnapshot(context.getHostState().workspace)) {
-      return resolveRemoteResourceUri(context, [resolvedPath]);
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}
 
 function expandResourceHomePath(value: string): string {
   if (value === '~') {
@@ -494,7 +452,7 @@ async function executeDeleteResourceCommand(
   // Keep trash/checkpoint operations ordered so the server can preserve its workspace ledger.
   for (const resourceId of deletionRequest.resourceIds) {
     try {
-      const response = await context.sidecarClient.postJson<unknown>(status.port, '/resource/delete', {
+      const response = await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/resources/delete', {
         session_id: context.getSessionId(),
         workspace_id: getRuntimeWorkspaceId(context),
         resource_id: resourceId,
@@ -712,7 +670,7 @@ async function executeRestoreResourceCommand(
 
   for (const resourceId of restorationRequest.resourceIds) {
     try {
-      const response = await context.sidecarClient.postJson<unknown>(status.port, '/resource/restore', {
+      const response = await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/resources/restore', {
         session_id: context.getSessionId(),
         workspace_id: getRuntimeWorkspaceId(context),
         resource_id: resourceId,
@@ -862,7 +820,7 @@ export async function searchResourcesCommand(
   appendOptionalSearchField(body, 'kind', request.kind);
   appendOptionalSearchField(body, 'index_state', modeRequest.indexState ?? request.indexState);
 
-  const response = await context.sidecarClient.postJson<unknown>(status.port, '/resource/search', body);
+  const response = await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/search', body);
   const normalized = normalizeResourceSearchResult(response, query, requestId);
 
   if (resourceSearchRequestOwners.get(context) === requestOwner) {
@@ -944,7 +902,7 @@ async function loadDeletedResources(
 ): Promise<NonNullable<BootstrapData['deletedResources']>> {
   const response = await context.sidecarClient.getJson<unknown>(
     port,
-    withWorkspaceQuery('/resource/trash', context),
+    withWorkspaceQuery('/v1/library/trash', context),
   );
   return normalizeDeletedResources(response, getRuntimeWorkspaceId(context));
 }

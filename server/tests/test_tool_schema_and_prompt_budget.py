@@ -7,15 +7,28 @@ from app.llm.prompt_domains.messages_and_turn_signals import build_static_coachi
 from app.llm.tool_primitives import build_orthogonal_primitive_tools
 
 
-def test_tool_schemas_are_compact_deduplicated_and_unified() -> None:
+def test_tool_schemas_are_compact_deduplicated_and_validated() -> None:
     tools = build_orthogonal_primitive_tools()
-    assert len(tools) == 8
+    assert len(tools) == 15
     by_name = {tool.name: tool for tool in tools}
 
-    # import_url advertised solely on web_fetch, not duplicated on library_write
+    # No learning_action god-tool exposed in schemas; dedicated tools have strict required fields
+    assert "learning_action" not in by_name
+    assert set(by_name["save_formal_plan"].parameters["required"]) == {"title", "summary", "stages"}
+    assert set(by_name["save_lecture_note"].parameters["required"]) == {"title", "content"}
+    assert set(by_name["remember_personal_memory"].parameters["required"]) == {"kind", "note"}
+    assert set(by_name["record_learning_note"].parameters["required"]) == {"note"}
+    assert set(by_name["invoke_skill"].parameters["required"]) == {"skill_id"}
+    assert set(by_name["generate_image"].parameters["required"]) == {"prompt"}
+
+    # import_url advertised solely on web_fetch, not duplicated on library_write / library_organize
     lib_write_actions = by_name["library_write"].parameters["properties"]["action"]["enum"]
+    lib_org_actions = by_name["library_organize"].parameters["properties"]["action"]["enum"]
     web_fetch_actions = by_name["web_fetch"].parameters["properties"]["action"]["enum"]
     assert "import_url" not in lib_write_actions
+    assert "import_url" not in lib_org_actions
+    assert "organize" not in lib_write_actions
+    assert "organize" in lib_org_actions
     assert "import_url" in web_fetch_actions
 
     # learning_inspect advertises one unified memory action (no split personal_memory enum)
@@ -26,12 +39,11 @@ def test_tool_schemas_are_compact_deduplicated_and_unified() -> None:
     assert "symbol" not in by_name["project_read"].parameters["properties"]
     assert "pattern" not in by_name["library_read"].parameters["properties"]
     assert "chars" not in by_name["library_read"].parameters["properties"]
-    assert "markdown_content" not in by_name["library_write"].parameters["properties"]
-    assert "content" not in by_name["learning_action"].parameters["properties"]
-    assert "goal" not in by_name["learning_action"].parameters["properties"]
-    assert "skill_name" not in by_name["learning_action"].parameters["properties"]
+    assert "markdown_content" not in by_name["save_lecture_note"].parameters["properties"]
+    assert "goal" not in by_name["manage_learning_task"].parameters["properties"]
+    assert "skill_name" not in by_name["invoke_skill"].parameters["properties"]
 
-    # Schema JSON payload stays compact (reduced from 13,767 chars -> <10,000 chars)
+    # Schema JSON payload stays compact across all 15 focused tools
     total_chars = sum(
         len(
             json.dumps(
@@ -45,7 +57,7 @@ def test_tool_schemas_are_compact_deduplicated_and_unified() -> None:
         )
         for tool in tools
     )
-    assert total_chars <= 10000, f"Tool schemas bloated again: {total_chars} chars"
+    assert total_chars <= 12000, f"Tool schemas bloated again: {total_chars} chars"
 
 
 def test_static_coaching_prefix_stays_lean_and_cache_invariant() -> None:

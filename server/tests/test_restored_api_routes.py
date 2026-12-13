@@ -36,6 +36,18 @@ from app.core.models import (
     TrainingCardCandidateSnapshot,
     derive_resource_trust_state,
 )
+from app.features.learning.memory.turn_memory import message_requests_lecture_note_save
+from app.features.learning.pedagogy.turn_decision import (
+    is_bogus_smalltalk_step,
+    is_casual_greeting_or_smalltalk,
+    is_exploratory_or_research_query,
+)
+from app.features.learning.training.card_generator import (
+    _WHY_NOW_MESSAGES,
+    CardGenerationProviderFailure,
+    _fallback_provenance_copy,
+    _localized_why_now,
+)
 from app.llm.agent_binding import _format_gemini_payload
 from app.llm.agent_loop import (
     AgentProvider,
@@ -55,18 +67,6 @@ from app.llm.provider.capability import (
 from app.llm.provider.thinking import declared_thinking, resolve_thinking_policy
 from app.llm.tools import ToolContext, ToolDefinition, ToolRegistry
 from app.main import app, create_app
-from app.memory.turn_memory import message_requests_lecture_note_save
-from app.pedagogy.turn_decision import (
-    is_bogus_smalltalk_step,
-    is_casual_greeting_or_smalltalk,
-    is_exploratory_or_research_query,
-)
-from app.training.card_generator import (
-    _WHY_NOW_MESSAGES,
-    CardGenerationProviderFailure,
-    _fallback_provenance_copy,
-    _localized_why_now,
-)
 from tests.client_fixtures import make_app_settings
 
 # ---------------------------------------------------------------------------
@@ -300,7 +300,7 @@ def test_nested_finder_group_organization_and_index(tmp_path: Path) -> None:
         resource_id = upload.json()["id"]
 
         organized = client.post(
-            "/resource/organize",
+            "/v1/library/resources/organize",
             json={
                 "workspace_id": workspace_id,
                 "resource_id": resource_id,
@@ -325,7 +325,7 @@ def test_nested_finder_group_organization_and_index(tmp_path: Path) -> None:
         # A search hit carries the same filing: the library tree groups a hit
         # where the learner put it, never by the storage path it lives at.
         found = client.post(
-            "/resource/search",
+            "/v1/library/search",
             json={"workspace_id": workspace_id, "query": "Token verification"},
         )
         assert found.status_code == 200, found.text
@@ -897,7 +897,15 @@ def test_data_containers_do_not_become_remote_workspace_coaching(message: str) -
     "VS Code Remote SSH 为什么打不开远程文件？",
 ])
 def test_actual_remote_development_requests_keep_remote_lane(message: str) -> None:
-    assert infer_coaching_scenario(message, default="general") == "remote_workspace"
+    assert (
+        infer_coaching_scenario(
+            message,
+            coach_context={"is_remote_workspace": True},
+            default="general",
+        )
+        == "remote_workspace"
+    )
+    assert infer_coaching_scenario(message, default="general") == "general"
 
 
 def test_concrete_reply_is_not_reframed_by_an_incidental_remote_word() -> None:

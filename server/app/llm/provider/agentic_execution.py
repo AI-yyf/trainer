@@ -100,7 +100,7 @@ def _attach_runtime_skill_guidance(
     skill_guidance = ""
     selected_skills: list[Any] = []
     try:
-        from ...skills.runtime import (
+        from ...features.providers.skills.runtime import (
             build_skill_guidance_block,
             extract_custom_skills,
             runtime_skill_registry,
@@ -146,7 +146,7 @@ def record_selected_skill_usage(
     if not selected_skills:
         return
     try:
-        from ...skills.runtime import record_skill_usage
+        from ...features.providers.skills.runtime import record_skill_usage
 
         record_skill_usage(
             runtime_obj, workspace_id, session_id or "", selected_skills,

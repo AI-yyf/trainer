@@ -17,7 +17,7 @@ from app.api.runtime import (
     _provider_capability_cache_key,
 )
 from app.core.models import CapabilityFlags, ProviderConfig
-from app.db.repository import TrainerRepository
+from app.features.repository import TrainerRepository
 from app.llm.agent_binding import (
     _format_gemini_payload,
     _format_openai_responses_input,

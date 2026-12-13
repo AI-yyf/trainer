@@ -55,8 +55,8 @@ def test_the_card_library_lane_exists_and_needs_a_credential(tmp_path: Path) -> 
     """The lane is a browser route, so an unpaired panel cannot drive it."""
     with build_client(tmp_path) as client:
         response = client.post(
-            "/browser/chat/training/card/library",
-            json={"card_id": "card-1", "action": "start"},
+            "/browser/chat/training/cards",
+            json={"op": "library", "card_id": "card-1", "action": "start"},
         )
         assert response.status_code == 401, response.text
 
@@ -71,9 +71,9 @@ def test_the_card_library_lane_reaches_the_shared_training_route(tmp_path: Path)
     with build_client(tmp_path) as client:
         credential = pair_browser(client, workspace_id)
         response = client.post(
-            "/browser/chat/training/card/library",
+            "/browser/chat/training/cards",
             headers={"Authorization": f"Bearer {credential}"},
-            json={"card_id": "card-that-does-not-exist", "action": "start"},
+            json={"op": "library", "card_id": "card-that-does-not-exist", "action": "start"},
         )
         # The shared training route answered: it knows this card id is unknown.
         assert response.status_code == 404, response.text
@@ -86,9 +86,10 @@ def test_the_card_library_lane_cannot_reach_another_workspace(tmp_path: Path) ->
     with build_client(tmp_path) as client:
         credential = pair_browser(client, workspace_id)
         response = client.post(
-            "/browser/chat/training/card/library",
+            "/browser/chat/training/cards",
             headers={"Authorization": f"Bearer {credential}"},
             json={
+                "op": "library",
                 "card_id": "card-that-does-not-exist",
                 "action": "start",
                 "workspace_id": "workspace-somebody-else",

@@ -91,15 +91,11 @@ export function TeachingSettingsSection({ controller }: { controller: CoachSetti
 interface PreferencesSettingsSectionProps {
   controller: CoachSettingsSheetController;
   onInstallBrowserCapture: () => void;
-  onImportBrowserCookies?: () => void;
-  onOpenBrowserLoginProfile?: () => void;
 }
 
 export function PreferencesSettingsSection({
   controller,
   onInstallBrowserCapture,
-  onImportBrowserCookies,
-  onOpenBrowserLoginProfile,
 }: PreferencesSettingsSectionProps) {
   const {
     nextReviewDue,
@@ -119,7 +115,6 @@ export function PreferencesSettingsSection({
     copy,
     settingsGlobalCopy,
     browserCaptureCopy,
-    browserCookieStatus,
     surfaceAlignmentCopy,
     memoryScope,
     workingSetMode,
@@ -227,9 +222,6 @@ export function PreferencesSettingsSection({
                   compact
                   hideBrowsersLine
                   onInstallBrowserCapture={onInstallBrowserCapture}
-                  browserCookieStatus={browserCookieStatus}
-                  onImportBrowserCookies={onImportBrowserCookies}
-                  onOpenBrowserLoginWindow={onOpenBrowserLoginProfile}
                 />
               </div>
             </div>

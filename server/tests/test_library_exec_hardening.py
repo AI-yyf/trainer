@@ -55,7 +55,7 @@ from app.llm.tool_primitives import (
 )
 from app.llm.tools import ToolContext, build_default_tool_registry
 from app.main import create_app
-from app.resources.browser_cookies import set_active_cookie_vault_dir
+from app.platform.db import set_active_runtime_data_dir as set_active_cookie_vault_dir
 
 PRIMITIVE_MODULE = "app.llm.tool_primitives"
 
@@ -1321,7 +1321,7 @@ def test_project_symbol_lookup_never_reaches_into_sidecar_runtime_state(
 
         # The handler filter has to hold on its own: a stale or externally built index may still
         # carry sidecar paths, so disabling the walk-level skip must not reopen the excerpt lane.
-        monkeypatch.setattr("app.project.symbols._is_sidecar_state_dir", lambda _entry: False)
+        monkeypatch.setattr("app.features.workspace.project.symbols._is_sidecar_state_dir", lambda _entry: False)
         still_refused = asyncio.run(
             registry.invoke(ctx, "project_read", {"action": "symbol", "name": "secret_symbol"})
         )

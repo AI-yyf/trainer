@@ -30,7 +30,7 @@ export async function assertRemoteVerificationFileScope(context: CommandContext,
   }
   const admission = getRuntimeWorkspaceContext(context);
   if (admission.contextId && admission.canonicalProjectPath) {
-    const environment = await context.workspaceGateway.environment();
+    const environment = await context.workspaceGateway.environment(root);
     const canonical = vscode.Uri.parse(environment.canonical_workspace_uri ?? '', true);
     if (canonical.scheme !== 'file' || normalizeRemoteWorkspaceIdentity(root.with({ path: canonical.path }).toString()) !==
         normalizeRemoteWorkspaceIdentity(admission.canonicalProjectPath)) {
@@ -48,7 +48,9 @@ export async function captureRemoteVerificationArtifact(
   if (!scope.contextId || !scope.canonicalProjectPath || !observed || !artifactUri) {
     throw new Error('Remote evidence requires an admitted project and a selected artifact.');
   }
-  const uri = typeof artifactUri === 'string' ? vscode.Uri.parse(artifactUri, true) : artifactUri;
+  const uri = typeof artifactUri === 'string'
+    ? vscode.Uri.parse(artifactUri.includes('://') ? encodeURI(artifactUri).replace(/#/g, '%23').replace(/\?/g, '%3F') : artifactUri, true)
+    : artifactUri;
   const root = vscode.Uri.parse(observed, true);
   if (uri.scheme !== root.scheme || uri.authority !== root.authority || uri.query || uri.fragment) {
     throw new Error('The verification artifact belongs to another remote authority.');
@@ -57,7 +59,7 @@ export async function captureRemoteVerificationArtifact(
   if (!relative || relative === '..' || relative.startsWith('../') || path.posix.isAbsolute(relative)) {
     throw new Error('The verification artifact is outside the current project.');
   }
-  const environment = await context.workspaceGateway.environment();
+  const environment = await context.workspaceGateway.environment(root);
   const canonicalRoot = vscode.Uri.parse(environment.canonical_workspace_uri ?? '', true);
   if (canonicalRoot.scheme !== 'file') throw new Error('The remote canonical directory is unknown.');
   const workspaceUri = normalizeRemoteWorkspaceIdentity(root.with({ path: canonicalRoot.path }).toString());
@@ -85,7 +87,7 @@ export async function finishRemoteVerificationArtifact(
   const observed = resolveWorkspaceUri(context.getHostState().workspace);
   if (!observed) return undefined;
   const root = vscode.Uri.parse(observed, true);
-  const environment = await context.workspaceGateway.environment();
+  const environment = await context.workspaceGateway.environment(root);
   const canonicalRoot = vscode.Uri.parse(environment.canonical_workspace_uri ?? '', true);
   if (canonicalRoot.scheme !== 'file' || normalizeRemoteWorkspaceIdentity(
     root.with({ path: canonicalRoot.path }).toString()) !== captured.workspaceUri) return undefined;

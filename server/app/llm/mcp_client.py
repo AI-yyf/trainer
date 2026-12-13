@@ -20,7 +20,7 @@ Design boundaries:
   Read-only tools are allowed by default (and recorded on the workspace
   operation ledger when an authority exists). Write-class tools go through the
   same permission ladder as Trainer's built-in tools
-  (:class:`~app.workspace.authority.WorkspaceAuthority`), so they stay denied
+  (:class:`~app.features.workspace.authority.WorkspaceAuthority`), so they stay denied
   until the learner's workspace grants the matching level.
 * **Honest failures**: a server that cannot start, crashes, or times out is
   recorded as ``unavailable`` with a diagnostic — never silently dropped.
@@ -233,7 +233,7 @@ def classify_mcp_tool_operation(tool_name: str) -> str:
     treated as a write (``write``). Only explicit view/query verbs
     qualify for Coach's read-only tool surface.
     """
-    from ..workspace.authority import OperationType
+    from ..features.workspace.authority import OperationType
 
     tokens = {token for token in _TOKEN_SPLIT_PATTERN.split(str(tool_name or "").lower()) if token}
     if tokens & _DESTRUCTIVE_TOKENS:
@@ -932,7 +932,7 @@ def _gate_mcp_tool_call(
     arguments: dict[str, Any],
 ) -> dict[str, Any] | None:
     """Authority gate; returns a denial payload or None when allowed."""
-    from ..workspace.authority import OperationType
+    from ..features.workspace.authority import OperationType
 
     runtime = context.runtime
     authority = None

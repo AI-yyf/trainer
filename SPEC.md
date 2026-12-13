@@ -273,7 +273,7 @@ Coach 默认工作在 inspect / annotate。destructive 需用户明确授权 + t
 | 打开 | 只开 canonical Markdown；没有"打开原件"动作；导出也是 md（`text/markdown`） |
 | 旧库迁移 | 先 dry-run 预览（数量 + 备份清单），再一次确认才执行；服务端先写备份清单再删原件；转换失败的资源被标记，原件保留 |
 
-实现：`server/app/resources/canonical.py`（解析与规范化）、`server/app/resources/canonical_store.py`（落盘）、`shared/src/resourceOpen.ts`（只开 md）、`trainer.resource.markdownOnlyMigration`（迁移桥）。
+实现：`server/app/features/library/resources/canonical.py`（解析与规范化）、`server/app/features/library/resources/canonical_store.py`（落盘）、`shared/src/resourceOpen.ts`（只开 md）、`trainer.resource.markdownOnlyMigration`（迁移桥）。
 
 ## 12. 设计原则
 
@@ -308,9 +308,8 @@ context chips / Ask Trainer... / + / Send
 
 | Workflow | 平台 | 覆盖 |
 |----------|------|------|
-| Cross-Platform Verify | ubuntu/macOS/windows ×3 Job | Server(pytest+SSH E2E+ruff+pyright) / UI(check+tests+200 矩阵×2+recovery) / Package(sidecar+companion+VSIX+smoke) |
-| ci | ubuntu | ruff + tsc + build + extension + server tests |
-| Nightly Remote-SSH E2E | ubuntu | SSH 传输 8 步 + integrity + extension + 200 矩阵 + server regression |
+| Cross-Platform Verify (`cross-platform-verify.yml`) | ubuntu/macOS/windows | Server(pytest+ruff+pyright) / UI(check+tests+Playwright E2E) / Package(sidecar+companion+VSIX+smoke) |
+| Release (`release.yml`) | ubuntu/macOS/windows | 全平台 VSIX 构建、产物与溯源核验、SHA-256 校验与 Release 发布 |
 
 ## 15. 禁止事项
 
@@ -329,4 +328,4 @@ context chips / Ask Trainer... / + / Send
 - `AGENTS.md` — 项目结构知识库
 - `README.md` — 构建与验证命令
 - `docs/pr6-extraction-plan.md` — routers.py 拆分测量
-- `docs/remote-ssh-acceptance.md` — 141s 真实验收指南
+- `docs/remote-ssh-acceptance.md` — Remote-SSH 真实验收指南

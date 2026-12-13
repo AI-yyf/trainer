@@ -63,7 +63,7 @@ def _readonly_response(body: bytes, url: str, content_type: str) -> ControlledFe
 def test_pdf_capture_rejects_non_pdf_payloads(tmp_path, monkeypatch) -> None:
     workspace_id = "workspace-capture-not-pdf"
     monkeypatch.setattr(
-        "app.resources.capture.fetch_url",
+        "app.features.library.resources.capture_network.fetch_url",
         lambda url, **kwargs: _readonly_response(b"<html>not a pdf</html>", url, "text/html"),
     )
 
@@ -109,7 +109,7 @@ def test_github_repo_capture_records_repo_url_and_reads_readme(tmp_path, monkeyp
             raise ControlledFetchError("http_status", "URL request returned HTTP 404.")
         return _readonly_response(readme_api_payload, url, "application/json")
 
-    monkeypatch.setattr("app.resources.capture.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.features.library.resources.capture_network.fetch_url", fake_fetch)
 
     with build_client(tmp_path) as client:
         session_id = _start_session(client, workspace_id)
@@ -131,7 +131,7 @@ def test_github_repo_capture_records_repo_url_and_reads_readme(tmp_path, monkeyp
         else:
             assert len(fetched) == 1
         assert payload["name"] == "example-org/session-tools"
-        assert payload["kind"] == "markdown"
+        assert payload["kind"] == ("text" if rate_limited else "markdown")
         assert payload["index_status"] == "indexed"
         assert "trainer-capture:github_repo" in payload["tags"]
         assert f"captured-from:{repo_url}" in payload["tags"]
@@ -147,7 +147,7 @@ def test_github_repo_capture_records_repo_url_and_reads_readme(tmp_path, monkeyp
 def test_github_capture_requires_a_repository_url_but_allows_any_github_url(tmp_path, monkeypatch) -> None:
     workspace_id = "workspace-capture-github-invalid"
     monkeypatch.setattr(
-        "app.resources.capture.fetch_url",
+        "app.features.library.resources.capture_network.fetch_url",
         lambda url, **kwargs: _readonly_response(b"# README\n", url, "text/plain"),
     )
 
@@ -173,7 +173,7 @@ def test_github_rate_limits_are_not_reported_as_missing_readmes(tmp_path, monkey
     def fake_fetch(url: str, **kwargs):
         raise ControlledFetchError("http_status", "URL request returned HTTP 403.")
 
-    monkeypatch.setattr("app.resources.capture.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.features.library.resources.capture_network.fetch_url", fake_fetch)
 
     with build_client(tmp_path) as client:
         session_id = _start_session(client, workspace_id)

@@ -31,7 +31,8 @@ from app.main import create_app
 _REGISTERED = set(ORTHOGONAL_PRIMITIVE_NAMES)
 _FORMAL_TOOLS = [
     "learning_inspect",
-    "learning_action",
+    "save_formal_plan",
+    "manage_learning_task",
     "project_read",
     "library_read",
     "web_fetch",
@@ -119,7 +120,7 @@ def test_synthesis_transition_keeps_only_registered_names(allowed: list[str] | N
 
     _transition_formal_research_to_synthesis(ctx)
 
-    assert ctx.extra["allowed_tool_names"] == ["learning_action"]
+    assert ctx.extra["allowed_tool_names"] == ["save_formal_plan"]
     assert ctx.extra["denied_tool_names"] == ["project_read", "web_fetch", "library_read"]
     assert set(ctx.extra["allowed_tool_names"]) <= _REGISTERED
     assert set(ctx.extra["denied_tool_names"]) <= _REGISTERED
@@ -162,7 +163,7 @@ async def test_legacy_research_names_are_not_registered_tools(tmp_path: Path) ->
         "search_learning_materials",
         "assess_research_evidence",
         "search_resources",
-        "save_formal_plan",
+        "learning_action",
     ):
         assert registry.get(name) is None
 

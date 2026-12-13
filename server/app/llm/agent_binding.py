@@ -19,36 +19,22 @@ import httpx as httpx
 
 from .agent_binding_codecs import (
     ANTHROPIC_API_VERSION,
-    ANTHROPIC_AUTH_HEADER_MARKERS,  # noqa: F401
-    ANTHROPIC_AUTH_MISMATCH_MARKERS,  # noqa: F401
-    ANTHROPIC_DEFAULT_MAX_TOKENS,  # noqa: F401
-    ANTHROPIC_PROTOCOL_MISMATCH_STATUS_CODES,  # noqa: F401
     ANTHROPIC_VISIBLE_REPLY_RETRY_HINT,
     MAX_STREAM_REASONING_CHARS,
     OPENAI_VISIBLE_REPLY_RETRY_HINT,
     _anthropic_image_blocks,  # noqa: F401
     _anthropic_response_indicates_protocol_mismatch,
     _anthropic_visible_retry_payload,
-    _append_anthropic_user_blocks,  # noqa: F401
-    _apply_anthropic_history_cache_breakpoint,  # noqa: F401
-    _call_name_and_args,  # noqa: F401
-    _coerce_to_dict,  # noqa: F401
     _ensure_json_arguments,
-    _extract_openai_tool_calls,  # noqa: F401
     _extract_reasoning_field_text,
     _extract_responses_reasoning_item_text,
-    _finalize_parsed_response,  # noqa: F401
     _format_anthropic_payload,
     _format_gemini_payload,
     _format_openai_messages,
     _format_openai_responses_input,
     _get_field,
-    _iter_image_attachments,  # noqa: F401
     _iter_sse_json_events,
     _iterate_and_close_provider_stream,
-    _last_index_with_role,  # noqa: F401
-    _normalize_openai_chat_tool,  # noqa: F401
-    _openai_chat_visible_text,  # noqa: F401
     _openai_tool_payload,
     _openai_visible_retry_messages,
     _parse_anthropic_response,
@@ -70,6 +56,7 @@ from .agent_loop import AgentProvider, CoachAgentLoop
 from .provider.capability import _allows_keyless_local_provider, _is_loopback_provider_url
 from .provider.context_budget import DEFAULT_COACHING_MAX_OUTPUT_TOKENS, known_output_token_limit
 from .provider.errors import ContextBudgetExhaustedError
+from .provider.pydantic_ai_dispatch import attempt_chat_lane
 from .provider.streaming import (
     STREAM_IDLE_TIMEOUT_SECONDS,
     _iterate_provider_stream_with_cancellation,
@@ -300,26 +287,26 @@ class ProviderAgentBinding:
     # -- protocol dispatch ---------------------------------------------------
 
     async def _call(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> dict[str, Any]:
-        if self._protocol == "anthropic_messages":
-            return await self._anthropic_call(messages, tools)
-        if self._protocol == "openai_responses":
-            return await self._openai_responses_call(messages, tools)
-        if self._protocol == "gemini_generate_content":
-            return await self._gemini_call(messages, tools)
-        return await self._openai_chat_call(messages, tools)
+        from .agent_binding_retry import run_with_transient_retry
+
+        dispatch = {
+            "anthropic_messages": self._anthropic_call,
+            "openai_responses": self._openai_responses_call,
+            "gemini_generate_content": self._gemini_call,
+        }.get(self._protocol, self._openai_chat_call)
+        return await run_with_transient_retry(lambda: dispatch(messages, tools))
 
     async def _call_stream(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
     ) -> AsyncGenerator[dict[str, Any], None]:
-        if self._protocol == "anthropic_messages":
-            stream = self._anthropic_stream(messages, tools)
-        elif self._protocol == "openai_responses":
-            stream = self._openai_responses_stream(messages, tools)
-        elif self._protocol == "gemini_generate_content":
-            stream = self._gemini_stream(messages, tools)
-        else:
-            stream = self._openai_chat_stream(messages, tools)
-        async with aclosing(stream):
+        from .agent_binding_retry import stream_with_transient_retry
+
+        dispatch = {
+            "anthropic_messages": self._anthropic_stream,
+            "openai_responses": self._openai_responses_stream,
+            "gemini_generate_content": self._gemini_stream,
+        }.get(self._protocol, self._openai_chat_stream)
+        async with aclosing(stream_with_transient_retry(lambda: dispatch(messages, tools))) as stream:
             async for event in stream:
                 yield event
 
@@ -958,8 +945,10 @@ class ProviderAgentBinding:
     async def _openai_chat_call(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
     ) -> dict[str, Any]:
-        client = self._provider_service._get_client()  # noqa: SLF001
         formatted = _format_openai_messages(messages, attachments=self._attachments, vision_enabled=self._vision_enabled)
+        if lane_result := await attempt_chat_lane(self, formatted=formatted, tools=tools):
+            return lane_result
+        client = self._provider_service._get_client()  # noqa: SLF001
         kwargs = self._provider_service._apply_request_defaults({  # noqa: SLF001
             "messages": formatted, "temperature": self._temperature,
             "max_tokens": self._max_tokens, **_openai_tool_payload(tools),
@@ -1008,11 +997,13 @@ class ProviderAgentBinding:
         emitted_reasoning, emitted_tool_drafts = False, set()
         tool_call_state: dict[int, dict[str, Any]] = {}
         finish_reason: str | None = None
+        saw_any_chunk = False
         done = [False]
         reasoning_content_parts: list[str] = []
         stream_usage_payload: dict[str, Any] | None = None
 
         async for chunk in _iterate_and_close_provider_stream(stream, finish_seen=lambda d=done: d[0]):
+            saw_any_chunk = True
             if _get_field(chunk, "usage", None) is not None and (cu := _usage_payload(chunk)):
                 stream_usage_payload = cu
             choice = chunk.choices[0] if getattr(chunk, "choices", None) else None
@@ -1113,6 +1104,9 @@ class ProviderAgentBinding:
                 ):
                     yield ev
                 return
+
+        if finish_reason is None and saw_any_chunk and (text_buffer.strip() or tool_calls):
+            raise self._premature_eof_failure(protocol="openai_chat_completions")
 
         yield self._finalize_stream_event(
             raw_response={"choices": [{"message": {

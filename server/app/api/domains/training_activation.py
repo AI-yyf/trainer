@@ -25,18 +25,18 @@ from ...core.workspace_live_identity import live_training_why_this_card
 from ...core.workspace_scope_runtime import (
     apply_live_training_mint_to_card,
 )
-from ...learner_state import learner_memory_snapshot
-from ...llm.provider_service import (
-    ProviderService,
-)
-from ...training.card_generator import (
+from ...features.learning.training.card_generator import (
     CardGenerationProviderFailure,
     CardGenerationService,
     _make_guided_scenario_pack_card,
 )
-from ...training.card_request import message_requests_explicit_training_card
-from ...training.plan_revision import validated_mint_binding
-from ...training.project_checks import project_python_checks
+from ...features.learning.training.card_request import message_requests_explicit_training_card
+from ...features.learning.training.plan_revision import validated_mint_binding
+from ...features.learning.training.project_checks import project_python_checks
+from ...learner_state import learner_memory_snapshot
+from ...llm.provider_service import (
+    ProviderService,
+)
 from .._helpers import (
     SUPPORTED_RESPONSE_LANGUAGES,
     localized_text,

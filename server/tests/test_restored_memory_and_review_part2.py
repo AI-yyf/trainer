@@ -29,9 +29,9 @@ from app.core.models import (
     ReviewQueueAction,
     ReviewQueueItem,
 )
+from app.features.learning.memory.models import WeaknessRecord, utc_now
+from app.features.learning.memory.review_scheduler import visible_review_queue_items
 from app.main import create_app
-from app.memory.models import WeaknessRecord, utc_now
-from app.memory.review_scheduler import visible_review_queue_items
 from tests.client_fixtures import make_app_settings
 
 # ---------------------------------------------------------------------------

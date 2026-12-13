@@ -21,7 +21,8 @@ import process from "node:process";
 
 const ROOT = process.cwd();
 const WEBVIEW_SRC = path.join(ROOT, "extension", "webview", "src");
-const COMMANDS_SRC = path.join(ROOT, "extension", "src", "commands");
+const EXTENSION_SRC = path.join(ROOT, "extension", "src");
+const COMMANDS_SRC = path.join(EXTENSION_SRC, "commands");
 const APP_UI_COPY_PATH = path.join(WEBVIEW_SRC, "lib", "i18n", "appUiCopy.ts");
 const SETTINGS_TEXT_PATH = path.join(WEBVIEW_SRC, "components", "settings", "settingsText.ts");
 const HOST_COMMAND_COPY_PATH = path.join(COMMANDS_SRC, "hostCommandCopy.ts");
@@ -115,27 +116,6 @@ const FLAT_LOCALE_RECORDS = new Set(
     ([file, name]) => `${file}#${name}`,
   ),
 );
-const COPY_TABLES_TO_STRIP = [
-  "ADMISSION_HOST_COPY",
-  "REMOTE_VERIFICATION_SUMMARY_COPY",
-  "COACH_STATUS_BAR_COPY",
-  "EDITOR_SELECTION_COPY",
-  "WORKSPACE_FILE_COPY",
-  // Host tables that live outside the command files, so the host-literal guard
-  // must not mistake their own locale entries for stray hardcoded UI copy.
-  "HOST_COMMAND_COPY",
-  "ADMISSION_AND_REMOTE_HOST_COPY",
-  "RESOURCES_AND_SANDBOX_HOST_COPY",
-  "FILES_AND_EDITOR_HOST_COPY",
-  "BROWSER_SESSION_AND_SHELL_HOST_COPY",
-  "PROVIDER_HOST_COPY",
-  "WORKSPACE_TRUST_COPY",
-  "TRAINING_HOST_COPY",
-  "SESSION_HOST_COPY",
-  "PROVIDER_MEMORY_HOST_COPY",
-  "DEFAULT_BOOTSTRAP_COPY",
-  "SIDECAR_STATUS_COPY",
-];
 
 const REQUIRED_NON_ZH_LOCALES = [
   "en-US",
@@ -308,34 +288,94 @@ function checkScriptIntegrity(tableName, entries) {
 checkScriptIntegrity("appUiCopy", appUiEntries);
 checkScriptIntegrity("settingsText", settingsEntries);
 
-// 3. Verify HOST_COMMAND_COPY completeness, call sites, and script integrity.
-const HOST_COPY_SEGMENTS = [
-  [path.join(COMMANDS_SRC, "hostCopy", "admissionAndRemoteCopy.ts"), "ADMISSION_AND_REMOTE_HOST_COPY"],
-  [path.join(COMMANDS_SRC, "hostCopy", "resourcesAndSandboxCopy.ts"), "RESOURCES_AND_SANDBOX_HOST_COPY"],
-  [path.join(COMMANDS_SRC, "hostCopy", "filesAndEditorCopy.ts"), "FILES_AND_EDITOR_HOST_COPY"],
-  [path.join(COMMANDS_SRC, "hostCopy", "browserSessionAndShellCopy.ts"), "BROWSER_SESSION_AND_SHELL_HOST_COPY"],
-];
+// 3. Verify the `@vscode/l10n` host bundles: one JSON file per trainer
+// language, identical key sets, every value a non-empty string, no cross-script
+// leaks. `extension/src/commands/hostCommandCopy.ts` imports these directly
+// (it cannot use `l10n.t()`, which follows the editor display language rather
+// than the learner's `responseLanguage`), so this gate is the only thing that
+// notices a locale that silently lost or gained a key.
+const HOST_BUNDLE_DIR = path.join(ROOT, "extension", "l10n");
+const HOST_BUNDLE_FILES = new Map([
+  ["en-US", "bundle.l10n.json"],
+  ["zh-CN", "bundle.l10n.zh-cn.json"],
+  ["es-ES", "bundle.l10n.es.json"],
+  ["fr-FR", "bundle.l10n.fr.json"],
+  ["de-DE", "bundle.l10n.de.json"],
+  ["ja-JP", "bundle.l10n.ja.json"],
+  ["ko-KR", "bundle.l10n.ko.json"],
+  ["pt-BR", "bundle.l10n.pt-br.json"],
+]);
 const hostCopyEntries = new Map();
-for (const [segPath, segName] of HOST_COPY_SEGMENTS) {
-  const segRel = path.relative(ROOT, segPath);
-  if (!fs.existsSync(segPath)) {
-    errors.push(`[hostCommandCopy] Missing segment file ${segRel}.`);
+const hostBundleKeys = new Map();
+let hostBundleCount = 0;
+for (const [locale, fileName] of HOST_BUNDLE_FILES) {
+  const bundlePath = path.join(HOST_BUNDLE_DIR, fileName);
+  const rel = path.relative(ROOT, bundlePath);
+  if (!fs.existsSync(bundlePath)) {
+    errors.push(`[hostCommandCopy] Missing bundle ${rel}.`);
     continue;
   }
-  const segEntries = parseLocaleRecord(fs.readFileSync(segPath, "utf8"), segName);
-  if (segEntries.size === 0) {
-    errors.push(`[hostCommandCopy] Failed to parse ${segName} entries in ${segRel}.`);
+  let bundle;
+  try {
+    bundle = JSON.parse(fs.readFileSync(bundlePath, "utf8"));
+  } catch (error) {
+    errors.push(`[hostCommandCopy] Could not parse ${rel}: ${error.message}`);
     continue;
   }
-  for (const [k, v] of segEntries.entries()) {
-    if (hostCopyEntries.has(k)) {
-      errors.push(`[hostCommandCopy] Duplicate key ${JSON.stringify(k)} in ${segName}.`);
+  if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) {
+    errors.push(`[hostCommandCopy] ${rel} is not a key → string object.`);
+    continue;
+  }
+  hostBundleCount += 1;
+  const keys = new Set();
+  hostBundleKeys.set(locale, keys);
+  for (const [key, value] of Object.entries(bundle)) {
+    keys.add(key);
+    if (typeof value !== "string") {
+      errors.push(`[hostCommandCopy] Non-string value for key ${JSON.stringify(key)} in ${rel}.`);
+      continue;
     }
-    hostCopyEntries.set(k, v);
+    let locales = hostCopyEntries.get(key);
+    if (!locales) {
+      locales = new Map();
+      hostCopyEntries.set(key, locales);
+    }
+    locales.set(locale, value);
   }
 }
+if (hostBundleCount !== HOST_BUNDLE_FILES.size) {
+  errors.push(
+    `[hostCommandCopy] Parsed ${hostBundleCount}/${HOST_BUNDLE_FILES.size} bundles.`,
+  );
+}
 if (hostCopyEntries.size === 0) {
-  errors.push("[hostCommandCopy] Failed to parse HOST_COMMAND_COPY entries.");
+  errors.push("[hostCommandCopy] Failed to parse any host bundle entries.");
+}
+// A key that only exists outside en-US would never reach a learner: the loader
+// types every bundle against the English one, and en-US is the fallback.
+const referenceKeys = hostBundleKeys.get("en-US");
+if (referenceKeys) {
+  for (const [locale, keys] of hostBundleKeys.entries()) {
+    if (locale === "en-US") continue;
+    for (const key of keys) {
+      if (!referenceKeys.has(key)) {
+        errors.push(
+          `[hostCommandCopy] Key ${JSON.stringify(key)} exists in ${locale} but not in bundle.l10n.json.`,
+        );
+      }
+    }
+  }
+}
+// A bundle file on disk that the loader never imports is dead weight, and a new
+// language added without teaching this gate about it would ship unverified.
+for (const fileName of fs.existsSync(HOST_BUNDLE_DIR) ? fs.readdirSync(HOST_BUNDLE_DIR) : []) {
+  if (!/^bundle\.l10n(\.[\w-]+)?\.json$/.test(fileName)) continue;
+  if (![...HOST_BUNDLE_FILES.values()].includes(fileName)) {
+    errors.push(
+      `[hostCommandCopy] Unregistered bundle ${path.join("extension", "l10n", fileName)}: ` +
+        `add it to HOST_BUNDLE_FILES or delete it.`,
+    );
+  }
 }
 const allLocales = ["zh-CN", ...REQUIRED_NON_ZH_LOCALES];
 for (const [key, locales] of hostCopyEntries.entries()) {
@@ -376,9 +416,11 @@ for (const [file, name] of KEY_TO_LOCALE_TABLES) {
 
 const checkedHostKeys = new Set();
 const hostKeyTokenRe = new RegExp(strLit, "g");
-const hostCopySegmentsDir = path.join(COMMANDS_SRC, "hostCopy") + path.sep;
-for (const file of walkTsFiles(COMMANDS_SRC)) {
-  if (file === HOST_COMMAND_COPY_PATH || file.startsWith(hostCopySegmentsDir)) continue;
+// Every host call site, not just the ones under `commands/`: the registry, the
+// workbench panels, the workspace gateway and the provider store all render
+// host copy too, and a key that only exists there used to be invisible.
+for (const file of walkTsFiles(EXTENSION_SRC)) {
+  if (file === HOST_COMMAND_COPY_PATH) continue;
   const rel = path.relative(ROOT, file);
   const src = fs.readFileSync(file, "utf8");
   const idxRe = /\bhostCommandCopy\s*\(/g;

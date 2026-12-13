@@ -62,17 +62,17 @@ from app.core.models import (
     UserProfile,
     utc_now,
 )
-from app.db.repository import TrainerRepository
-from app.goal.service import detect_goal_candidate
+from app.features.learning.goal.service import detect_goal_candidate
+from app.features.learning.memory import derive_review_budget, review_refusal_signal
+from app.features.learning.memory.models import MemorySnapshot, PreferenceRecord
+from app.features.learning.memory.review_scheduler import ReviewScheduler
+from app.features.learning.memory.service import MemoryService, StructuredMemoryService
+from app.features.learning.memory.snapshot_derivation import CoachingAdaptation
+from app.features.learning.pedagogy.turn_decision import TurnFacts, decide_turn
+from app.features.learning.training.evidence import recall_rating_for
+from app.features.learning.training.fsrs_scheduler import FSRSTrainerCardScheduler, TrainingRating
+from app.features.repository import TrainerRepository
 from app.main import create_app
-from app.memory.models import MemorySnapshot, PreferenceRecord
-from app.memory.proactive_review import derive_review_budget, review_refusal_signal
-from app.memory.review_scheduler import ReviewScheduler
-from app.memory.service import MemoryService, StructuredMemoryService
-from app.memory.snapshot_derivation import CoachingAdaptation
-from app.pedagogy.turn_decision import TurnFacts, decide_turn
-from app.training.evidence import recall_rating_for
-from app.training.fsrs_scheduler import FSRSTrainerCardScheduler, TrainingRating
 from tests.client_fixtures import make_app_settings
 
 # ---------------------------------------------------------------------------
@@ -924,6 +924,8 @@ def test_turn_decision_honors_the_budget_but_not_explicit_review() -> None:
     explicit = decide_turn(
         TurnFacts(
             message="Review me now, please.",
+            requested_intent="review",
+            intent_source="explicit",
             needs_review=True,
             due_review_count=8,
             intervention_allowed=False,
@@ -935,8 +937,8 @@ def test_turn_decision_honors_the_budget_but_not_explicit_review() -> None:
 
 
 def test_scheduler_caps_due_items_for_long_absence_and_refusal() -> None:
-    from app.memory.models import MemorySnapshot as LaneMemorySnapshot
-    from app.memory.models import WeaknessRecord
+    from app.features.learning.memory.models import MemorySnapshot as LaneMemorySnapshot
+    from app.features.learning.memory.models import WeaknessRecord
 
     scheduler = ReviewScheduler()
     weaknesses = [
@@ -1713,7 +1715,7 @@ def test_fsrs_due_and_interval_advance_across_simulated_days(monkeypatch: pytest
 def test_memory_utc_now_resets_monotonic_latch_when_test_clock_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.memory.models import utc_now as memory_utc_now
+    from app.features.learning.memory.models import utc_now as memory_utc_now
 
     monkeypatch.setenv("TRAINER_TEST_NOW", "2099-01-01T00:00:00Z")
     future = memory_utc_now()
@@ -1734,7 +1736,7 @@ def contains_chinese(value: str) -> bool:
 
 
 def test_workspace_language_keeps_memory_copy_in_zh_cn_even_when_summary_is_english() -> None:
-    database_path = Path(".tmp-test/memory-language-context.db")
+    database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-language-context.db"
     if database_path.exists():
         database_path.unlink()
 
@@ -1761,7 +1763,7 @@ def test_workspace_language_keeps_memory_copy_in_zh_cn_even_when_summary_is_engl
 
 
 def test_workspace_language_keeps_review_rhythm_in_en_us_even_when_turn_context_is_chinese() -> None:
-    database_path = Path(".tmp-test/memory-language-review-rhythm-en.db")
+    database_path = Path(__import__("os").environ["TRAINER_DATA_DIR"]) / ".tmp-test/memory-language-review-rhythm-en.db"
     if database_path.exists():
         database_path.unlink()
 
@@ -1800,7 +1802,7 @@ def test_workspace_language_keeps_review_rhythm_in_en_us_even_when_turn_context_
 
 def test_generic_plan_next_after_localizes_for_chinese_workspace() -> None:
     from app.core.models import LearningPlan
-    from app.memory.snapshot_builder import (
+    from app.features.learning.memory.snapshot_builder import (
         _GENERIC_NEXT_AFTER_CURRENT_EN,
         _GENERIC_NEXT_AFTER_CURRENT_ZH,
         _localize_plan_runtime_next_after,

@@ -19,7 +19,6 @@ objects; nothing here asserts on source text or code shape):
   * server/tests/test_coach_language_alignment.py
   * server/tests/test_harness_retrieval.py
   * server/tests/test_stage1_rethinkfun_truth_and_proxy.py
-  * server/tests/test_teaching_quality.py
   * server/tests/test_rethinkfun_teaching_prompt.py
   * server/tests/test_attached_material_prompt.py
   * server/tests/test_language_short_answer.py
@@ -73,7 +72,24 @@ from app.core.models import (
     WorkspaceUnderstandingSnapshot,
 )
 from app.core.workspace_scope_runtime import PLAN_RUNTIME_KEY
-from app.db.repository import TrainerRepository
+from app.features.learning.memory.proactive_review import (
+    DAILY_PROACTIVE_BUDGET,
+    MIN_NUDGE_SPACING_MINUTES,
+    derive_review_budget,
+    evaluate_proactive_opportunity,
+    record_proactive_nudge,
+)
+from app.features.learning.memory.service import MemoryService
+from app.features.learning.pedagogy import PedagogyService
+from app.features.learning.pedagogy.coach_orientation import (
+    build_coach_orientation_from_snapshot,
+    derive_coach_orientation,
+    normalize_coach_orientation,
+)
+from app.features.library.resources.service import ResourceService
+from app.features.providers.skills.registry import SkillRegistry
+from app.features.providers.skills.runtime import build_skill_guidance_block, select_active_skills
+from app.features.repository import TrainerRepository
 from app.llm.agent_binding import ProviderAgentBinding
 from app.llm.harness import DEFAULT_CONTEXT_WINDOW_TOKENS
 from app.llm.image_generation import sanitize_generated_svg
@@ -88,25 +104,6 @@ from app.llm.provider.thinking import clamp_wire_thinking_budget
 from app.llm.provider_service import ProviderService
 from app.llm.tools import ToolContext, _handle_search_resources, _retrieval_plan, _trim_hit_text
 from app.llm.vision_challenge import build_vision_challenge
-from app.memory.proactive_review import (
-    DAILY_PROACTIVE_BUDGET,
-    MIN_NUDGE_SPACING_MINUTES,
-    derive_review_budget,
-    evaluate_proactive_opportunity,
-    record_proactive_nudge,
-)
-from app.memory.service import MemoryService
-from app.pedagogy import PedagogyService
-from app.pedagogy.coach_orientation import (
-    build_coach_orientation_from_snapshot,
-    derive_coach_orientation,
-    normalize_coach_orientation,
-)
-from app.pedagogy.quality import MIN_SAMPLE, evaluate_teaching_quality
-from app.resources.service import ResourceService
-from app.skills.registry import SkillRegistry
-from app.skills.runtime import build_skill_guidance_block, select_active_skills
-from app.training.attempt_store import AttemptStore
 from tests.client_fixtures import build_client
 
 # ---------------------------------------------------------------------------
@@ -299,114 +296,60 @@ class PedagogyServiceTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
-def test_infer_coaching_scenario_prefers_debug_loop_over_bug_substring() -> None:
+@pytest.mark.parametrize(
+    ("current_file", "coach_context", "expected_scenario"),
+    [
+        (None, {"scenario": "debug_loop"}, "debug_loop"),
+        (None, {"scenario": "function_guidance"}, "function_guidance"),
+        (None, {"is_remote_workspace": True}, "remote_workspace"),
+        ({"is_remote_workspace": True}, None, "remote_workspace"),
+        ({"diagnostics": ["E501 line too long"]}, None, "review"),
+        (None, {"scenario": "project_adaptation"}, "project_adaptation"),
+        (None, {"scenario": "principle"}, "principle"),
+        (None, {"scenario": "idea_implementation"}, "idea_implementation"),
+    ],
+)
+def test_infer_coaching_scenario_uses_structured_context_only(
+    current_file: dict[str, object] | None,
+    coach_context: dict[str, object] | None,
+    expected_scenario: str,
+) -> None:
     assert (
         infer_coaching_scenario(
-            "Now teach me the smallest VS Code debug loop.",
+            "Help me think through this step.",
+            current_file=current_file,
+            coach_context=coach_context,
             default="general",
         )
-        == "debug_loop"
+        == expected_scenario
     )
 
 
-def test_infer_coaching_scenario_recognizes_function_signature_navigation_language() -> None:
-    assert (
-        infer_coaching_scenario(
-            "Now teach me how to inspect a function signature and jump to definition.",
-            default="general",
-        )
-        == "function_guidance"
-    )
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Now teach me the smallest VS Code debug loop.",
+        "请帮我复盘这个报错",
+        "把这个现有项目改造一下",
+        "我想提炼一个设计文档问题：为什么这么做？",
+        "VS Code 远程工作区 ssh 容器怎么连？",
+        "この関数をデバッグしてください",
+        "디버그 루프를 알려주세요",
+        "Explica esta función antes de cambiarla",
+        "Explique cette fonction avant de la modifier",
+        "Erkläre mir diese Funktion vor dem Bearbeiten",
+        "Explique esta função antes de editar",
+    ],
+)
+def test_infer_coaching_scenario_never_hijacks_natural_language_across_locales(message: str) -> None:
+    assert infer_coaching_scenario(message, default="general") == "general"
 
 
-def test_infer_coaching_scenario_recognizes_unfamiliar_function_before_editing() -> None:
-    assert (
-        infer_coaching_scenario(
-            "This is an unfamiliar TypeScript function. Help me understand its contract before I edit it.",
-            default="general",
-        )
-        == "function_guidance"
-    )
-
-
-def test_infer_coaching_scenario_recognizes_remote_workspace_chinese() -> None:
-    assert (
-        infer_coaching_scenario(
-            "\u5148\u6559\u6211\u600e\u4e48\u5224\u65ad VS Code \u8fdc\u7a0b\u5de5\u4f5c\u533a\u8fb9\u754c\uff0c"
-            "\u518d\u7ed9\u6211\u4e00\u4e2a\u5f88\u5c0f\u7684\u9a8c\u8bc1\u52a8\u4f5c\u3002",
-            default="general",
-        )
-        == "remote_workspace"
-    )
-
-
-def test_infer_coaching_scenario_recognizes_vs_code_remote_workflows_phrase() -> None:
-    assert (
-        infer_coaching_scenario(
-            "I want to learn VS Code remote workflows first, then verify my understanding with one tiny real step.",
-            default="general",
-        )
-        == "remote_workspace"
-    )
-
-
-def test_infer_coaching_scenario_recognizes_review_in_chinese() -> None:
-    assert infer_coaching_scenario("请帮我复盘这个报错", default="general") == "review"
-
-
-def test_infer_coaching_scenario_recognizes_project_adaptation_in_chinese() -> None:
-    assert infer_coaching_scenario("把这个现有项目改造一下", default="general") == "project_adaptation"
-    assert infer_coaching_scenario("把一个现有项目改成我真正想要的样子", default="general") == "project_adaptation"
-
-
-def test_infer_coaching_scenario_routes_direct_resource_doc_question_to_principle() -> None:
-    assert (
-        infer_coaching_scenario(
-            "我刚导入了一份设计文档。请直接告诉我 Resources 视图的 first viewport promise，以及它绝不能变成什么。",
-            default="general",
-        )
-        == "principle"
-    )
-
-
-def test_infer_coaching_scenario_recognizes_idea_implementation_in_chinese() -> None:
-    assert (
-        infer_coaching_scenario(
-            "我有一个 AI idea，想把它落地成一个最小可验证的原型。",
-            default="general",
-        )
-        == "idea_implementation"
-    )
-
-
-def test_infer_coaching_scenario_keeps_concrete_chinese_idea_out_of_plan() -> None:
-    assert (
-        infer_coaching_scenario(
-            "\u6211\u6709\u4e00\u4e2a AI idea\uff0c\u60f3\u628a\u5b83\u843d\u5730\u6210\u4e00\u4e2a\u6700\u5c0f\u53ef\u9a8c\u8bc1\u7684\u539f\u578b\u3002"
-            "\u5148\u522b\u5c55\u5f00\u6210\u603b\u8ba1\u5212\uff0c\u5148\u966a\u6211\u538b\u51fa\u7b2c\u4e00\u6761\u6700\u5c0f\u5207\u7247\u3002",
-            default="general",
-        )
-        == "idea_implementation"
-    )
-
-
-def test_infer_coaching_scenario_keeps_chinese_writing_help_out_of_plan() -> None:
-    assert (
-        infer_coaching_scenario(
-            "\u5e2e\u6211\u6da6\u8272\u4e00\u6bb5\u4e2d\u6587\u9879\u76ee\u8fdb\u5c55\u66f4\u65b0\u3002"
-            "\u5148\u53ea\u6539\u8fd9\u4e00\u4e2a\u6bb5\u843d\uff0c\u4e0d\u8981\u628a\u5b83\u53d8\u6210\u5b8c\u6574\u5b66\u4e60\u8ba1\u5212\u3002",
-            default="general",
-        )
-        == "general"
-    )
-
-
-def test_infer_learner_signal_recognizes_blocked_in_chinese() -> None:
-    assert infer_learner_signal("我卡住了，搞不定") == "blocked"
-
-
-def test_infer_learner_signal_recognizes_curious_in_chinese() -> None:
-    assert infer_learner_signal("我想试试这个原理") == "curious"
+def test_infer_learner_signal_uses_structured_context_and_diagnostics_only() -> None:
+    assert infer_learner_signal("我卡住了，搞不定") == "steady"
+    assert infer_learner_signal("我想试试这个原理") == "steady"
+    assert infer_learner_signal("help", coach_context={"learner_signal": "curious"}) == "curious"
+    assert infer_learner_signal("help", current_file={"diagnostics": ["NameError: x"]}) == "blocked"
 
 
 # ---------------------------------------------------------------------------
@@ -1181,7 +1124,7 @@ def test_coach_system_prompt_carries_deep_explanation_contract() -> None:
     assert "Constraints Before Formalism" in prompt
     assert "hollow filler" in prompt
 
-    from app.skills.builtin import BUILTIN_TUTOR_SKILLS
+    from app.features.providers.skills.builtin import BUILTIN_TUTOR_SKILLS
 
     teaching_skill = next(item for item in BUILTIN_TUTOR_SKILLS if "$teaching" in item.get("aliases", []))
     body = teaching_skill["body"]
@@ -1193,7 +1136,7 @@ def test_coach_system_prompt_carries_deep_explanation_contract() -> None:
 def test_applied_is_evidence_driven_not_name_substring(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
-    from app.skills.runtime import record_skill_usage
+    from app.features.providers.skills.runtime import record_skill_usage
 
     registry = SkillRegistry(tmp_path / "skills")
     highlights: list[str] = []
@@ -1247,7 +1190,7 @@ def test_applied_is_evidence_driven_not_name_substring(tmp_path: Path) -> None:
 def test_action_skill_applied_requires_declared_tool_execution(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
-    from app.skills.runtime import SelectedSkill, record_skill_usage
+    from app.features.providers.skills.runtime import SelectedSkill, record_skill_usage
 
     registry = SkillRegistry(tmp_path / "skills")
     registry.register(
@@ -1548,8 +1491,8 @@ def test_verify_mode_keeps_only_verification_ready_hits() -> None:
 
 
 def test_resource_service_exposes_cache_evidence(tmp_path: Path) -> None:
-    from app.memory.semantic import SemanticMemory
-    from app.resources.ingest import IngestService
+    from app.features.learning.memory.semantic import SemanticMemory
+    from app.features.library.resources.ingest import IngestService
 
     repository = TrainerRepository(tmp_path / "harness.db")
     service = ResourceService(
@@ -1674,7 +1617,7 @@ def test_rethinkfun_deep_lecture_grants_generous_output_token_budget() -> None:
 
 def test_single_composer_truth_and_note_triggers_cover_all_eight_languages() -> None:
     from app.api.router_support import _message_requests_single_composer_truth_or_note
-    from app.memory.turn_memory import message_requests_lecture_note_save
+    from app.features.learning.memory.turn_memory import message_requests_lecture_note_save
 
     truth_queries = [
         "给我看我的完整学习路线和掌握进度依据",
@@ -1741,162 +1684,6 @@ def test_streamable_prefix_does_not_stall_on_fenced_code_blocks() -> None:
     assert "```python" in emitted
     assert "def check():" in emitted
     assert "内部推演" not in emitted
-
-
-# ---------------------------------------------------------------------------
-# Restored from test_teaching_quality.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
-
-
-HASH = "a" * 64
-
-
-CITATION = {
-    "resource_id": "resource-1",
-    "resource_version_id": "version-1",
-    "resource_content_hash": HASH,
-    "resource_location": {"page": 2, "anchor_id": "¶p2.1@120"},
-}
-
-
-def _seed(
-    store: AttemptStore,
-    workspace_id: str,
-    *,
-    card_id: str,
-    result: str,
-    assistance_level: str = "independent",
-    transfer: bool = False,
-    citation: bool = False,
-) -> str:
-    attempt = store.start_attempt(
-        workspace_id=workspace_id,
-        card_id=card_id,
-        file_path="main.py",
-        file_hash=HASH,
-        assistance_level=assistance_level,
-    )
-    kwargs = dict(CITATION) if citation else {}
-    store.record_evidence(
-        attempt_id=attempt["attempt_id"],
-        artifact_hash=attempt.get("file_hash") or HASH,
-        result=result,
-        trust_level="self_reported",
-        transfer_metadata={"source_workspace": "project-a", "target": "project-b"}
-        if transfer
-        else None,
-        **kwargs,
-    )
-    return attempt["attempt_id"]
-
-
-def test_empty_workspace_reports_insufficient_never_zero(tmp_path: Path) -> None:
-    store = AttemptStore(tmp_path / "q.db")
-    report = evaluate_teaching_quality(store, "ws-empty")
-    payload = report.as_payload()
-    assert payload["overall"] is None
-    assert payload["measured_dimensions"] == 0
-    for dimension in payload["dimensions"]:
-        assert dimension["score"] is None
-        assert dimension["status"] == "insufficient_evidence"
-
-
-def test_five_dimensions_measured_from_real_evidence(tmp_path: Path) -> None:
-    store = AttemptStore(tmp_path / "q.db")
-    workspace = "ws-quality"
-    # 4 independent passes with full citations.
-    for index in range(4):
-        _seed(store, workspace, card_id=f"card-i{index}", result="passed", citation=True)
-    # 2 assisted outcomes: one passed, one failed (hint effectiveness 0.5).
-    _seed(store, workspace, card_id="card-a1", result="passed", assistance_level="guided", citation=True)
-    _seed(store, workspace, card_id="card-a2", result="failed", assistance_level="guided")
-    # 3 transfer-marked outcomes: 2 passed, 1 failed (transfer 2/3).
-    _seed(store, workspace, card_id="card-t1", result="passed", transfer=True, citation=True)
-    _seed(store, workspace, card_id="card-t2", result="passed", transfer=True, citation=True)
-    _seed(store, workspace, card_id="card-t3", result="failed", transfer=True)
-
-    report = evaluate_teaching_quality(store, workspace)
-    dims = {dimension["key"]: dimension for dimension in report.as_payload()["dimensions"]}
-
-    # 9 known-assistance attempts (6 passed independent / 9 known-assistance -> 0.667; failed card-t3 does not count as solved)
-    assert dims["independent_solving"]["sample_size"] == 9
-    assert dims["independent_solving"]["score"] == round(6 / 9, 3)
-
-    # Assisted: 2 samples; one passed → 0.5 (>= MIN_SAMPLE? 2 < 3 → insufficient)
-    assert MIN_SAMPLE == 3
-    assert dims["hint_effectiveness"]["status"] == "insufficient_evidence"
-
-    # Transfer: 3 samples; 2 passed → 0.667
-    assert dims["transfer"]["score"] == round(2 / 3, 3)
-
-    # Citations: passed+cited evidence = 7 cited passed? cited evidence count:
-    # 4 independent + 1 assisted + 2 transfer = 7 cited, all passed → 1.0
-    assert dims["citation_completeness"]["score"] == 1.0
-
-    # Difficulty: pass rate = passed(7)/current(9) ≈ 0.778 → adapted, high score
-    assert dims["difficulty_fit"]["evidence"]["read"] == "adapted"
-    assert dims["difficulty_fit"]["score"] == 1.0
-
-    payload = report.as_payload()
-    assert payload["measured_dimensions"] >= 4
-    assert payload["overall"] is not None
-    assert any("human" in line for line in payload["limitations"])
-
-
-def test_hint_effectiveness_measured_once_sample_is_enough(tmp_path: Path) -> None:
-    store = AttemptStore(tmp_path / "q.db")
-    workspace = "ws-hints"
-    for index in range(3):
-        _seed(store, workspace, card_id=f"card-a{index}", result="passed", assistance_level="guided")
-    for index in range(3):
-        _seed(store, workspace, card_id=f"card-i{index}", result="passed")
-    dims = {
-        dimension["key"]: dimension
-        for dimension in evaluate_teaching_quality(store, workspace).as_payload()["dimensions"]
-    }
-    assert dims["hint_effectiveness"]["score"] == 1.0
-    assert dims["hint_effectiveness"]["evidence"]["assisted_evidence"] == 3
-
-
-class _StubEvidenceStore:
-    def __init__(self, evidence: list[dict]) -> None:
-        self._evidence = evidence
-
-    def list_attempts(self, *, workspace_id: str) -> list[dict]:
-        return [{"attempt_id": f"a{index}"} for index in range(len(self._evidence))]
-
-    def list_evidence(self, attempt_id: str) -> list[dict]:
-        return [self._evidence[int(attempt_id[1:])]]
-
-
-def test_missing_assistance_is_unknown_not_independent() -> None:
-    evidence = [
-        {"evidence_id": "e-independent", "result": "passed", "is_current": True, "assistance_level": "independent"},
-        {"evidence_id": "e-guided-pass", "result": "passed", "is_current": True, "assistance_level": "guided"},
-        {"evidence_id": "e-guided-fail", "result": "failed", "is_current": True, "assistance_level": "guided"},
-        # Legacy/partial record: the field is absent. It must not be counted
-        # as an independent success or as a guided hint outcome.
-        {"evidence_id": "e-unknown", "result": "passed", "is_current": True},
-    ]
-    dims = {
-        dimension["key"]: dimension
-        for dimension in evaluate_teaching_quality(_StubEvidenceStore(evidence), "ws-unknown-assistance").as_payload()[
-            "dimensions"
-        ]
-    }
-
-    independent = dims["independent_solving"]
-    assert independent["sample_size"] == 3
-    assert independent["score"] == round(1 / 3, 3)
-    assert independent["evidence"]["independent_evidence"] == 1
-    assert independent["evidence"]["known_assistance_evidence"] == 3
-    assert independent["evidence"]["unknown_assistance_evidence"] == 1
-    assert independent["evidence"]["current_evidence"] == 4
-
-    hints = dims["hint_effectiveness"]
-    assert hints["evidence"]["assisted_evidence"] == 2
-    assert hints["evidence"]["unknown_assistance_evidence"] == 1
-    assert hints["score"] is None  # 2 known assisted samples < MIN_SAMPLE
 
 
 # ---------------------------------------------------------------------------

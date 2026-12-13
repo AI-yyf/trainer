@@ -18,7 +18,7 @@ from pathlib import Path
 
 from app.api.runtime import TrainerRuntime
 from app.core.models import TrainingCardCandidateSnapshot
-from app.training.attempt_store import AttemptStore
+from app.features.learning.training.attempt_store import AttemptStore
 from tests.client_fixtures import build_client
 from tests.client_fixtures import runtime_of as _runtime
 

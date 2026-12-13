@@ -49,12 +49,6 @@
   margin-bottom: var(--space-2);
 }
 
-.artifact-card__detail-note {
-  font-size: var(--trainer-font-3xs);
-  color: var(--fg-muted);
-  margin-top: var(--space-1);
-}
-
 /* Grounding downgrade note on a next-step card (DESIGN.md §2.5): the note stays
    visible on the card, warning-toned, above the action. The badge itself rides
    the action surface (slim bar / compact next action) so one downgrade never

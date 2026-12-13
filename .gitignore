@@ -82,8 +82,9 @@ server/.qdrant/
 !.vscode/launch.json
 tmp-*.png
 
-# Built platform binaries — produced per-target by CI release builds
+# Built platform binaries & mirrored sidecar bundle — produced per-target / on build
 extension/bundled/bin/
+extension/bundled/server/
 
 # One-off CI artifacts and local tool state (never ship these)
 /ci_logs/

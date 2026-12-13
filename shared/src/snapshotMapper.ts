@@ -1,33 +1,17 @@
 import { normalizeAssistanceLevel } from "./assistanceLevel";
 import { normalizeCoachOrientationRecord } from "./coachOrientationGovernance";
 import { sanitizeErrorSurfaceText } from "./errorSurfaceSanitizer";
+import { mapTeachingDecisionFromSnapshot } from "./teachingDecisionMapper";
 import {
-  normalizeCoachAnswerMode,
-  normalizeTeachingStyle,
-  normalizeUserRelationshipMaturity,
-  type ActiveThread,
-  type ActiveWorkbenchView,  type BootstrapData,
-  type CapabilityFlags,
-  type CapabilityGrowthEvent,
-  type CapabilityProfileEntry,
-  type CoachingAdaptationProfile,
-  type CoachingState,
-  type CoachOrientationView,
-  type CoachFocusView,
-  type CoachTurnSummary,
-  type ComposerLanguage,
-  type ConversationArtifact,
-  type ConversationMessage,
-  type CrossDomainCapabilityOverview,
-  type FirstLookSummary,
-  type GoalActivity,
-  type GoalSession,
-  type GlobalMemoryProjection,
-  type GlobalUserProfile,
-  type ImplementationGuide,
-  type LatestTokenUsage,
-  type PersonalMemoryItem,
-  type PersonalMemoryKind,
+  normalizeCoachAnswerMode, normalizeTeachingStyle, normalizeUserRelationshipMaturity,
+  type ActiveThread, type ActiveWorkbenchView, type BootstrapData,
+  type CapabilityFlags, type CapabilityGrowthEvent, type CapabilityProfileEntry,
+  type CoachingAdaptationProfile, type CoachingState, type CoachOrientationView,
+  type CoachFocusView, type CoachTurnSummary, type ComposerLanguage,
+  type ConversationArtifact, type ConversationMessage, type CrossDomainCapabilityOverview,
+  type FirstLookSummary, type GoalActivity, type GoalSession,
+  type GlobalMemoryProjection, type GlobalUserProfile, type ImplementationGuide,
+  type LatestTokenUsage, type PersonalMemoryItem, type PersonalMemoryKind,
   type PersonalMemoryProvenance,
   type PersonalMemoryStatus,
   type PlanRuntimeReviewPoint,
@@ -2984,6 +2968,10 @@ export function mapCanonicalSidecarSnapshotToBootstrapData(
   const activeTabLabel = formatTabDisplayLabel(options.activeTab);
   const researchBriefs = mapResearchBriefCatalog(memory?.asset_catalog ?? memory?.assetCatalog);
   const sandboxPreview = mapSandboxPreview(memory?.sandbox_preview ?? memory?.sandboxPreview);
+  const sandboxStateRaw = asRecord(memory?.sandbox_state ?? memory?.sandboxState);
+  const sandboxCapabilitySummary =
+    asRecord(sandboxStateRaw?.capability_summary ?? sandboxStateRaw?.capabilitySummary) ??
+    asRecord(memory?.capability_summary ?? memory?.capabilitySummary);
   const authoritySource = options.previewMode ? "browser_preview" : "browser_sidepanel";
   const authorityReason = options.previewMode
     ? "browser_preview"
@@ -3001,10 +2989,15 @@ export function mapCanonicalSidecarSnapshotToBootstrapData(
   const hasGoalField = Boolean(record && hasOwn(record, "goal"));
   const normalizedGoal = hasGoalField ? normalizeGoalSession(record?.goal) : baseline.goal;
 
+  const teachingDecision = mapTeachingDecisionFromSnapshot(
+    record?.teaching_decision ?? record?.teachingDecision,
+    baseline.teachingDecision,
+  );
   return {
     ...baseline,
     ...(hasGoalField ? { goal: normalizedGoal } : {}),
     ...(latestTokenUsage ? { latestTokenUsage } : {}),
+    ...(teachingDecision ? { teachingDecision } : {}),
     sessionHistoryRestored: options.previewMode ? baseline.sessionHistoryRestored : rawMessages.length > 0,
     workspaceName,
     sessionLabel: asString(record?.session_id ?? record?.sessionId) ?? baseline.sessionLabel,
@@ -3105,6 +3098,7 @@ export function mapCanonicalSidecarSnapshotToBootstrapData(
         rootPath: sandboxRoot,
         sandboxRootPath: sandboxRoot,
         activeWorkspaceRoot: sandboxRoot,
+        ...(sandboxCapabilitySummary ? { capabilitySummary: sandboxCapabilitySummary } : {}),
         authority: {
           authoritySource,
           authorityMode: "trainer_sandbox",

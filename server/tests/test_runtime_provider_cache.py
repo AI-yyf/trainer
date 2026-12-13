@@ -12,14 +12,14 @@ from app.core.models import (
     ProviderConfig,
     ProviderTestResponse,
 )
-from app.db.repository import TrainerRepository
-from app.evaluator.service import EvaluatorService
+from app.features.learning.memory.service import MemoryService
+from app.features.learning.pedagogy.service import PedagogyService
+from app.features.learning.plan.service import PlannerService
+from app.features.learning.training.specs import SpecService
+from app.features.library.resources.service import ResourceService
+from app.features.repository import TrainerRepository
+from app.features.verify.service import EvaluatorService
 from app.llm.provider_service import ProviderService
-from app.memory.service import MemoryService
-from app.pedagogy.service import PedagogyService
-from app.planner.service import PlannerService
-from app.resources.service import ResourceService
-from app.training.specs import SpecService
 
 
 class _DummyResourceService(ResourceService):

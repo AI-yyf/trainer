@@ -467,11 +467,11 @@ async def test_default_agent_step_timeout_stays_within_interactive_budget() -> N
     assert loop.first_step_timeout == CoachAgentLoop.DEFAULT_FIRST_STEP_TIMEOUT_SECONDS
     assert loop._step_timeout_for(0) == CoachAgentLoop.DEFAULT_FIRST_STEP_TIMEOUT_SECONDS
     assert loop._step_timeout_for(1) == CoachAgentLoop.DEFAULT_STEP_TIMEOUT_SECONDS
-    assert loop.max_steps == CoachAgentLoop.SAFETY_MAX_STEPS
+    assert loop.max_steps == CoachAgentLoop.DEFAULT_MAX_STEPS
     assert CoachAgentLoop.SAFETY_MAX_STEPS >= 100
-    assert CoachAgentLoop.DEFAULT_MAX_STEPS == CoachAgentLoop.SAFETY_MAX_STEPS
-    assert CoachAgentLoop.LIBRARY_MAX_STEPS == CoachAgentLoop.SAFETY_MAX_STEPS
-    assert CoachAgentLoop.PLAN_MAX_STEPS == CoachAgentLoop.SAFETY_MAX_STEPS
+    assert CoachAgentLoop.DEFAULT_MAX_STEPS == 24
+    assert CoachAgentLoop.LIBRARY_MAX_STEPS == 32
+    assert CoachAgentLoop.PLAN_MAX_STEPS == 24
 
 
 def test_agent_step_timeouts_are_configurable_and_bounded() -> None:
@@ -552,10 +552,12 @@ async def test_agent_stream_error_redacts_provider_exception_details() -> None:
     assert "raw upstream payload" not in error["detail"]
 
 
-def test_agent_loop_run_methods_match_bundled_security_semantics() -> None:
+def test_agent_loop_run_methods_match_bundled_security_semantics(
+    staged_bundled_server_root: Path,
+) -> None:
     repo_root = Path(__file__).resolve().parents[2]
     source = repo_root / "server" / "app" / "llm" / "agent_loop.py"
-    bundled = repo_root / "extension" / "bundled" / "server" / "app" / "llm" / "agent_loop.py"
+    bundled = staged_bundled_server_root / "app" / "llm" / "agent_loop.py"
 
     def method_dump(path: Path, method_name: str) -> str:
         tree = ast.parse(path.read_text(encoding="utf-8-sig"))
@@ -1713,8 +1715,8 @@ def test_tool_schema_never_exposes_generate_training_card_for_chat() -> None:
     )
     assert "generate_training_card" not in hidden
     assert "generate_training_card" not in visible
-    assert "record_learning_note" not in hidden
-    assert "record_learning_note" not in visible
+    assert "learning_action" not in hidden
+    assert "learning_action" not in visible
 
 
 
@@ -1811,10 +1813,10 @@ def test_tool_schema_for_anthropic_shape() -> None:
 
 
 async def test_generate_training_card_tool_requires_explicit_ask(tmp_path) -> None:
-    from app.db.repository import TrainerRepository
-    from app.memory.service import MemoryService
-    from app.training.card_generator import CardGenerationService
-    from app.training.card_router import CardRouterService
+    from app.features.learning.memory.service import MemoryService
+    from app.features.learning.training.card_generator import CardGenerationService
+    from app.features.learning.training.card_router import CardRouterService
+    from app.features.repository import TrainerRepository
 
     registry = build_default_tool_registry()
     repository = TrainerRepository(tmp_path / "trainer-tool-card-implicit.db")
@@ -1888,9 +1890,14 @@ async def test_agent_loop_never_exposes_generate_training_card_from_chat() -> No
     loop = CoachAgentLoop(provider=provider, registry=registry, context=context, max_steps=1)
     await loop.run([{"role": "user", "content": "Create a training card for query normalization."}])
     names = _tool_schema_names(captured_tools)
-    assert "record_learning_note" not in names
     assert "generate_training_card" not in names
-    assert "save_formal_plan" not in names
+    assert "learning_action" not in names
+    denied_note = await registry.invoke(context, "record_learning_note", {"note": "x"})
+    assert denied_note["ok"] is False
+    denied_plan = await registry.invoke(
+        context, "save_formal_plan", {"title": "T", "summary": "S", "stages": []}
+    )
+    assert denied_plan["ok"] is False
 
 
 
@@ -2860,13 +2867,10 @@ async def test_nonofficial_anthropic_stream_uses_openai_stream_fallback_for_visi
     openai_client = MagicMock()
 
     async def _chunk_iter() -> AsyncIterator[Any]:
-        for piece in ("Open", "AI"):
-            chunk = MagicMock()
-            delta = MagicMock()
-            delta.content = piece
-            delta.tool_calls = []
-            choice = MagicMock()
-            choice.delta = delta
+        for idx, piece in enumerate(("Open", "AI")):
+            chunk, delta, choice = MagicMock(), MagicMock(), MagicMock()
+            delta.content, delta.tool_calls = piece, []
+            choice.delta, choice.finish_reason = delta, ("stop" if idx == 1 else None)
             chunk.choices = [choice]
             yield chunk
 
@@ -3707,13 +3711,10 @@ async def test_openai_chat_stream_emits_delta_and_final() -> None:
     binding = ProviderAgentBinding(provider_service=service, protocol="openai_chat_completions")
 
     async def _chunk_iter():
-        for piece in ("<th", "ink>hidden</think>Hello", " world"):
-            chunk = MagicMock()
-            delta = MagicMock()
-            delta.content = piece
-            delta.tool_calls = []
-            choice = MagicMock()
-            choice.delta = delta
+        for idx, piece in enumerate(("<th", "ink>hidden</think>Hello", " world")):
+            chunk, delta, choice = MagicMock(), MagicMock(), MagicMock()
+            delta.content, delta.tool_calls = piece, []
+            choice.delta, choice.finish_reason = delta, ("stop" if idx == 2 else None)
             chunk.choices = [choice]
             yield chunk
 

@@ -126,8 +126,7 @@ Trainer がまとめた講義ノート、PDF 論文、Web クリップ、プロ�
 **Chrome・Edge・Arc・Brave・Opera・Vivaldi** 対応の**ブラウザ拡張＆サイドパネル**と連携：
 
 - **ブラウザのサイドパネルでそのまま質問**：arXiv 論文や公式ドキュメント、GitHub リポジトリを読みながら、VS Code プロジェクトと同期した状態で Trainer に質問できます。
-- **ワンクリックでライブラリ保存**：Web 記事、選択範囲、PDF を 1 クリックで保存。
-- **ログインが必要なサイトもスムーズ**：Trainer 内で直接ログインするか、現在のサイトのログイン状態を 1 クリック同期。
+- **ワンクリックでライブラリ保存（Cookie アクセスなし）**：Web 記事、選択範囲、PDF を 1 クリックで保存。サイトの Cookie を読み取ったり同期したりすることはありません。
 - **一度入れれば、あとはずっと自動更新**：設定から固定フォルダ `~/.trainer/browser-capture` を一度読み込むだけで、今後の Trainer アップグレード時にブラウザ拡張も自動で同期・更新されます。
 
 <div align="center">
@@ -139,7 +138,7 @@ Trainer がまとめた講義ノート、PDF 論文、Web クリップ、プロ�
     </td>
     <td align="center" width="46%" valign="middle">
       <img src="assets/screenshots/ja-JP/browser-capture.png" alt="ブラウザ拡張ポップアップ" width="280" />
-      <br /><sub><strong>ブラウザポップアップ</strong> — サイドパネル起動、ページ／PDF 保存、ログイン同期を 1 クリックで。</sub>
+      <br /><sub><strong>ブラウザポップアップ</strong> — サイドパネル起動やページ／PDF 保存を 1 クリックで。</sub>
     </td>
   </tr>
 </table>
@@ -194,9 +193,9 @@ Trainer がまとめた講義ノート、PDF 論文、Web クリップ、プロ�
 
 ## プライバシーとセキュリティ
 
-- **コードリポジトリは厳格に読み取り専用**：Trainer は指導と検証のために読むだけで、ソースコードを書き換えたり隠しフォルダを置いたりしません。
-- **API キーは OS キーチェーンに保管**：VS Code のネイティブ `SecretStorage` のみに保存され、プロジェクトやノート、ログには一切書き出しません。
-- **OS サンドボックスで守られた学習環境**：学習ライブラリ内の実行は OS カーネルレベルのサンドボックス下で動作します。
+- **コードリポジトリは厳格に読み取り専用**：Trainer は指導と検証のために読むだけで、一時ディレクトリ内で検証を実行します（macOS `sandbox-exec`・Linux `bwrap` ではカーネルレベルの読み取り専用保護を適用、Windows ではカーネル保護なしの一時コピー分離として正直に報告）。ソースコードを書き換えたり隠しフォルダを置いたりしません。
+- **API キーを安全に保護（Cookie 読み取りなし）**：API キーは VS Code の `SecretStorage` に保存し、平文でディスクに書き出しません。ブラウザの Cookie を読み取ったり保存・同期したりすることはありません。
+- **OS サンドボックスで守られた学習環境**：学習ライブラリ内のコマンド実行は macOS（`sandbox-exec`）と Linux（`bwrap`）でカーネルサンドボックス下に制限され、カーネルサンドボックスのない Windows では fail-closed（`echo` 以外は無効）になります。
 - **デフォルトでテレメトリ完全オフ**：明示的に有効化しない限り無効。ソースコードやパス、プロンプトは一切送信されません。
 - **ロックインなし**：ノートや資料はすべて `~/TrainerLibrary` 内の標準ファイルとして自分の手元に残ります。
 
@@ -209,7 +208,7 @@ Trainer がまとめた講義ノート、PDF 論文、Web クリップ、プロ�
 git clone https://github.com/AI-yyf/trainer.git
 cd trainer
 npm install && npm --prefix extension install && npm --prefix extension/webview install
-python3 -m venv server/.venv && server/.venv/bin/pip install -r server/requirements.txt
+uv sync --project server --frozen --extra dev --python 3.12
 npm run build && npm run verify
 ```
 

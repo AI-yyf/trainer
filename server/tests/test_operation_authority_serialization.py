@@ -29,8 +29,8 @@ from pathlib import Path
 import pytest
 
 from app.core.models import SandboxDeleteRequest, SandboxWriteRequest
-from app.sandbox.service import SandboxService
-from app.workspace.authority import PermissionLevel, make_local_carrier_authority
+from app.features.library.sandbox.service import SandboxService
+from app.features.workspace.authority import PermissionLevel, make_local_carrier_authority
 
 # How long a window waits for an overlap it expects to be possible. The broken
 # shape enters within microseconds, so this only has to outlast scheduling

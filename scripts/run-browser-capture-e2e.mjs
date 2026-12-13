@@ -519,7 +519,7 @@ async function main() {
     });
     const compact = await measurePopup();
     assert(compact.width <= 280 && !compact.overflow, `Unexpected popup geometry: ${JSON.stringify(compact)}`);
-    assert(compact.actions.join(",") === "open-trainer,capture-page,import-cookies", `Unexpected default actions: ${compact.actions}`);
+    assert(compact.actions.join(",") === "open-trainer,capture-page", `Unexpected default actions: ${compact.actions}`);
     assert(compact.openIconHeight === 16 && compact.openTarget >= 30, "Narrowing the popup must preserve the Open Trainer icon and button heights");
     assert(compact.unlabeled === 0, "The collapsed popup has an unlabeled button");
     const more = popup.locator("#more-toggle");
@@ -527,7 +527,7 @@ async function main() {
     await more.press("Enter");
     await popup.locator("#panel-action-toggle").waitFor({ state: "visible" });
     const expanded = await measurePopup();
-    assert(expanded.actions.includes("import-cookies") && !expanded.overflow && expanded.unlabeled === 0, "Expanded options are inaccessible");
+    assert(!expanded.overflow && expanded.unlabeled === 0, "Expanded options are inaccessible");
     assert(await popup.locator("#revoke").isVisible(), "A paired browser must offer revocation in More options");
     await more.press("Escape");
     assert(await more.getAttribute("aria-expanded") === "false" && !await popup.locator("#more-options").isVisible(), "Escape must collapse More options");

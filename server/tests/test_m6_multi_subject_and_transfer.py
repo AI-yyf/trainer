@@ -14,9 +14,9 @@ from fastapi.testclient import TestClient
 
 from app.api.runtime import TrainerRuntime
 from app.core.models import CapabilityFlags, ProviderConfig, TrainingCardCandidateSnapshot
+from app.features.workspace.provisioning import ProjectProvisioningConflictError
 from app.llm.provider_service import ProviderService
 from app.llm.tools import ToolContext, _handle_verify_practice_current_file
-from app.workspace.provisioning import ProjectProvisioningConflictError
 from tests.client_fixtures import build_client
 
 

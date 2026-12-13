@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 /**
  * The library must never drop the last copy of a resource.
@@ -30,7 +31,10 @@ function functionBody(source, name) {
   return source.slice(start, next);
 }
 
-const STORE = "server/app/resources/canonical_store.py";
+// `canonical_store.py` is now a re-export facade: the guarded deletion helpers live in
+// `canonical_resolve.py` and the readability probe in `canonical_metadata.py`.
+const STORE = "server/app/features/library/resources/canonical_resolve.py";
+const METADATA = "server/app/features/library/resources/canonical_metadata.py";
 
 test("the migration drops legacy originals only behind a readable canonical document", () => {
   const source = readSource(STORE);
@@ -64,19 +68,34 @@ test("the inline upload copy follows the same rule", () => {
 });
 
 test("a readable canonical document is more than a named path", () => {
-  const source = readSource(STORE);
+  const source = readSource(METADATA);
   const helper = functionBody(source, "has_readable_markdown");
   assert.ok(helper.includes("st_size > 0"), "an empty document must not stand behind the originals");
 });
 
-test("the shipped sidecar carries the same guard", () => {
-  // The real product runs the bundled copy, not the source tree: the guard
-  // has to hold in both.
-  const bundled = readSource("extension/bundled/server/app/resources/canonical_store.py");
-  const chokepoint = functionBody(bundled, "remove_originals_behind_markdown");
-  assert.ok(chokepoint.includes("has_readable_markdown"));
-  assert.ok(chokepoint.indexOf("has_readable_markdown") < chokepoint.indexOf("unlink"));
-  const inline = functionBody(bundled, "discard_managed_inline_source");
-  assert.ok(inline.includes("has_readable_markdown"));
-  assert.ok(inline.indexOf("has_readable_markdown") < inline.indexOf("unlink"));
+test("the shipped sidecar carries the same guard", async () => {
+  // Build the staged sidecar copy on demand so clean checkouts verify the
+  // exact packaging mirror without tracking extension/bundled/server in Git.
+  const os = require("node:os");
+  const { bundleSidecar } = await import(
+    pathToFileURL(path.join(repoRoot, "extension/scripts/bundle-sidecar.mjs")).href
+  );
+  const stagingRoot = fs.mkdtempSync(path.join(os.tmpdir(), "trainer-guard-"));
+  try {
+    const extensionDir = path.join(stagingRoot, "extension");
+    fs.mkdirSync(extensionDir, { recursive: true });
+    await bundleSidecar({ extensionDir, repoRoot });
+    const bundled = fs.readFileSync(
+      path.join(extensionDir, "bundled/server/app/features/library/resources/canonical_resolve.py"),
+      "utf8",
+    );
+    const chokepoint = functionBody(bundled, "remove_originals_behind_markdown");
+    assert.ok(chokepoint.includes("has_readable_markdown"));
+    assert.ok(chokepoint.indexOf("has_readable_markdown") < chokepoint.indexOf("unlink"));
+    const inline = functionBody(bundled, "discard_managed_inline_source");
+    assert.ok(inline.includes("has_readable_markdown"));
+    assert.ok(inline.indexOf("has_readable_markdown") < inline.indexOf("unlink"));
+  } finally {
+    fs.rmSync(stagingRoot, { recursive: true, force: true });
+  }
 });

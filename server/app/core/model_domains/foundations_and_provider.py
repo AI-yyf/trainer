@@ -899,7 +899,7 @@ class ResourceRecord(BaseModel):
     page_count: int | None = None
     slide_count: int | None = None
     # Trainer Library bookkeeping: workspace-relative POSIX paths of downloaded
-    # copies of this resource's source (see ``app.resources.library``). Empty
+    # copies of this resource's source (see ``app.features.library.resources.library``). Empty
     # for captures that were never downloaded into a library folder; kept in
     # sync by library folder renames and trash moves.
     library_paths: list[str] = Field(default_factory=list)

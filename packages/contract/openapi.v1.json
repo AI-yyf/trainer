@@ -1,0 +1,2732 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Trainer Sidecar API",
+    "version": "1.6.7"
+  },
+  "paths": {
+    "/v1/coach/health": {
+      "get": {
+        "tags": [
+          "coach"
+        ],
+        "summary": "Coach Health",
+        "operationId": "coach_health_v1_coach_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoachHealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/coach/sessions": {
+      "get": {
+        "tags": [
+          "coach"
+        ],
+        "summary": "List Coach Sessions",
+        "operationId": "list_coach_sessions_v1_coach_sessions_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoachSessionsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/learning/plan": {
+      "get": {
+        "tags": [
+          "learning"
+        ],
+        "summary": "Get Learning Plan",
+        "operationId": "get_learning_plan_v1_learning_plan_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearningPlanSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/learning/reviews": {
+      "get": {
+        "tags": [
+          "learning"
+        ],
+        "summary": "Get Due Reviews",
+        "operationId": "get_due_reviews_v1_learning_reviews_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearningReviewQueueResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/learning/memory": {
+      "get": {
+        "tags": [
+          "learning"
+        ],
+        "summary": "Get Isolated Memory",
+        "operationId": "get_isolated_memory_v1_learning_memory_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearningMemoryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/resources": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "List Library Resources",
+        "operationId": "list_library_resources_v1_library_resources_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryResourcesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/search": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Search Library",
+        "operationId": "search_library_v1_library_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrarySearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/trash": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Trash",
+        "operationId": "library_trash_v1_library_trash_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceTrashResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/groups": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Groups",
+        "operationId": "library_groups_v1_library_groups_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryGroupsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Create Group",
+        "operationId": "library_create_group_v1_library_groups_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Library Create Group V1 Library Groups Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Trash Group",
+        "operationId": "library_trash_group_v1_library_groups_delete",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Library Trash Group V1 Library Groups Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/groups/rename": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Rename Group",
+        "operationId": "library_rename_group_v1_library_groups_rename_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Library Rename Group V1 Library Groups Rename Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/resources/delete": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Delete Resource",
+        "operationId": "library_delete_resource_v1_library_resources_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Library Delete Resource V1 Library Resources Delete Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/resources/restore": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Restore Resource",
+        "operationId": "library_restore_resource_v1_library_resources_restore_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceRestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Library Restore Resource V1 Library Resources Restore Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/resources/organize": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Organize Resource",
+        "operationId": "library_organize_resource_v1_library_resources_organize_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceOrganizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceRecord"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/resources/export": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Export Resource",
+        "operationId": "library_export_resource_v1_library_resources_export_get",
+        "parameters": [
+          {
+            "name": "resource_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Resource Id"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "markdown",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/export/render": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Export Render",
+        "operationId": "library_export_render_v1_library_export_render_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/organization/cancel": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Organization Cancel",
+        "operationId": "library_organization_cancel_v1_library_organization_cancel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Library Organization Cancel V1 Library Organization Cancel Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/migration/markdown-only": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Markdown Only Migration",
+        "operationId": "library_markdown_only_migration_v1_library_migration_markdown_only_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Library Markdown Only Migration V1 Library Migration Markdown Only Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/canonicalize/analyze": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Canonicalize Analyze",
+        "operationId": "library_canonicalize_analyze_v1_library_canonicalize_analyze_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceCanonicalizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Library Canonicalize Analyze V1 Library Canonicalize Analyze Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/canonicalize/materialize": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Library Canonicalize Materialize",
+        "operationId": "library_canonicalize_materialize_v1_library_canonicalize_materialize_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceCanonicalizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Library Canonicalize Materialize V1 Library Canonicalize Materialize Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/verify/capabilities": {
+      "get": {
+        "tags": [
+          "verify"
+        ],
+        "summary": "Verify Capabilities",
+        "operationId": "verify_capabilities_v1_verify_capabilities_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyCapabilityResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/roots": {
+      "get": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "List Workspace Roots",
+        "operationId": "list_workspace_roots_v1_workspace_roots_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceRootsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/browser-bridge/status": {
+      "get": {
+        "tags": [
+          "browser_bridge"
+        ],
+        "summary": "Browser Bridge Status",
+        "operationId": "browser_bridge_status_v1_browser_bridge_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserBridgeStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BrowserBridgeStatusResponse": {
+        "properties": {
+          "paired": {
+            "type": "boolean",
+            "title": "Paired",
+            "default": false
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          }
+        },
+        "type": "object",
+        "title": "BrowserBridgeStatusResponse",
+        "description": "Pairing state of the browser bridge for the focused workspace.\n\nOnly runtime facts are reported. Whether a build still ships a cookie vault or a\nheadless browser is a property of the source tree, not of this response."
+      },
+      "CoachHealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "ok"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "canonical_tool_count": {
+            "type": "integer",
+            "title": "Canonical Tool Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "canonical_tool_count"
+        ],
+        "title": "CoachHealthResponse"
+      },
+      "CoachSessionSummary": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "workspace_name": {
+            "type": "string",
+            "title": "Workspace Name",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "default": ""
+          },
+          "message_count": {
+            "type": "integer",
+            "title": "Message Count",
+            "default": 0
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "workspace_id"
+        ],
+        "title": "CoachSessionSummary",
+        "description": "One stored coaching session, projected from the real session-list summarizer."
+      },
+      "CoachSessionsResponse": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/CoachSessionSummary"
+            },
+            "type": "array",
+            "title": "Sessions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id"
+        ],
+        "title": "CoachSessionsResponse"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "LearningMemoryResponse": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "memory_scope": {
+            "type": "string",
+            "title": "Memory Scope",
+            "default": "personal"
+          },
+          "isolated": {
+            "type": "boolean",
+            "title": "Isolated",
+            "default": false
+          },
+          "workspace_memory": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Workspace Memory"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id"
+        ],
+        "title": "LearningMemoryResponse"
+      },
+      "LearningPlanSummary": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "active_plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Plan Id"
+          },
+          "goal": {
+            "type": "string",
+            "title": "Goal",
+            "default": ""
+          },
+          "milestone_count": {
+            "type": "integer",
+            "title": "Milestone Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id"
+        ],
+        "title": "LearningPlanSummary"
+      },
+      "LearningReviewItem": {
+        "properties": {
+          "concept": {
+            "type": "string",
+            "title": "Concept"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity"
+          },
+          "surface_mode": {
+            "type": "string",
+            "title": "Surface Mode"
+          },
+          "task_hint": {
+            "type": "string",
+            "title": "Task Hint",
+            "default": ""
+          },
+          "focus_area": {
+            "type": "string",
+            "title": "Focus Area",
+            "default": ""
+          },
+          "interval_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Days"
+          },
+          "evidence_basis": {
+            "type": "string",
+            "title": "Evidence Basis"
+          }
+        },
+        "type": "object",
+        "required": [
+          "concept",
+          "reason",
+          "source",
+          "severity",
+          "surface_mode",
+          "evidence_basis"
+        ],
+        "title": "LearningReviewItem",
+        "description": "One due review, projected 1:1 from the FSRS-backed ``ReviewQueueItem``."
+      },
+      "LearningReviewQueueResponse": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "due_count": {
+            "type": "integer",
+            "title": "Due Count",
+            "default": 0
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LearningReviewItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id"
+        ],
+        "title": "LearningReviewQueueResponse"
+      },
+      "LibraryGroupNode": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "workspace_path": {
+            "type": "string",
+            "title": "Workspace Path",
+            "default": ""
+          },
+          "resource_count": {
+            "type": "integer",
+            "title": "Resource Count",
+            "default": 0
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryGroupNode"
+            },
+            "type": "array",
+            "title": "Children"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "name"
+        ],
+        "title": "LibraryGroupNode",
+        "description": "One real folder in the Trainer Library group tree.\n\n``path`` is relative to the library management root (``Trainer Library``),\n``workspace_path`` is relative to the workspace root."
+      },
+      "LibraryGroupsResponse": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "managed_root": {
+            "type": "string",
+            "title": "Managed Root",
+            "default": ""
+          },
+          "exists": {
+            "type": "boolean",
+            "title": "Exists",
+            "default": false
+          },
+          "trash_root": {
+            "type": "string",
+            "title": "Trash Root",
+            "default": ""
+          },
+          "total_resource_count": {
+            "type": "integer",
+            "title": "Total Resource Count",
+            "default": 0
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryGroupNode"
+            },
+            "type": "array",
+            "title": "Groups"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id"
+        ],
+        "title": "LibraryGroupsResponse",
+        "description": "The real-folder group tree under the library management root."
+      },
+      "LibraryResourceItem": {
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "default": "markdown"
+          },
+          "index_status": {
+            "type": "string",
+            "title": "Index Status",
+            "default": "pending"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_id",
+          "workspace_id",
+          "name"
+        ],
+        "title": "LibraryResourceItem"
+      },
+      "LibraryResourcesResponse": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryResourceItem"
+            },
+            "type": "array",
+            "title": "Resources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id"
+        ],
+        "title": "LibraryResourcesResponse"
+      },
+      "LibrarySearchHit": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          },
+          "trust_score": {
+            "type": "number",
+            "title": "Trust Score",
+            "default": 0.0
+          },
+          "location": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Location"
+          },
+          "can_inject_training_card": {
+            "type": "boolean",
+            "title": "Can Inject Training Card",
+            "default": false
+          },
+          "rank_score": {
+            "type": "number",
+            "title": "Rank Score",
+            "default": 0.0
+          },
+          "rank_reasons": {
+            "items": {},
+            "type": "array",
+            "title": "Rank Reasons"
+          },
+          "matched_fields": {
+            "items": {},
+            "type": "array",
+            "title": "Matched Fields"
+          },
+          "updated_at": {
+            "title": "Updated At"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": ""
+          },
+          "source_type": {
+            "type": "string",
+            "title": "Source Type",
+            "default": ""
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "default": ""
+          },
+          "trust_state": {
+            "type": "string",
+            "title": "Trust State",
+            "default": ""
+          },
+          "freshness": {
+            "type": "string",
+            "title": "Freshness",
+            "default": ""
+          },
+          "file_type": {
+            "type": "string",
+            "title": "File Type",
+            "default": ""
+          },
+          "project_scope": {
+            "type": "string",
+            "title": "Project Scope",
+            "default": ""
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id",
+            "default": ""
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id",
+            "default": ""
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "default": ""
+          },
+          "index_state": {
+            "type": "string",
+            "title": "Index State",
+            "default": ""
+          },
+          "citation_id": {
+            "type": "string",
+            "title": "Citation Id",
+            "default": ""
+          },
+          "preview_tier": {
+            "type": "string",
+            "title": "Preview Tier",
+            "default": ""
+          },
+          "preview_kind": {
+            "type": "string",
+            "title": "Preview Kind",
+            "default": ""
+          },
+          "match_summary": {
+            "type": "string",
+            "title": "Match Summary",
+            "default": ""
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          },
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hash"
+          },
+          "collection_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Path"
+          },
+          "collection_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Root"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "resource_id"
+        ],
+        "title": "LibrarySearchHit",
+        "description": "One hit, projected 1:1 from what the search index and serializer produce.\n\nFields the serializer coerces (``str``/``float``/``bool``) are typed precisely; the\nthree it passes through untouched (``location``, ``rank_reasons``,\n``matched_fields``, ``updated_at``) stay permissive so the converged route can never\nreject a hit the legacy route would have returned."
+      },
+      "LibrarySearchResponse": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "default": 0
+          },
+          "ranking_strategy": {
+            "type": "string",
+            "title": "Ranking Strategy",
+            "default": "lexical_first"
+          },
+          "filters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Filters"
+          },
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/LibrarySearchHit"
+            },
+            "type": "array",
+            "title": "Hits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id",
+          "query"
+        ],
+        "title": "LibrarySearchResponse"
+      },
+      "ResourceCanonicalizeRequest": {
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          },
+          "resource_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Resource Ids"
+          }
+        },
+        "type": "object",
+        "title": "ResourceCanonicalizeRequest",
+        "description": "Batch canonical-document stages for imported library resources."
+      },
+      "ResourceDeleteRequest": {
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_id"
+        ],
+        "title": "ResourceDeleteRequest"
+      },
+      "ResourceOrganizeRequest": {
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "rename",
+              "set_tags",
+              "set_group"
+            ],
+            "title": "Action"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_id",
+          "action"
+        ],
+        "title": "ResourceOrganizeRequest",
+        "description": "User-driven library organization for one already-registered resource.\n\nThe actions reuse the existing resource record structure (name, tags,\ncollection_path/collection_root) — no second organizational model is\nintroduced."
+      },
+      "ResourceRecord": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "pdf",
+              "epub",
+              "docx",
+              "pptx",
+              "html",
+              "image",
+              "text",
+              "markdown",
+              "code",
+              "url",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags"
+          },
+          "capture_provenance_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Capture Provenance Tags"
+          },
+          "source_items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Source Items"
+          },
+          "content_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Language"
+          },
+          "collection_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Path"
+          },
+          "collection_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Root"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "default": ""
+          },
+          "parse_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "parsed",
+              "failed"
+            ],
+            "title": "Parse Status",
+            "default": "pending"
+          },
+          "index_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "indexed",
+              "failed"
+            ],
+            "title": "Index Status",
+            "default": "pending"
+          },
+          "source_type": {
+            "type": "string",
+            "title": "Source Type",
+            "default": ""
+          },
+          "canonical_source": {
+            "type": "string",
+            "title": "Canonical Source",
+            "default": ""
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "source_declaration": {
+            "$ref": "#/components/schemas/SourceIntakeDeclaration"
+          },
+          "source_governance": {
+            "$ref": "#/components/schemas/SourceIntakeGovernance"
+          },
+          "trust_score": {
+            "type": "number",
+            "title": "Trust Score",
+            "default": 0.0
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "stale",
+              "unknown"
+            ],
+            "title": "Freshness",
+            "default": "unknown"
+          },
+          "duplicate_key": {
+            "type": "string",
+            "title": "Duplicate Key",
+            "default": ""
+          },
+          "quality_flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Quality Flags"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "knowledge_fragments": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Knowledge Fragments"
+          },
+          "sandbox_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox Path"
+          },
+          "sandbox_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox Origin"
+          },
+          "sandbox_synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox Synced At"
+          },
+          "sandbox_dirty": {
+            "type": "boolean",
+            "title": "Sandbox Dirty",
+            "default": false
+          },
+          "extracted_artifact_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted Artifact Path"
+          },
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hash"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          },
+          "indexed_source_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexed Source Hash"
+          },
+          "canonical_markdown_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Markdown Path"
+          },
+          "canonical_original_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Original Path"
+          },
+          "parser": {
+            "type": "string",
+            "title": "Parser",
+            "default": ""
+          },
+          "parser_version": {
+            "type": "string",
+            "title": "Parser Version",
+            "default": ""
+          },
+          "page_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Count"
+          },
+          "slide_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slide Count"
+          },
+          "library_paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Library Paths"
+          },
+          "trust_state": {
+            "type": "string",
+            "enum": [
+              "trusted",
+              "unknown",
+              "stale",
+              "untrusted"
+            ],
+            "title": "Trust State",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "source",
+          "trust_state"
+        ],
+        "title": "ResourceRecord"
+      },
+      "ResourceRestoreRequest": {
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_id"
+        ],
+        "title": "ResourceRestoreRequest"
+      },
+      "ResourceSearchRequest": {
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          },
+          "query": {
+            "type": "string",
+            "title": "Query",
+            "default": ""
+          },
+          "top_k": {
+            "type": "integer",
+            "title": "Top K",
+            "default": 10
+          },
+          "semantic_rerank": {
+            "type": "boolean",
+            "title": "Semantic Rerank",
+            "default": false
+          },
+          "provider_rerank": {
+            "type": "boolean",
+            "title": "Provider Rerank",
+            "default": false
+          },
+          "project_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Scope"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "workspace_only": {
+            "type": "boolean",
+            "title": "Workspace Only",
+            "default": false
+          },
+          "trust_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trust State"
+          },
+          "file_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Type"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "index_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index State"
+          }
+        },
+        "type": "object",
+        "title": "ResourceSearchRequest"
+      },
+      "ResourceTrashItem": {
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "collection_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Path"
+          },
+          "deleted_at": {
+            "type": "string",
+            "title": "Deleted At"
+          },
+          "recoverable": {
+            "type": "boolean",
+            "title": "Recoverable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_id",
+          "title",
+          "deleted_at",
+          "recoverable"
+        ],
+        "title": "ResourceTrashItem",
+        "description": "Minimal, display-safe projection of a deleted resource."
+      },
+      "ResourceTrashResponse": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ResourceTrashItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id"
+        ],
+        "title": "ResourceTrashResponse"
+      },
+      "SourceIntakeDeclaration": {
+        "properties": {
+          "license_expression": {
+            "type": "string",
+            "title": "License Expression",
+            "default": ""
+          },
+          "license_evidence_uri": {
+            "type": "string",
+            "title": "License Evidence Uri",
+            "default": ""
+          },
+          "maintenance_updated_at": {
+            "type": "string",
+            "title": "Maintenance Updated At",
+            "default": ""
+          },
+          "maintenance_evidence_uri": {
+            "type": "string",
+            "title": "Maintenance Evidence Uri",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "SourceIntakeDeclaration",
+        "description": "Unverified source metadata supplied during resource intake.\n\nDeclarations are preserved for a reviewer but never make a source eligible\nfor commercial reuse by themselves. The derived governance record below\ndistinguishes declarations from evidence observed in the imported content."
+      },
+      "SourceIntakeGovernance": {
+        "properties": {
+          "policy_version": {
+            "type": "string",
+            "title": "Policy Version",
+            "default": "source-intake-v1"
+          },
+          "assessed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessed At"
+          },
+          "source_provenance_status": {
+            "type": "string",
+            "title": "Source Provenance Status",
+            "default": "unknown"
+          },
+          "license_status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "declared",
+              "observed"
+            ],
+            "title": "License Status",
+            "default": "unknown"
+          },
+          "license_expression": {
+            "type": "string",
+            "title": "License Expression",
+            "default": ""
+          },
+          "license_evidence_kind": {
+            "type": "string",
+            "enum": [
+              "none",
+              "user_declaration",
+              "source_spdx"
+            ],
+            "title": "License Evidence Kind",
+            "default": "none"
+          },
+          "license_evidence_source": {
+            "type": "string",
+            "title": "License Evidence Source",
+            "default": ""
+          },
+          "license_evidence_excerpt": {
+            "type": "string",
+            "title": "License Evidence Excerpt",
+            "default": ""
+          },
+          "maintenance_status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "declared",
+              "reported_recent",
+              "reported_stale"
+            ],
+            "title": "Maintenance Status",
+            "default": "unknown"
+          },
+          "maintenance_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maintenance Updated At"
+          },
+          "maintenance_evidence_kind": {
+            "type": "string",
+            "enum": [
+              "none",
+              "user_declaration",
+              "source_last_updated"
+            ],
+            "title": "Maintenance Evidence Kind",
+            "default": "none"
+          },
+          "maintenance_evidence_source": {
+            "type": "string",
+            "title": "Maintenance Evidence Source",
+            "default": ""
+          },
+          "maintenance_evidence_excerpt": {
+            "type": "string",
+            "title": "Maintenance Evidence Excerpt",
+            "default": ""
+          },
+          "commercial_reuse_policy": {
+            "type": "string",
+            "title": "Commercial Reuse Policy",
+            "default": "permissive-spdx-v1"
+          },
+          "commercial_reuse_status": {
+            "type": "string",
+            "enum": [
+              "eligible",
+              "review_required",
+              "blocked"
+            ],
+            "title": "Commercial Reuse Status",
+            "default": "review_required"
+          },
+          "commercial_reuse_reason_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Commercial Reuse Reason Codes"
+          }
+        },
+        "type": "object",
+        "title": "SourceIntakeGovernance",
+        "description": "Auditable policy result for a source that may be reused commercially."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VerifyCapabilityResponse": {
+        "properties": {
+          "sandbox": {
+            "$ref": "#/components/schemas/VerifySandboxCapability"
+          },
+          "structural": {
+            "$ref": "#/components/schemas/VerifyStructuralCapability"
+          },
+          "toolchain_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Toolchain Languages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sandbox",
+          "structural"
+        ],
+        "title": "VerifyCapabilityResponse"
+      },
+      "VerifySandboxCapability": {
+        "properties": {
+          "kernel_sandbox": {
+            "type": "boolean",
+            "title": "Kernel Sandbox"
+          },
+          "backend": {
+            "type": "string",
+            "title": "Backend"
+          },
+          "reason_code": {
+            "type": "string",
+            "title": "Reason Code",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "kernel_sandbox",
+          "backend"
+        ],
+        "title": "VerifySandboxCapability",
+        "description": "What actually bounds verification command execution on this host."
+      },
+      "VerifyStructuralCapability": {
+        "properties": {
+          "python_ast": {
+            "type": "boolean",
+            "title": "Python Ast"
+          },
+          "tree_sitter_core": {
+            "type": "boolean",
+            "title": "Tree Sitter Core"
+          },
+          "tree_sitter_language_pack": {
+            "type": "boolean",
+            "title": "Tree Sitter Language Pack"
+          },
+          "tree_sitter_python_grammar": {
+            "type": "boolean",
+            "title": "Tree Sitter Python Grammar"
+          },
+          "grammar_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Grammar Languages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "python_ast",
+          "tree_sitter_core",
+          "tree_sitter_language_pack",
+          "tree_sitter_python_grammar"
+        ],
+        "title": "VerifyStructuralCapability",
+        "description": "Which structural-analysis backends are importable right now."
+      },
+      "WorkspaceRootInfo": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "workspace_path": {
+            "type": "string",
+            "title": "Workspace Path",
+            "default": ""
+          },
+          "authority_mode": {
+            "type": "string",
+            "title": "Authority Mode",
+            "default": "managed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id"
+        ],
+        "title": "WorkspaceRootInfo"
+      },
+      "WorkspaceRootsResponse": {
+        "properties": {
+          "roots": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceRootInfo"
+            },
+            "type": "array",
+            "title": "Roots"
+          }
+        },
+        "type": "object",
+        "title": "WorkspaceRootsResponse"
+      }
+    }
+  }
+}

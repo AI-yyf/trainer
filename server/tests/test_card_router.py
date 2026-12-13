@@ -13,7 +13,7 @@ from app.core.models import (
     PlanStage,
     TrainingCardCandidateSnapshot,
 )
-from app.training.card_router import CardRouterService
+from app.features.learning.training.card_router import CardRouterService
 
 # ---------------------------------------------------------------------------
 # Helpers

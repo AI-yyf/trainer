@@ -49,17 +49,17 @@ from app.core.models import (
     UserProfile,
     utc_now_iso,
 )
-from app.db.repository import TrainerRepository
+from app.features.learning.memory.models import MemorySnapshot
+from app.features.learning.memory.review_scheduler import ReviewScheduler
+from app.features.learning.memory.service import MemoryService, StructuredMemoryService
+from app.features.learning.plan.service import PlannerService
+from app.features.learning.training.attempt_store import AttemptStore
+from app.features.learning.training.skill_projection import project_skills
+from app.features.repository import TrainerRepository
+from app.features.workspace.provisioning import ProjectProvisioningService
+from app.features.workspace.root_scope_recovery import recover_legacy_root_registrations
+from app.features.workspace.runtime_path_recovery import recover_runtime_paths
 from app.main import create_app
-from app.memory.models import MemorySnapshot
-from app.memory.review_scheduler import ReviewScheduler
-from app.memory.service import MemoryService, StructuredMemoryService
-from app.planner.service import PlannerService
-from app.training.attempt_store import AttemptStore
-from app.training.skill_projection import project_skills
-from app.workspace.provisioning import ProjectProvisioningService
-from app.workspace.root_scope_recovery import recover_legacy_root_registrations
-from app.workspace.runtime_path_recovery import recover_runtime_paths
 from tests.client_fixtures import runtime_of as _runtime
 
 # ---------------------------------------------------------------------------
@@ -548,19 +548,54 @@ def test_http_two_workspace_roots_keep_plan_resources_cards_and_evidence_isolate
             },
         )
         assert uploaded.status_code == 200, uploaded.text
-        card_a = client.post(
-            "/training/generate-card",
-            json={
-                "workspace_id": workspace_a,
-                "session_id": session_a,
-                "source": "conversation_gap",
-                "card_type": "practice",
+        from unittest.mock import AsyncMock, patch
+
+        from app.llm.provider_service import ProviderService
+
+        mock_practice_card = json.dumps(
+            {
+                "title": "Isolate alpha-only-skill breakpoint check",
+                "why_now": "Reproducing alpha-only-skill safely checks workspace isolation.",
                 "focus_area": "alpha-only-skill",
                 "target_skill": "alpha-only-skill",
-                "context_hint": "Reproduce the alpha-only-skill diagnostic with one breakpoint.",
-                "response_language": "en-US",
-            },
+                "scenario": "Reproduce the alpha-only-skill diagnostic with one breakpoint.",
+                "problem_statement": "Set one conditional breakpoint in Alpha workspace and record the frame value.",
+                "suggested_workspace_action": "Inspect the alpha-only-skill call site in Alpha workspace.",
+                "api_hints": ["logging.getLogger", "pytest"],
+                "constraints": ["Keep all project edits authored by the learner."],
+                "deliverable": "Observed frame state from one breakpoint run.",
+                "self_check": ["Did the breakpoint fire on alpha-only-skill?"],
+                "validation_method": "Run the focused Alpha diagnostic check.",
+                "grading_rubric": ["Reproduces alpha-only-skill failure cleanly."],
+                "learner_deliverables": ["Observed frame output from Alpha."],
+                "verification_steps": ["Run pytest -k alpha_only_skill and observe the captured output."],
+                "expected_symbols": ["alpha_only_skill"],
+                "files_to_touch": [],
+                "success_signal": "Alpha output confirms the isolation boundary.",
+                "stuck_recovery": "Inspect the trace entry first before adding logs.",
+                "reflection_prompt": "What separated Alpha state from Beta state?",
+                "return_with": "Bring back the observed frame output.",
+                "next_after_completion": "Review the evidence in Plan.",
+            }
         )
+        with patch.object(
+            ProviderService,
+            "chat_completion",
+            new=AsyncMock(return_value=mock_practice_card),
+        ):
+            card_a = client.post(
+                "/training/generate-card",
+                json={
+                    "workspace_id": workspace_a,
+                    "session_id": session_a,
+                    "source": "conversation_gap",
+                    "card_type": "practice",
+                    "focus_area": "alpha-only-skill",
+                    "target_skill": "alpha-only-skill",
+                    "context_hint": "Reproduce the alpha-only-skill diagnostic with one breakpoint.",
+                    "response_language": "en-US",
+                },
+            )
         assert card_a.status_code == 200, card_a.text
         card_id_a = str((card_a.json().get("card") or {}).get("card_id") or "")
         assert card_id_a
@@ -1322,7 +1357,7 @@ def test_provider_recovery_sentence_never_becomes_a_review_card() -> None:
     reviews = service._derive_due_reviews(
         plan=None,
         # Duck-typed test double standing in for LaneMemorySnapshot (an import
-        # alias of MemorySnapshot in app.memory.snapshot_derivation).
+        # alias of MemorySnapshot in app.features.learning.memory.snapshot_derivation).
         lane_snapshot=cast(MemorySnapshot, lane),
         weakness_records=[],
     )

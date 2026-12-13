@@ -120,7 +120,7 @@ const SEED_MASTERY = `
 import json, sys
 from pathlib import Path
 from app.db.repository import TrainerRepository
-from app.memory.service import StructuredMemoryService
+from app.features.learning.memory.service import StructuredMemoryService
 repository = TrainerRepository(Path(sys.argv[1]))
 entry = repository.load_structured_memory_entry(sys.argv[2])
 payload, revision = entry if entry else (None, None)

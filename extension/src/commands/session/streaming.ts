@@ -160,6 +160,7 @@ export async function sendMessageCommand(
     formal_plan_mutation: sessionPayload?.formalPlanMutation === true,
     // Host-armed only — ignore any webview self-attestation.
     resource_organization_confirmed: consumeResourceOrganizationConfirmed(context),
+    goals: sessionPayload?.goals ?? [],
     active_view: sessionPayload?.activeView,
     message,
     provider: providerConfig,
@@ -169,6 +170,12 @@ export async function sendMessageCommand(
     workspace_file_snapshot: workspaceFileSnapshot,
     response_language: sessionPayload?.responseLanguage,
     answer_mode: normalizeAnswerMode(sessionPayload?.answerMode),
+    closed_book_assessment:
+      typeof sessionPayload?.closedBookAssessment === 'boolean'
+        ? sessionPayload.closedBookAssessment
+        : undefined,
+    assessment_revealed_answer:
+      sessionPayload?.assessmentRevealedAnswer === true ? true : undefined,
     goal_mode: sessionPayload?.goalMode === true,
     goal_text: sessionPayload?.goalText?.trim() || undefined,
     teaching_style: sessionPayload?.teachingStyle,
@@ -486,6 +493,12 @@ export async function sendStreamMessageCommand(
       workspace_file_snapshot: workspaceFileSnapshot,
       response_language: streamPayload.responseLanguage,
       answer_mode: normalizeAnswerMode(streamPayload.answerMode),
+      closed_book_assessment:
+        typeof streamPayload.closedBookAssessment === 'boolean'
+          ? streamPayload.closedBookAssessment
+          : undefined,
+      assessment_revealed_answer:
+        streamPayload.assessmentRevealedAnswer === true ? true : undefined,
       goal_mode: streamPayload.goalMode === true,
       goal_text: streamPayload.goalText?.trim() || undefined,
       teaching_style: streamPayload.teachingStyle,
@@ -1741,7 +1754,7 @@ function resolveHostLiveStageKind(
   const normalized = String(toolName ?? '').trim();
   const action =
     args && typeof args === 'object' ? String(args.action ?? '').trim().toLowerCase() : '';
-  if (normalized === 'library_write') {
+  if (normalized === 'library_write' || normalized === 'library_organize') {
     return action === 'import_url' || action === 'import_workspace' ? 'download' : 'organize';
   }
   if (normalized === 'web_fetch') {
@@ -1775,9 +1788,15 @@ function resolveHostLiveStageKind(
     case 'organize_resources':
     case 'write_sandbox_file':
     case 'save_lecture_note':
+    case 'record_learning_note':
       return 'organize';
     case 'invoke_skill':
       return 'reason';
+    case 'save_formal_plan':
+    case 'remember_personal_memory':
+    case 'manage_learning_task':
+    case 'generate_image':
+      return 'finalize';
     case 'generate_training_card':
     case 'generate_cards':
       return 'cards';

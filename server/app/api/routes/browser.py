@@ -1,7 +1,7 @@
 """Browser capture lane: pairing, status and the coach-draft queue.
 
 The Trainer Capture browser extension authenticates with the Bearer credential
-it redeemed from a host-registered pairing code (see ``app.browser_bridge``);
+it redeemed from a host-registered pairing code (see ``app.features.browser_bridge``);
 the host itself talks to ``/browser/pair-code`` on the regular trusted loopback
 boundary. Route-level behavior:
 
@@ -39,7 +39,6 @@ import hashlib
 import ipaddress
 import json
 import logging
-import math
 import os
 import secrets
 from pathlib import Path
@@ -49,23 +48,10 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from ...browser_bridge import BrowserBridgeService, BrowserCredential, BrowserPairingError
-from ...browser_bridge.service import BOOTSTRAP_PAIR_PREFIX, normalize_extension_origin
 from ...core.event_ledger import EVENT_BROWSER_SOURCE_RECEIVED
-from ...network_fetch import ControlledFetchError
-from ...resources.browser_cookies import (
-    CookieImportError,
-    get_cookie_vault,
-    redact_sensitive_text,
-)
-from ...resources.browser_fetch import (
-    clear_cdp_cookies,
-    get_browser_engine_status,
-    get_browser_relay_hub,
-    open_persistent_browser_profile,
-    sync_cookies_to_cdp,
-)
-from ...resources.library import LibraryService
+from ...features.browser_bridge import BrowserBridgeService, BrowserCredential, BrowserPairingError
+from ...features.browser_bridge.service import BOOTSTRAP_PAIR_PREFIX, normalize_extension_origin
+from ...features.library.resources.library import LibraryService
 from ..domains.training import effective_response_language
 from ..domains.workspace import current_workspace_id
 from ..runtime import TrainerRuntime
@@ -224,33 +210,18 @@ def _instance_token_proven(request: Request) -> bool:
 
 
 def _auto_pair_refusal(request: Request, bridge: BrowserBridgeService) -> tuple[str, str] | None:
-    """Why a zero-code pairing caller is refused, or ``None`` when it may pair.
-
-    A web page always sends its own ``Origin`` and a browser refuses to let a
-    page or an extension choose another one, so the origin is trustworthy: a
-    non-extension origin is refused outright, and an extension origin is
-    honoured only after it redeemed a pairing code on this sidecar. A request
-    with no ``Origin`` is not a browser; it has to prove the instance token.
-    """
-    origin = str(request.headers.get("origin") or "").strip()
-    if not origin:
-        if _instance_token_proven(request):
-            return None
-        return (
-            "extension_origin_required",
-            "Automatic pairing is only available to a paired browser extension.",
-        )
-    if not normalize_extension_origin(origin):
-        return (
-            "extension_origin_required",
-            "Automatic pairing is only available to a browser extension.",
-        )
-    if bridge.is_trusted_extension_origin(origin):
+    """Require either host X-Trainer-Token OR trusted extension Origin + valid Bearer token."""
+    if _instance_token_proven(request):
         return None
-    return (
-        "extension_not_paired",
-        "Pair this browser once with a pairing code from Trainer; it reconnects on its own afterwards.",
-    )
+    origin = str(request.headers.get("origin") or "").strip()
+    if not origin or not normalize_extension_origin(origin):
+        return ("extension_origin_required", "Automatic pairing is only available to a paired browser extension.")
+    if not bridge.is_trusted_extension_origin(origin):
+        return ("extension_not_paired", "Pair this browser once with a pairing code from Trainer; it reconnects on its own afterwards.")
+    bearer = _bearer_token(request)
+    if not bearer or bridge.credential_for_token(bearer) is None:
+        return ("extension_credential_required", "Re-authenticate with an active browser credential or a fresh pairing code from Trainer.")
+    return None
 
 
 def _require_auto_pair_caller(request: Request, bridge: BrowserBridgeService) -> None:
@@ -285,102 +256,6 @@ def _require_browser_credential(
             },
         )
     return credential
-
-
-def _require_relay_caller(runtime: TrainerRuntime, request: Request) -> None:
-    """Authorize Chrome Extension Relay polling/result calls on loopback.
-
-    Accepts either a valid paired Bearer credential (from the browser extension)
-    or a proven per-instance host token (or loopback dev mode when no instance
-    token is configured). Any presented ``Authorization`` header must be a valid
-    paired Bearer credential.
-    """
-    if not _loopback_request(request):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "loopback_only",
-                "message": "Browser relay endpoints are only available on the local machine.",
-            },
-        )
-    auth_header = str(request.headers.get("authorization") or "").strip()
-    if auth_header:
-        _require_browser_credential(runtime, request)
-        return
-    expected_instance = str(getattr(request.app.state, "instance_token", "") or "").strip()
-    if expected_instance and not _instance_token_proven(request):
-        raise HTTPException(
-            status_code=401,
-            detail={
-                "code": "auth_required",
-                "message": "Browser relay requires a paired extension credential or the instance token.",
-            },
-        )
-
-
-def _require_cookie_import_caller(runtime: TrainerRuntime, request: Request) -> None:
-    """Authorize cookie import from either a paired extension (Bearer) or the VS Code host."""
-    if not _loopback_request(request):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "loopback_only",
-                "message": "Cookie import is only available on the local machine.",
-            },
-        )
-    auth_header = str(request.headers.get("authorization") or "").strip()
-    if auth_header:
-        _require_browser_credential(runtime, request)
-        return
-    expected_instance = str(getattr(request.app.state, "instance_token", "") or "").strip()
-    if expected_instance and not _instance_token_proven(request):
-        raise HTTPException(
-            status_code=401,
-            detail={
-                "code": "auth_required",
-                "message": "Cookie import requires a paired extension credential or the host token.",
-            },
-        )
-    origin = str(request.headers.get("origin") or "").strip()
-    if origin and not _instance_token_proven(request) and not normalize_extension_origin(origin):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "host_or_extension_only",
-                "message": "Cookie import from untrusted web origins is forbidden.",
-            },
-        )
-
-
-def _require_host_only_cookie_caller(request: Request) -> None:
-    """Authorize host-only cookie status/clear operations on loopback."""
-    if not _loopback_request(request):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "loopback_only",
-                "message": "Cookie vault inspection is only available on the local machine.",
-            },
-        )
-    expected_instance = str(getattr(request.app.state, "instance_token", "") or "").strip()
-    if expected_instance and not _instance_token_proven(request):
-        raise HTTPException(
-            status_code=401,
-            detail={
-                "code": "auth_required",
-                "message": "Cookie vault status and clearing require the host instance token.",
-            },
-        )
-    auth_header = str(request.headers.get("authorization") or "").strip()
-    origin = str(request.headers.get("origin") or "").strip()
-    if (auth_header or origin) and not _instance_token_proven(request):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "host_only",
-                "message": "Cookie vault status and clearing are host-only endpoints.",
-            },
-        )
 
 
 def _workspace_display_name(runtime: TrainerRuntime, workspace_id: str, fallback: str) -> str:
@@ -617,6 +492,24 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
                     ).strip()
         except Exception:
             requested_workspace_id = ""
+        if not _instance_token_proven(request) and requested_workspace_id:
+            canonical_requested, _ = _resolve_workspace_identity(requested_workspace_id)
+            focused_ws, _ = bridge.focused_workspace_id()
+            canonical_focused, _ = _resolve_workspace_identity(focused_ws)
+            if (
+                not canonical_requested
+                or (
+                    canonical_requested != canonical_focused
+                    and not bridge.has_credential_for_workspace(canonical_requested)
+                )
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "workspace_not_paired",
+                        "message": "Automatic pairing cannot switch to an unpaired workspace.",
+                    },
+                )
         workspace_id, _ = _resolve_auto_pair_target(bridge, requested_workspace_id)
         if not workspace_id:
             raise HTTPException(
@@ -943,164 +836,6 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
                 "X-Accel-Buffering": "no",
             },
         )
-
-    @router.get("/browser/relay/next")
-    async def browser_relay_next(
-        request: Request,
-        wait_seconds: float = 10.0,
-    ) -> dict[str, object]:
-        """Long-poll for the next browser relay fetch/search task."""
-        _require_relay_caller(runtime, request)
-        raw_wait = float(wait_seconds)
-        if not math.isfinite(raw_wait):
-            raw_wait = 10.0
-        clamped = max(0.0, min(raw_wait, 25.0))
-        task = await get_browser_relay_hub().poll_next_async(wait_seconds=clamped)
-        return {"ok": True, "task": task}
-
-    @router.post("/browser/relay/{task_id}/result")
-    def browser_relay_result(
-        task_id: str,
-        request: Request,
-        payload: dict[str, Any],
-    ) -> dict[str, object]:
-        """Deliver a completed browser relay extraction result."""
-        _require_relay_caller(runtime, request)
-        body = payload if isinstance(payload, dict) else {}
-        accepted = get_browser_relay_hub().submit_result(task_id, body)
-        if not accepted:
-            raise HTTPException(
-                status_code=404,
-                detail={
-                    "code": "relay_task_not_found",
-                    "message": "Relay task was not found or already completed.",
-                },
-            )
-        return {"ok": True, "task_id": task_id, "accepted": True}
-
-    @router.get("/browser/relay/status")
-    def browser_relay_status(request: Request) -> dict[str, object]:
-        """Host status check across Chrome Extension Relay, direct CDP, and headless browser."""
-        if not _loopback_request(request):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": "loopback_only",
-                    "message": "Browser engine status is only available on the local machine.",
-                },
-            )
-        return get_browser_engine_status()
-
-    @router.post("/browser/profile/open")
-    async def open_browser_profile(request: Request) -> dict[str, object]:
-        """Launch system Chrome/Edge visibly with Trainer's persistent cookie profile."""
-        _require_host_only_cookie_caller(request)
-        raw_url: str | None = None
-        try:
-            raw_body = await request.body()
-            if raw_body:
-                parsed = json.loads(raw_body.decode("utf-8"))
-                if isinstance(parsed, dict) and parsed.get("url") is not None:
-                    raw_url = str(parsed.get("url") or "").strip()
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail={"code": "invalid_json", "message": "Request body must be valid JSON."},
-            ) from exc
-        try:
-            result = await asyncio.to_thread(open_persistent_browser_profile, url=raw_url or None)
-        except ControlledFetchError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail={"code": "invalid_url", "message": exc.detail},
-            ) from exc
-        if not result.get("ok"):
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "code": str(result.get("error") or "browser_not_found"),
-                    "message": str(
-                        result.get("message")
-                        or "No supported Chromium browser was found on this machine."
-                    ),
-                },
-            )
-        return result
-
-    @router.post("/browser/cookies/import")
-    async def import_browser_cookies(request: Request) -> dict[str, object]:
-        """Parse, store (0o600 runtime state), and CDP-sync imported login cookies without echoing secrets."""
-        _require_cookie_import_caller(runtime, request)
-        raw_bytes = await request.body()
-        if len(raw_bytes) > 5 * 1024 * 1024:
-            raise HTTPException(
-                status_code=413,
-                detail={"code": "payload_too_large", "message": "Cookie payload exceeds the 5 MiB limit."},
-            )
-        body_text = raw_bytes.decode("utf-8", errors="replace").strip()
-        if not body_text:
-            raise HTTPException(
-                status_code=422,
-                detail={"code": "empty_cookie_input", "message": "Request body did not include any cookie data."},
-            )
-
-        fmt = str(request.query_params.get("format") or "auto").strip() or "auto"
-        raw_payload: object = body_text
-        if body_text.startswith(("[", "{")):
-            try:
-                decoded = json.loads(body_text)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=422,
-                    detail={"code": "invalid_json", "message": "Cookie JSON payload could not be parsed."},
-                ) from exc
-            if isinstance(decoded, dict):
-                if isinstance(decoded.get("format"), str) and decoded.get("format", "").strip():
-                    fmt = str(decoded["format"]).strip()
-                for key in ("content", "text", "raw"):
-                    if key in decoded and decoded.get(key) is not None:
-                        raw_payload = decoded[key]
-                        break
-                else:
-                    if isinstance(decoded.get("cookies"), str):
-                        raw_payload = decoded["cookies"]
-                    else:
-                        raw_payload = decoded
-            else:
-                raw_payload = decoded
-
-        try:
-            summary, _imported, cdp_synced = await asyncio.to_thread(
-                get_cookie_vault().import_and_sync_cdp,
-                raw_payload,
-                fmt=fmt,
-                sync_fn=sync_cookies_to_cdp,
-            )
-        except CookieImportError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail={"code": exc.code, "message": redact_sensitive_text(exc.message)},
-            ) from exc
-
-        return {**summary, "cdp_synced": bool(cdp_synced)}
-
-    @router.get("/browser/cookies/status")
-    async def get_browser_cookies_status(request: Request) -> dict[str, object]:
-        """Return imported cookie domain counts without exposing cookie names or values."""
-        _require_host_only_cookie_caller(request)
-        return dict(get_cookie_vault().status())
-
-    @router.delete("/browser/cookies")
-    async def clear_browser_cookies(request: Request) -> dict[str, object]:
-        """Clear all imported login cookies or those matching an optional ``domain`` query parameter."""
-        _require_host_only_cookie_caller(request)
-        domain = str(request.query_params.get("domain") or "").strip() or None
-        summary, _cleared, cdp_cleared = await asyncio.to_thread(
-            get_cookie_vault().clear_and_sync_cdp,
-            domain=domain,
-            clear_fn=clear_cdp_cookies,
-        )
-        return {**summary, "cdp_cleared": bool(cdp_cleared)}
 
     return router
 

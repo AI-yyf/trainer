@@ -18,11 +18,11 @@ from app.core.models import (
     TurnRequest,
     UserProfile,
 )
+from app.features.learning.memory.models import MasteryRecord
+from app.features.learning.memory.proactive_review import decide_proactive_timing
+from app.features.learning.memory.review_scheduler import ReviewScheduler
+from app.features.learning.memory.structured_memory_service import StructuredMemoryService
 from app.llm.provider_service import ProviderService
-from app.memory.models import MasteryRecord
-from app.memory.proactive_review import decide_proactive_timing
-from app.memory.review_scheduler import ReviewScheduler
-from app.memory.structured_memory_service import StructuredMemoryService
 from tests.client_fixtures import build_client
 from tests.client_fixtures import runtime_of as _runtime
 

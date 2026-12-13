@@ -213,6 +213,8 @@ export interface SessionMessagePayload {
   contextDetail?: 'focused' | 'balanced' | 'full';
   responseLanguage?: ComposerLanguage;
   answerMode?: CoachAnswerMode;
+  closedBookAssessment?: boolean;
+  assessmentRevealedAnswer?: boolean;
   /** One small goal, learner does the work (no plan/evidence minting). */
   goalMode?: boolean;
   /** GoalBar title; the sidecar persists it as the server-owned GoalSession. */
@@ -553,7 +555,12 @@ type HostMessageBody =
   | { type: 'stream/steerRejected'; payload: { text: string; reason?: string } }
   | {
       type: 'ui/coachPrompt';
-      payload: { draft: string; source?: 'commandPalette' | 'recovery'; submit?: boolean };
+      payload: {
+        draft: string;
+        source?: 'commandPalette' | 'recovery';
+        submit?: boolean;
+        closedBookAssessment?: boolean;
+      };
     }
   | { type: 'stream/start'; payload: { messageId: string } }
   | { type: 'stream/chunk'; payload: StreamChunkPayload }
