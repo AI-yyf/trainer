@@ -441,9 +441,17 @@ foreignObject { overflow: visible; }
 
 let mermaidModulePromise: Promise<typeof import("mermaid")> | undefined;
 let configuredTheme: MermaidThemeName | undefined;
+let mermaidRenderQueue: Promise<unknown> = Promise.resolve();
+let mermaidRenderSeq = 0;
 
 async function loadMermaid(): Promise<typeof import("mermaid")> {
-  mermaidModulePromise ??= import("mermaid");
+  if (!mermaidModulePromise) {
+    const pending = import("mermaid");
+    mermaidModulePromise = pending;
+    pending.catch(() => {
+      if (mermaidModulePromise === pending) mermaidModulePromise = undefined;
+    });
+  }
   return mermaidModulePromise;
 }
 
@@ -467,11 +475,7 @@ const LABEL_FORBIDDEN_ATTRIBUTES = [
 
 async function configureMermaid(theme: MermaidThemeName): Promise<typeof import("mermaid")["default"]> {
   const mermaid = (await loadMermaid()).default;
-  if (configuredTheme === theme) {
-    return mermaid;
-  }
-  // `strict` is the first line of defence, not the only one: the result is
-  // scrubbed and shadow-isolated by the caller.
+  if (configuredTheme === theme) return mermaid;
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
@@ -481,15 +485,8 @@ async function configureMermaid(theme: MermaidThemeName): Promise<typeof import(
       FORBID_ATTR: LABEL_FORBIDDEN_ATTRIBUTES,
       ALLOW_UNKNOWN_PROTOCOLS: false,
     },
-    // A parse error must throw to the caller, not leave Mermaid's own
-    // "Syntax error" SVG behind in the page.
     suppressErrorRendering: true,
-    flowchart: {
-      useMaxWidth: true,
-      htmlLabels: true,
-      nodeSpacing: 18,
-      rankSpacing: 20,
-    },
+    flowchart: { useMaxWidth: true, htmlLabels: true, nodeSpacing: 18, rankSpacing: 20 },
   });
   configuredTheme = theme;
   return mermaid;
@@ -497,17 +494,10 @@ async function configureMermaid(theme: MermaidThemeName): Promise<typeof import(
 
 /** True when the diagram is too large to render and should be shown as source. */
 export function isMermaidSourceTooLarge(chart: string): boolean {
-  if (chart.length > MERMAID_MAX_SOURCE_CHARS) {
-    return true;
-  }
+  if (chart.length > MERMAID_MAX_SOURCE_CHARS) return true;
   let lines = 0;
   for (let index = 0; index < chart.length; index += 1) {
-    if (chart.charCodeAt(index) === 10) {
-      lines += 1;
-      if (lines > MERMAID_MAX_SOURCE_LINES) {
-        return true;
-      }
-    }
+    if (chart.charCodeAt(index) === 10 && ++lines > MERMAID_MAX_SOURCE_LINES) return true;
   }
   return false;
 }
@@ -525,32 +515,33 @@ export async function renderMermaidDiagram(
   if (isMermaidSourceTooLarge(chart)) {
     throw new Error("Mermaid diagram is too large to render.");
   }
-  const mermaid = await configureMermaid(options.theme);
-  // Mermaid measures label text, so its working SVG has to be connected to a
-  // rendered document; a detached container would break the layout. Give it
-  // our own invisible container instead of document.body, and take that
-  // container out again whatever happens.
-  const container = ownerDocument.createElement("div");
-  container.setAttribute("aria-hidden", "true");
-  container.style.position = "absolute";
-  container.style.top = "0";
-  container.style.left = "-99999px";
-  container.style.visibility = "hidden";
-  container.style.pointerEvents = "none";
-  ownerDocument.body.appendChild(container);
-  try {
-    const result = await mermaid.render(`trainer-mermaid-${options.elementId}`, chart, container);
-    const scrubbed = scrubMermaidSvg(result.svg, ownerDocument);
-    if (!scrubbed) {
-      throw new Error("Mermaid diagram did not render as SVG.");
+  // Serialize Mermaid initialize/render calls: mermaid owns global theme state
+  // and working DOM nodes, so concurrent renders race across diagrams/themes.
+  const run = mermaidRenderQueue.then(async () => {
+    const mermaid = await configureMermaid(options.theme);
+    const container = ownerDocument.createElement("div");
+    container.setAttribute("aria-hidden", "true");
+    container.style.cssText = "position:absolute;top:0;left:-99999px;visibility:hidden;pointer-events:none;";
+    ownerDocument.body.appendChild(container);
+    try {
+      const renderId = `trainer-mermaid-${options.elementId}-${++mermaidRenderSeq}`;
+      const result = await mermaid.render(renderId, chart, container);
+      const scrubbed = scrubMermaidSvg(result.svg, ownerDocument);
+      if (!scrubbed) throw new Error("Mermaid diagram did not render as SVG.");
+      return scrubbed;
+    } finally {
+      container.remove();
     }
-    return scrubbed;
-  } finally {
-    container.remove();
-  }
+  });
+  mermaidRenderQueue = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 /** The theme that matches the workbench: mermaid names light mode "default". */
 export function resolveMermaidTheme(ownerDocument: Document = document): MermaidThemeName {
-  return ownerDocument.documentElement.dataset.theme === "light" ? "default" : "dark";
+  const explicit = ownerDocument.documentElement.dataset.theme;
+  if (explicit === "light") return "default";
+  if (explicit === "dark") return "dark";
+  const vscodeKind = ownerDocument.documentElement.dataset.vscodeThemeKind ?? "";
+  return vscodeKind.includes("light") ? "default" : "dark";
 }

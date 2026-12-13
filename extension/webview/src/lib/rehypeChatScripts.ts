@@ -1,7 +1,8 @@
 import type { Element,Root,Text } from "hast";
 import type { Parent } from "unist";
 
-const SCRIPT_PATTERN = /(\^[^\s^<>]{1,16}\^|~[^\s~<>/\\:]{1,16}~)/g;
+const SCRIPT_PATTERN = /(?<!\^)\^[^\s^<>]{1,16}\^(?!\^)|(?<!~)~[^\s~<>/\\:]{1,16}~(?!~)/g;
+const SKIP_TAGS = new Set(["a", "code", "kbd", "math", "pre", "svg"]);
 
 type Child = Parent["children"][number];
 
@@ -27,20 +28,24 @@ function scriptElement(marker: "^" | "~", value: string): Element {
 }
 
 function transformText(value: string): Array<Text | Element> {
-  const parts = value.split(SCRIPT_PATTERN);
-  if (parts.length === 1) {
+  const nodes: Array<Text | Element> = [];
+  let lastIndex = 0;
+  SCRIPT_PATTERN.lastIndex = 0;
+  for (let match = SCRIPT_PATTERN.exec(value); match; match = SCRIPT_PATTERN.exec(value)) {
+    const token = match[0];
+    const start = match.index;
+    if (start > lastIndex) {
+      nodes.push({ type: "text", value: value.slice(lastIndex, start) });
+    }
+    const marker = token[0] as "^" | "~";
+    nodes.push(scriptElement(marker, token.slice(1, -1)));
+    lastIndex = start + token.length;
+  }
+  if (lastIndex === 0) {
     return [{ type: "text", value }];
   }
-  const nodes: Array<Text | Element> = [];
-  for (const part of parts) {
-    if (!part) continue;
-    if (part.startsWith("^") && part.endsWith("^") && part.length > 2) {
-      nodes.push(scriptElement("^", part.slice(1, -1)));
-    } else if (part.startsWith("~") && part.endsWith("~") && part.length > 2) {
-      nodes.push(scriptElement("~", part.slice(1, -1)));
-    } else {
-      nodes.push({ type: "text", value: part });
-    }
+  if (lastIndex < value.length) {
+    nodes.push({ type: "text", value: value.slice(lastIndex) });
   }
   return nodes;
 }
@@ -48,8 +53,8 @@ function transformText(value: string): Array<Text | Element> {
 /**
  * Chat replies often use ^sup^ / ~sub~ for prose scripts (x^2^, H~2~O).
  * Markdown has no standard syntax, so promote only short, delimiter-safe
- * runs into real <sup>/<sub> elements. Code, pre and KaTeX subtrees are
- * skipped; fenced code and display math keep their bytes.
+ * runs into real <sup>/<sub> elements. Code, pre, links, math and KaTeX
+ * subtrees are skipped; double delimiters (~~strike~~, ^^text^^) stay intact.
  */
 export function rehypeChatScripts() {
   return (tree: Root): void => {
@@ -62,7 +67,7 @@ export function rehypeChatScripts() {
           const element = child as Element;
           const tag = element.tagName;
           const classes = classNameOf(element);
-          if (tag === "code" || tag === "pre" || classes.includes("katex")) {
+          if (SKIP_TAGS.has(tag) || classes.includes("katex")) {
             next.push(element);
             continue;
           }

@@ -144,17 +144,34 @@ export async function consumeSseFrames(
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
-  while (!signal?.aborted) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-    let boundary = buffer.indexOf("\n\n");
-    while (boundary >= 0) {
+  const drainFrames = async (flushEof = false): Promise<void> => {
+    buffer = flushEof
+      ? buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
+      : buffer.replace(/\r\n/g, "\n").replace(/\r(?!$)/g, "\n");
+    for (let boundary = buffer.indexOf("\n\n"); boundary >= 0; boundary = buffer.indexOf("\n\n")) {
       const frame = buffer.slice(0, boundary);
       buffer = buffer.slice(boundary + 2);
-      await onFrame(frame);
-      boundary = buffer.indexOf("\n\n");
+      if (frame.trim().length > 0) await onFrame(frame);
     }
+    if (flushEof && !signal?.aborted && buffer.trim().length > 0) {
+      const tail = buffer;
+      buffer = "";
+      await onFrame(tail);
+    }
+  };
+  try {
+    while (!signal?.aborted) {
+      const { value, done } = await reader.read();
+      if (done) {
+        buffer += decoder.decode();
+        await drainFrames(true);
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      await drainFrames();
+    }
+  } finally {
+    try { reader.releaseLock(); } catch { /* already released */ }
   }
 }
 

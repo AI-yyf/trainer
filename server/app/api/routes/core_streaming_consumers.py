@@ -23,6 +23,7 @@ from ...features.learning.memory.personal_memory import current_turn_memory_upda
 from ...llm.coaching_replies import preserve_streamed_reply_prefix
 from ...llm.provider.service_support import has_successful_agent_tool_result
 from ...llm.provider_service import ProviderService, redact_provider_error
+from .._helpers import looks_like_mojibake_text
 from ..domains.coach_context import with_runtime_coach_context
 from ..domains.grounding import (
     apply_grounding_decision,
@@ -33,13 +34,9 @@ from ..domains.grounding import (
     resolve_turn_grounding_async,
     turn_history_text,
 )
-from ..domains.resources import (
-    persist_external_references_as_background,
-)
+from ..domains.resources import persist_external_references_as_background
 from ..domains.session_snapshot import hydrate_snapshot, persist_turn_reflection
-from ..domains.session_turn import (
-    build_session_response,
-)
+from ..domains.session_turn import build_session_response
 from ..domains.state import CoachTurnPayload, turn_memory_snapshot
 from ..domains.stream_ops import (
     build_conversation_history,
@@ -50,30 +47,17 @@ from ..domains.stream_ops import (
     stream_frame,
     stream_status_event,
 )
-from ..domains.training import (
-    answer_mode_preference_for_persistence,
-)
-from ..domains.training_activation import (
-    sync_live_selected_training_card_snapshot,
-)
-from ..domains.turn_metadata import (
-    apply_guided_lane_visible_fallback,
-)
+from ..domains.training import answer_mode_preference_for_persistence
+from ..domains.training_activation import sync_live_selected_training_card_snapshot
+from ..domains.turn_metadata import apply_guided_lane_visible_fallback
 from ..domains.turn_summary import (
     consume_provider_empty_reply_override,
     consume_provider_reply_failure_override,
     normalize_agent_tool_arguments,
 )
 from ..runtime import SessionState, TrainerRuntime
-from ..turn_runtime import (
-    StreamCancelChecker,
-    StreamExecutionState,
-    StreamPublishFn,
-    TurnRuntime,
-)
-from .core_shared import (
-    _schedule_background_tail,
-)
+from ..turn_runtime import StreamCancelChecker, StreamExecutionState, StreamPublishFn, TurnRuntime
+from .core_shared import _schedule_background_tail
 
 if TYPE_CHECKING:
     from .core import CoreRouteDeps
@@ -113,6 +97,39 @@ def merge_stream_agent_metadata(
     merged["tool_events"] = events
     merged["steps"] = live.get("steps") or prepared.get("steps") or []
     return merged
+
+
+def _is_cancelled_tool_result_event(event: Any) -> bool:
+    if not isinstance(event, dict) or str(event.get("type") or "") != "tool_result":
+        return False
+    if event.get("cancelled") is True:
+        return True
+    result = event.get("result")
+    return isinstance(result, dict) and result.get("cancelled") is True
+
+
+def _flush_pending_stream_delta(st: StreamExecutionState) -> str | None:
+    pending = st.pending_streamed_reply_content
+    st.pending_streamed_reply_content = ""
+    if not pending or looks_like_mojibake_text(pending):
+        return None
+    if st.visible_first_at is None:
+        st.visible_first_at = time.perf_counter()
+    st.streamed_reply_content += pending
+    return f"data: {json.dumps({'chunk': pending})}\n\n"
+
+
+def _sum_step_reasoning_ms(st: StreamExecutionState) -> int | None:
+    if st.reasoning_step_started_at:
+        total = 0
+        for step_key, started in st.reasoning_step_started_at.items():
+            ended = st.reasoning_step_ended_at.get(step_key)
+            if ended is not None and ended >= started:
+                total += max(0, int((ended - started) * 1000))
+        return total
+    if st.reasoning_started_at is not None and st.reasoning_ended_at is not None:
+        return max(0, int((st.reasoning_ended_at - st.reasoning_started_at) * 1000))
+    return None
 
 
 def _current_task_is_cancelling() -> bool:
@@ -175,32 +192,19 @@ async def _consume_agentic_coach_events(
     last_reasoning_step_index: int | None = None
     step_reasoning_status_emitted = False
     async for event in coaching_service.coaching_reply_agentic_stream(
-        profile,
-        request.message,
-        request.current_file.model_dump() if request.current_file else None,
-        response_language=request.response_language,
-        answer_mode=request.answer_mode,
-        coach_context=agent_context,
+        profile, request.message, request.current_file.model_dump() if request.current_file else None,
+        response_language=request.response_language, answer_mode=request.answer_mode, coach_context=agent_context,
         attachments=attachments_payload,
-        protocol=(
-            getattr(coaching_service._config, "protocol", None)
-            if coaching_service._config
-            else None
-        ),
-        history=build_conversation_history(
-            state.snapshot.messages,
-            active_view=request.active_view,
-            drop_latest_user=True,
-        ),
+        protocol=getattr(coaching_service._config, "protocol", None) if coaching_service._config else None,
+        history=build_conversation_history(state.snapshot.messages, active_view=request.active_view, drop_latest_user=True),
     ):
         if await stream_cancelled():
+            if _is_cancelled_tool_result_event(event):
+                st.agent_tool_events.append(dict(event))
+                yield stream_frame("tool_result", event, stream_id)
+                continue
             async for abort_frame in TurnRuntime.emit_abort_for_cancellation(
-                core,
-                st,
-                stream_id=stream_id,
-                request_id=request_id,
-                publish_fn=publish_fn,
-                cancel_event=cancel_event,
+                core, st, stream_id=stream_id, request_id=request_id, publish_fn=publish_fn, cancel_event=cancel_event,
             ):
                 yield abort_frame
             return
@@ -284,21 +288,15 @@ async def _consume_agentic_coach_events(
                 duration_ms = (
                     int(raw_duration)
                     if isinstance(raw_duration, int) and not isinstance(raw_duration, bool) and raw_duration >= 0
-                    else max(0, int((st.reasoning_ended_at - st.reasoning_started_at) * 1000))
+                    else (_sum_step_reasoning_ms(st) or 0)
                 )
                 st.reasoning_duration_ms = duration_ms
                 reasoning_frame_payload: dict[str, object] = {
-                    "type": "reasoning_delta",
-                    "delta": r_delta,
-                    "duration_ms": duration_ms,
+                    "type": "reasoning_delta", "delta": r_delta, "duration_ms": duration_ms,
                 }
                 if resolved_r_step is not None:
                     reasoning_frame_payload["step"] = resolved_r_step
-                yield stream_frame(
-                    "reasoning_delta",
-                    reasoning_frame_payload,
-                    stream_id,
-                )
+                yield stream_frame("reasoning_delta", reasoning_frame_payload, stream_id)
         elif event_type == "process_note":
             note_text = str(event.get("text") or "").strip()[:320]
             if note_text:
@@ -349,6 +347,8 @@ async def _consume_agentic_coach_events(
                         st.streamed_reply_content += visible_delta
                         yield f"data: {json.dumps({'chunk': visible_delta})}\n\n"
         elif event_type == "tool_call":
+            if (pending_frame := _flush_pending_stream_delta(st)) is not None:
+                yield pending_frame
             step_reasoning_status_emitted = False
             if st.visible_first_at is None:
                 st.visible_first_at = time.perf_counter()
@@ -441,18 +441,23 @@ async def _consume_agentic_coach_events(
             if event.get("terminal") is False:
                 continue
             async for abort_frame in TurnRuntime.emit_abort_fail_closed(
-                core,
-                st,
-                stream_id=stream_id,
-                request_id=request_id,
-                publish_fn=publish_fn,
-                error_detail=redact_provider_error(
-                    event.get("detail"),
-                    api_key=getattr(coaching_service, "_api_key", None),
-                ),
+                core, st, stream_id=stream_id, request_id=request_id, publish_fn=publish_fn,
+                error_detail=redact_provider_error(event.get("detail"), api_key=getattr(coaching_service, "_api_key", None)),
             ):
                 yield abort_frame
             return
+
+    if await stream_cancelled():
+        async for abort_frame in TurnRuntime.emit_abort_for_cancellation(
+            core, st, stream_id=stream_id, request_id=request_id, publish_fn=publish_fn, cancel_event=cancel_event,
+        ):
+            yield abort_frame
+        return
+    if (
+        not requires_formal_plan_commit(request)
+        or formal_plan_commit_tool_succeeded(st.agent_tool_events)
+    ) and (pending_frame := _flush_pending_stream_delta(st)) is not None:
+        yield pending_frame
 
     if st.full_content:
         raw_before_finalize = st.full_content
@@ -584,17 +589,12 @@ async def _consume_plain_coach_chunks(
             duration_ms = (
                 int(raw_duration)
                 if isinstance(raw_duration, int) and not isinstance(raw_duration, bool) and raw_duration >= 0
-                else max(0, int((st.reasoning_ended_at - st.reasoning_started_at) * 1000))
+                else (_sum_step_reasoning_ms(st) or 0)
             )
             st.reasoning_duration_ms = duration_ms
             yield stream_frame(
                 "reasoning_delta",
-                {
-                    "type": "reasoning_delta",
-                    "delta": r_delta,
-                    "duration_ms": duration_ms,
-                    "step": 0,
-                },
+                {"type": "reasoning_delta", "delta": r_delta, "duration_ms": duration_ms, "step": 0},
                 stream_id,
             )
             continue
@@ -606,15 +606,16 @@ async def _consume_plain_coach_chunks(
         if st.provider_first_event_at is None and delta:
             st.provider_first_event_at = time.perf_counter()
         visible_chunk, st.pending_streamed_reply_content = safe_stream_delta(
-            st.pending_streamed_reply_content,
-            delta,
-            st.full_content,
+            st.pending_streamed_reply_content, delta, st.full_content,
         )
         if visible_chunk and not requires_formal_plan_commit(request):
             if st.visible_first_at is None:
                 st.visible_first_at = time.perf_counter()
             st.streamed_reply_content += visible_chunk
             yield f"data: {json.dumps({'chunk': visible_chunk})}\n\n"
+
+    if not requires_formal_plan_commit(request) and (pending_frame := _flush_pending_stream_delta(st)) is not None:
+        yield pending_frame
 
     raw_before_finalize = st.full_content
     stream_finalization = coaching_service.consume_stream_finalization()
@@ -915,15 +916,8 @@ async def _finalize_and_build_stream_response(
             else (streamed_reasoning or fallback_reasoning)
         )
         resolved_reasoning_ms = st.reasoning_duration_ms
-        if (
-            resolved_reasoning_ms is None
-            and combined_reasoning
-            and st.reasoning_started_at is not None
-            and st.reasoning_ended_at is not None
-        ):
-            resolved_reasoning_ms = max(
-                0, int((st.reasoning_ended_at - st.reasoning_started_at) * 1000)
-            )
+        if resolved_reasoning_ms is None and combined_reasoning:
+            resolved_reasoning_ms = _sum_step_reasoning_ms(st)
         build_agent_meta: dict[str, object] | None = (
             dict(st.final_agent_meta) if st.final_agent_meta else None
         )

@@ -17,7 +17,7 @@ from .coaching_recovery import (
 )
 from .prompts import extract_coaching_context
 from .provider.redaction import _compact_text
-from .provider.text import _contains_cjk, _visible_model_text
+from .provider.text import _contains_cjk, _protocol_prefix_start, _visible_model_text
 from .reply_continuity import closing_action_step, visible_next_step
 
 _INTERNAL_COACH_META_MARKERS = (
@@ -76,36 +76,17 @@ _INTERNAL_COACH_NARRATION_LINE_PREFIXES = (
 
 
 _INTERNAL_COACH_META_LABELS = {
-    "project implementation",
-    "idea implementation guidance",
-    "project idea mining",
-    "existing project adaptation",
-    "project adaptation",
-    "principle explanation",
-    "review and reflection coaching",
-    "plan and review rhythm",
-    "plan and review",
-    "task execution coaching",
-    "next task coaching",
-    "next step after review",
-    "general coaching",
+    "project implementation", "idea implementation guidance", "project idea mining",
+    "existing project adaptation", "project adaptation", "principle explanation",
+    "review and reflection coaching", "plan and review rhythm", "plan and review",
+    "task execution coaching", "next task coaching", "next step after review", "general coaching",
 }
 
-
 _INTERNAL_COACH_META_PREFIXES = (
-    "current coaching focus:",
-    "current focus:",
-    "current focus to continue:",
-    "review rhythm:",
-    "preferred teaching asset:",
-    "reusable teaching asset:",
-    "resume the live thread around",
-    "build on the verified result:",
-    "keep the blocker in view:",
-    "coach confidence:",
-    "\u5f53\u524d\u805a\u7126\uff1a",
-    "\u5f53\u524d\u805a\u7126\u70b9\uff1a",
-    "\u590d\u4e60\u8282\u594f\uff1a",
+    "current coaching focus:", "current focus:", "current focus to continue:", "review rhythm:",
+    "preferred teaching asset:", "reusable teaching asset:", "resume the live thread around",
+    "build on the verified result:", "keep the blocker in view:", "coach confidence:",
+    "\u5f53\u524d\u805a\u7126\uff1a", "\u5f53\u524d\u805a\u7126\u70b9\uff1a", "\u590d\u4e60\u8282\u594f\uff1a",
 )
 
 
@@ -127,6 +108,24 @@ _LEAKED_INTERNAL_ID_BARE_PATTERN = re.compile(
 _SAVED_NOTE_PATH_PATTERN = re.compile(
     r"Trainer Library/[^)`\"'，。；：\n]{1,160}?\.md",
 )
+
+
+_INLINE_CODE_SPLIT_RE = re.compile(r"(`+[^`]*`+)")
+_TRAINER_IMAGE_TAIL_RE = re.compile(
+    r"!\[[^\]]*\]\(\s*t(?:r(?:a(?:i(?:n(?:e(?:r(?:-i(?:m(?:a(?:g(?:e(?::(?:/(?:/[^\s)]*)?)?)?)?)?)?)?)?)?)?)?)?)?)?$",
+    re.IGNORECASE,
+)
+
+
+def _collapse_prose_spaces_preserving_code(text: str) -> str:
+    if "`" not in text:
+        collapsed = re.sub(r"[ \t]{2,}", " ", text)
+        return re.sub(r"\s+([,.;:!?，。；：！？])", r"\1", collapsed)
+    parts = _INLINE_CODE_SPLIT_RE.split(text)
+    for idx in range(0, len(parts), 2):
+        seg = re.sub(r"[ \t]{2,}", " ", parts[idx])
+        parts[idx] = re.sub(r"\s+([,.;:!?，。；：！？])", r"\1", seg)
+    return "".join(parts)
 
 
 def _strip_leaked_internal_prose_tokens(text: str) -> str:
@@ -152,8 +151,7 @@ def _strip_leaked_internal_prose_tokens(text: str) -> str:
         cleaned,
     )
     cleaned = re.sub(r"(?<![A-Za-z0-9_.\]`])(?:\(\s*\)|（\s*）|\[\s*\])", "", cleaned)
-    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
-    return re.sub(r"\s+([,.;:!?，。；：！？])", r"\1", cleaned).strip()
+    return _collapse_prose_spaces_preserving_code(cleaned).strip()
 
 
 def _extract_saved_lecture_note_path(tool_events: list[dict[str, Any]] | None) -> str:
@@ -204,6 +202,12 @@ def preserve_streamed_reply_prefix(
     """Guarantee zero post-stream mutation of any prefix already emitted to SSE chunks."""
     if not streamed_prefix:
         return enforce_truthful_saved_note_path(candidate_final, tool_events)
+    if (
+        "trainer-image://" in streamed_prefix
+        and "trainer-image://" not in candidate_final
+        and "data:image/" in candidate_final
+    ):
+        return enforce_truthful_saved_note_path(candidate_final, tool_events)
 
     trimmed_prefix = streamed_prefix.rstrip()
     active_prefix = (
@@ -218,8 +222,21 @@ def preserve_streamed_reply_prefix(
         base = candidate_final
     else:
         source_full = raw_full_content if raw_full_content else streamed_prefix
-        if source_full.startswith(streamed_prefix):
-            raw_tail = source_full[len(streamed_prefix) :]
+        matched_source = ""
+        matched_prefix = ""
+        for candidate_src in (
+            source_full,
+            _streamable_visible_prefix(source_full),
+            _visible_model_text(source_full),
+        ):
+            if candidate_src.startswith(streamed_prefix):
+                matched_source, matched_prefix = candidate_src, streamed_prefix
+                break
+            if trimmed_prefix and candidate_src.startswith(trimmed_prefix):
+                matched_source, matched_prefix = candidate_src, trimmed_prefix
+                break
+        if matched_source:
+            raw_tail = matched_source[len(matched_prefix) :]
             raw_tail = re.sub(
                 r"<system-reminder>.*?</system-reminder>",
                 "",
@@ -229,9 +246,9 @@ def preserve_streamed_reply_prefix(
             leading_ws = raw_tail[: len(raw_tail) - len(raw_tail.lstrip())]
             cleaned_tail = _strip_internal_coach_meta(raw_tail)
             base = (
-                f"{streamed_prefix}{leading_ws}{cleaned_tail}"
+                f"{matched_prefix}{leading_ws}{cleaned_tail}"
                 if cleaned_tail
-                else streamed_prefix.rstrip()
+                else matched_prefix.rstrip()
             )
         else:
             base = streamed_prefix.rstrip() or streamed_prefix
@@ -253,25 +270,27 @@ def preserve_streamed_reply_prefix(
 
 
 _STREAM_UNSAFE_LINE_TAIL_PREFIXES = (
-    "<",
-    "¶",
-    "current focus",
-    "current coaching focus",
-    "review rhythm",
-    "preferred teaching asset",
-    "reusable teaching asset",
-    "resume the live thread",
-    "build on the verified result",
-    "keep the blocker",
-    "coach confidence",
-    "当前聚焦",
-    "复习节奏",
-    "已读取",
-    "我已读取",
-    "教学顺序",
-    "教学重点",
-    "当前阻塞",
+    "<", "¶", "current focus", "current coaching focus", "review rhythm",
+    "preferred teaching asset", "reusable teaching asset", "resume the live thread",
+    "build on the verified result", "keep the blocker", "coach confidence",
+    "当前聚焦", "复习节奏", "已读取", "我已读取", "教学顺序", "教学重点", "当前阻塞",
 )
+
+
+def _trim_unsafe_stream_tail(text: str) -> str:
+    if not text:
+        return ""
+    if "trainer-image://" in text:
+        cut = text.find("trainer-image://")
+        bang = text.rfind("![", 0, cut)
+        text = text[: bang if bang >= 0 else cut]
+    img_tail = _TRAINER_IMAGE_TAIL_RE.search(text)
+    if img_tail is not None:
+        text = text[: img_tail.start()]
+    proto_hold = _protocol_prefix_start(text)
+    if proto_hold is not None:
+        text = text[:proto_hold]
+    return text
 
 
 def _streamable_visible_prefix(buffered_text: str) -> str:
@@ -281,7 +300,7 @@ def _streamable_visible_prefix(buffered_text: str) -> str:
     around fenced code blocks at finalization), this preserves newline layout so
     multi-chunk fenced code blocks keep advancing strictly as prefixes.
     """
-    normalized = _visible_model_text(buffered_text)
+    normalized = _trim_unsafe_stream_tail(_visible_model_text(buffered_text))
     if not normalized:
         return ""
     lines = normalized.splitlines(keepends=True)
@@ -316,9 +335,12 @@ def _streamable_visible_prefix(buffered_text: str) -> str:
         if not stripped:
             out.append(raw_line)
             continue
+        body_no_eol = raw_line.rstrip("\r\n")
+        line_ending = raw_line[len(body_no_eol) :]
+        leading_indent = body_no_eol[: len(body_no_eol) - len(body_no_eol.lstrip(" \t"))]
+        keep_indent = bool(leading_indent and re.match(r"^(?:[-*+]|\d+[.)]|>)\s+", stripped))
         without_prefix = _strip_leading_coach_meta_prefix(stripped)
         if without_prefix != _normalize_coach_meta_candidate(stripped):
-            line_ending = raw_line[len(raw_line.rstrip("\r\n")) :]
             if without_prefix:
                 cleaned_line = _strip_leaked_internal_prose_tokens(without_prefix)
                 if cleaned_line:
@@ -326,10 +348,10 @@ def _streamable_visible_prefix(buffered_text: str) -> str:
             continue
         if _looks_like_internal_coach_meta(stripped):
             continue
-        sanitized = _strip_leaked_internal_prose_tokens(raw_line.rstrip("\r\n"))
-        line_ending = raw_line[len(raw_line.rstrip("\r\n")) :]
+        sanitized = _strip_leaked_internal_prose_tokens(body_no_eol)
         if sanitized:
-            out.append(f"{sanitized}{line_ending}")
+            prefix_ws = leading_indent if keep_indent else ""
+            out.append(f"{prefix_ws}{sanitized}{line_ending}")
         elif not line_ending:
             continue
     return "".join(out).lstrip()
@@ -538,35 +560,18 @@ def _training_record_has_verification_clues(record: Any) -> bool:
     if not isinstance(record, dict):
         return False
     list_keys = (
-        "acceptance_criteria",
-        "acceptanceCriteria",
-        "learner_deliverables",
-        "learnerDeliverables",
-        "verification_steps",
-        "verificationSteps",
-        "self_check",
-        "selfCheck",
-        "expected_symbols",
-        "expectedSymbols",
-        "api_hints",
-        "apiHints",
+        "acceptance_criteria", "acceptanceCriteria", "learner_deliverables", "learnerDeliverables",
+        "verification_steps", "verificationSteps", "self_check", "selfCheck",
+        "expected_symbols", "expectedSymbols", "api_hints", "apiHints",
     )
     for key in list_keys:
         value = record.get(key)
         if isinstance(value, list) and any(str(item or "").strip() for item in value):
             return True
     scalar_keys = (
-        "training_card_id",
-        "trainingCardId",
-        "selected_card_id",
-        "selectedCardId",
-        "success_signal",
-        "successSignal",
-        "deliverable",
-        "problem_statement",
-        "problemStatement",
-        "suggested_workspace_action",
-        "suggestedWorkspaceAction",
+        "training_card_id", "trainingCardId", "selected_card_id", "selectedCardId",
+        "success_signal", "successSignal", "deliverable",
+        "problem_statement", "problemStatement", "suggested_workspace_action", "suggestedWorkspaceAction",
     )
     for key in scalar_keys:
         if str(record.get(key) or "").strip():
@@ -666,15 +671,7 @@ def _text_has_practice_verification_terms(text: str) -> bool:
     lowered = text.lower()
     return any(
         term in lowered
-        for term in (
-            "practice",
-            "training card",
-            "hands-on",
-            "acceptance",
-            "练习",
-            "训练卡片",
-            "验收",
-        )
+        for term in ("practice", "training card", "hands-on", "acceptance", "练习", "训练卡片", "验收")
     )
 
 

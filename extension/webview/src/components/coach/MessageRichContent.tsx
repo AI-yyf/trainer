@@ -3,7 +3,7 @@ import type { Parent, Root } from "mdast";
 import type { Components } from "react-markdown";
 import { cloneElement,createContext,Fragment,isValidElement,memo,Suspense,useContext,useDeferredValue,useEffect,useId,useMemo,useRef,useState,type ReactNode } from "react";
 
-import { normalizeCoachMarkdown } from "../../../../../shared/src/latexDelimiters";
+import { inspectTailCodeFence, prepareCoachMarkdown } from "./coachMarkdownPrepare";
 import {
   describeFileReference,
   fileReferenceTitle,
@@ -24,7 +24,7 @@ type OpenFileReference = (reference: FileReference) => void;
 
 export const FileReferenceOpenContext = createContext<OpenFileReference | undefined>(undefined);
 const CodeContext = createContext<"inline" | "block" | "streaming">("inline");
-const StreamingEndContext = createContext<number | null>(null);
+const StreamingEndContext = createContext<{ end: number; unclosedTailFence: boolean } | null>(null);
 
 export function useOpenFileReference(): OpenFileReference | undefined {
   return useContext(FileReferenceOpenContext);
@@ -419,7 +419,7 @@ function InlineCode({
 }
 
 const SAFE_IMAGE_DATA_URL_RE =
-  /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
+  /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml)(?:;charset=[a-z0-9-]+)?;base64,[A-Za-z0-9+/=\s]+$/i;
 
 /**
  * Sanitize markdown href/src URLs so generated SVG/PNG data URIs and localhost
@@ -427,40 +427,24 @@ const SAFE_IMAGE_DATA_URL_RE =
  */
 export function markdownUrlTransform(url: string, key?: string): string {
   const raw = String(url ?? "").trim();
-  if (!raw) {
-    return "";
-  }
+  if (!raw) return "";
   const lower = raw.toLowerCase();
-  if (
-    lower.startsWith("javascript:") ||
-    lower.startsWith("vbscript:") ||
-    lower.startsWith("trainer-image://")
-  ) {
+  if (lower.startsWith("javascript:") || lower.startsWith("vbscript:") || lower.startsWith("trainer-image://")) {
     return "";
   }
   if (lower.startsWith("data:")) {
-    if (key && key !== "src") {
-      return "";
-    }
-    return SAFE_IMAGE_DATA_URL_RE.test(raw) ? raw : "";
+    if (key && key !== "src") return "";
+    return SAFE_IMAGE_DATA_URL_RE.test(raw) ? raw.replace(/\s+/g, "") : "";
   }
   if (
-    lower.startsWith("https://") ||
-    lower.startsWith("http://") ||
-    lower.startsWith("vscode-resource:") ||
-    lower.startsWith("vscode-webview-resource:") ||
+    lower.startsWith("https://") || lower.startsWith("http://") ||
+    lower.startsWith("vscode-resource:") || lower.startsWith("vscode-webview-resource:") ||
     lower.startsWith("blob:")
   ) {
     return raw;
   }
-  if (key !== "src") {
-    if (
-      lower.startsWith("mailto:") ||
-      raw.startsWith("#") ||
-      raw.startsWith("/")
-    ) {
-      return raw;
-    }
+  if (key !== "src" && (lower.startsWith("mailto:") || raw.startsWith("#") || raw.startsWith("/"))) {
+    return raw;
   }
   return "";
 }
@@ -528,9 +512,19 @@ function RichMarkdownImage({
   // lib/remoteImages.ts). The address keys this element, so a new address is
   // a new image: neither a failure nor that consent carries over.
   const [loadRemote, setLoadRemote] = useState(false);
-  const cleanSrc = markdownUrlTransform(src ?? "", "src");
+  const liveStream = useContext(StreamingEndContext);
+  const rawSrc = String(src ?? "").trim();
+  const cleanSrc = markdownUrlTransform(rawSrc, "src");
   const cleanAlt = String(alt ?? "").trim();
   const sourceKind = classifyImageUrl(cleanSrc);
+
+  if (liveStream !== null && rawSrc.toLowerCase().startsWith("trainer-image://")) {
+    return (
+      <figure className="message-rich-image" data-rich-image="loading">
+        <p className="template-metadata">{messageRichContentCopy(language, "正在整理显示…")}</p>
+      </figure>
+    );
+  }
 
   if (!cleanSrc || sourceKind === null || failed) {
     return (
@@ -612,20 +606,27 @@ export function MessageImageGallery({
   language: ComposerLanguage;
 }) {
   const [active, setActive] = useState<{ src: string; alt?: string } | null>(null);
+  const [failedIds, setFailedIds] = useState<Set<string>>(() => new Set());
   // Attachments are the learner's own files: only a local image address
   // belongs here, and nothing in the gallery ever fetches from another site.
   const safePreviews = (previews ?? []).filter(
     (item) => classifyImageUrl(markdownUrlTransform(item.dataUrl, "src")) === "local",
   );
-  if (safePreviews.length === 0) {
-    return null;
-  }
+  if (safePreviews.length === 0) return null;
   const zoomHint = messageRichContentCopy(language, "点击放大查看");
+  const errorLabel = messageRichContentCopy(language, "图片加载失败");
   return (
     <>
       <div className="message-attachment-gallery" data-image-attachment-gallery="true">
         {safePreviews.map((item) => {
           const label = item.name?.trim() || messageRichContentCopy(language, "配图");
+          if (failedIds.has(item.id)) {
+            return (
+              <span key={item.id} className="message-attachment-gallery__error" data-image-attachment-error="true" title={label}>
+                {errorLabel}
+              </span>
+            );
+          }
           return (
             <button
               key={item.id}
@@ -639,18 +640,14 @@ export function MessageImageGallery({
                 src={item.dataUrl}
                 alt={label}
                 loading="lazy"
+                onError={() => setFailedIds((prev) => new Set(prev).add(item.id))}
               />
             </button>
           );
         })}
       </div>
       {active ? (
-        <ImageLightbox
-          src={active.src}
-          alt={active.alt}
-          language={language}
-          onClose={() => setActive(null)}
-        />
+        <ImageLightbox src={active.src} alt={active.alt} language={language} onClose={() => setActive(null)} />
       ) : null}
     </>
   );
@@ -714,6 +711,7 @@ function markdownComponents(language: ComposerLanguage, openFile: OpenFileRefere
             errorLabel={copy.renderError}
             summaryLabel={summaryLabel}
             loadingLabel={copy.loading}
+            streaming={kind === "streaming"}
           />
         );
       }
@@ -729,14 +727,13 @@ function markdownComponents(language: ComposerLanguage, openFile: OpenFileRefere
       );
     },
     a({ node, children, href, ...props }) {
+      const safeHref = typeof href === "string" ? href.trim() : "";
+      if (!safeHref) {
+        return <span className="message-markdown__dead-link">{children}</span>;
+      }
       // External links leave the webview instead of replacing Trainer.
       return (
-        <a
-          {...props}
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
+        <a {...props} href={safeHref} target="_blank" rel="noopener noreferrer">
           {children}
         </a>
       );
@@ -749,8 +746,11 @@ function markdownComponents(language: ComposerLanguage, openFile: OpenFileRefere
     },
     // 处理 pre 元素 - 防止嵌套问题，并向子级 code 传递块级上下文
     pre({ node, children }) {
-      const liveEnd = useContext(StreamingEndContext);
-      const isTail = liveEnd !== null && (node?.position?.end.offset ?? 0) >= liveEnd;
+      const liveStream = useContext(StreamingEndContext);
+      const isTail =
+        liveStream !== null &&
+        liveStream.unclosedTailFence &&
+        (node?.position?.end.offset ?? 0) >= liveStream.end;
       return <CodeContext.Provider value={isTail ? "streaming" : "block"}>{children}</CodeContext.Provider>;
     },
     table({ node, children, ...props }) {
@@ -832,6 +832,10 @@ const RichMarkdownRenderer = memo(function RichMarkdownRenderer({
   const copy = labels(language);
   const openFile = useOpenFileReference();
   const components = useMemo(() => markdownComponents(language, openFile), [language, openFile]);
+  const streamingContext = useMemo(
+    () => (streaming ? { end: body.trimEnd().length, unclosedTailFence: inspectTailCodeFence(body).inFence } : null),
+    [body, streaming],
+  );
 
   useEffect(() => {
     if (plugins) {
@@ -880,18 +884,11 @@ const RichMarkdownRenderer = memo(function RichMarkdownRenderer({
 
   const MarkdownRoot = plugins.ReactMarkdown;
   return (
-    <StreamingEndContext.Provider value={streaming ? body.trimEnd().length : null}>
+    <StreamingEndContext.Provider value={streamingContext}>
       <MarkdownRoot
         urlTransform={markdownUrlTransform}
         rehypePlugins={[
-          [
-            plugins.rehypeKatex,
-            {
-              throwOnError: false,
-              strict: "ignore",
-              errorColor: "var(--fg-1)",
-            },
-          ],
+          [plugins.rehypeKatex, { throwOnError: false, strict: "ignore", errorColor: "var(--fg-1)" }],
           rehypeChatScripts,
         ]}
         remarkPlugins={[[plugins.remarkGfm, { singleTilde: false }], remarkExplicitBreaks, plugins.remarkMath]}
@@ -918,7 +915,7 @@ function MessageRichContentImpl({
   // one document, and let React coalesce pending updates during a fast stream.
   const deferredBody = useDeferredValue(rawBody);
   const source = streaming ? deferredBody : rawBody;
-  const body = useMemo(() => normalizeCoachMarkdown(source), [source]);
+  const body = useMemo(() => prepareCoachMarkdown(source, { streaming }), [source, streaming]);
   return (
     <div className={`message-markdown ${language === "zh-CN" ? "is-zh" : "is-en"} ${streaming ? "is-streaming" : ""}`}>
       <Suspense fallback={<MarkdownLoading language={language} />}>

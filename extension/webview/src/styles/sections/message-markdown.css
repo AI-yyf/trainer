@@ -321,3 +321,72 @@
   margin-bottom: var(--space-2);
 }
 
+.message-markdown__dead-link {
+  color: var(--fg-muted);
+  text-decoration: underline dotted color-mix(in srgb, var(--fg-muted) 55%, transparent);
+}
+
+.message-attachment-gallery__error {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 72px;
+  min-height: 48px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed color-mix(in srgb, var(--line) 72%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 64%, transparent);
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+}
+
+.coach-inline-cards { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+
+.coach-inline-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--line) 66%, transparent);
+  background: color-mix(in srgb, var(--bg-1) 82%, transparent);
+}
+
+.coach-inline-card__body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.coach-inline-card__head { display: flex; align-items: center; gap: 6px; font-size: var(--trainer-font-3xs); color: var(--fg-muted); }
+
+.coach-inline-card__badge {
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--fg-0);
+  font-weight: 500;
+}
+
+.coach-inline-card__title { font-size: var(--trainer-font-sm); color: var(--fg-0); line-height: 1.35; }
+.coach-inline-card__preview { margin: 0; font-size: var(--trainer-font-xs); color: var(--fg-muted); line-height: 1.4; }
+
+.coach-inline-card__action {
+  flex: none;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 44%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-1));
+  color: var(--fg-0);
+  font-family: var(--font-ui);
+  font-size: var(--trainer-font-xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.coach-inline-card__action:hover,
+.coach-inline-card__action:focus-visible {
+  background: color-mix(in srgb, var(--accent) 20%, var(--bg-1));
+  border-color: color-mix(in srgb, var(--accent) 68%, var(--line));
+}
+
+.coach-inline-card__link { appearance: none; border: 0; padding: 0; background: transparent; color: inherit; cursor: pointer; text-align: left; }
+
+

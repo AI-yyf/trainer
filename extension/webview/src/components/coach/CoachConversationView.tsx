@@ -1,12 +1,11 @@
 import { memo, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import type {
-  AgentToolActivity,
-  WorkbenchTurnMemoryUpdate,
-} from "../../app/useWorkbenchState";
+import { buildSettledStreamingParts } from "../../app/streamingTimelineReducer";
+import type { AgentToolActivity, WorkbenchTurnMemoryUpdate } from "../../app/useWorkbenchState";
 import { lastTranscriptAssistant, useWorkbenchState } from "../../app/useWorkbenchState";
 import { appUiCopy } from "../../lib/i18n/appUiCopy";
+import { COACH_WORKING_LABELS } from "../../lib/i18n/segments/coachInlineText";
 import { SCROLL_TO_BOTTOM_COPY } from "../../lib/i18n/segments/coachMessageBubbleCopy";
 import { currentTrainerStage } from "../../lib/trainerStage";
 import type { ComposerLanguage, ConversationMessage, ResourceRecord } from "../../lib/types";
@@ -116,43 +115,52 @@ function CoachConversationViewImpl({
   // Live chunks update only the active bubble. The list reconciles the final
   // body with the transcript once the stream stops.
   const {
-    settledBody,
-    previousAssistantId,
-    storeCompletionStopReason,
-    storeCompletionTruncated,
-    storeStreamMessageId,
-    storeMemoryUpdates,
-    coachScrolledUp,
-    isStoreStreaming,
+    settledBody, settledReasoning, settledReasoningSegments, settledReasoningDurationMs,
+    settledProcessNotes, settledAgentActivity, previousAssistantId, storeCompletionStopReason,
+    storeCompletionTruncated, storeStreamMessageId, storeMemoryUpdates, coachScrolledUp, isStoreStreaming,
   } = useWorkbenchState(
-    useShallow((state) => ({
-      // Subscribe to the final body only at rest. Live chunks stay inside the bubble.
-      settledBody: !state.streaming.isStreaming && liveContentFromStore &&
+    useShallow((state) => {
+      const atRest = !state.streaming.isStreaming && liveContentFromStore &&
         !state.streaming.streamMessageId?.startsWith("training_") &&
         (state.streaming.completionStopReason === "cancelled" ||
-          (!state.streaming.streamError && state.streaming.reliabilityOutcome === "success"))
-        ? state.streaming.streamedContent : "",
-      previousAssistantId: state.streaming.previousAssistantId,
-      storeCompletionStopReason: state.streaming.completionStopReason,
-      storeCompletionTruncated: state.streaming.completionTruncated === true,
-      storeStreamMessageId: state.streaming.streamMessageId,
-      storeMemoryUpdates: state.streaming.latestMemoryUpdates,
-      coachScrolledUp: state.coachScrolledUp,
-      isStoreStreaming: state.streaming.isStreaming,
-    })),
+          (!state.streaming.streamError && state.streaming.reliabilityOutcome === "success"));
+      return {
+        settledBody: atRest ? state.streaming.streamedContent : "",
+        settledReasoning: atRest ? state.streaming.streamedReasoning : undefined,
+        settledReasoningSegments: atRest ? state.streaming.reasoningSegments : undefined,
+        settledReasoningDurationMs: atRest ? state.streaming.reasoningDurationMs : undefined,
+        settledProcessNotes: atRest ? state.streaming.processNotes : undefined,
+        settledAgentActivity: atRest ? state.streaming.agentActivity : undefined,
+        previousAssistantId: state.streaming.previousAssistantId,
+        storeCompletionStopReason: state.streaming.completionStopReason,
+        storeCompletionTruncated: state.streaming.completionTruncated === true,
+        storeStreamMessageId: state.streaming.streamMessageId,
+        storeMemoryUpdates: state.streaming.latestMemoryUpdates,
+        coachScrolledUp: state.coachScrolledUp,
+        isStoreStreaming: state.streaming.isStreaming,
+      };
+    }),
   );
   const effectiveMemoryUpdates = memoryUpdates ?? storeMemoryUpdates;
   const scrollToBottomLabel = SCROLL_TO_BOTTOM_COPY[language] ?? SCROLL_TO_BOTTOM_COPY["en-US"];
 
   const lastAssistant = lastTranscriptAssistant(messages);
   const cancelled = storeCompletionStopReason === "cancelled";
+  const settledParts = useMemo(
+    () => buildSettledStreamingParts({
+      reasoningSegments: settledReasoningSegments, streamedReasoning: settledReasoning,
+      reasoningDurationMs: settledReasoningDurationMs, processNotes: settledProcessNotes,
+      agentActivity: settledAgentActivity, cancelled,
+    }),
+    [settledReasoningSegments, settledReasoning, settledReasoningDurationMs, settledProcessNotes, settledAgentActivity, cancelled],
+  );
   const confirmedReply = previousAssistantId !== undefined && lastAssistant?.id !== previousAssistantId
     ? lastAssistant : undefined;
-  const showSettledBody = Boolean(!streamingMessage && settledBody.trim() &&
+  const hasSettledContent = Boolean(settledBody.trim() || settledParts.length > 0);
+  const showSettledBody = Boolean(!streamingMessage && hasSettledContent &&
     (cancelled
-      ? (previousAssistantId === undefined ? messages[messages.length - 1] : confirmedReply)?.body.trim() !== settledBody.trim()
+      ? (previousAssistantId === undefined ? messages[messages.length - 1] : confirmedReply)?.body.trim() !== settledBody.trim() || !settledBody.trim()
       : previousAssistantId !== undefined && !confirmedReply));
-  // Some snapshots initially contain only the row id and its metadata.
   const fillEmptyReply = !streamingMessage && !cancelled && settledBody && confirmedReply &&
     !confirmedReply.body.trim() &&
     !confirmedReply.parts?.some((part) => ["markdown", "code", "diff", "math", "mermaid", "table", "file_preview", "checklist", "alert"].includes(part.type));
@@ -181,7 +189,14 @@ function CoachConversationViewImpl({
     messages.forEach((message, index) => {
       next.push({
         key: next.length,
-        message: fillEmptyReply && message === confirmedReply ? { ...message, body: settledBody } : message,
+        message:
+          fillEmptyReply && message === confirmedReply
+            ? {
+                ...message,
+                body: settledBody,
+                ...(!message.parts?.length && settledParts.length > 0 ? { parts: settledParts } : {}),
+              }
+            : message,
         streaming: false,
         isLatestAssistant: false,
       });
@@ -240,14 +255,14 @@ function CoachConversationViewImpl({
           role: streamingMessage.role ?? "assistant",
           author: streamingMessage.author ?? "Trainer",
           body: explicitBody,
-          timestamp: streamingMessage.timestamp ?? "Streaming...",
+          timestamp:
+            streamingMessage.timestamp ??
+            (COACH_WORKING_LABELS[language] ?? COACH_WORKING_LABELS["en-US"]),
           contextNote: streamingMessage.note,
         },
       });
     } else if (showSettledBody) {
-      for (const item of next) {
-        item.isLatestAssistant = false;
-      }
+      for (const item of next) item.isLatestAssistant = false;
       next.push({
         key: next.length,
         streaming: false,
@@ -258,24 +273,16 @@ function CoachConversationViewImpl({
           author: assistantLabel ?? "Trainer",
           body: settledBody,
           timestamp: cancelled ? appUiCopy(language, "已停止") : "",
+          ...(settledParts.length > 0 ? { parts: settledParts } : {}),
           ...(storeCompletionTruncated ? { truncated: true } : {}),
         },
       });
     }
     return next;
   }, [
-    messages,
-    streamingMessage,
-    liveContentFromStore,
-    showSettledBody,
-    fillEmptyReply,
-    confirmedReply,
-    settledBody,
-    cancelled,
-    storeCompletionTruncated,
-    storeStreamMessageId,
-    assistantLabel,
-    language,
+    messages, streamingMessage, liveContentFromStore, showSettledBody, fillEmptyReply,
+    confirmedReply, settledBody, settledParts, cancelled, storeCompletionTruncated,
+    storeStreamMessageId, assistantLabel, language,
   ]);
 
   const explicitStreamingStripVisible = Boolean(
@@ -378,17 +385,7 @@ function CoachConversationViewImpl({
           {(Boolean(streamingMessage) || isStoreStreaming) && coachScrolledUp ? (
             <span className="coach-scroll-fab__live-dot" aria-hidden="true" />
           ) : null}
-          <svg
-            viewBox="0 0 16 16"
-            width="15"
-            height="15"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M8 3.25v9.25" />
             <path d="M4.25 8.75 8 12.5l3.75-3.75" />
           </svg>

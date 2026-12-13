@@ -172,8 +172,22 @@ async def _await_provider_stream_with_cancellation(
             return_when=asyncio.FIRST_COMPLETED,
         )
         if cancellation in done and cancel_event.is_set():
-            operation.cancel()
-            await asyncio.gather(operation, return_exceptions=True)
+            if operation.done() and not operation.cancelled() and operation.exception() is None:
+                stream_obj = operation.result()
+                close_targets = (stream_obj[0], stream_obj) if isinstance(stream_obj, tuple) and stream_obj else (stream_obj,)
+                for candidate in close_targets:
+                    closer = getattr(candidate, "aclose", None) or getattr(candidate, "close", None)
+                    if callable(closer):
+                        try:
+                            outcome = closer()
+                            if isawaitable(outcome):
+                                await outcome
+                        except Exception as exc:  # noqa: BLE001
+                            logger.debug("Ignored error closing cancelled stream: %s", exc)
+                        break
+            else:
+                operation.cancel()
+                await asyncio.gather(operation, return_exceptions=True)
             raise asyncio.CancelledError
         return operation.result()
     finally:

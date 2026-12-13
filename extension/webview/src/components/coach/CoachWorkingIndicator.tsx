@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { COACH_WORKING_LABELS } from "../../lib/i18n/segments/coachInlineText";
 import type { TrainerStage } from "../../lib/trainerStage";
@@ -39,8 +39,9 @@ export function CoachWorkingIndicator({
   stage,
 }: CoachWorkingIndicatorProps) {
   const key = messageId?.trim() || "default";
+  const prevKeyRef = useRef(key);
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [startedAt] = useState(() => {
+  const [startedAt, setStartedAt] = useState(() => {
     const existing = WORKING_STARTED_AT.get(key);
     if (existing !== undefined) {
       return existing;
@@ -51,6 +52,25 @@ export function CoachWorkingIndicator({
   });
 
   useEffect(() => {
+    const prevKey = prevKeyRef.current;
+    if (prevKey !== key) {
+      prevKeyRef.current = key;
+      const existing = WORKING_STARTED_AT.get(key);
+      if (existing !== undefined) {
+        setStartedAt(existing);
+        setElapsedMs(Math.max(0, performance.now() - existing));
+      } else if (prevKey === "default" && key !== "default") {
+        // Carry over the pre-SSE startup clock seamlessly into the real stream id.
+        const inherited = WORKING_STARTED_AT.get("default") ?? startedAt;
+        WORKING_STARTED_AT.set(key, inherited);
+        setStartedAt(inherited);
+      } else {
+        const now = performance.now();
+        WORKING_STARTED_AT.set(key, now);
+        setStartedAt(now);
+        setElapsedMs(0);
+      }
+    }
     for (const candidate of WORKING_STARTED_AT.keys()) {
       if (candidate !== key) {
         WORKING_STARTED_AT.delete(candidate);

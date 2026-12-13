@@ -165,8 +165,8 @@ function stopReasonLine(stopReason: string | undefined, language: ComposerLangua
 }
 
 function activityNeedsRetry(activity: AgentToolActivity): boolean {
+  if (activity.status === "skipped") return false;
   // Tool payloads are untrusted; only the result envelope decides failure.
-  // Raw transport diagnostics never reach this rail.
   return activity.status === "failed" || hasCoachToolResultFailure(undefined, activity.result);
 }
 

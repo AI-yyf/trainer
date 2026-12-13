@@ -87,11 +87,18 @@ export function useCoachConversationController({
     if (!trimmed) {
       return;
     }
-    setOptimisticTurns((current) => current.filter((entry) => entry.body.trim() !== trimmed));
+    setOptimisticTurns((current) => {
+      for (let i = current.length - 1; i >= 0; i -= 1) {
+        if (current[i].body.trim() === trimmed) {
+          return [...current.slice(0, i), ...current.slice(i + 1)];
+        }
+      }
+      return current;
+    });
   }, []);
 
   // Drop echoes once the server-confirmed turn lands at the same position (or
-  // they outlive their TTL).
+  // they outlive their TTL, or the conversation switches to a shorter session).
   useEffect(() => {
     setOptimisticTurns((current) => {
       if (current.length === 0) {
@@ -102,13 +109,26 @@ export function useCoachConversationController({
         if (!entry.untilReplyEnds && now - entry.createdAt > OPTIMISTIC_TURN_TTL_MS) {
           return false;
         }
-        if (entry.baseLength >= conversation.length) {
+        if (conversation.length < entry.baseLength) {
+          return false;
+        }
+        if (entry.baseLength === conversation.length) {
           return true;
         }
         const tail = conversation.slice(entry.baseLength);
-        return !tail.some(
-          (item) => item.role === "user" && item.body.trim() === entry.body.trim(),
-        );
+        const entryText = entry.body.trim();
+        return !tail.some((item) => {
+          if (item.role !== "user") return false;
+          if (entryText) return item.body.trim() === entryText;
+          if (entry.imagePreviews?.length) {
+            return (
+              item.body.trim() === "" ||
+              Boolean(item.imagePreviews?.length) ||
+              Boolean(item.attachments?.length)
+            );
+          }
+          return item.body.trim() === "";
+        });
       });
       return next.length === current.length ? current : next;
     });

@@ -93,9 +93,9 @@ export function hasCoachToolResultFailure(error: unknown, result: unknown): bool
     return true;
   }
   const record = asRecord(result);
-  if (record && toolResultWasSkipped(record)) {
-    // A gate said no. Nothing ran, so nothing failed; asking the learner to
-    // try again would only get the same no.
+  if (record && (toolResultWasSkipped(record) || record.cancelled === true)) {
+    // A gate or explicit cancel stopped execution; nothing failed, so asking
+    // the learner to retry would be misleading.
     return false;
   }
   return Boolean(

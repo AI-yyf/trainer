@@ -30,6 +30,7 @@ export function useCoachAutoScroll({
   const coachViewIdentityRef = useRef<string | null>(null);
   const coachConversationLengthRef = useRef(0);
   const coachOptimisticLengthRef = useRef(0);
+  const programmaticScrollUntilRef = useRef(0);
   // The imperative streaming subscription below reads the active view without
   // re-subscribing; keep the latest value in a ref.
   const activeViewRef = useRef(activeView);
@@ -44,10 +45,12 @@ export function useCoachAutoScroll({
     coachAutoScrollPinnedRef.current = true;
     useWorkbenchState.getState().setCoachScrolledUp(false);
     const targetTop = resolveCoachBottomScrollTop(container);
+    const animate = typeof container.scrollTo === "function" && !prefersReducedMotion();
+    programmaticScrollUntilRef.current = Date.now() + (animate ? 480 : 80);
     if (typeof container.scrollTo === "function") {
       container.scrollTo({
         top: targetTop,
-        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        behavior: animate ? "smooth" : "auto",
       });
     } else {
       container.scrollTop = targetTop;
@@ -79,22 +82,76 @@ export function useCoachAutoScroll({
     };
 
     let lastScrollTop = container.scrollTop;
+    let highWaterScrollTop = container.scrollTop;
+    let lastScrollHeight = container.scrollHeight;
+    const handleWheel = (event: WheelEvent) => {
+      if (restoringSavedPosition.current || event.deltaY >= 0) return;
+      programmaticScrollUntilRef.current = 0;
+      if (distanceFromBottom() > 24 || container.scrollTop > 0) {
+        coachAutoScrollPinnedRef.current = false;
+        syncScrolledUp();
+      }
+    };
     const handleScroll = () => {
       if (restoringSavedPosition.current) return;
       const currentScrollTop = container.scrollTop;
+      const currentScrollHeight = container.scrollHeight;
+      const heightShrank = currentScrollHeight < lastScrollHeight - 4;
+      lastScrollHeight = currentScrollHeight;
       const bottomEdgeDistance = distanceFromBottom();
-      // Ignore tiny macOS trackpad rubber-band rebounds near the bottom edge
-      // so elastic overscroll never detaches live streaming auto-follow.
-      const scrolledUp = currentScrollTop < lastScrollTop - 18 && bottomEdgeDistance > 48;
+      const inProgrammaticWindow = Date.now() < programmaticScrollUntilRef.current;
+      if (currentScrollTop > highWaterScrollTop) {
+        highWaterScrollTop = currentScrollTop;
+      }
+      // Detect both fast and slow upward scrolling against highWaterScrollTop,
+      // while ignoring macOS rubber-band rebounds near the bottom edge and
+      // scrollTop clamping caused by collapsible timeline shrinkage.
+      const scrolledUp =
+        !heightShrank &&
+        (currentScrollTop < lastScrollTop - 18 || currentScrollTop < highWaterScrollTop - 24) &&
+        bottomEdgeDistance > 48;
       lastScrollTop = currentScrollTop;
       if (scrolledUp) {
+        programmaticScrollUntilRef.current = 0;
         coachAutoScrollPinnedRef.current = false;
+        highWaterScrollTop = currentScrollTop;
       } else if (isPinnedToBottom()) {
         coachAutoScrollPinnedRef.current = true;
+        highWaterScrollTop = currentScrollTop;
       }
-      syncScrolledUp();
+      if (!inProgrammaticWindow || !coachAutoScrollPinnedRef.current) {
+        syncScrolledUp();
+      }
     };
+    container.addEventListener("wheel", handleWheel, { passive: true });
     container.addEventListener("scroll", handleScroll, { passive: true });
+
+    let resizeRaf: number | undefined;
+    let resizeObserver: ResizeObserver | undefined;
+    const observedTarget = container.firstElementChild;
+    if (typeof ResizeObserver === "function" && observedTarget) {
+      resizeObserver = new ResizeObserver(() => {
+        if (restoringSavedPosition.current || activeViewRef.current !== "coach") return;
+        if (!coachAutoScrollPinnedRef.current) {
+          syncScrolledUp();
+          return;
+        }
+        if (resizeRaf !== undefined) return;
+        resizeRaf = window.requestAnimationFrame(() => {
+          resizeRaf = undefined;
+          if (!coachAutoScrollPinnedRef.current || restoringSavedPosition.current) return;
+          const targetTop = resolveCoachBottomScrollTop(container);
+          if (targetTop - container.scrollTop >= 2) {
+            programmaticScrollUntilRef.current = Date.now() + 80;
+            container.scrollTop = targetTop;
+            lastScrollTop = container.scrollTop;
+            highWaterScrollTop = container.scrollTop;
+            lastScrollHeight = container.scrollHeight;
+          }
+        });
+      });
+      resizeObserver.observe(observedTarget);
+    }
 
     // A send always reveals the turn the learner just started, even when they
     // were reading older messages. Once streaming is running, the pin follows
@@ -127,12 +184,16 @@ export function useCoachAutoScroll({
     const scrollToBottom = (smooth = false) => {
       if (restoringSavedPosition.current) return;
       const targetTop = resolveCoachBottomScrollTop(container);
-      if (smooth && typeof container.scrollTo === "function" && !prefersReducedMotion()) {
+      const animate = smooth && typeof container.scrollTo === "function" && !prefersReducedMotion();
+      programmaticScrollUntilRef.current = Date.now() + (animate ? 480 : 80);
+      if (animate) {
         container.scrollTo({ top: targetTop, behavior: "smooth" });
       } else {
         container.scrollTop = targetTop;
       }
       lastScrollTop = container.scrollTop;
+      highWaterScrollTop = container.scrollTop;
+      lastScrollHeight = container.scrollHeight;
       useWorkbenchState.getState().setCoachScrolledUp(false);
     };
     if (coachAutoScrollPinnedRef.current && (streamingStarted || learnerTurn || conversationGrew || streamingEnded)) {
@@ -160,9 +221,14 @@ export function useCoachAutoScroll({
 
     return () => {
       window.cancelAnimationFrame(handle);
+      if (resizeRaf !== undefined) {
+        window.cancelAnimationFrame(resizeRaf);
+      }
+      resizeObserver?.disconnect();
       if (settle !== undefined) {
         window.clearTimeout(settle);
       }
+      container.removeEventListener("wheel", handleWheel);
       container.removeEventListener("scroll", handleScroll);
     };
   }, [activeView, conversationLength, optimisticLength, isStreaming, lastMessageRole, scope, viewContentRef, coachAutoScrollPinnedRef, restoringSavedPosition]);
@@ -182,7 +248,9 @@ export function useCoachAutoScroll({
       const streamProgressed =
         state.streaming.streamedContent !== previous.streaming.streamedContent ||
         state.streaming.streamedReasoning !== previous.streaming.streamedReasoning ||
-        state.streaming.agentActivity.length !== previous.streaming.agentActivity.length ||
+        state.streaming.agentActivity !== previous.streaming.agentActivity ||
+        state.streaming.processNotes !== previous.streaming.processNotes ||
+        state.streaming.reasoningSegments !== previous.streaming.reasoningSegments ||
         state.streaming.liveStageKind !== previous.streaming.liveStageKind ||
         (state.streaming.isStreaming && !previous.streaming.isStreaming);
       if (!streamProgressed) {
@@ -215,6 +283,7 @@ export function useCoachAutoScroll({
         }
         const targetTop = resolveCoachBottomScrollTop(container);
         if (Math.abs(container.scrollTop - targetTop) >= 1) {
+          programmaticScrollUntilRef.current = Date.now() + 80;
           container.scrollTop = targetTop;
         }
       });

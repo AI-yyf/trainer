@@ -146,6 +146,7 @@ import {
 } from "../../app/useWorkbenchState";
 import { postMessage } from "../../lib/vscode";
 import { CoachArtifactBlock,type CoachArtifactBlockData } from "./CoachArtifactBlock";
+import { CoachInlineCardStrip, extractCoachInlineCards } from "./CoachInlineCardStrip";
 import { CoachMessageParts } from "./CoachMessageParts";
 import { CoachWorkingIndicator } from "./CoachWorkingIndicator";
 import { MessageImageGallery,MessageRichContent } from "./MessageRichContent";
@@ -685,31 +686,26 @@ function CoachMessageBubbleImpl({
   const shouldShowUserContextInline =
     message.role === "user" && !messageHasArtifacts && supportDetails.length === 1 && attachmentCount <= 1;
   const hasParts = (visibleParts?.length ?? 0) > 0;
+  const inlineCards =
+    message.role === "assistant" && !streaming ? extractCoachInlineCards(message.parts, language) : [];
   const hasRunningActivities =
+    streaming &&
     message.role === "assistant" &&
     (message.parts ?? []).some(
-      (part) =>
-        (part.type === "tool_call" || part.type === "tool_result") && part.status === "running",
+      (part) => (part.type === "tool_call" || part.type === "tool_result") && part.status === "running",
     );
   const toolTrailActivities =
     message.role === "assistant" && !streaming
-      ? deriveTrainerToolActivity(message.parts).filter(
-          (activity) => activity.name !== "coach_finalize",
-        )
+      ? deriveTrainerToolActivity(message.parts).filter((activity) => activity.name !== "coach_finalize")
       : [];
   const fallbackStatusSummary =
     message.role === "assistant" && !hasBody && !hasParts && !hasRunningActivities
       ? findCoachVisibleStatusPart(message.parts)?.summary?.trim()
       : undefined;
   const emptyReplyFallback =
-    message.role === "assistant" &&
-    !streaming &&
-    !hasBody &&
-    !hasParts &&
-    persistedProcessSteps.length === 0 &&
-    !hasRunningActivities &&
-    !fallbackStatusSummary &&
-    !children;
+    message.role === "assistant" && !streaming && !hasBody && !hasParts &&
+    inlineCards.length === 0 && persistedProcessSteps.length === 0 &&
+    !hasRunningActivities && !fallbackStatusSummary && !children;
   const activeMemoryUpdates =
     !streaming &&
     message.role === "assistant" &&
@@ -971,6 +967,9 @@ function CoachMessageBubbleImpl({
                 nextStepRequiresConfirmation={confirmationOwner === "status-line"}
                 resources={resources}
               />
+            ) : null}
+            {inlineCards.length > 0 ? (
+              <CoachInlineCardStrip cards={inlineCards} language={language} />
             ) : null}
             {!streaming && message.researchPreparation ? (
               message.researchPreparation.status === "saved" && onMessageAction ? (

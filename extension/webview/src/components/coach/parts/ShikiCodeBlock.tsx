@@ -51,6 +51,8 @@ const SHIKI_LANG_LOADERS: Record<string, () => Promise<LangModule>> = {
 let coreHighlighterPromise: Promise<HighlighterCore> | undefined;
 const loadedThemes = new Set<ThemeName>();
 const loadedLanguages = new Set<string>();
+const themeLoadInFlight = new Map<ThemeName, Promise<void>>();
+const languageLoadInFlight = new Map<string, Promise<void>>();
 
 async function getHighlighter(themeName: ThemeName): Promise<HighlighterCore> {
   if (!coreHighlighterPromise) {
@@ -70,14 +72,26 @@ async function getHighlighter(themeName: ThemeName): Promise<HighlighterCore> {
       coreHighlighterPromise = undefined;
       loadedThemes.clear();
       loadedLanguages.clear();
+      themeLoadInFlight.clear();
+      languageLoadInFlight.clear();
       throw error;
     });
   }
   const highlighter = await coreHighlighterPromise;
   if (!loadedThemes.has(themeName)) {
-    const themeMod = await SHIKI_THEME_LOADERS[themeName]();
-    await highlighter.loadTheme(themeMod.default);
-    loadedThemes.add(themeName);
+    let pending = themeLoadInFlight.get(themeName);
+    if (!pending) {
+      pending = SHIKI_THEME_LOADERS[themeName]()
+        .then((themeMod) => highlighter.loadTheme(themeMod.default))
+        .then(() => {
+          loadedThemes.add(themeName);
+        })
+        .finally(() => {
+          themeLoadInFlight.delete(themeName);
+        });
+      themeLoadInFlight.set(themeName, pending);
+    }
+    await pending;
   }
   return highlighter;
 }
@@ -85,7 +99,6 @@ async function getHighlighter(themeName: ThemeName): Promise<HighlighterCore> {
 const SHIKI_THEME_BY_THEME: Record<string, ThemeName> = {
   dark: "github-dark-default",
   light: "github-light-default",
-  system: "github-dark-default",
 };
 
 const shikiHtmlCache = new Map<string, string>();
@@ -97,8 +110,15 @@ function getWorkbenchThemeName(): ThemeName {
   if (typeof document === "undefined") {
     return "github-dark-default";
   }
-  const theme = document.documentElement.dataset.theme ?? "dark";
-  return SHIKI_THEME_BY_THEME[theme] ?? "github-dark-default";
+  const theme = document.documentElement.dataset.theme;
+  if (theme && SHIKI_THEME_BY_THEME[theme]) {
+    return SHIKI_THEME_BY_THEME[theme];
+  }
+  const vscodeKind = document.documentElement.dataset.vscodeThemeKind ?? "";
+  if (vscodeKind.includes("light")) {
+    return "github-light-default";
+  }
+  return "github-dark-default";
 }
 
 function normalizeLanguage(languageId: string): string {
@@ -114,7 +134,10 @@ function normalizeLanguage(languageId: string): string {
     mts: "typescript",
     cts: "typescript",
     py: "python",
+    py3: "python",
+    python3: "python",
     rs: "rust",
+    golang: "go",
     "c++": "cpp",
     cc: "cpp",
     cxx: "cpp",
@@ -127,10 +150,15 @@ function normalizeLanguage(languageId: string): string {
     yml: "yaml",
     sh: "bash",
     shell: "bash",
+    shellscript: "bash",
+    console: "bash",
     zsh: "bash",
     dockerfile: "docker",
     tex: "latex",
     jsonc: "json",
+    json5: "json",
+    svg: "xml",
+    htm: "html",
   };
   return aliases[normalized] ?? normalized;
 }
@@ -148,9 +176,19 @@ async function highlightCode(code: string, languageId: string, themeName: ThemeN
 
   const highlighter = await getHighlighter(themeName);
   if (!loadedLanguages.has(languageId)) {
-    const langMod = await loader();
-    await highlighter.loadLanguage(langMod.default);
-    loadedLanguages.add(languageId);
+    let pending = languageLoadInFlight.get(languageId);
+    if (!pending) {
+      pending = loader()
+        .then((langMod) => highlighter.loadLanguage(langMod.default))
+        .then(() => {
+          loadedLanguages.add(languageId);
+        })
+        .finally(() => {
+          languageLoadInFlight.delete(languageId);
+        });
+      languageLoadInFlight.set(languageId, pending);
+    }
+    await pending;
   }
   const html = highlighter.codeToHtml(code, {
     lang: languageId,
