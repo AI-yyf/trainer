@@ -88,6 +88,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class _FlashcardAnswerWithRatingRequest(FlashcardAnswerRequest):
+    rating: str | None = None
+
+
 async def _waiter_training_card_stream(
     core: CoreRouteDeps,
     *,
@@ -332,17 +336,25 @@ def _register_training_card_routes(
     @router.post("/training/card-status", response_model=CardStatusTransitionResponse)
     def training_card_status(request: CardStatusTransitionRequest) -> CardStatusTransitionResponse:
         if request.new_status in {"implemented", "completed"}:
-            raise HTTPException(
-                status_code=422,
-                detail="Use current-file verification before marking a training card implemented or completed.",
-            )
+            raise HTTPException(status_code=422, detail="Use current-file verification before marking a training card implemented or completed.")
+        if request.new_status == "active" and request.reason == "continue_in_vs_code":
+            target = runtime.memory_service.get_card(request.workspace_id, request.card_id)
+            if target is not None and target.review_state == "saved" and target.status != "archived":
+                try:
+                    if target.status == "answered":
+                        runtime.memory_service.transition_card_status(
+                            request.workspace_id, request.card_id, "active", reason="continue_in_vs_code"
+                        )
+                    return training_card_library_action(
+                        core.domain,
+                        CardLibraryActionRequest(
+                            workspace_id=request.workspace_id, card_id=request.card_id, action="start"
+                        ),
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
         reliability = runtime.memory_service.latest_training_reliability(request.workspace_id)
-        status_replay = bool(
-            isinstance(reliability, dict)
-            and should_replay(reliability, request.request_id, request.idempotency_key)
-            and str(reliability.get("command_id") or "") == "trainer.training.cardStatusTransition"
-            and str(reliability.get("card_id") or "") == request.card_id
-        )
+        status_replay = bool(isinstance(reliability, dict) and should_replay(reliability, request.request_id, request.idempotency_key) and str(reliability.get("command_id") or "") == "trainer.training.cardStatusTransition" and str(reliability.get("card_id") or "") == request.card_id)
         if not status_replay:
             require_live_selected_card_for_status(runtime, request.workspace_id, request.card_id)
         if request.cancel:
@@ -680,47 +692,29 @@ def _register_training_drill_and_artifact_routes(
     """Register flashcard, theory drill, practice return, review, lab, and skill-map routes."""
 
     @router.post("/training/flashcard/answer")
-    def training_flashcard_answer(request: FlashcardAnswerRequest) -> dict[str, object]:
+    def training_flashcard_answer(request: _FlashcardAnswerWithRatingRequest) -> dict[str, object]:
         attempt = runtime.memory_service.submit_flashcard_answer(
-            request.workspace_id,
-            request.card_id,
-            learner_answer=request.learner_answer,
-            selected_option_index=request.selected_option_index,
-            selected_option_indices=request.selected_option_indices,
-            fill_blank_answers=request.fill_blank_answers,
-            sort_order=request.sort_order,
+            request.workspace_id, request.card_id, learner_answer=request.learner_answer,
+            selected_option_index=request.selected_option_index, selected_option_indices=request.selected_option_indices,
+            fill_blank_answers=request.fill_blank_answers, sort_order=request.sort_order,
         )
-        refresh_workspace_sessions(runtime, request.workspace_id)
         card = runtime.memory_service.get_card(request.workspace_id, request.card_id)
         if attempt.correct and attempt.keyword_fallback:
-            # Naming the dependency is not recall of this open question: keep the
-            # pass out of the evidence store and bring the card back for a real answer.
-            schedule_recall_reinforcement(
-                runtime, workspace_id=request.workspace_id, card_id=request.card_id
-            )
+            schedule_recall_reinforcement(runtime, workspace_id=request.workspace_id, card_id=request.card_id)
             recall_evidence = None
         else:
             recall_evidence = record_recall_evidence(
-                runtime,
-                workspace_id=request.workspace_id,
-                card_id=request.card_id,
-                correct=attempt.correct,
-                source="flashcard",
-                answer_mode=attempt.answer_mode,
-                detail=attempt.detail,
-                assistance_level=resolve_recall_assistance_level(
-                    runtime, request.workspace_id, request.card_id, request.assistance_level
-                ),
-                immediate_dimension="delayed_recall",
+                runtime, workspace_id=request.workspace_id, card_id=request.card_id,
+                correct=attempt.correct, source="flashcard", answer_mode=attempt.answer_mode,
+                detail=attempt.detail, immediate_dimension="delayed_recall", explicit_rating=request.rating,
+                assistance_level=resolve_recall_assistance_level(runtime, request.workspace_id, request.card_id, request.assistance_level),
             )
+        refresh_workspace_sessions(runtime, request.workspace_id)
+        card = runtime.memory_service.get_card(request.workspace_id, request.card_id) or card
         return {
-            "correct": attempt.correct,
-            "score": attempt.score,
-            "detail": attempt.detail,
-            "feedback": attempt.feedback,
-            "card_status": card.status if card is not None else None,
-            "retry_required": not attempt.correct,
-            "attempt": attempt.model_dump(mode="json"),
+            "correct": attempt.correct, "score": attempt.score, "detail": attempt.detail,
+            "feedback": attempt.feedback, "card_status": card.status if card is not None else None,
+            "retry_required": not attempt.correct, "attempt": attempt.model_dump(mode="json"),
             "recall_evidence": recall_evidence,
         }
 

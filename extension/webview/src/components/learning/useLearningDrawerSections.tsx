@@ -32,6 +32,7 @@ interface LearningDrawerGoalControls {
 }
 
 interface LearningDrawerReviewItem {
+  concept?: string;
   title?: string;
   meta?: string;
   focusArea?: string;
@@ -55,7 +56,7 @@ interface LearningDrawerSectionsInput {
   /** The governed review-queue start (recorded by the host). */
   onReviewQueueStart: (payload: {
     concept: string;
-    action: "start";
+    action: "accept" | "start";
     focusArea?: string;
     taskHint?: string;
   }) => void;
@@ -158,10 +159,25 @@ export function useLearningDrawerSections(input: LearningDrawerSectionsInput): L
         summary.dueCount > 0 && input.reviewItems.length > 0 ? (
           <LearningDrawerDuePreview
             language={language}
-            items={input.reviewItems.map((item) => ({
+            items={input.reviewItems.map((item, index) => ({
+              concept: item.concept ?? input.dueReviews?.[index]?.concept,
               title: item.title ?? item.focusArea ?? "",
               meta: item.meta,
+              focusArea: item.focusArea,
+              taskHint: item.taskHint,
             }))}
+            onStartItem={(item) => {
+              const resolvedConcept = item.concept ?? item.title;
+              if (resolvedConcept.trim()) {
+                input.onReviewQueueStart({
+                  concept: resolvedConcept,
+                  action: "accept",
+                  focusArea: item.focusArea,
+                  taskHint: item.taskHint,
+                });
+              }
+              input.onOpenReviewQueue();
+            }}
           />
         ) : undefined,
       notice: sectionNotice(input.operationMessage, input.operationMessageSurface, "training", language),
@@ -170,14 +186,14 @@ export function useLearningDrawerSections(input: LearningDrawerSectionsInput): L
         : undefined,
       onAction: () => {
         // The same governed start the plan card used to own: the host records
-        // it, then the learner lands in the drawer's practice section where the
-        // decisions live.
+        // it and materializes an interactive review card for the concept.
         const first = input.reviewItems[0];
+        const firstConcept = first?.concept ?? input.dueReviews?.[0]?.concept ?? first?.title ?? "";
         input.onReviewQueueStart({
-          concept: first?.title ?? "",
-          action: "start",
-          focusArea: first?.focusArea,
-          taskHint: first?.taskHint,
+          concept: firstConcept,
+          action: "accept",
+          focusArea: first?.focusArea ?? input.dueReviews?.[0]?.focusArea,
+          taskHint: first?.taskHint ?? input.dueReviews?.[0]?.taskHint,
         });
         input.onOpenReviewQueue();
       },

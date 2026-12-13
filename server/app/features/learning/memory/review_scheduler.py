@@ -8,6 +8,7 @@ from datetime import datetime
 from ....core.models import LearningPlan, ReviewQueueAction, ReviewQueueItem
 from .models import MemorySnapshot as LaneMemorySnapshot
 from .models import WeaknessRecord
+from .proactive_review_concepts import normalize_review_concept_key
 from .review_item_builder import (
     _contains_chinese,
     _localized_text,
@@ -26,9 +27,20 @@ def visible_review_queue_items(
     now: datetime,
 ) -> list[ReviewQueueItem]:
     """Honor durable queue decisions without hiding a later observed failure."""
-    latest = {action.concept.strip(): action for action in actions}
-    deferred: set[str] = set()
-    for concept, action in latest.items():
+    latest: dict[str, ReviewQueueAction] = {}
+    for action in actions:
+        exact_key = action.concept.strip()
+        if exact_key:
+            latest[exact_key] = action
+        norm_key = normalize_review_concept_key(exact_key)
+        if norm_key:
+            latest[norm_key] = action
+    deferred_exact: set[str] = set()
+    deferred_norm: set[str] = set()
+    weakness_by_norm = {
+        normalize_review_concept_key(k): w for k, w in weaknesses.items() if normalize_review_concept_key(k)
+    }
+    for key, action in latest.items():
         if action.action not in {"snooze", "skip", "done"} or not action.next_review_at:
             continue
         try:
@@ -39,12 +51,23 @@ def visible_review_queue_items(
             continue
         if deadline.tzinfo is None or recorded_at.tzinfo is None:
             continue
-        weakness = weaknesses.get(concept)
+        exact_concept = action.concept.strip()
+        norm_concept = normalize_review_concept_key(exact_concept)
+        weakness = weaknesses.get(exact_concept) or weakness_by_norm.get(norm_concept)
         if weakness and weakness.updated_at.tzinfo and weakness.updated_at > recorded_at:
             continue
         if deadline > now:
-            deferred.add(concept)
-    return [item for item in items if item.concept.strip() not in deferred]
+            if exact_concept:
+                deferred_exact.add(exact_concept)
+            if norm_concept:
+                deferred_norm.add(norm_concept)
+            deferred_exact.add(key)
+    return [
+        item
+        for item in items
+        if item.concept.strip() not in deferred_exact
+        and normalize_review_concept_key(item.concept) not in deferred_norm
+    ]
 
 
 class ReviewScheduler(ReviewSchedulerRhythm):

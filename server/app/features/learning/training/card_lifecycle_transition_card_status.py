@@ -142,6 +142,11 @@ class CardLifecycleCoordinatorTransitionCardStatus(CardLifecycleCoordinatorCore)
                     scoped = stamp_workspace_scope(runtime_record, workspace_id)
                     if scoped is not None:
                         structured.update_workspace(**{PLAN_RUNTIME_KEY: scoped})
+        elif str(structured._workspace.get("selected_card_id") or "").strip() == card_id:
+            structured.update_workspace(
+                selected_card_status=new_status,
+                selected_card_type=updated.card_type,
+            )
         event = _record_training_event(
             structured,
             event_type="training_card_status_changed",
@@ -245,6 +250,7 @@ class CardLifecycleCoordinatorTransitionCardStatus(CardLifecycleCoordinatorCore)
         }
         if selection.selected_card is not None:
             workspace_patch["latest_training_submode"] = selection.selected_card.card_type
+            workspace_patch["selected_card_type"] = selection.selected_card.card_type
         existing_runtime = structured._workspace.get(PLAN_RUNTIME_KEY)
         if not isinstance(existing_runtime, dict):
             existing_runtime = structured._workspace.get("latestPlanRuntime")

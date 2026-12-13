@@ -140,16 +140,21 @@ export function LearningDrawerJumpNav({
 }
 
 export interface LearningDrawerDueTopicItem {
+  concept?: string;
   title: string;
   meta?: string;
+  focusArea?: string;
+  taskHint?: string;
 }
 
 export function LearningDrawerDuePreview({
   language,
   items,
+  onStartItem,
 }: {
   language: ComposerLanguage;
   items: LearningDrawerDueTopicItem[];
+  onStartItem?: (item: LearningDrawerDueTopicItem) => void;
 }) {
   const visible = items.filter((item) => item.title.trim()).slice(0, 3);
   if (visible.length === 0) {
@@ -163,8 +168,19 @@ export function LearningDrawerDuePreview({
       data-testid="learning-drawer-due-preview"
     >
       {visible.map((item) => (
-        <li key={item.title} className="learning-drawer__due-preview-row">
-          <span className="learning-drawer__due-preview-title">{item.title}</span>
+        <li key={item.concept ?? item.title} className="learning-drawer__due-preview-row">
+          {onStartItem ? (
+            <button
+              type="button"
+              className="button button--ghost button--compact learning-drawer__due-preview-title"
+              data-due-topic-concept={item.concept ?? item.title}
+              onClick={() => onStartItem(item)}
+            >
+              {item.title}
+            </button>
+          ) : (
+            <span className="learning-drawer__due-preview-title">{item.title}</span>
+          )}
           {item.meta ? (
             <span className="learning-drawer__due-preview-meta">{item.meta}</span>
           ) : null}

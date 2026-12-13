@@ -10,11 +10,22 @@ from ....core.models import (
     ReviewQueueAction,
 )
 from ..memory.models import MasteryRecord
+from ..memory.proactive_review_concepts import normalize_review_concept_key
 from ..memory.review_scheduler import ReviewRating
 from .drills_and_labs_flash_layer_prompts import (
     free_text_answer_matches as free_text_answer_matches,
 )
 from .drills_and_labs_submit_flashcard_answer import DrillsAndLabsCoordinatorSubmitFlashcardAnswer
+
+
+def _concept_matches_target(target_key: str, *candidates: object) -> bool:
+    if not target_key:
+        return False
+    for raw in candidates:
+        key = normalize_review_concept_key(str(raw or ""))
+        if key and key == target_key:
+            return True
+    return False
 
 
 class DrillsAndLabsCoordinator(DrillsAndLabsCoordinatorSubmitFlashcardAnswer):
@@ -53,6 +64,7 @@ class DrillsAndLabsCoordinator(DrillsAndLabsCoordinatorSubmitFlashcardAnswer):
         created: list[ReviewQueueAction] = []
         for entry_concept in concepts:
             deadline = None
+            target_key = normalize_review_concept_key(entry_concept)
             if action == "reset":
                 structured.record_weakness(
                     entry_concept,
@@ -64,6 +76,42 @@ class DrillsAndLabsCoordinator(DrillsAndLabsCoordinatorSubmitFlashcardAnswer):
                 mastery = structured._mastery.get(entry_concept)
                 if mastery is not None:
                     structured._mastery[entry_concept] = self._memory._process_mastery_again(mastery)
+                raw_pending = structured._workspace.get("pending_verification_concepts")
+                if isinstance(raw_pending, dict) and target_key:
+                    updated_pending = dict(raw_pending)
+                    changed_pending = False
+                    for pk, pentry in list(updated_pending.items()):
+                        if isinstance(pentry, dict) and _concept_matches_target(
+                            target_key, pk, pentry.get("concept")
+                        ):
+                            updated_pending[pk] = {
+                                **pentry,
+                                "independent_verified": False,
+                                "next_review_at": now.isoformat(),
+                                "updated_at": now.isoformat(),
+                            }
+                            changed_pending = True
+                    if changed_pending:
+                        structured.update_workspace(pending_verification_concepts=updated_pending)
+                raw_card_fsrs = structured._workspace.get("latest_training_fsrs_states")
+                if isinstance(raw_card_fsrs, dict) and target_key:
+                    updated_fsrs = dict(raw_card_fsrs)
+                    changed_fsrs = False
+                    for cid, card_state in list(updated_fsrs.items()):
+                        if isinstance(card_state, dict) and _concept_matches_target(
+                            target_key,
+                            card_state.get("concept"),
+                            card_state.get("focus_area"),
+                            card_state.get("concept_id"),
+                        ):
+                            updated_fsrs[cid] = {
+                                **card_state,
+                                "due": now.isoformat(),
+                                "next_due_at": now.isoformat(),
+                            }
+                            changed_fsrs = True
+                    if changed_fsrs:
+                        structured.update_workspace(latest_training_fsrs_states=updated_fsrs)
             elif action == "done" and verified_recall:
                 existing_mastery = structured._mastery.get(entry_concept)
                 base_mastery = (
@@ -96,18 +144,15 @@ class DrillsAndLabsCoordinator(DrillsAndLabsCoordinatorSubmitFlashcardAnswer):
                     )
                 raw_card_fsrs = structured._workspace.get("latest_training_fsrs_states")
                 if isinstance(raw_card_fsrs, dict):
-                    norm_target = entry_concept.strip().lower()
                     for cid, card_state in list(raw_card_fsrs.items()):
                         if not isinstance(card_state, dict):
                             continue
-                        candidates = {
-                            str(card_state.get("concept") or "").strip().lower(),
-                            str(card_state.get("focus_area") or "").strip().lower(),
-                            str(card_state.get("concept_id") or "").strip().lower(),
-                        }
-                        if norm_target in candidates and hasattr(
-                            self._memory, "schedule_training_card_recall"
-                        ):
+                        if _concept_matches_target(
+                            target_key,
+                            card_state.get("concept"),
+                            card_state.get("focus_area"),
+                            card_state.get("concept_id"),
+                        ) and hasattr(self._memory, "schedule_training_card_recall"):
                             try:
                                 self._memory.schedule_training_card_recall(
                                     workspace_id,
@@ -119,17 +164,12 @@ class DrillsAndLabsCoordinator(DrillsAndLabsCoordinatorSubmitFlashcardAnswer):
                                 pass
                 raw_pending = structured._workspace.get("pending_verification_concepts")
                 if isinstance(raw_pending, dict):
-                    from ..memory.proactive_review_concepts import normalize_review_concept_key
-
-                    target_key = normalize_review_concept_key(entry_concept)
                     updated_pending = dict(raw_pending)
                     changed_pending = False
                     for pk, pentry in list(updated_pending.items()):
                         if not isinstance(pentry, dict):
                             continue
-                        if pk == target_key or normalize_review_concept_key(
-                            str(pentry.get("concept") or "")
-                        ) == target_key:
+                        if _concept_matches_target(target_key, pk, pentry.get("concept")):
                             updated_pending[pk] = {
                                 **pentry,
                                 "independent_verified": fsrs_rating != ReviewRating.AGAIN,
@@ -155,6 +195,41 @@ class DrillsAndLabsCoordinator(DrillsAndLabsCoordinatorSubmitFlashcardAnswer):
                     structured._weaknesses[entry_concept] = replace(
                         weakness, next_review_at=deadline, updated_at=now,
                     )
+                raw_pending = structured._workspace.get("pending_verification_concepts")
+                if isinstance(raw_pending, dict) and target_key:
+                    updated_pending = dict(raw_pending)
+                    changed_pending = False
+                    for pk, pentry in list(updated_pending.items()):
+                        if isinstance(pentry, dict) and _concept_matches_target(
+                            target_key, pk, pentry.get("concept")
+                        ):
+                            updated_pending[pk] = {
+                                **pentry,
+                                "next_review_at": deadline.isoformat(),
+                                "updated_at": now.isoformat(),
+                            }
+                            changed_pending = True
+                    if changed_pending:
+                        structured.update_workspace(pending_verification_concepts=updated_pending)
+                raw_card_fsrs = structured._workspace.get("latest_training_fsrs_states")
+                if isinstance(raw_card_fsrs, dict) and target_key:
+                    updated_fsrs = dict(raw_card_fsrs)
+                    changed_fsrs = False
+                    for cid, card_state in list(updated_fsrs.items()):
+                        if isinstance(card_state, dict) and _concept_matches_target(
+                            target_key,
+                            card_state.get("concept"),
+                            card_state.get("focus_area"),
+                            card_state.get("concept_id"),
+                        ):
+                            updated_fsrs[cid] = {
+                                **card_state,
+                                "due": deadline.isoformat(),
+                                "next_due_at": deadline.isoformat(),
+                            }
+                            changed_fsrs = True
+                    if changed_fsrs:
+                        structured.update_workspace(latest_training_fsrs_states=updated_fsrs)
             created.append(
                 ReviewQueueAction(
                     entry_id=f"review-action-{uuid4().hex[:10]}",
@@ -170,7 +245,18 @@ class DrillsAndLabsCoordinator(DrillsAndLabsCoordinatorSubmitFlashcardAnswer):
                 )
             )
         structured._review_queue_actions.extend(created)
-        if action in {"accept", "reset"}:
+        materialized_card = False
+        if action == "accept":
+            primary_concept = next((c for c in concepts if c.strip()), "")
+            if primary_concept and hasattr(self._memory, "materialize_review_card_for_concept"):
+                self._memory.materialize_review_card_for_concept(
+                    workspace_id,
+                    concept=primary_concept,
+                    focus_area=focus_area or primary_concept,
+                    task_hint=task_hint,
+                )
+                materialized_card = True
+        if action == "reset" or (action == "accept" and not materialized_card):
             structured.update_workspace(latest_training_submode="review_queue")
         self._memory._apply_review_queue_intervention(structured, action=action, now=now)
         self._memory._persist_structured(workspace_id)

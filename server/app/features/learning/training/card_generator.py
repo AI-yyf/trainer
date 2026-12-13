@@ -18,7 +18,11 @@ from .card_generator_card_fields import (
     _make_guided_scenario_pack_card as _make_guided_scenario_pack_card,
 )
 from .card_generator_card_fields import derive_acceptance_criteria as derive_acceptance_criteria
-from .card_generator_generate_from_practice import CardGenerationServiceGenerateFromPractice
+from .card_generator_generate_from_practice import (
+    CardGenerationServiceGenerateFromPractice,
+    _default_card_type_for_source,
+    _normalize_generation_source,
+)
 from .card_generator_parse_llm_json import _parse_llm_json as _parse_llm_json
 from .card_generator_parse_llm_json import _validate_fields
 from .card_templates import (
@@ -107,6 +111,7 @@ class CardGenerationService(CardGenerationServiceGenerateFromPractice):
         cancel_event: asyncio.Event | None = None,
     ) -> AsyncIterator[CardGenerationStreamEvent]:
         """Stream provider chunks and finish with one validated card candidate."""
+        source = _normalize_generation_source(source)
         usable_provider = self._has_usable_llm_provider()
         guided_pack = (
             _match_guided_scenario_pack(
@@ -125,7 +130,7 @@ class CardGenerationService(CardGenerationServiceGenerateFromPractice):
         if self._provider is None:
             raise RuntimeError("Card generation provider is not configured.")
 
-        card_type = context.card_type or "practice"
+        card_type = _default_card_type_for_source(source, context)
         raw_parts: list[str] = []
         stream_kwargs: dict[str, object] = {
             "temperature": 0.7,

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
+
 from ....core.models import (
     CardGenerationContext,
     TrainingCardCandidateSnapshot,
@@ -11,12 +14,39 @@ from .card_generator_card_fields import (
     derive_acceptance_criteria,
 )
 from .card_generator_generate_from_plan import CardGenerationServiceGenerateFromPlan
+from .card_generator_parse_llm_json import _has_flash_answer_key, _model_card_from_fields
 from .card_templates import CardGenerationProviderFailure as CardGenerationProviderFailure
 from .card_templates import (
     _localized_text,
     _match_guided_scenario_pack,
     _subject_lane,
 )
+
+_FLASH_DEFAULT_SOURCES = frozenset({
+    "plan_requirement",
+    "resource_knowledge",
+    "dependency_mastery",
+    "review_due",
+    "coach_action_flashcard_create",
+})
+
+
+def _normalize_generation_source(source: str) -> str:
+    cleaned = str(source or "").strip()
+    if cleaned in {"review_queue", "review"}:
+        return "review_due"
+    return cleaned
+
+
+def _default_card_type_for_source(source: str, context: CardGenerationContext) -> str:
+    explicit = context.card_type if "card_type" in context.model_fields_set else None
+    if explicit in {"practice", "flash"}:
+        return explicit
+    if source in {"review_due", "coach_action_flashcard_create"}:
+        return "flash"
+    if context.card_type in {"practice", "flash"}:
+        return context.card_type
+    return "flash" if source in _FLASH_DEFAULT_SOURCES else "practice"
 
 
 class CardGenerationServiceGenerateFromPractice(CardGenerationServiceGenerateFromPlan):
@@ -124,7 +154,7 @@ class CardGenerationServiceGenerateFromPractice(CardGenerationServiceGenerateFro
     def _generate_from_review_due(
         self, context: CardGenerationContext, *, allow_llm: bool = True,
     ) -> TrainingCardCandidateSnapshot:
-        card_type = context.card_type or "flash"
+        card_type = _default_card_type_for_source("review_due", context)
         if allow_llm and (llm_card := self._try_llm_generation(context, "review_due", card_type)) is not None:
             return llm_card
         if card_type == "flash" and (guided_pack := _match_guided_scenario_pack(context, source="review_due")):
@@ -163,6 +193,36 @@ class CardGenerationServiceGenerateFromPractice(CardGenerationServiceGenerateFro
             )
         return self._make_fallback_card("review_due", context)
 
+    def _generate_from_coach_flashcard_create(
+        self, context: CardGenerationContext, *, allow_llm: bool = True,
+    ) -> TrainingCardCandidateSnapshot:
+        raw_hint = str(context.context_hint or "").strip()
+        if raw_hint.startswith("{"):
+            try:
+                parsed = json.loads(raw_hint)
+            except (json.JSONDecodeError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict):
+                normalized: dict[str, Any] = {
+                    "title": parsed.get("title") or context.focus_area or parsed.get("question") or "",
+                    "question": parsed.get("question") or "",
+                    "answer_mode": parsed.get("answer_mode") or parsed.get("answerMode") or "text",
+                    "options": parsed.get("options") or parsed.get("choices") or [],
+                    "expected_answer": parsed.get("expected_answer") or parsed.get("expectedAnswer") or "",
+                    "correct_option_index": parsed.get("correct_option_index") if "correct_option_index" in parsed else parsed.get("correctOptionIndex"),
+                    "correct_option_indices": parsed.get("correct_option_indices") or parsed.get("correctOptionIndices") or [],
+                    "correct_sort_order": parsed.get("correct_sort_order") or parsed.get("correctSortOrder") or [],
+                    "fill_blank_answers": parsed.get("fill_blank_answers") or parsed.get("fillBlankAnswers") or {},
+                    "hint_ladder": parsed.get("hint_ladder") or parsed.get("hintLadder") or [],
+                    "context": parsed.get("context") or "",
+                    "focus_area": parsed.get("focus_area") or parsed.get("focusArea") or context.focus_area or "",
+                    "target_skill": parsed.get("target_skill") or parsed.get("targetSkill") or context.target_skill or "",
+                }
+                if str(normalized["question"]).strip() and _has_flash_answer_key(normalized):
+                    return _model_card_from_fields(normalized, context, "coach_action_flashcard_create", "flash")
+        flash_ctx = context.model_copy(update={"card_type": "flash"})
+        return self._generate_from_conversation_gap(flash_ctx, allow_llm=allow_llm)
+
     def _generate_stub(self, context: CardGenerationContext, *, allow_llm: bool = True) -> TrainingCardCandidateSnapshot:
         return self._make_fallback_card("conversation_gap", context)
 
@@ -175,40 +235,46 @@ class CardGenerationServiceGenerateFromPractice(CardGenerationServiceGenerateFro
         fallback_reason: str | None = None,
     ) -> TrainingCardCandidateSnapshot:
         """Main entry point — prefers LLM generation when a usable provider exists."""
+        normalized_source = _normalize_generation_source(source)
+        effective_card_type = _default_card_type_for_source(normalized_source, context)
         usable_provider = allow_llm and self._has_usable_llm_provider()
         guided_pack = (
             _match_guided_scenario_pack(
                 context,
-                source=source,
+                source=normalized_source,
                 allow_resource_content=usable_provider,
             )
-            if (not usable_provider or source == "resource_knowledge")
+            if (not usable_provider or normalized_source == "resource_knowledge")
             else None
         )
         if guided_pack:
             card = _make_guided_scenario_pack_card(
-                guided_pack, context, context.card_type or "practice", context.response_language or "en-US",
+                guided_pack, context, effective_card_type, context.response_language or "en-US",
             )
-            if source == "plan_requirement" and context.plan_stage_id:
+            if normalized_source == "plan_requirement" and context.plan_stage_id:
                 card.plan_links = [context.plan_stage_id]
         else:
             handler = {
                 "conversation_gap": self._generate_from_conversation_gap,
+                "coach_action_flashcard_create": self._generate_from_coach_flashcard_create,
                 "plan_requirement": self._generate_from_plan_requirement,
                 "resource_knowledge": self._generate_from_resource_knowledge,
                 "practice_feedback": self._generate_from_practice_feedback,
                 "dependency_mastery": self._generate_from_dependency_mastery,
                 "review_due": self._generate_from_review_due,
-            }.get(source)
+            }.get(normalized_source)
             if handler is None:
                 if allow_llm and self._provider is not None:
                     raise CardGenerationProviderFailure("unknown_source", response_language=context.response_language)
                 card = self._generate_stub(context, allow_llm=False)
             else:
                 card = handler(context, allow_llm=allow_llm)
-        pending_fallback_reason = self._take_llm_failure(context, source, context.card_type or "practice")
+        pending_fallback_reason = (
+            self._take_llm_failure(context, normalized_source, effective_card_type)
+            or self._take_llm_failure(context, "conversation_gap", effective_card_type)
+        )
         if allow_llm and not guided_pack and pending_fallback_reason and self._provider is not None:
             raise CardGenerationProviderFailure(pending_fallback_reason, response_language=context.response_language)
         return self._finalize_card(
-            card, source, context, fallback_reason=fallback_reason or pending_fallback_reason,
+            card, normalized_source, context, fallback_reason=fallback_reason or pending_fallback_reason,
         )

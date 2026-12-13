@@ -109,11 +109,24 @@ _ZH_CARD_PROSE_FIELDS = frozenset({
 
 _PROJECT_CARD_CORE_PROSE = frozenset({"title", "why_now", "scenario", "problem_statement", "deliverable"})
 
+_ZH_CARD_TECHNICAL_ANSWER_FIELDS = frozenset({
+    "expected_answer",
+    "expected_answer_shape",
+    "verification_steps",
+    "constraints",
+    "grading_rubric",
+    "rubric",
+    "validation_method",
+    "trainer_review_input",
+})
+
 _ZH_CARD_TECHNICAL_WORDS = frozenset({
     "api", "protocol", "remote", "debug", "function", "hover", "signature",
     "definition", "references", "call", "site", "workspace", "file", "path",
     "vscode", "ssh", "wsl", "http", "https", "json", "python", "typescript",
     "javascript", "node", "terminal", "breakpoint", "exception", "stack", "trace",
+    "pytest", "npm", "git", "sql", "html", "css", "cli", "async", "await",
+    "true", "false", "null", "none", "ok", "get", "post", "put", "delete",
 })
 
 _CARD_LANGUAGE_MARKERS: dict[str, tuple[str, ...]] = {
@@ -167,13 +180,31 @@ def _is_short_technical_card_text(value: str) -> bool:
     return False
 
 
-def _is_zh_card_prose(value: object) -> bool:
+def _is_technical_snippet_text(value: str) -> bool:
+    """Allow short code, formula, CLI command, or option-key answers in Chinese cards."""
+    normalized = value.strip()
+    if not normalized or len(normalized) > 120:
+        return False
+    if "`" in normalized:
+        return True
+    if re.fullmatch(r"[A-Ha-h][.)]?|\d+(?:\.\d+)?", normalized):
+        return True
+    if re.search(r"[_()[\]{}=<>*/\\+^$:]", normalized) and len(re.findall(r"[A-Za-z]{4,}", normalized)) <= 5:
+        return True
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,48}", normalized):
+        return True
+    return _is_short_technical_card_text(normalized)
+
+
+def _is_zh_card_prose(value: object, *, allow_technical_snippet: bool = False) -> bool:
     if not isinstance(value, str):
         return True
     normalized = value.strip()
-    return bool(normalized) and (
-        _contains_chinese_text(normalized) or _is_short_technical_card_text(normalized)
-    )
+    if not normalized:
+        return True
+    if _contains_chinese_text(normalized) or _is_short_technical_card_text(normalized):
+        return True
+    return allow_technical_snippet and _is_technical_snippet_text(normalized)
 
 
 def _iter_card_prose(value: object) -> list[str]:
@@ -216,17 +247,28 @@ def _has_expected_card_language(
         return _has_requested_locale_prose(data, response_language)
     if not _prefers_chinese(response_language):
         return True
+    has_any_zh = False
     for field in _PROJECT_CARD_CORE_PROSE if project_checks else _ZH_CARD_PROSE_FIELDS:
         value = data.get(field)
         if value is None:
             continue
-        if isinstance(value, str) and not _is_zh_card_prose(value):
-            return False
-        if isinstance(value, list) and any(not _is_zh_card_prose(item) for item in value):
-            return False
-        if isinstance(value, dict) and any(not _is_zh_card_prose(item) for item in value.values()):
-            return False
-    return True
+        allow_tech = field in _ZH_CARD_TECHNICAL_ANSWER_FIELDS
+        if isinstance(value, str):
+            if _contains_chinese_text(value):
+                has_any_zh = True
+            if not _is_zh_card_prose(value, allow_technical_snippet=allow_tech):
+                return False
+        elif isinstance(value, list):
+            if any(isinstance(item, str) and _contains_chinese_text(item) for item in value):
+                has_any_zh = True
+            if any(not _is_zh_card_prose(item, allow_technical_snippet=allow_tech) for item in value):
+                return False
+        elif isinstance(value, dict):
+            if any(isinstance(item, str) and _contains_chinese_text(item) for item in value.values()):
+                has_any_zh = True
+            if any(not _is_zh_card_prose(item, allow_technical_snippet=allow_tech) for item in value.values()):
+                return False
+    return has_any_zh
 
 
 def _localized_fallback_value(copy: dict[str, str], key: str, topic: str) -> str:

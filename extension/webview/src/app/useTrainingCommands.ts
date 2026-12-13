@@ -182,7 +182,11 @@ export function useTrainingCommands(
   }, [onOpenCoachWithBridge, setActiveView]);
 
   const onRefreshDeck = useCallback(() => {
-    sendTrainingCommand(trainerCommands.trainingGenerateCard, { submode: "flash" });
+    sendTrainingCommand(trainerCommands.trainingGenerateCard, {
+      cardType: "flash",
+      source: "review_due",
+      submode: "flash",
+    });
   }, []);
 
   const onSubmitFlashAnswer = useCallback((payload: Record<string, unknown>) => {

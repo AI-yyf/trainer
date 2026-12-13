@@ -19,6 +19,15 @@ if TYPE_CHECKING:
 from ....core.models import (
     TrainingCardCandidateSnapshot,
 )
+from ..training.coach_card_service import (
+    create_and_activate_practice_card as _create_and_activate_practice_card,
+)
+from ..training.coach_card_service import (
+    create_and_activate_review_card as _create_and_activate_review_card,
+)
+from ..training.coach_card_service import (
+    materialize_review_card_for_concept as _materialize_review_card_for_concept,
+)
 from .memory_service_turn import MemoryServiceTurn
 from .structured_memory_service import StructuredMemoryService as StructuredMemoryService
 
@@ -239,3 +248,37 @@ class MemoryServiceTraining(MemoryServiceTurn):
 
     def record_training_practice_evaluation_result(self, **kwargs: Any) -> dict[str, Any]:
         return self._outcomes.record_training_practice_evaluation_result(**kwargs)
+
+    def create_and_activate_review_card(
+        self,
+        workspace_id: str,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return _create_and_activate_review_card(self, workspace_id, **kwargs)
+
+    def create_and_activate_practice_card(
+        self,
+        workspace_id: str,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return _create_and_activate_practice_card(self, workspace_id, **kwargs)
+
+    def materialize_review_card_for_concept(
+        self,
+        workspace_id: str,
+        *,
+        concept: str,
+        focus_area: str = "",
+        task_hint: str = "",
+        response_language: str | None = None,
+        card_generator: Any | None = None,
+    ) -> TrainingCardCandidateSnapshot:
+        return _materialize_review_card_for_concept(
+            self,
+            workspace_id,
+            concept=concept,
+            focus_area=focus_area,
+            task_hint=task_hint,
+            response_language=response_language,
+            card_generator=card_generator,
+        )

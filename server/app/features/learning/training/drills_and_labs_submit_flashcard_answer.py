@@ -79,6 +79,18 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
         mismatches: list[str] = []
         correct = False
         keyword_fallback = False
+        if answer_mode in {"single_choice", "true_false"} and not selected_indices and answer_text and card.options:
+            letter = answer_text.rstrip(".)：:").strip().upper()
+            if len(letter) == 1 and "A" <= letter <= "Z":
+                letter_idx = ord(letter) - ord("A")
+                if 0 <= letter_idx < len(card.options):
+                    selected_indices = [letter_idx]
+            if not selected_indices:
+                norm_ans = re.sub(r"\s+", " ", answer_text.lower())
+                for opt_idx, opt in enumerate(card.options):
+                    if re.sub(r"\s+", " ", opt.strip().lower()) == norm_ans:
+                        selected_indices = [opt_idx]
+                        break
         if answer_mode in {"single_choice", "true_false"}:
             correct = bool(expected_indices and selected_indices == expected_indices)
             score = 1.0 if correct else 0.0
@@ -104,27 +116,31 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
             if not correct:
                 mismatches.append("sort_order")
         elif answer_mode == "fill_blank" and expected_blanks:
-            expected_values = [
-                expected_blanks[key]
-                for key in sorted(expected_blanks, key=lambda v: int(v) if v.isdigit() else v)
-            ]
-            submitted_values = [
-                submitted_blanks[key]
-                for key in sorted(submitted_blanks, key=lambda v: int(v) if v.isdigit() else v)
-            ]
-            if len(expected_values) == len(submitted_values):
-                matched = sum(
-                    re.sub(r"\s+", " ", expected.lower()) == re.sub(r"\s+", " ", actual.lower())
-                    for expected, actual in zip(expected_values, submitted_values, strict=False)
-                )
-                score = matched / len(expected_values) if expected_values else 0.0
-            correct = bool(expected_values and score == 1.0)
+            ordered_keys = sorted(expected_blanks, key=lambda v: int(v) if v.isdigit() else v)
+            matched = 0
+            for pos, key in enumerate(ordered_keys):
+                expected_val = re.sub(r"\s+", " ", expected_blanks[key].lower()).strip("`\"'")
+                actual_raw = submitted_blanks.get(key)
+                if actual_raw is None and str(pos) in submitted_blanks:
+                    actual_raw = submitted_blanks[str(pos)]
+                if actual_raw is None and str(pos + 1) in submitted_blanks:
+                    actual_raw = submitted_blanks[str(pos + 1)]
+                actual_val = re.sub(r"\s+", " ", str(actual_raw or "").lower()).strip("`\"'")
+                if actual_val and actual_val == expected_val:
+                    matched += 1
+            score = matched / len(ordered_keys) if ordered_keys else 0.0
+            correct = bool(ordered_keys and matched == len(ordered_keys))
             if not correct:
                 mismatches.append("fill_blank")
         elif card.expected_answer:
             expected = re.sub(r"\s+", " ", card.expected_answer.strip().lower())
             answer = re.sub(r"\s+", " ", answer_text.lower())
-            exact = bool(answer and answer == expected)
+            stripped_expected = expected.strip("`\"'.,。；;!?！？ ")
+            stripped_answer = answer.strip("`\"'.,。；;!?！？ ")
+            exact = bool(
+                (answer and answer == expected)
+                or (stripped_answer and stripped_answer == stripped_expected)
+            )
             answer_in_expected = False
             if answer and answer in expected:
                 if _contains_cjk_answer_text(expected):
@@ -168,6 +184,14 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
             correct = False
             mismatches.append("missing_answer_key")
 
+        if card.status in {"candidate", "needs_primer", "blocked", "skipped"}:
+            self._memory.transition_card_status(
+                workspace_id,
+                card.card_id,
+                "active",
+                reason="Flashcard answer attempt started.",
+            )
+            card = self._memory.get_card(workspace_id, card.card_id) or card
         if card.status == "active":
             self._memory.transition_card_status(
                 workspace_id,
@@ -213,6 +237,11 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
             }
         )
         structured._training_cards[card.card_id] = updated_card
+        routing = structured._active_training_card_routing
+        if routing is not None and routing.selected_card_id == card.card_id:
+            structured._active_training_card_routing = routing.model_copy(
+                update={"selected_card": updated_card, "selected_card_id": updated_card.card_id}
+            )
         card = updated_card
 
         credited_correct = correct and not keyword_fallback

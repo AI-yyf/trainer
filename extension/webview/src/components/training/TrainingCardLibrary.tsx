@@ -2,14 +2,14 @@ import type { FormEvent } from "react";
 import type { ComposerLanguage,TrainingCardCandidate } from "../../lib/types";
 
 const labels: Record<ComposerLanguage, readonly string[]> = {
-  "zh-CN": ["练习记录", "待确认", "已保存", "题目", "验收标准（每行一项）", "保存练习", "暂缓", "拒绝", "打开练习", "归档", "标记重要", "取消重要标记", "优先级", "合并到此练习", "已暂缓"],
-  "en-US": ["Training cards", "Awaiting review", "Saved cards", "Prompt", "Acceptance criteria (one per line)", "Save to library", "Defer", "Reject", "Open practice", "Archive", "Mark important", "Remove importance", "Priority", "Merge into this card", "Deferred"],
-  "es-ES": ["Tarjetas de práctica", "Pendientes de revisión", "Tarjetas guardadas", "Pregunta", "Criterios de aceptación (uno por línea)", "Guardar", "Posponer", "Rechazar", "Abrir práctica", "Archivar", "Marcar como importante", "Quitar marca", "Prioridad", "Combinar con esta tarjeta", "Pospuesta"],
-  "fr-FR": ["Cartes d’exercice", "À examiner", "Cartes enregistrées", "Question", "Critères d’acceptation (un par ligne)", "Enregistrer", "Reporter", "Refuser", "Ouvrir l’exercice", "Archiver", "Marquer comme importante", "Retirer la marque", "Priorité", "Fusionner dans cette carte", "Reportée"],
-  "de-DE": ["Trainingskarten", "Zur Prüfung", "Gespeicherte Karten", "Aufgabe", "Abnahmekriterien (eines pro Zeile)", "Speichern", "Zurückstellen", "Ablehnen", "Übung öffnen", "Archivieren", "Als wichtig markieren", "Markierung entfernen", "Priorität", "Mit dieser Karte zusammenführen", "Zurückgestellt"],
-  "ja-JP": ["練習カード", "確認待ち", "保存済み", "問題", "合格基準（1 行に 1 項目）", "ライブラリに保存", "保留", "却下", "練習を開く", "アーカイブ", "重要にする", "重要マークを外す", "優先度", "このカードに統合", "保留中"],
-  "ko-KR": ["연습 카드", "검토 대기", "저장된 카드", "문제", "완료 기준(한 줄에 하나)", "보관함에 저장", "보류", "거절", "연습 열기", "보관 처리", "중요 표시", "중요 표시 해제", "우선순위", "이 카드로 병합", "보류됨"],
-  "pt-BR": ["Cartões de prática", "Aguardando revisão", "Cartões salvos", "Pergunta", "Critérios de aceitação (um por linha)", "Salvar na biblioteca", "Adiar", "Rejeitar", "Abrir prática", "Arquivar", "Marcar como importante", "Remover marca", "Prioridade", "Mesclar neste cartão", "Adiado"],
+  "zh-CN": ["练习记录", "待确认", "已保存", "题目", "验收标准（每行一项）", "保存练习", "暂缓", "拒绝", "打开卡片", "归档", "标记重要", "取消重要标记", "优先级", "合并到此练习", "已暂缓", "复习卡", "练习卡"],
+  "en-US": ["Training cards", "Awaiting review", "Saved cards", "Prompt", "Acceptance criteria (one per line)", "Save to library", "Defer", "Reject", "Open card", "Archive", "Mark important", "Remove importance", "Priority", "Merge into this card", "Deferred", "Review card", "Practice card"],
+  "es-ES": ["Tarjetas de práctica", "Pendientes de revisión", "Tarjetas guardadas", "Pregunta", "Criterios de aceptación (uno por línea)", "Guardar", "Posponer", "Rechazar", "Abrir tarjeta", "Archivar", "Marcar como importante", "Quitar marca", "Prioridad", "Combinar con esta tarjeta", "Pospuesta", "Tarjeta de repaso", "Tarjeta de práctica"],
+  "fr-FR": ["Cartes d’exercice", "À examiner", "Cartes enregistrées", "Question", "Critères d’acceptation (un par ligne)", "Enregistrer", "Reporter", "Refuser", "Ouvrir la carte", "Archiver", "Marquer comme importante", "Retirer la marque", "Priorité", "Fusionner dans cette carte", "Reportée", "Carte de révision", "Carte d’exercice"],
+  "de-DE": ["Trainingskarten", "Zur Prüfung", "Gespeicherte Karten", "Aufgabe", "Abnahmekriterien (eines pro Zeile)", "Speichern", "Zurückstellen", "Ablehnen", "Karte öffnen", "Archivieren", "Als wichtig markieren", "Markierung entfernen", "Priorität", "Mit dieser Karte zusammenführen", "Zurückgestellt", "Wiederholungskarte", "Übungskarte"],
+  "ja-JP": ["練習カード", "確認待ち", "保存済み", "問題", "合格基準（1 行に 1 項目）", "ライブラリに保存", "保留", "却下", "カードを開く", "アーカイブ", "重要にする", "重要マークを外す", "優先度", "このカードに統合", "保留中", "復習カード", "練習カード"],
+  "ko-KR": ["연습 카드", "검토 대기", "저장된 카드", "문제", "완료 기준(한 줄에 하나)", "보관함에 저장", "보류", "거절", "카드 열기", "보관 처리", "중요 표시", "중요 표시 해제", "우선순위", "이 카드로 병합", "보류됨", "복습 카드", "연습 카드"],
+  "pt-BR": ["Cartões de prática", "Aguardando revisão", "Cartões salvos", "Pergunta", "Critérios de aceitação (um por linha)", "Salvar na biblioteca", "Adiar", "Rejeitar", "Abrir cartão", "Arquivar", "Marcar como importante", "Remover marca", "Prioridade", "Mesclar neste cartão", "Adiado", "Cartão de revisão", "Cartão de prática"],
 };
 
 export type TrainingCardLibraryAction = "save" | "defer" | "reject" | "start" | "archive";
@@ -60,7 +60,8 @@ export function TrainingCardLibrary({
   onMerge: (cardId: string, duplicates: string[]) => void;
 }) {
   const [title, awaiting, saved, promptLabel, criteriaLabel, save, defer, reject, start, archive,
-    mark, unmark, priorityLabel, merge, deferred] = labels[language];
+    mark, unmark, priorityLabel, merge, deferred, reviewBadge, practiceBadge] = labels[language];
+  const cardTypeBadge = (card: TrainingCardCandidate) => (card.type === "flash" ? reviewBadge : practiceBadge);
   const proposed = cards.filter((card) => !card.mergedInto &&
     (card.reviewState === "pending" || card.reviewState === "deferred"));
   const library = cards.filter((card) => (!card.reviewState || card.reviewState === "saved") &&
@@ -114,7 +115,7 @@ export function TrainingCardLibrary({
           const criteria = card.acceptanceCriteria?.join("\n").trim() || "";
           return (
             <details key={card.cardId} className="training-library__card" data-candidate-id={card.cardId}>
-              <summary>{card.title}{card.reviewState === "deferred" ? ` · ${deferred}` : ""}</summary>
+              <summary>{`${cardTypeBadge(card)} · ${card.title}${card.reviewState === "deferred" ? ` · ${deferred}` : ""}`}</summary>
               <form className="training-library__editor" onSubmit={(event) => saveCandidate(event, card, prompt, criteria)}>
                 <label>{promptLabel}
                   <textarea name="prompt" rows={3} defaultValue={prompt} maxLength={8000}
@@ -144,12 +145,12 @@ export function TrainingCardLibrary({
         })}
         {library.length > 0 && <h3>{saved}</h3>}
         {library.map((card) => (
-          <details key={card.cardId} className="training-library__card" data-library-card-id={card.cardId}>
-            <summary>{card.title}</summary>
+          <details key={card.cardId} className="training-library__card" data-library-card-id={card.cardId} data-library-card-type={card.type}>
+            <summary>{`${cardTypeBadge(card)} · ${card.title}`}</summary>
             {card.learnerAnswer && <p className="template-metadata">{card.learnerAnswer}</p>}
             <div className="training-library__actions">
               {card.cardId !== selectedCardId &&
-                (!card.status || ["candidate", "active", "needs_primer", "blocked", "skipped"].includes(card.status)) && (
+                (!card.status || ["candidate", "active", "needs_primer", "blocked", "skipped", "answered"].includes(card.status)) && (
                   <button type="button" className="button button--primary" disabled={busy}
                     onClick={() => onAction(card.cardId, "start")}>{start}</button>
               )}

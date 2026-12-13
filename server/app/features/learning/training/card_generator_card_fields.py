@@ -67,15 +67,11 @@ def _resource_reliability_note(context: CardGenerationContext, language: str | N
 
 _PRACTICE_REQUIRED_FIELDS = (
     "title", "focus_area", "target_skill", "scenario", "problem_statement",
-    "api_hints", "deliverable", "self_check", "grading_rubric",
-    "stuck_recovery", "reflection_prompt",
+    "deliverable", "grading_rubric",
 )
 
 _FLASH_REQUIRED_FIELDS = (
-    "title", "why_now", "focus_area", "target_skill", "knowledge_type", "question",
-    "answer_mode", "expected_answer", "problem_statement", "learner_deliverables",
-    "verification_steps", "success_signal", "reflection_prompt", "return_with",
-    "next_after_completion", "hint_ladder", "common_mistakes", "feedback",
+    "title", "question",
 )
 
 _LLM_CARD_FIELD_MAP = frozenset({
@@ -85,7 +81,9 @@ _LLM_CARD_FIELD_MAP = frozenset({
     "expected_answer_shape", "validation_method", "grading_rubric",
     "trainer_review_input", "stuck_recovery", "reflection_prompt",
     "knowledge_type", "question", "context", "answer_mode",
-    "options", "correct_option_index", "expected_answer", "rubric", "hint_ladder",
+    "options", "correct_option_index", "correct_option_indices",
+    "fill_blank_answers", "correct_sort_order",
+    "expected_answer", "rubric", "hint_ladder",
     "feedback", "common_mistakes", "review_schedule",
     "expected_symbols", "scenario_pack", "source_chain", "next_after_completion",
     "files_to_touch", "learner_deliverables", "verification_steps",
@@ -330,14 +328,15 @@ def _build_prompt(context: CardGenerationContext, source: str, card_type: str) -
             "Do not quiz the learner about resource IDs, provenance, trust labels, or a filename. "
             "Do not add facts that the excerpt does not support."
         )
-    prompt += (
-        "\n\nAcceptance criteria: the JSON must include an \"acceptance_criteria\" array of "
-        "exactly 3-5 short items derived from the deliverable and grading rubric. Every item MUST "
-        "quote at least one code symbol in backticks and follow one of the patterns: "
-        "\"使用 `symbol` …\" / \"定义 `symbol` …\" / \"通过 `symbol` …\" "
-        "(English: \"Use `symbol` ...\" / \"Define `symbol` ...\" / \"Via `symbol` ...\"). "
-        "Items without a backticked symbol are discarded and replaced."
-    )
+    if card_type == "practice":
+        prompt += (
+            "\n\nAcceptance criteria: the JSON must include an \"acceptance_criteria\" array of "
+            "exactly 3-5 short items derived from the deliverable and grading rubric. Every item MUST "
+            "quote at least one code symbol in backticks and follow one of the patterns: "
+            "\"使用 `symbol` …\" / \"定义 `symbol` …\" / \"通过 `symbol` …\" "
+            "(English: \"Use `symbol` ...\" / \"Define `symbol` ...\" / \"Via `symbol` ...\"). "
+            "Items without a backticked symbol are discarded and replaced."
+        )
     if source != "resource_knowledge" and context.current_file_path and (
         context.current_file_content or context.current_file_excerpt or context.current_file_selection
     ):
