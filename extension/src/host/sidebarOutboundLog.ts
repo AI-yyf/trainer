@@ -24,6 +24,7 @@ function cloneDebugValue<T>(value: T): T {
 const RESTORE_UNTIL_READY_TYPES = new Set([
   'ui/restoreView',
   'ui/coachPrompt',
+  'ui/coachDraftPrefill',
   'ui/openReviewQueue',
   'ui/openResource',
 ]);

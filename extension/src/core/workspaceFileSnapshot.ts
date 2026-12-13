@@ -2,6 +2,10 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { RemoteWorkspaceGateway } from '../workspace/remoteWorkspaceGateway';
 import type { WorkspaceGateway } from '../workspace/workspaceGateway';
+import {
+  resolveActiveWorkspaceContextForSnapshot,
+  uriMatchesFolder,
+} from './editorContextHelpers';
 
 export type WorkspaceFileSnapshot = {
   is_remote: boolean;
@@ -113,21 +117,7 @@ export function noteRequestedWorkspaceFilesFromSessionResponse(
 export async function buildWorkspaceFileSnapshot(
   owner?: object,
 ): Promise<WorkspaceFileSnapshot | undefined> {
-  const editor = vscode.window?.activeTextEditor;
-  const folders = vscode.workspace?.workspaceFolders ?? [];
-  const folder =
-    (editor
-      ? folders.find((candidate) => {
-          if (
-            editor.document.uri.scheme !== candidate.uri.scheme ||
-            editor.document.uri.authority !== candidate.uri.authority
-          ) {
-            return false;
-          }
-          const rel = path.posix.relative(candidate.uri.path, editor.document.uri.path);
-          return !rel.startsWith('../') && rel !== '..' && !path.posix.isAbsolute(rel);
-        })
-      : undefined) ?? folders[0];
+  const { editor, folder } = resolveActiveWorkspaceContextForSnapshot(owner);
   if (!folder) {
     return undefined;
   }
@@ -286,7 +276,7 @@ export async function buildWorkspaceFileSnapshot(
     return contentPriority(leftPath) - contentPriority(rightPath);
   });
   const prioritized: vscode.Uri[] = [...extraUris];
-  if (editor) {
+  if (editor && uriMatchesFolder(editor.document.uri, folder)) {
     prioritized.push(editor.document.uri);
   }
   for (const uri of ranked) {

@@ -11,8 +11,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
+import type { ComposerLanguage } from '../../../../shared/src/types';
 import type { CommandContext } from '../../core/commandContext';
 import { resolveHostCommandLanguage } from '../../commands/hostCommandCopy';
+import { resolvePdfViewerCopy } from './pdfjsViewerCopy';
 import { buildPdfViewerHtml } from './pdfjsViewerHtml';
 
 export const PDF_STUDY_VIEW_TYPE = 'trainer.pdfViewer';
@@ -58,11 +60,13 @@ export function buildPdfSelectionAskPayload(options: {
   pageNumber: number;
   selectedText: string;
   question?: string;
+  language?: ComposerLanguage;
 }): PdfSelectionAskPayload {
   const cleanedSelection = options.selectedText.trim().slice(0, 4000);
   const pageNumber = Math.max(1, Math.floor(options.pageNumber || 1));
   const fileName = path.basename(options.filePath);
-  const question = options.question?.trim() || 'Explain this passage in context.';
+  const defaultQuestion = resolvePdfViewerCopy(options.language ?? 'en-US').defaultAskQuestion;
+  const question = options.question?.trim() || defaultQuestion;
   const prompt = cleanedSelection
     ? `[PDF ${fileName} p.${pageNumber}]\n> ${cleanedSelection}\n\n${question}`
     : `[PDF ${fileName} p.${pageNumber}]\n${question}`;
@@ -131,9 +135,11 @@ export class PdfStudyEditorProvider
       ? this.context.extensionContext.extensionPath
       : path.resolve(__dirname, '..', '..', '..');
     const assets = resolvePdfJsAssets(extensionRoot);
-    const localResourceRoots: vscode.Uri[] = [
-      vscode.Uri.file(path.dirname(document.uri.fsPath)),
-    ];
+    const documentDirUri =
+      document.uri.scheme && document.uri.scheme !== 'file' && typeof vscode.Uri?.joinPath === 'function'
+        ? vscode.Uri.joinPath(document.uri, '..')
+        : vscode.Uri.file(path.dirname(document.uri.fsPath || document.uri.path));
+    const localResourceRoots: vscode.Uri[] = [documentDirUri];
     if (assets.available) {
       localResourceRoots.push(vscode.Uri.file(path.dirname(assets.pdfjsModulePath)));
     }
@@ -191,8 +197,11 @@ export class PdfStudyEditorProvider
             pageNumber: Number(record.pageNumber ?? 1),
             selectedText: String(record.selectedText ?? ''),
             question: typeof record.question === 'string' ? record.question : undefined,
+            language: resolveHostCommandLanguage(this.context),
           });
-          await this.context.workbench.show();
+          await (this.context.workbench.revealActiveSurface
+            ? this.context.workbench.revealActiveSurface()
+            : this.context.workbench.show());
           await this.context.workbench.postMessage({
             type: 'ui/coachPrompt',
             payload: {

@@ -27,7 +27,7 @@ import { stripHostLastTestSecrets } from "../../../shared/src/hostLastTestGovern
 import { normalizeAssistanceLevel } from "../../../shared/src/assistanceLevel";
 import { hostCommandCopy, resolveHostCommandLanguage } from "./hostCommandCopy";
 import { trainingHostCopy, type TrainingHostCopyKey } from "./trainingHostCopy";
-import { sidecarStatusMessage } from "../core/sidecarStatusCopy"; import { v1Post } from "../core/v1Contract";
+import { sidecarStatusMessage } from "../core/sidecarStatusCopy"; import { v1Post } from "../core/v1Contract"; import { ensureReadySidecarStatus, resolveUsableTextEditor } from "../core/editorContextHelpers";
 
 type ActiveTrainingCardStream = {
   messageId: string;
@@ -204,7 +204,7 @@ async function settleTrainingGenerateCardWaiter(
   input: TrainingGenerateCardWaiterInput,
 ): Promise<CommandExecutionResult> {
   const lang = resolveHostCommandLanguage(context);
-  const status = context.sidecarManager.getStatus();
+  const status = await ensureReadySidecarStatus(context.sidecarManager);
   if (status.lifecycle !== "ready" || !status.port) {
     return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
@@ -510,7 +510,7 @@ async function rehydrateTrainingSummary(
 function getCurrentTrainingFilePayload(
   context: CommandContext,
 ): TrainingCurrentFilePayload | undefined {
-  const editor = vscode.window?.activeTextEditor;
+  const editor = resolveUsableTextEditor(context.trustGuard);
   if (!editor) {
     return undefined;
   }
@@ -1535,7 +1535,7 @@ export async function evidenceDeferCommand(
   if (!evidenceId) {
     return { ok: false, message: trainingHostCopy(lang, "evidenceMissingId") };
   }
-  const status = context.sidecarManager.getStatus();
+  const status = await ensureReadySidecarStatus(context.sidecarManager);
   if (status.lifecycle !== "ready" || !status.port) {
     return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
@@ -1570,7 +1570,7 @@ export async function evidenceAdoptCommand(
   if (!evidenceId) {
     return { ok: false, message: trainingHostCopy(lang, "evidenceMissingId") };
   }
-  const status = context.sidecarManager.getStatus();
+  const status = await ensureReadySidecarStatus(context.sidecarManager);
   if (status.lifecycle !== "ready" || !status.port) {
     return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
@@ -1609,7 +1609,7 @@ export async function evidenceRejectCommand(
   if (!evidenceId) {
     return { ok: false, message: trainingHostCopy(lang, "evidenceMissingId") };
   }
-  const status = context.sidecarManager.getStatus();
+  const status = await ensureReadySidecarStatus(context.sidecarManager);
   if (status.lifecycle !== "ready" || !status.port) {
     return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
@@ -1640,7 +1640,7 @@ export async function evidenceRefreshQueueCommand(
   const lang = resolveHostCommandLanguage(context);
   const p = payload as { action?: string; concept?: string; scope?: string } | undefined;
   const workspaceId = getRuntimeWorkspaceId(context);
-  const status = context.sidecarManager.getStatus();
+  const status = await ensureReadySidecarStatus(context.sidecarManager);
   if (status.lifecycle !== "ready" || !status.port) {
     return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
@@ -1692,7 +1692,7 @@ export async function flashcardCreateCommand(
     context?: string;
   } | undefined;
   const workspaceId = getRuntimeWorkspaceId(context);
-  const status = context.sidecarManager.getStatus();
+  const status = await ensureReadySidecarStatus(context.sidecarManager);
   if (status.lifecycle !== "ready" || !status.port) {
     return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
@@ -1934,7 +1934,7 @@ async function postTrainingAttempt(
 ): Promise<CommandExecutionResult> {
   const lang = resolveHostCommandLanguage(context);
   const workspaceId = getRuntimeWorkspaceId(context);
-  const status = context.sidecarManager.getStatus();
+  const status = await ensureReadySidecarStatus(context.sidecarManager);
   if (status.lifecycle !== 'ready' || !status.port) {
     return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
   }
@@ -2156,7 +2156,7 @@ export async function trainingReliabilityControlCommand(
     return { ok: false, message: trainingHostCopy(lang, "reliabilityActionRequired") };
   }
   const workspaceId = getRuntimeWorkspaceId(context);
-  const status = context.sidecarManager.getStatus();
+  const status = await ensureReadySidecarStatus(context.sidecarManager);
   if (status.lifecycle !== "ready" || !status.port) {
     return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
@@ -2199,7 +2199,7 @@ export async function trainingReviewQueueActionCommand(
     note?: string;
   } | undefined;
   const workspaceId = getRuntimeWorkspaceId(context);
-  const status = context.sidecarManager.getStatus();
+  const status = await ensureReadySidecarStatus(context.sidecarManager);
   if (status.lifecycle !== 'ready' || !status.port) {
     return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
   }
@@ -2229,7 +2229,7 @@ export async function trainingReviewQueueActionCommand(
 }
 
 export async function openReviewQueueCommand(context: CommandContext): Promise<CommandExecutionResult> {
-  await context.workbench.show();
+  await (context.workbench.revealActiveSurface?.() ?? context.workbench.show());
   await context.workbench.syncState();
   await context.workbench.postMessage({ type: 'ui/openReviewQueue' });
   return { ok: true };

@@ -625,6 +625,7 @@ export async function sendStreamMessageCommand(
       await flushReasoningFrame(true);
       const frame = pendingChunkText;
       pendingChunkText = '';
+      if (!frame) return;
       streamedVisibleText += frame;
       lastChunkFlushAt = now;
       if (!firstTokenRecorded) {
@@ -1801,7 +1802,6 @@ function resolveHostLiveStageKind(
     case 'generate_cards':
       return 'cards';
     case 'coach_finalize':
-    case 'save_formal_plan':
       return 'finalize';
     default:
       return 'think';

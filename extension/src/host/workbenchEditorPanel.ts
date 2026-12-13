@@ -1,44 +1,31 @@
 /**
  * Workbench editor panel: the full-width second surface.
  *
- * The same webview bundle, bootstrap payload, command registry and
- * ACK-governed state transport as the sidebar view, but hosted in an editor
- * tab (`vscode.window.createWebviewPanel`, column Active).
- *
- * Deliberate boundary: this is a second surface, not a mirror. Messages the
- * sidebar controller receives directly (streaming chunks pushed through
- * `CommandContext.workbench.postMessage`) do not fan out here; the panel
- * re-syncs on ready, on becoming visible, after every command it runs, and
- * whenever a registered command finishes (the composed workbench host syncs
- * both surfaces). The "back to sidebar" control disposes the panel and reveals
- * the sidebar so the governed single-surface flow stays reachable.
+ * The same webview bundle, bootstrap payload, command registry, operation
+ * scope and ACK-governed state transport as the sidebar view, hosted in an
+ * editor tab (`vscode.window.createWebviewPanel`, column Active).
  */
 
 import * as vscode from 'vscode';
-import type { CompanionInstallState } from '../../../shared/src/companionInstallState';
+import type { WebviewSyncCursor } from '../../../shared/src/webviewSync';
 import { sanitizeErrorSurfaceText } from '../../../shared/src/errorSurfaceSanitizer';
 
-import { COMMAND_IDS, WORKBENCH_VIEW_TYPE } from '../core/constants';
+import { WORKBENCH_VIEW_TYPE } from '../core/constants';
 import { buildWorkbenchHtml } from '../core/webviewContent';
 import type { CommandRegistry } from '../core/commandRegistry';
 import type {
-  CoachSessionSummary,
   HostMessage,
   TrainerHostState,
   TrainerWebviewMessage,
 } from '../core/types';
-import { resolveWebviewCommand } from '../core/webviewCommandRouting';
 import { toBootstrapPayload } from '../core/workbenchData';
 import { WebviewStateTransport } from '../core/webviewStateTransport';
 import { getRuntimeWorkspaceContext } from '../commands/workspaceContext';
-import { hostCommandCopy, resolveHostCommandLanguage } from '../commands/hostCommandCopy';
+import { SidebarOperationScope } from './sidebarOperationScope';
 import {
-  SILENT_SUCCESS_COMMAND_IDS,
-  browserCaptureInstallResult,
-  operationStatusFromCommandResult,
-  resourceTrainingHandoffResult,
-  trainingPersistenceRequest,
-} from './hostCommandReceipts';
+  dispatchEditorPanelMessage,
+  type EditorPanelDispatchHost,
+} from './editorPanelMessageRouter';
 
 /** The six internal routes can all surface in the editor panel. */
 const WORKBENCH_PANEL_VIEWS = [
@@ -52,6 +39,14 @@ const WORKBENCH_PANEL_VIEWS = [
 
 type WorkbenchPanelView = (typeof WORKBENCH_PANEL_VIEWS)[number];
 
+const PRE_READY_QUEUE_TYPES = new Set<string>([
+  'ui/restoreView',
+  'ui/coachPrompt',
+  'ui/coachDraftPrefill',
+  'ui/openReviewQueue',
+  'ui/openResource',
+]);
+
 export function normalizeWorkbenchPanelView(value: unknown): WorkbenchPanelView | undefined {
   return typeof value === 'string' && (WORKBENCH_PANEL_VIEWS as readonly string[]).includes(value)
     ? (value as WorkbenchPanelView)
@@ -61,11 +56,13 @@ export function normalizeWorkbenchPanelView(value: unknown): WorkbenchPanelView 
 export class WorkbenchEditorPanel implements vscode.Disposable {
   private panel?: vscode.WebviewPanel;
   private ready = false;
+  private liveFollowEnabled = true;
   private pendingFocusView?: WorkbenchPanelView;
   private focusedView: WorkbenchPanelView = 'coach';
   private pendingMessagesBeforeReady: HostMessage[] = [];
   private disposed = false;
   private draftPrefillReceiptHandler?: (draftId: string) => void;
+  private readonly operationScope = new SidebarOperationScope();
   private readonly stateTransport: WebviewStateTransport;
   private readonly disposables: vscode.Disposable[] = [];
 
@@ -88,6 +85,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
           this.outputChannel.appendLine(
             `[workbench-panel] state apply acknowledgement exhausted (generation ${generation})`,
           );
+          void this.postMessage({ type: 'state/syncStatus', payload: { status, generation } });
         }
       },
     });
@@ -105,6 +103,42 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
 
   get visibleView(): WorkbenchPanelView | undefined {
     return this.isOpen ? this.focusedView : undefined;
+  }
+
+  reveal(): void {
+    if (!this.panel || this.disposed) {
+      return;
+    }
+    try {
+      this.panel.reveal(vscode.ViewColumn.Active);
+    } catch {
+      // A panel in the process of being disposed is replaced on the next open.
+    }
+  }
+
+  resolveWebviewUriForPath(filePath: string): string | undefined {
+    if (!this.panel) {
+      return undefined;
+    }
+    try {
+      return this.panel.webview.asWebviewUri(vscode.Uri.file(filePath)).toString();
+    } catch {
+      return undefined;
+    }
+  }
+
+  adoptOperationScope(): void {
+    this.operationScope.adopt(this.currentScope());
+  }
+
+  currentScope(): WebviewSyncCursor {
+    const state = this.getState();
+    return {
+      ...this.stateTransport.scope,
+      messageId: '',
+      workspaceId: getRuntimeWorkspaceContext({ getHostState: () => state }).workspaceId,
+      sessionId: state.sessionId ?? '',
+    };
   }
 
   async open(view?: unknown): Promise<void> {
@@ -129,12 +163,14 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
       this.panel = panel;
       this.ready = false;
       this.pendingFocusView = target;
+      this.pendingMessagesBeforeReady = [];
 
       panel.onDidDispose(() => {
         if (this.panel === panel) {
           this.panel = undefined;
           this.ready = false;
           this.pendingFocusView = undefined;
+          this.pendingMessagesBeforeReady = [];
         }
         this.stateTransport.reset();
       });
@@ -165,11 +201,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
       return;
     }
 
-    try {
-      this.panel.reveal(vscode.ViewColumn.Active);
-    } catch {
-      // A panel in the process of being disposed is replaced on the next open.
-    }
+    this.reveal();
     await this.focusView(target);
     await this.syncState();
   }
@@ -180,6 +212,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
     this.panel?.dispose();
     this.panel = undefined;
     this.ready = false;
+    this.pendingMessagesBeforeReady = [];
     await this.revealSidebar();
   }
 
@@ -209,8 +242,16 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
     );
   }
 
+  async syncLiveContext(): Promise<void> {
+    if (!this.isVisible() || !this.liveFollowEnabled) {
+      return;
+    }
+    await this.syncState();
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.pendingMessagesBeforeReady = [];
     this.panel?.dispose();
     this.panel = undefined;
     for (const disposable of this.disposables) {
@@ -219,12 +260,19 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
   }
 
   /**
-   * Deliver a host-authored message (ui/restoreView, operation/status,
-   * streaming chunks pushed by commands) to the open panel. No-op when the
-   * panel is closed or its webview has not reported ready yet — the ready
-   * handshake then replaces state with a full snapshot.
+   * Deliver a host-authored message to the open panel. State messages stay on
+   * the ACK-governed transport so delta revisions can never drift.
    */
   async postHostMessage(message: HostMessage): Promise<boolean> {
+    if (
+      message &&
+      typeof message === 'object' &&
+      'type' in message &&
+      (message.type === 'bootstrap' || message.type === 'state/patch')
+    ) {
+      await this.syncState({ forceFull: message.type === 'bootstrap' });
+      return Boolean(this.panel && this.ready);
+    }
     return this.postMessage(message);
   }
 
@@ -236,120 +284,47 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
     await this.postMessage({ type: 'ui/restoreView', payload: { activeView: view } });
   }
 
-  private async handleMessage(message: TrainerWebviewMessage): Promise<void> {
-    if (!this.panel) {
-      return;
-    }
-    try {
-      switch (message.type) {
-        case 'webview/ready': {
-          this.ready = true;
-          const pending = this.pendingFocusView ?? this.focusedView;
-          this.pendingFocusView = undefined;
-          const queuedMessages = this.pendingMessagesBeforeReady;
-          this.pendingMessagesBeforeReady = [];
-          await this.postMessage({ type: 'ui/restoreView', payload: { activeView: pending } });
-          await this.syncState({ forceFull: true });
-          for (const queued of queuedMessages) {
-            await this.postMessage(queued);
-          }
-          return;
+  private dispatchHost(): EditorPanelDispatchHost {
+    return {
+      outputChannel: this.outputChannel,
+      commandRegistry: this.commandRegistry,
+      operationScope: this.operationScope,
+      hasPanel: () => Boolean(this.panel),
+      markReadyAndFlush: async () => {
+        this.ready = true;
+        const pending = this.pendingFocusView ?? this.focusedView;
+        this.pendingFocusView = undefined;
+        const queuedMessages = this.pendingMessagesBeforeReady;
+        this.pendingMessagesBeforeReady = [];
+        await this.postMessage({ type: 'ui/restoreView', payload: { activeView: pending } });
+        await this.syncState({ forceFull: true });
+        for (const queued of queuedMessages) {
+          await this.postMessage(queued);
         }
-        case 'state/ack':
-          this.stateTransport.acknowledge(message.payload);
-          return;
-        case 'ui/coachDraftPrefillApplied':
-          this.draftPrefillReceiptHandler?.(message.payload.draftId);
-          return;
-        case 'provider/cancelTest': {
-          const { cancelProviderTest } = await import('../commands/providerCommands');
-          cancelProviderTest(message.payload.requestId);
-          return;
-        }
-        case 'request/bootstrap':
-          await this.syncState({ forceFull: true });
-          return;
-        case 'ui/collapseToSidebar':
-          await this.collapseToSidebar();
-          return;
-        case 'debug/error':
-          this.outputChannel.appendLine(
-            `[workbench-panel:${message.payload.source}] ${sanitizeErrorSurfaceText(message.payload.message)}`,
-          );
-          return;
-        case 'debug/visibleFacts':
-          return;
-        case 'ui/liveFollow':
-          return;
-        default:
-          break;
-      }
+      },
+      acknowledgeState: (payload) => this.stateTransport.acknowledge(payload),
+      notifyDraftApplied: (draftId) => this.draftPrefillReceiptHandler?.(draftId),
+      setLiveFollow: (enabled) => {
+        this.liveFollowEnabled = enabled;
+      },
+      collapseToSidebar: () => this.collapseToSidebar(),
+      currentScope: () => this.currentScope(),
+      transportScope: () => this.stateTransport.scope,
+      transportMaxRevision: () => this.stateTransport.debug.revision,
+      syncState: (options) => this.syncState(options),
+      synchronizeAppliedState: async () => {
+        await this.syncState();
+        return this.stateTransport.whenApplied();
+      },
+      onCommandComplete: async () => {
+        await this.onCommandComplete?.();
+      },
+      postMessage: (message) => this.postMessage(message),
+    };
+  }
 
-      const command = resolveWebviewCommand(message);
-      if (!command) {
-        this.outputChannel.appendLine(
-          `[workbench-panel] unknown message: ${sanitizeErrorSurfaceText(message.type)}`,
-        );
-        return;
-      }
-      const result = await this.commandRegistry.execute(command.commandId, command.payload);
-      await this.syncState();
-      await this.onCommandComplete?.();
-      if (command.commandId === COMMAND_IDS.remoteCompanionState) {
-        const data = (result.data ?? {}) as { state?: CompanionInstallState; remoteName?: string };
-        await this.postMessage({
-          type: 'remoteCompanion/state',
-          payload: {
-            state: data.state ?? 'not_installed',
-            ...(data.remoteName ? { remoteName: data.remoteName } : {}),
-          },
-        });
-        return;
-      }
-      const handoff = resourceTrainingHandoffResult(command.commandId, command.payload, result);
-      if (handoff) {
-        await this.postMessage({ type: 'training/resourceHandoff', payload: handoff });
-        return;
-      }
-      const persistence = trainingPersistenceRequest(command.commandId, command.payload);
-      if (persistence) {
-        await this.postMessage({ type: 'training/persistenceAck', payload: {
-          ...persistence, ok: result.ok && !result.cancelled, data: result.data,
-          message: result.message ? sanitizeErrorSurfaceText(result.message) : undefined,
-        } });
-      }
-      if (command.commandId === COMMAND_IDS.providerSpeedTest) {
-        await this.postMessage({
-          type: 'provider/speedTest',
-          payload: (result.data as { results: unknown[] } | undefined) ?? { results: [] },
-        });
-      }
-      if (command.commandId === COMMAND_IDS.listCoachSessions) {
-        await this.postMessage({
-          type: 'session/list',
-          payload: {
-            ok: result.ok,
-            sessions: result.ok && result.data ? (result.data as { sessions?: CoachSessionSummary[] }).sessions ?? [] : [],
-            ...(!result.ok ? { message: result.message ?? hostCommandCopy(resolveHostCommandLanguage(), 'sessionsLoadFailed') } : {}),
-          },
-        });
-      }
-      const installResult = browserCaptureInstallResult(command.commandId, result);
-      if (installResult) {
-        await this.postMessage({ type: 'browserCapture/installResult', payload: installResult });
-      }
-      const silentOnSuccess =
-        result.ok && SILENT_SUCCESS_COMMAND_IDS.has(command.commandId);
-      if (!result.cancelled && !silentOnSuccess) {
-        await this.postMessage(
-          operationStatusFromCommandResult(command.commandId, command.payload, result),
-        );
-      }
-    } catch (error) {
-      const safeMessage = sanitizeErrorSurfaceText(error);
-      this.outputChannel.appendLine(`[workbench-panel] message handling failed: ${safeMessage}`);
-      await this.postMessage({ type: 'operation/status', payload: { tone: 'error', message: safeMessage } });
-    }
+  private async handleMessage(message: TrainerWebviewMessage): Promise<void> {
+    await dispatchEditorPanelMessage(this.dispatchHost(), message);
   }
 
   private async deliverStateMessage(message: HostMessage): Promise<boolean> {
@@ -365,21 +340,34 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
     if (!panel) {
       return false;
     }
+    const record =
+      message && typeof message === 'object' ? (message as Record<string, unknown>) : undefined;
+    const operation = this.operationScope.current();
+    const stateMessage =
+      record?.type === 'bootstrap' ||
+      record?.type === 'state/patch' ||
+      record?.type === 'state/syncStatus';
+    const scopedMessage =
+      record && !stateMessage && (operation || record.scope)
+        ? {
+            ...record,
+            scope:
+              record.scope ??
+              (operation ? { ...operation, ...this.currentScope(), messageId: '' } : this.currentScope()),
+            ...(operation && !record.operation ? { operation: { ...operation } } : {}),
+          }
+        : message;
     if (!this.ready) {
-      if (
-        message.type === 'ui/restoreView' ||
-        message.type === 'ui/coachPrompt' ||
-        message.type === 'ui/openReviewQueue' ||
-        message.type === 'ui/openResource'
-      ) {
+      const msgType = typeof record?.type === 'string' ? record.type : '';
+      if (PRE_READY_QUEUE_TYPES.has(msgType)) {
         if (this.pendingMessagesBeforeReady.length < 16) {
-          this.pendingMessagesBeforeReady.push(message);
+          this.pendingMessagesBeforeReady.push(scopedMessage as HostMessage);
         }
       }
       return false;
     }
     try {
-      return await panel.webview.postMessage(message);
+      return await panel.webview.postMessage(scopedMessage);
     } catch (error) {
       this.outputChannel.appendLine(
         `[workbench-panel] postMessage failed: ${sanitizeErrorSurfaceText(error)}`,

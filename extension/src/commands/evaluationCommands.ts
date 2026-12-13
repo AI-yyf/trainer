@@ -7,10 +7,8 @@ import type { CommandExecutionResult } from '../core/types';
 import { mergeEvaluationResultSnapshot, mergeMemorySummarySnapshot } from '../core/workbenchData';
 import { getRuntimeWorkspaceContext, getRuntimeWorkspaceId, withWorkspaceQuery } from './workspaceContext';
 import { describeProviderSendState, providerBaseUrlIsLocalService } from '../../../shared/src/providerStatus';
-import {
-  normalizeTrainingFilePath,
-  trainingFileMatchesEditorPath,
-} from '../../../shared/src/trainingFilePaths';
+import { normalizeTrainingFilePath, trainingFileMatchesEditorPath } from '../../../shared/src/trainingFilePaths';
+import { findFirstExistingFileAsync, resolveUsableTextEditor } from '../core/editorContextHelpers';
 import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
 import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
 import { trainingHostCopy } from './trainingHostCopy';
@@ -55,7 +53,7 @@ export async function evaluateCurrentFileCommand(
   }
 
   const evaluationPayload = extractEvaluationPayload(payload);
-  const editor = vscode.window.activeTextEditor ?? context.trustGuard?.getLastActiveEditor?.();
+  const editor = resolveUsableTextEditor(context.trustGuard);
   const editorWorkspaceFolder = editor
     ? vscode.workspace?.getWorkspaceFolder?.(editor.document.uri)?.uri.fsPath
     : undefined;
@@ -140,7 +138,7 @@ export async function evaluateSelectionCommand(
     };
   }
 
-  const editor = vscode.window.activeTextEditor ?? context.trustGuard?.getLastActiveEditor?.();
+  const editor = resolveUsableTextEditor(context.trustGuard);
   if (!editor) {
     return { ok: false, message: trainingHostCopy(lang, 'noActiveEditor') };
   }
@@ -383,7 +381,7 @@ async function resolveVerificationPython(context: CommandContext, resource: vsco
       path.join(root, folder, 'bin', 'python'), path.join(root, folder, 'Scripts', 'python.exe'),
     ]) : []),
     configured && root ? configured.replace(/\$\{workspaceFolder\}/g, () => root) : configured];
-  const selected = candidates.find(candidate => candidate && fs.existsSync(candidate) && fs.statSync(candidate).isFile());
+  const selected = await findFirstExistingFileAsync(candidates);
   context.outputChannel?.appendLine(`[verification-python] ${selected ?? 'No workspace interpreter found'}`);
   return selected;
 }
@@ -488,11 +486,11 @@ async function resolveTrainingVerifyDocument(input: {
     // A leaf-only card (`queue_lock.py`) must resolve to exactly one on-disk
     // match. Never open a same-named file at the workspace root first, and
     // never guess when several files share the leaf name.
-    const matches = await vscode.workspace.findFiles(
-      `**/${filePath}`,
-      '**/node_modules/**',
-      5,
-    );
+    const searchPattern =
+      input.workspaceFolder && typeof vscode.RelativePattern === 'function'
+        ? new vscode.RelativePattern(input.workspaceFolder, `**/${filePath}`)
+        : `**/${filePath}`;
+    const matches = await vscode.workspace.findFiles(searchPattern, '**/node_modules/**', 5);
     const exact = matches.filter((uri) =>
       trainingFileMatchesEditorPath({
         filePath,

@@ -63,8 +63,8 @@ function createVscodeMock({ files = [], search = {}, symlinks = [], folders } = 
         );
       }
       if (strict) {
-        const normalized = String(value).replace(/\\/g, '/');
-        return new Uri('file', '', normalized.startsWith('/') ? normalized : `/${normalized}`);
+        // Real VS Code's Uri.parse(value, true) throws UriError when scheme is missing.
+        throw new Error(`[UriError]: Scheme is missing: ${value}`);
       }
       return Uri.file(value);
     }
@@ -427,5 +427,30 @@ test('on a remote file system a linked folder on the way to a file is not truste
   assert.equal(deep.ok, true, 'every folder of an ordinary path checks out');
   assert.equal(throughLink.ok, false, 'a folder of the path leads out of the project');
   assert.equal(vscodeMock.__editors.length, 2);
+});
+
+test('POSIX canonicalProjectPath does not crash strict Uri.parse and fr-FR copy uses valid spelling', async () => {
+  const vscodeMock = createVscodeMock({ files: CONTENT });
+  const { openWorkspaceFileCommand, WORKSPACE_FILE_COPY } = loadWithVscodeMock(modulePath, vscodeMock);
+  const context = {
+    getHostState() {
+      return {
+        workspace: { workspaceFolder: ROOT },
+        bootstrap: {
+          memory: {
+            workspace: {
+              responseLanguage: 'fr-FR',
+              trainerWorkspace: { canonicalProjectPath: ROOT },
+            },
+          },
+        },
+      };
+    },
+  };
+
+  const opened = await openWorkspaceFileCommand(context, { path: 'payments.py', line: 2 });
+  assert.equal(opened.ok, true);
+  assert.equal(vscodeMock.__editors.length, 1);
+  assert.match(WORKSPACE_FILE_COPY['fr-FR'].cannotOpen, /comme texte/);
 });
 

@@ -28,6 +28,7 @@ export class SidebarRenderState {
   bootstrapNonce = 0;
   awaitingLifecycleAck = false;
   lastLifecycleAckAt = 0;
+  lastHtmlRefreshedAt = 0;
 
   private lastRenderedHtml?: string;
   private htmlRefreshPromise?: Promise<void>;
@@ -85,6 +86,7 @@ export class SidebarRenderState {
       }
       this.lastRenderedHtml = html;
       this.lastLifecycleAckAt = 0;
+      this.lastHtmlRefreshedAt = Date.now();
       this.awaitingLifecycleAck = true;
       this.host.onFreshPage();
       view.webview.html = html;

@@ -60,10 +60,13 @@ export class SidebarVisibilityRecovery {
     const htmlPresent = Boolean(view.webview.html?.trim());
     const lifecycleAge =
       render.lastLifecycleAckAt > 0 ? Date.now() - render.lastLifecycleAckAt : Number.POSITIVE_INFINITY;
-    const shouldRefreshHtml =
-      forceRefresh ||
-      !htmlPresent ||
-      (render.awaitingLifecycleAck && (render.lastLifecycleAckAt === 0 || lifecycleAge > 1200));
+    const refreshAge =
+      render.lastHtmlRefreshedAt > 0 ? Date.now() - render.lastHtmlRefreshedAt : Number.POSITIVE_INFINITY;
+    const stalePendingAck =
+      render.awaitingLifecycleAck &&
+      refreshAge > 1200 &&
+      (render.lastLifecycleAckAt === 0 || lifecycleAge > 1200);
+    const shouldRefreshHtml = forceRefresh || !htmlPresent || stalePendingAck;
 
     if (shouldRefreshHtml) {
       await render.refreshHtml(view, reason);
@@ -96,7 +99,9 @@ export class SidebarVisibilityRecovery {
     }
 
     const lifecycleAge = Date.now() - render.lastLifecycleAckAt;
-    if (render.lastLifecycleAckAt > 0 && lifecycleAge < 1000) {
+    const refreshAge =
+      render.lastHtmlRefreshedAt > 0 ? Date.now() - render.lastHtmlRefreshedAt : Number.POSITIVE_INFINITY;
+    if ((render.lastLifecycleAckAt > 0 && lifecycleAge < 1000) || refreshAge < 1000) {
       return;
     }
 

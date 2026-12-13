@@ -29,7 +29,6 @@ import {
   resolveCaptureInstallDir,
   resolveCaptureZipOutputPath,
   resolveCaptureZipPath,
-  resolveInstalledCaptureDir,
   resolveManagedBrowserProfileDir,
   revealCaptureZip,
   CAPTURE_ONBOARDING_PROMPTED_FLAG,
@@ -91,16 +90,31 @@ interface PreparedCaptureBundle {
   updated?: boolean;
 }
 
-function prepareCaptureBundle(context: CommandContext): PreparedCaptureBundle {
-  const bundleDir = vscode.Uri.joinPath(
-    context.extensionContext.extensionUri,
-    BROWSER_CAPTURE.bundleDirName,
-  ).fsPath;
-  if (!fs.existsSync(path.join(bundleDir, 'manifest.json'))) {
-    throw new CaptureBundleSourceError('missing-bundle');
+const pendingStagedByContext = new WeakMap<CommandContext, { version?: string; contentHash?: string }>();
+
+function notifySidecarExtensionStaged(context: CommandContext, version?: string, contentHash?: string): void {
+  const status = context.sidecarManager?.getStatus?.();
+  if (status?.lifecycle !== 'ready' || !status.port || !context.sidecarClient?.postJson) {
+    pendingStagedByContext.set(context, { version, contentHash });
+    return;
   }
+  pendingStagedByContext.delete(context);
+  const body = { ...(version ? { version } : {}), ...(contentHash ? { content_hash: contentHash } : {}) };
+  void context.sidecarClient.postJson(status.port, '/browser/extension-staged', body, { timeoutMs: 2_000 }).catch(() => undefined);
+}
+
+export function flushPendingCaptureStagedNotice(context: CommandContext): void {
+  const pending = pendingStagedByContext.get(context);
+  if (pending) notifySidecarExtensionStaged(context, pending.version, pending.contentHash);
+}
+
+function prepareCaptureBundle(context: CommandContext): PreparedCaptureBundle {
+  const bundleDir = vscode.Uri.joinPath(context.extensionContext.extensionUri, BROWSER_CAPTURE.bundleDirName).fsPath;
+  if (!fs.existsSync(path.join(bundleDir, 'manifest.json'))) throw new CaptureBundleSourceError('missing-bundle');
   const targetDir = resolveCaptureInstallDir({ homeDir: os.homedir() });
-  return installCaptureBundle({ sourceDir: bundleDir, targetDir });
+  const result = installCaptureBundle({ sourceDir: bundleDir, targetDir });
+  notifySidecarExtensionStaged(context, result.version, result.contentHash);
+  return result;
 }
 
 /**
@@ -112,45 +126,27 @@ function prepareCaptureBundle(context: CommandContext): PreparedCaptureBundle {
 export function syncInstalledCaptureBundleOnStartup(
   context: CommandContext,
 ): { synced: boolean; updated: boolean; targetDir?: string; previousVersion?: string; version?: string; contentHash?: string } {
-  const bundleDir = vscode.Uri.joinPath(
-    context.extensionContext.extensionUri,
-    BROWSER_CAPTURE.bundleDirName,
-  ).fsPath;
-  if (!fs.existsSync(path.join(bundleDir, 'manifest.json'))) {
-    return { synced: false, updated: false };
-  }
+  const bundleDir = vscode.Uri.joinPath(context.extensionContext.extensionUri, BROWSER_CAPTURE.bundleDirName).fsPath;
+  if (!fs.existsSync(path.join(bundleDir, 'manifest.json'))) return { synced: false, updated: false };
   const targetDir = resolveCaptureInstallDir({ homeDir: os.homedir() });
-  if (!fs.existsSync(path.join(targetDir, 'manifest.json'))) {
-    return { synced: false, updated: false, targetDir };
-  }
+  if (!fs.existsSync(path.join(targetDir, 'manifest.json'))) return { synced: false, updated: false, targetDir };
   const previous = readCaptureBundleMarker(targetDir);
   const result = installCaptureBundle({ sourceDir: bundleDir, targetDir });
   if (result.updated) {
+    notifySidecarExtensionStaged(context, result.version, result.contentHash);
     context.outputChannel?.appendLine(
       `[browser-capture] auto-synced unpacked extension in ${targetDir} (${previous?.version ?? 'unknown'} -> ${result.version ?? 'unknown'}, files: ${result.fileCount})`,
     );
   }
-  return {
-    synced: true,
-    updated: result.updated,
-    targetDir: result.targetDir,
-    previousVersion: previous?.version,
-    version: result.version,
-    contentHash: result.contentHash,
-  };
+  return { synced: true, updated: result.updated, targetDir: result.targetDir, previousVersion: previous?.version, version: result.version, contentHash: result.contentHash };
 }
 
 const DEFAULT_BOOTSTRAP_SIDECAR_WAIT_MS = 20_000;
 
 function resolveBootstrapSidecarWaitMs(explicitWaitMs?: number): number {
-  if (typeof explicitWaitMs === 'number' && Number.isFinite(explicitWaitMs)) {
-    return Math.max(0, explicitWaitMs);
-  }
+  if (typeof explicitWaitMs === 'number' && Number.isFinite(explicitWaitMs)) return Math.max(0, explicitWaitMs);
   const envVal = Number(process.env.TRAINER_BROWSER_BOOTSTRAP_WAIT_MS);
-  if (Number.isFinite(envVal) && envVal >= 0) {
-    return envVal;
-  }
-  return DEFAULT_BOOTSTRAP_SIDECAR_WAIT_MS;
+  return Number.isFinite(envVal) && envVal >= 0 ? envVal : DEFAULT_BOOTSTRAP_SIDECAR_WAIT_MS;
 }
 
 async function resolveReadySidecarPortBounded(
@@ -207,6 +203,7 @@ async function seedBootstrapHandshake(
       );
       return undefined;
     }
+    flushPendingCaptureStagedNotice(context);
     const runtimeWorkspace = getRuntimeWorkspaceContext(context);
     const workspaceId = runtimeWorkspace.workspaceId.trim();
     if (!workspaceId) {
@@ -734,27 +731,17 @@ export async function installBrowserCaptureForBrowserCommand(
 }
 
 export async function maybePromptCaptureOnboarding(context: CommandContext): Promise<void> {
-  const language = resolveHostLanguage();
-  const copy = hostCopy(language);
-  const prompted = Boolean(
-    context.extensionContext.globalState.get(CAPTURE_ONBOARDING_PROMPTED_FLAG),
-  );
-  const prepared = fs.existsSync(
-    path.join(resolveInstalledCaptureDir(os.homedir()), 'manifest.json'),
-  );
-  if (!shouldPromptCaptureOnboarding({ prompted, prepared, paired: false })) {
-    return;
-  }
+  const prompted = Boolean(context.extensionContext.globalState.get(CAPTURE_ONBOARDING_PROMPTED_FLAG));
+  if (prompted) return;
+  const prepared = fs.existsSync(path.join(resolveCaptureInstallDir({ homeDir: os.homedir() }), 'manifest.json'));
+  if (!shouldPromptCaptureOnboarding({ prompted, prepared, paired: false })) return;
+  const status = await browserCaptureInstallStatus(context).catch(() => undefined);
+  if (!shouldPromptCaptureOnboarding({ prompted, prepared: status?.prepared ?? prepared, paired: Boolean(status?.paired) })) return;
+  const copy = hostCopy(resolveHostLanguage());
   await context.extensionContext.globalState.update(CAPTURE_ONBOARDING_PROMPTED_FLAG, true);
   const installLabel = copy('onboardingInstall');
-  const choice = await vscode.window.showInformationMessage(
-    copy('onboardingPrompt'),
-    installLabel,
-    copy('onboardingNotNow'),
-  );
-  if (choice === installLabel) {
-    await installBrowserCaptureCommand(context);
-  }
+  const choice = await vscode.window.showInformationMessage(copy('onboardingPrompt'), installLabel, copy('onboardingNotNow'));
+  if (choice === installLabel) await installBrowserCaptureCommand(context, { mode: 'unpacked' });
 }
 
 interface BrowserCaptureInstallStatus {
@@ -770,7 +757,7 @@ async function browserCaptureInstallStatus(
   context: CommandContext,
 ): Promise<BrowserCaptureInstallStatus> {
   const homeDir = os.homedir();
-  const installDir = resolveInstalledCaptureDir(homeDir);
+  const installDir = resolveCaptureInstallDir({ homeDir });
   const preferredZipPath = resolveCaptureZipOutputPath({ targetDir: installDir, homeDir });
   const fallbackZipPath = resolveCaptureZipPath(installDir);
   const marker = readCaptureBundleMarker(installDir);

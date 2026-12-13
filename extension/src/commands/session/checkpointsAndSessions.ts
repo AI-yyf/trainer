@@ -5,6 +5,7 @@ import { SidecarHttpError } from "../../core/httpClient";
 import { bumpSessionActivationGeneration, isCurrentSessionActivation } from "../../core/runtimeRehydration";
 import type { CoachSessionSummary, CommandExecutionResult } from "../../core/types";
 import { hostCommandCopy, resolveHostCommandLanguage } from "../hostCommandCopy";
+import { checkpointNoticeCopy, type CheckpointNoticeKind } from "../../core/hostProgressCopy";
 import { sidecarStatusMessage } from "../../core/sidecarStatusCopy";
 import { mergeMemorySummary, mergeMemorySummarySnapshot, mergeSessionStartSnapshot } from "../../core/workbenchData";
 import { getRuntimeWorkspaceContext, getWorkspaceId } from "../workspaceContext";
@@ -114,17 +115,8 @@ function parseLatestCoachCheckpoint(
   };
 }
 
-function checkpointUserMessage(kind: 'noSession' | 'none' | 'unavailable' | 'invalid'): string {
-  switch (kind) {
-    case 'noSession':
-      return 'There is no Coach conversation to restore yet.';
-    case 'none':
-      return 'There is no saved Coach checkpoint for this conversation yet.';
-    case 'unavailable':
-      return 'Trainer cannot reach saved Coach progress right now. Try again in a moment.';
-    case 'invalid':
-      return 'Trainer found saved Coach progress, but it cannot be opened safely.';
-  }
+function checkpointUserMessage(context: CommandContext, kind: CheckpointNoticeKind): string {
+  return checkpointNoticeCopy(kind, resolveHostCommandLanguage(context));
 }
 
 function logCheckpointFailure(context: CommandContext, action: string, error: unknown): void {
@@ -144,21 +136,21 @@ async function findLatestCoachCheckpoint(
     );
   } catch (error) {
     logCheckpointFailure(context, 'list', error);
-    return { message: checkpointUserMessage('unavailable') };
+    return { message: checkpointUserMessage(context, 'unavailable') };
   }
 
   const checkpoints = asTrainingRecord(response)?.checkpoints;
   if (!Array.isArray(checkpoints)) {
-    return { message: checkpointUserMessage('invalid') };
+    return { message: checkpointUserMessage(context, 'invalid') };
   }
   if (checkpoints.length === 0) {
-    return { message: checkpointUserMessage('none') };
+    return { message: checkpointUserMessage(context, 'none') };
   }
 
   const checkpoint = parseLatestCoachCheckpoint(checkpoints[0], scope);
   return checkpoint
     ? { checkpoint }
-    : { message: checkpointUserMessage('invalid') };
+    : { message: checkpointUserMessage(context, 'invalid') };
 }
 
 function formatCheckpointText(value: unknown): string | undefined {
@@ -237,17 +229,17 @@ export async function resumeLatestCoachCheckpointCommand(
   const lang = resolveHostCommandLanguage(context);
   const scope = currentCoachCheckpointScope(context);
   if (!scope) {
-    return { ok: false, message: checkpointUserMessage('noSession') };
+    return { ok: false, message: checkpointUserMessage(context, 'noSession') };
   }
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: sidecarStatusMessage(status, lang) ?? checkpointUserMessage('unavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? checkpointUserMessage(context, 'unavailable') };
   }
 
   const latest = await findLatestCoachCheckpoint(context, status.port, scope);
   if (!latest.checkpoint) {
-    return { ok: false, message: latest.message ?? checkpointUserMessage('none') };
+    return { ok: false, message: latest.message ?? checkpointUserMessage(context, 'none') };
   }
 
   let resumeResponse: unknown;
@@ -270,7 +262,7 @@ export async function resumeLatestCoachCheckpointCommand(
 
   const resumedSessionId = asNonEmptyString(asTrainingRecord(resumeResponse)?.session_id);
   if (resumedSessionId !== scope.sessionId || asTrainingRecord(resumeResponse)?.executed !== false) {
-    return { ok: false, message: checkpointUserMessage('invalid') };
+    return { ok: false, message: checkpointUserMessage(context, 'invalid') };
   }
 
   let summary: unknown;
@@ -289,7 +281,7 @@ export async function resumeLatestCoachCheckpointCommand(
   );
   await context.setSessionId(resumedSessionId);
   await context.setStreamingState(createEmptyTrainerStreamingState());
-  await context.workbench.show();
+  await (context.workbench.revealActiveSurface?.() ?? context.workbench.show());
   await context.workbench.syncState();
   await context.workbench.postMessage({
     type: 'ui/restoreView',
@@ -313,17 +305,17 @@ export async function replayLatestCoachCheckpointCommand(
   const lang = resolveHostCommandLanguage(context);
   const scope = currentCoachCheckpointScope(context);
   if (!scope) {
-    return { ok: false, message: checkpointUserMessage('noSession') };
+    return { ok: false, message: checkpointUserMessage(context, 'noSession') };
   }
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: sidecarStatusMessage(status, lang) ?? checkpointUserMessage('unavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? checkpointUserMessage(context, 'unavailable') };
   }
 
   const latest = await findLatestCoachCheckpoint(context, status.port, scope);
   if (!latest.checkpoint) {
-    return { ok: false, message: latest.message ?? checkpointUserMessage('none') };
+    return { ok: false, message: latest.message ?? checkpointUserMessage(context, 'none') };
   }
 
   let replayResponse: unknown;
@@ -346,7 +338,7 @@ export async function replayLatestCoachCheckpointCommand(
 
   const trace = formatSavedCoachTrace(replayResponse, latest.checkpoint);
   if (!trace) {
-    return { ok: false, message: checkpointUserMessage('invalid') };
+    return { ok: false, message: checkpointUserMessage(context, 'invalid') };
   }
 
   try {
@@ -1013,7 +1005,7 @@ async function adoptRestoredSession(
   } catch {
     // Fall through to a plain resync if the embedded snapshot fails to merge.
   }
-  await context.workbench.show();
+  await (context.workbench.revealActiveSurface?.() ?? context.workbench.show());
   await context.workbench.syncState();
   // This request just moved the UI to another conversation: what follows is
   // the new conversation's, or the webview drops it as the old one's.

@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { CommandContext } from "../../core/commandContext";
+import { resolveUsableTextEditor } from "../../core/editorContextHelpers";
 import type { CoachSettingsPayload, LatestTokenUsage, MessageAttachmentPayload, ProviderConfig, SessionMessagePayload, StreamMessagePayload, TurnMemoryUpdate } from "../../core/types";
 import { normalizeRecoveredPlanResumeTurn } from "../../../../shared/src/planOrientationGovernance";
 import { normalizeResourceSearchMode } from "../../../../shared/src/resourceSearch";
@@ -465,7 +466,7 @@ export async function getCurrentFilePayload(
       symbol_definitions?: string[];
     }
   | undefined> {
-  const editor = vscode.window?.activeTextEditor ?? context.trustGuard?.getLastActiveEditor?.();
+  const editor = resolveUsableTextEditor(context.trustGuard);
   if (!editor) return undefined;
 
   const selection = editor.selection;
@@ -531,6 +532,7 @@ async function resolveRelatedFiles(
   const useRemoteGateway =
     document.uri.scheme !== 'file' &&
     Boolean((await context.workspaceGateway?.capabilities().catch(() => undefined))?.companionAvailable);
+  if (document.uri.scheme && document.uri.scheme !== 'file' && !useRemoteGateway) return undefined;
 
   for (const reference of extractImportReferences(document.getText(), language)) {
     const resolved = await resolveImportReference(

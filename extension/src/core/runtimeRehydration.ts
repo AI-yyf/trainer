@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import { getRuntimeWorkspaceContext } from '../commands/workspaceContext';
+import { getWebviewPreferredLanguage } from '../commands/hostLanguageState';
 import { SidecarHttpError } from './httpClient';
 import {
   refreshHumanCentricUserState,
@@ -198,33 +199,20 @@ function savedRuntimeLanguage(
 
 function resolveRuntimeLanguage(context: Pick<CommandContext, 'getHostState'>): ComposerLanguage {
   const savedLanguage = savedRuntimeLanguage(context);
-  if (savedLanguage) {
-    return savedLanguage;
-  }
-
+  if (savedLanguage) return savedLanguage;
+  const preferred = getWebviewPreferredLanguage();
+  if (preferred) return preferred;
   const vscodeLanguage = vscode.env?.language?.trim().toLowerCase();
-  if (vscodeLanguage?.startsWith('en')) {
-    return 'en-US';
-  }
-  if (vscodeLanguage?.startsWith('es')) {
-    return 'es-ES';
-  }
-  if (vscodeLanguage?.startsWith('fr')) {
-    return 'fr-FR';
-  }
-  if (vscodeLanguage?.startsWith('de')) {
-    return 'de-DE';
-  }
-  if (vscodeLanguage?.startsWith('ja')) {
-    return 'ja-JP';
-  }
-  if (vscodeLanguage?.startsWith('ko')) {
-    return 'ko-KR';
-  }
-  if (vscodeLanguage?.startsWith('pt')) {
-    return 'pt-BR';
-  }
-  return 'zh-CN';
+  if (!vscodeLanguage) return 'zh-CN';
+  if (vscodeLanguage.startsWith('zh')) return 'zh-CN';
+  if (vscodeLanguage.startsWith('en')) return 'en-US';
+  if (vscodeLanguage.startsWith('es')) return 'es-ES';
+  if (vscodeLanguage.startsWith('fr')) return 'fr-FR';
+  if (vscodeLanguage.startsWith('de')) return 'de-DE';
+  if (vscodeLanguage.startsWith('ja')) return 'ja-JP';
+  if (vscodeLanguage.startsWith('ko')) return 'ko-KR';
+  if (vscodeLanguage.startsWith('pt')) return 'pt-BR';
+  return 'en-US';
 }
 
 function runtimeCopy(context: Pick<CommandContext, 'getHostState'>): RuntimeCopy {
@@ -636,7 +624,7 @@ export async function rehydrateWorkbenchRuntime(
     });
     const workspaceAdmissionBlocked = Boolean(trainerSessionBlockReason(context));
 
-    if (context.sidecarManager.hasPendingManagedDataScopeRestart?.()) {
+    if (trusted && context.sidecarManager.hasPendingManagedDataScopeRestart?.()) {
       status = await context.sidecarManager.ensureRunning();
     } else if (ensureSidecar && trusted && shouldAutoStartSidecar(status)) {
       status = await context.sidecarManager.ensureRunning();

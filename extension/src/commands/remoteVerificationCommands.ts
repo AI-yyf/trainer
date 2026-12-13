@@ -8,6 +8,7 @@ import { deriveCompanionInstallState } from '../../../shared/src/companionInstal
 import type { ComposerLanguage } from '../../../shared/src/types';
 import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
 import type { CommandContext } from '../core/commandContext';
+import { resolveUsableTextEditor } from '../core/editorContextHelpers';
 import type { CommandExecutionResult, HostMessage } from '../core/types';
 import {
   attestationIdempotencyKey,
@@ -131,7 +132,7 @@ export async function remoteVerifyCommand(
   let artifact: RemoteVerificationArtifact | undefined;
   if (scope.cardId) {
     try { captured = await captureRemoteVerificationArtifact(context,
-      typeof record.artifactUri === 'string' ? record.artifactUri : vscode.window?.activeTextEditor?.document.uri); }
+      typeof record.artifactUri === 'string' ? record.artifactUri : resolveUsableTextEditor(context.trustGuard)?.document.uri); }
     catch { context.outputChannel.appendLine('[remote] verification artifact could not be bound; evidence will not be recorded.'); }
   }
   if (!verificationScopeIsCurrent(context, scope)) return { ok: false, message: hostCommandCopy(lang, 'remoteVerifyScopeChangedBeforeStart') };
@@ -403,7 +404,7 @@ export async function remoteVerifyActiveFileCommand(context: CommandContext, pay
       return { ok: false, code: 'training_verification_target_mismatch', message: '' };
     }
   }
-  const editor = vscode.window.activeTextEditor ?? context.trustGuard?.getLastActiveEditor?.();
+  const editor = resolveUsableTextEditor(context.trustGuard);
   if (!workspace.isRemoteWorkspace && !workspace.remoteName) return { ok: false,
     message: hostCommandCopy(language, 'remoteVerifyWindowRequired') };
   if (!(await context.trustGuard.ensureTrusted('run remote verification'))) return { ok: false,
