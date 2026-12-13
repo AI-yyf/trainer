@@ -4,6 +4,7 @@ import { registerCommands } from './commands';
 import { hostCommandCopy, resolveHostCommandLanguage } from './commands/hostCommandCopy';
 import { sidecarStatusMessage } from './core/sidecarStatusCopy';
 import {
+  flushPendingCaptureStagedNotice,
   maybePromptCaptureOnboarding,
   syncInstalledCaptureBundleOnStartup,
 } from './commands/browserCaptureCommands';
@@ -46,6 +47,10 @@ import type { WorkspaceGateway } from './workspace/workspaceGateway';
 import { PDF_STUDY_VIEW_TYPE, PdfStudyEditorProvider } from './features/pdf/pdfjsViewer';
 import { createReadinessTransitionWatcher } from './host/sidecarManager';
 import { WorkspaceTrustAndRootsCoordinator } from './host/workspaceTrustAndRoots';
+import {
+  createComposedWorkbenchHost,
+  createSerializedAsyncUpdater,
+} from './host/workbenchSurfaceRouter';
 
 let sidecarManagerRef: SidecarProcessManager | undefined;
 let bootstrapCacheRef: BootstrapSnapshotCache | undefined;
@@ -185,10 +190,9 @@ export async function activate(
       outputChannel.appendLine('[activation] seeded cached bootstrap (stale-while-revalidate)');
     }
   }
-  const updateDerivedHostState = async (): Promise<void> => {
+  const updateDerivedHostState = createSerializedAsyncUpdater(async (): Promise<void> => {
     syncProviderLastTestScope();
     const apiKey = await providerStore.getApiKey();
-    const streamingState = hostState.streamingState ?? hostState.bootstrap.streamingState;
     const workspace = trustGuard.getSnapshot();
     const trainerWorkspaceAdmission = await resolveTrainerWorkspaceAdmission(
       trainerWorkspace,
@@ -196,46 +200,49 @@ export async function activate(
     );
     const trainerProjectsList = await resolveTrainerProjectsList(trainerWorkspace, workspace);
     sidecarClient.setTrainerAdmissionMode(trainerWorkspaceAdmission?.status);
+    const scopeProbeState = withTrainerWorkspaceSnapshot(
+      { ...hostState, workspace },
+      trainerWorkspaceAdmission,
+      trainerProjectsList,
+    );
+    const runtimeWorkspace = await applyManagedDataRootScope(
+      sidecarManager,
+      scopeProbeState,
+      trainerWorkspace.getRoot(),
+    );
+    // Re-read hostState synchronously after awaits so concurrent streaming,
+    // session, or patch updates are never overwritten by a stale snapshot.
+    const latest = hostState;
+    const streamingState = latest.streamingState ?? latest.bootstrap.streamingState;
+    const providerConfig = providerStore.getConfig();
+    const sidecarStatus = sidecarManager.getStatus();
     const derivedState = withTrainerWorkspaceSnapshot(
       {
-        ...hostState,
-        provider: providerStore.getConfig(),
+        ...latest,
+        provider: providerConfig,
         providerApiKeyConfigured: Boolean(apiKey?.trim()),
-        sidecar: sidecarManager.getStatus(),
+        sidecar: sidecarStatus,
         workspace,
         streamingState,
         bootstrap: applyDerivedHostState(
-          hostState.bootstrap,
-          providerStore.getConfig(),
-          sidecarManager.getStatus(),
+          latest.bootstrap,
+          providerConfig,
+          sidecarStatus,
           workspace,
-          hostState.sessionId,
+          latest.sessionId,
           Boolean(apiKey?.trim()),
         ),
       },
       trainerWorkspaceAdmission,
       trainerProjectsList,
     );
-    const runtimeWorkspace = await applyManagedDataRootScope(
-      sidecarManager,
-      derivedState,
-      trainerWorkspace.getRoot(),
-    );
     hostState = withManagedDataFolderSnapshot(
       derivedState,
       sidecarManager,
       runtimeWorkspace.legacyWorkspaceId,
     );
-    hostState.bootstrap = {
-      ...hostState.bootstrap,
-      streamingState,
-    };
-    // Stale-while-revalidate cache: every authoritative state landing while the
-    // runtime is live refreshes the snapshot the next activation restores.
-    if (
-      sidecarManager.getStatus().lifecycle === 'ready' &&
-      hostState.sessionId
-    ) {
+    hostState.bootstrap = { ...hostState.bootstrap, streamingState };
+    if (sidecarStatus.lifecycle === 'ready' && hostState.sessionId) {
       bootstrapCache.schedulePersist(
         getRuntimeWorkspaceContext({ getHostState }).workspaceId,
         hostState.bootstrap,
@@ -243,7 +250,7 @@ export async function activate(
       );
     }
     coachStatusBar.refresh(hostState.bootstrap);
-  };
+  });
 
   const restoreProviderModelCache = async (): Promise<void> => {
     // P0 startup semantics: activation only restores configuration, the key
@@ -379,31 +386,30 @@ export async function activate(
     () => ensureSidecarOnSurfaceOpen('editorPanel'),
     () => workbench.syncState(),
   );
-  // One host facade for commands: sidebar operations stay exactly as before,
-  // and the panel-aware operations drive the editor surface. `syncState` and
-  // host-authored messages fan out so a command run on either surface leaves
-  // both surfaces current.
-  const workbenchHost: CommandContext['workbench'] = {
-    show: () => workbench.show(),
-    syncState: async () => {
-      await workbench.syncState();
-      await editorPanel.syncState();
-    },
-    postMessage: async (message) => {
-      await workbench.postMessage(message);
-      await editorPanel.postHostMessage(message);
-    },
-    setRefreshHandler: (handler) => workbench.setRefreshHandler(handler),
-    // Only the sidebar stamps frames with a request's conversation; the editor
-    // panel has no such identity, so it has nothing to move.
-    adoptOperationScope: () => workbench.adoptOperationScope(),
-    resolveWebviewUriForPath: (filePath) => workbench.resolveWebviewUriForPath(filePath),
-    openInEditor: (view) => editorPanel.open(view),
-    collapseToSidebar: () => editorPanel.collapseToSidebar(),
-    // Either surface being visible drives the browser-capture draft poll;
-    // "open but hidden behind another tab" must not keep polling.
-    isVisible: () => workbench.isVisible() || editorPanel.isVisible(),
+  // One host facade for commands: keeps state & streams synchronized across
+  // sidebar + editor panel while routing single-consumer prompts to one surface.
+  const workbenchHost: CommandContext['workbench'] = createComposedWorkbenchHost(
+    workbench,
+    editorPanel,
+  );
+  let liveContextSyncTimer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleSyncLiveContext = (refreshLiveContext: () => void): void => {
+    if (liveContextSyncTimer) clearTimeout(liveContextSyncTimer);
+    liveContextSyncTimer = setTimeout(() => {
+      liveContextSyncTimer = undefined;
+      refreshLiveContext();
+      void workbench.syncLiveContext();
+      void editorPanel.syncLiveContext();
+    }, 250);
   };
+  extensionContext.subscriptions.push({
+    dispose: () => {
+      if (liveContextSyncTimer) {
+        clearTimeout(liveContextSyncTimer);
+        liveContextSyncTimer = undefined;
+      }
+    },
+  });
 
   const commandContext: CommandContext = {
     ...bootstrapContext,
@@ -584,6 +590,7 @@ export async function activate(
     (() => {
       const readinessWatcher = createReadinessTransitionWatcher({
         onBecameReady: async () => {
+          flushPendingCaptureStagedNotice(commandContext);
           await rehydrateWorkbenchRuntime(commandContext, {
             ensureSidecar: false,
             syncWorkbench: true,
@@ -653,6 +660,7 @@ export async function activate(
         };
         syncProviderLastTestScope();
         void trustAndRoots.enqueueRootSwitch(async ({ isStale }) => {
+          await bootstrapCache.flush();
           await persistWorkspaceSessionId(extensionContext, previousWorkspaceFolder, previousSessionId);
           if (isStale()) {
             return;
@@ -670,7 +678,10 @@ export async function activate(
             ensureSidecar: Boolean(workbenchHost.isVisible?.()) || activeLifecycle === 'ready',
             syncWorkbench: true,
           });
-          await workbench.syncLiveContext();
+          if (!isStale()) {
+            await workbench.syncLiveContext();
+            if (editorPanel.isVisible()) await editorPanel.syncState();
+          }
         }).catch((error: unknown) => {
           outputChannel.appendLine(
             `[workspace] root switch failed: ${
@@ -690,7 +701,7 @@ export async function activate(
             liveContext: toLiveContext(nextWorkspace),
           },
         };
-      }, workbench, editorPanel);
+      });
     }),
     vscode.window.onDidChangeTextEditorSelection(() => {
       scheduleSyncLiveContext(() => {
@@ -703,7 +714,7 @@ export async function activate(
             liveContext: toLiveContext(nextWorkspace),
           },
         };
-      }, workbench, editorPanel);
+      });
     }),
     vscode.workspace.onDidChangeTextDocument((event) => {
       if (event.contentChanges.length > 0) {
@@ -720,8 +731,11 @@ export async function activate(
             liveContext: toLiveContext(nextWorkspace),
           },
         };
-      }, workbench, editorPanel);
+      });
     }),
+    ...(vscode.workspace.onDidCloseTextDocument
+      ? [vscode.workspace.onDidCloseTextDocument((document) => { trustGuard.forgetClosedDocument(document); })]
+      : []),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       const previousWorkspaceFolder = hostState.workspace.workspaceFolder;
       const previousSessionId = hostState.sessionId;
@@ -766,6 +780,7 @@ export async function activate(
       browserCapture.events.wake();
 
       void trustAndRoots.enqueueRootSwitch(async ({ isStale }) => {
+        await bootstrapCache.flush();
         await persistWorkspaceSessionId(extensionContext, previousWorkspaceFolder, previousSessionId);
         if (isStale()) return;
         await updateDerivedHostState();
@@ -1001,22 +1016,6 @@ async function syncExtensionState(context: CommandContext): Promise<void> {
     vscode.commands.executeCommand('setContext', CONTEXT_KEYS.sidecarReady, state.sidecar.lifecycle === 'ready'),
     context.workbench.syncState(),
   ]);
-}
-
-let liveContextSyncTimer: NodeJS.Timeout | undefined;
-
-function scheduleSyncLiveContext(
-  refreshLiveContext: () => void,
-  workbench: WorkbenchSidebarController,
-  editorPanel?: WorkbenchEditorPanel,
-): void {
-  if (liveContextSyncTimer) clearTimeout(liveContextSyncTimer);
-  liveContextSyncTimer = setTimeout(() => {
-    liveContextSyncTimer = undefined;
-    refreshLiveContext();
-    void workbench.syncLiveContext();
-    if (editorPanel?.isVisible()) void editorPanel.syncState();
-  }, 250);
 }
 
 function getPersistedWorkspaceSessionId(

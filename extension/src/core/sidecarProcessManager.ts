@@ -10,6 +10,7 @@ import { SIDECAR_DEFAULTS, STORAGE_KEYS } from './constants';
 import { recordSidecarReadyMs, recordSidecarStart } from './runtimeMetrics';
 import { SidecarHttpClient } from './httpClient';
 import { killProcessTree } from '../host/sidecarManager'; import { enrichMacQuarantineHint } from './macosQuarantineRecovery';
+import { sidecarPortFallbackMessage } from './hostProgressCopy'; import { resolveHostCommandLanguage } from '../commands/hostCommandCopy';
 import type { ManagedDataFolderView, SidecarDetailCode, SidecarStatus } from './types';
 
 interface LaunchCandidate {
@@ -969,37 +970,32 @@ export class SidecarProcessManager implements vscode.Disposable {
   }
 
   private async resolveLaunchPort(racedPorts: ReadonlySet<number>): Promise<number> {
-    const configuredPort = this.readConfiguredSidecarPort();
+    const { port: configuredPort, explicit } = this.readConfiguredSidecarPort();
     if (configuredPort !== undefined) {
       if (!racedPorts.has(configuredPort) && await isPortAvailable(configuredPort)) {
         return configuredPort;
       }
-      this.logSidecarLine(
-        `[sidecar] configured port ${configuredPort} is unavailable; using a managed fallback port.`,
-      );
-      if (!this.didNotifyPortFallback) {
-        // The user explicitly chose this port. Silently ignoring it makes the
-        // documented port look broken; say what actually happened, once.
+      this.logSidecarLine(`[sidecar] configured port ${configuredPort} is unavailable; using a managed fallback port.`);
+      if (explicit && !this.didNotifyPortFallback) {
+        // Only notify when the user explicitly configured a custom port (not the package.json default 8765).
         this.didNotifyPortFallback = true;
         void vscode.window?.showWarningMessage?.(
-          `Trainer: port ${configuredPort} is already in use, so the local engine started on a managed port instead.`,
+          sidecarPortFallbackMessage(configuredPort, resolveHostCommandLanguage()),
         );
       }
     }
     return findAvailablePort(SIDECAR_DEFAULTS.portStart, SIDECAR_DEFAULTS.portEnd, racedPorts);
   }
 
-  private readConfiguredSidecarPort(): number | undefined {
-    const configuredPort = vscode.workspace?.getConfiguration?.('trainer')?.get<unknown>('sidecar.port');
-    if (
-      typeof configuredPort !== 'number' ||
-      !Number.isInteger(configuredPort) ||
-      configuredPort < 1 ||
-      configuredPort > 65_535
-    ) {
-      return undefined;
-    }
-    return configuredPort;
+  private readConfiguredSidecarPort(): { port: number | undefined; explicit: boolean } {
+    const config = vscode.workspace?.getConfiguration?.('trainer');
+    const inspected = config?.inspect?.<unknown>('sidecar.port');
+    const explicitRaw = inspected
+      ? (inspected.workspaceFolderValue ?? inspected.workspaceValue ?? inspected.globalValue)
+      : undefined;
+    const rawPort = inspected ? (explicitRaw ?? inspected.defaultValue) : config?.get<unknown>('sidecar.port');
+    const valid = typeof rawPort === 'number' && Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65_535;
+    return { port: valid ? rawPort : undefined, explicit: valid && (inspected ? explicitRaw !== undefined : true) };
   }
 
   private async terminateChild(child: ChildProcessWithoutNullStreams): Promise<boolean> {
@@ -1355,6 +1351,9 @@ export class SidecarProcessManager implements vscode.Disposable {
 
     for (const candidate of candidates) {
       if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+        if (!this.isBundledServerDirectory(candidate) && !fs.existsSync(path.join(candidate, 'run_sidecar.py'))) {
+          continue;
+        }
         return candidate;
       }
     }

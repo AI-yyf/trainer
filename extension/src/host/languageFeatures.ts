@@ -56,7 +56,7 @@ function flattenDocumentSymbols(
     if ('range' in sym) {
       out.push({
         name: sym.name,
-        kind: vscode.SymbolKind[sym.kind] ?? String(sym.kind),
+        kind: vscode.SymbolKind?.[sym.kind] ?? String(sym.kind),
         ...(sym.detail ? { detail: sym.detail } : {}),
         uri: fallbackUri.toString(),
         line: sym.range.start.line + 1,
@@ -68,7 +68,7 @@ function flattenDocumentSymbols(
     } else if ('location' in sym && sym.location) {
       out.push({
         name: sym.name,
-        kind: vscode.SymbolKind[sym.kind] ?? String(sym.kind),
+        kind: vscode.SymbolKind?.[sym.kind] ?? String(sym.kind),
         uri: sym.location.uri.toString(),
         line: sym.location.range.start.line + 1,
         endLine: sym.location.range.end.line + 1,
@@ -113,6 +113,9 @@ function normalizeLocations(
  */
 export class HostLanguageFeatures {
   getDiagnostics(uri?: vscode.Uri, maxEntries = 200): HostDiagnosticEntry[] {
+    if (typeof vscode.languages?.getDiagnostics !== 'function') {
+      return [];
+    }
     const pairs: Array<[vscode.Uri, readonly vscode.Diagnostic[]]> = uri
       ? [[uri, vscode.languages.getDiagnostics(uri)]]
       : vscode.languages.getDiagnostics();
@@ -121,6 +124,9 @@ export class HostLanguageFeatures {
       for (const item of items) {
         if (out.length >= maxEntries) {
           return out;
+        }
+        if (!item?.range?.start) {
+          continue;
         }
         out.push({
           uri: docUri.toString(),
@@ -137,15 +143,19 @@ export class HostLanguageFeatures {
   }
 
   async getDocumentSymbols(uri: vscode.Uri, maxEntries = 200): Promise<HostSymbolEntry[]> {
-    const raw = await vscode.commands.executeCommand<
-      Array<vscode.DocumentSymbol | vscode.SymbolInformation> | undefined
-    >('vscode.executeDocumentSymbolProvider', uri);
-    if (!Array.isArray(raw)) {
+    try {
+      const raw = await vscode.commands.executeCommand<
+        Array<vscode.DocumentSymbol | vscode.SymbolInformation> | undefined
+      >('vscode.executeDocumentSymbolProvider', uri);
+      if (!Array.isArray(raw)) {
+        return [];
+      }
+      const out: HostSymbolEntry[] = [];
+      flattenDocumentSymbols(raw, uri, out, maxEntries);
+      return out;
+    } catch {
       return [];
     }
-    const out: HostSymbolEntry[] = [];
-    flattenDocumentSymbols(raw, uri, out, maxEntries);
-    return out;
   }
 
   async getReferences(
@@ -153,12 +163,16 @@ export class HostLanguageFeatures {
     position: vscode.Position,
     maxEntries = 100,
   ): Promise<HostLocationEntry[]> {
-    const raw = await vscode.commands.executeCommand<vscode.Location[] | undefined>(
-      'vscode.executeReferenceProvider',
-      uri,
-      position,
-    );
-    return normalizeLocations(raw, maxEntries);
+    try {
+      const raw = await vscode.commands.executeCommand<vscode.Location[] | undefined>(
+        'vscode.executeReferenceProvider',
+        uri,
+        position,
+      );
+      return normalizeLocations(raw, maxEntries);
+    } catch {
+      return [];
+    }
   }
 
   async getDefinitions(
@@ -166,10 +180,14 @@ export class HostLanguageFeatures {
     position: vscode.Position,
     maxEntries = 50,
   ): Promise<HostLocationEntry[]> {
-    const raw = await vscode.commands.executeCommand<
-      Array<vscode.Location | vscode.LocationLink> | undefined
-    >('vscode.executeDefinitionProvider', uri, position);
-    return normalizeLocations(raw, maxEntries);
+    try {
+      const raw = await vscode.commands.executeCommand<
+        Array<vscode.Location | vscode.LocationLink> | undefined
+      >('vscode.executeDefinitionProvider', uri, position);
+      return normalizeLocations(raw, maxEntries);
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -182,6 +200,10 @@ export class HostLanguageFeatures {
     timeoutMs = 500,
   ): Promise<{ document_symbols?: string[]; symbol_definitions?: string[] }> {
     if (typeof vscode.commands?.executeCommand !== 'function') {
+      return {};
+    }
+    const scheme = typeof uri?.scheme === 'string' ? uri.scheme.trim().toLowerCase() : '';
+    if (scheme && scheme !== 'file' && scheme !== 'vscode-remote' && scheme !== 'untitled' && scheme !== 'vscode-notebook-cell') {
       return {};
     }
     const bounded = <T>(promise: Promise<T>, fallback: T): Promise<T> =>

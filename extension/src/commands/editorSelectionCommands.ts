@@ -1,9 +1,11 @@
 import * as vscode from 'vscode';
 
-import { isComposerLanguage, type ComposerLanguage } from '../../../shared/src/types';
+import type { ComposerLanguage } from '../../../shared/src/types';
 
 import type { CommandContext } from '../core/commandContext';
+import { resolveUsableTextEditor } from '../core/editorContextHelpers';
 import type { CommandExecutionResult } from '../core/types';
+import { resolveHostCommandLanguage } from './hostCommandCopy';
 
 /**
  * Ask the coach about the code in front of the learner, from the editor.
@@ -174,13 +176,9 @@ export async function askCoachAboutEditorSelectionCommand(
   context: CommandContext,
   kind: EditorQuestion,
 ): Promise<CommandExecutionResult> {
-  const responseLanguage = context.getHostState().bootstrap.memory.workspace?.responseLanguage;
-  const language: ComposerLanguage = isComposerLanguage(responseLanguage) ? responseLanguage : 'en-US';
+  const language: ComposerLanguage = resolveHostCommandLanguage(context);
   const copy = EDITOR_SELECTION_COPY[language] ?? EDITOR_SELECTION_COPY['en-US'];
-  const editor =
-    vscode.window.activeTextEditor ??
-    context.trustGuard?.getLastActiveEditor?.() ??
-    undefined;
+  const editor = resolveUsableTextEditor(context.trustGuard);
   const document = editor?.document;
   if (!editor || !document || document.uri.scheme === 'untitled') {
     return { ok: false, message: copy.noEditor };
@@ -214,7 +212,9 @@ export async function askCoachAboutEditorSelectionCommand(
 
   const draft = formatEditorQuestion(kind, { code, languageId: document.languageId, where, diagnostics, truncated }, language);
 
-  await context.workbench.show();
+  await (context.workbench.revealActiveSurface
+    ? context.workbench.revealActiveSurface()
+    : context.workbench.show());
   await context.workbench.syncState();
   // Sent at once: the learner asked from the code, not from the composer.
   await context.workbench.postMessage({

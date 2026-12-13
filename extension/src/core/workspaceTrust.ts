@@ -1,7 +1,13 @@
 import * as vscode from 'vscode';
-import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { detectRemoteWorkspaceTypeFromContext } from '../../../shared/src/remoteWorkspace';
+import { getWebviewPreferredLanguage } from '../commands/hostLanguageState';
+import {
+  extractRelativeImportSpecifiers,
+  isUsableCodeDocument,
+  isUsableCodeEditor,
+  resolveRelativeImportPathAsync,
+} from './editorContextHelpers';
 import {
   resolveWorkspaceFolderPathForFile,
   resolveWorkspaceFolderPathForKnownFiles,
@@ -69,33 +75,16 @@ export const WORKSPACE_TRUST_COPY: Record<
  * It used to fall back to `zh-CN`, so a learner running VS Code in Italian, Russian
  * or Dutch was shown a Chinese prompt while every other host string was English.
  */
+const TRUST_LANGUAGE_PREFIXES: ReadonlyArray<readonly [string, WorkspaceTrustLanguage]> = [
+  ['zh', 'zh-CN'], ['en', 'en-US'], ['es', 'es-ES'], ['fr', 'fr-FR'],
+  ['de', 'de-DE'], ['ja', 'ja-JP'], ['ko', 'ko-KR'], ['pt', 'pt-BR'],
+];
+
 function resolveWorkspaceTrustLanguage(): WorkspaceTrustLanguage {
-  const language = vscode.env?.language?.trim().toLowerCase();
-  if (language?.startsWith('zh')) {
-    return 'zh-CN';
-  }
-  if (language?.startsWith('en')) {
-    return 'en-US';
-  }
-  if (language?.startsWith('es')) {
-    return 'es-ES';
-  }
-  if (language?.startsWith('fr')) {
-    return 'fr-FR';
-  }
-  if (language?.startsWith('de')) {
-    return 'de-DE';
-  }
-  if (language?.startsWith('ja')) {
-    return 'ja-JP';
-  }
-  if (language?.startsWith('ko')) {
-    return 'ko-KR';
-  }
-  if (language?.startsWith('pt')) {
-    return 'pt-BR';
-  }
-  return 'en-US';
+  const preferred = getWebviewPreferredLanguage();
+  if (preferred) return preferred;
+  const language = vscode.env?.language?.trim().toLowerCase() ?? '';
+  return TRUST_LANGUAGE_PREFIXES.find(([prefix]) => language.startsWith(prefix))?.[1] ?? 'en-US';
 }
 
 export class WorkspaceTrustGuard {
@@ -115,6 +104,8 @@ export class WorkspaceTrustGuard {
    */
   private preferredWorkspaceProject: string | undefined;
   private readonly relatedFilesCache = new Map<string, string[]>();
+  private readonly relatedFilesByPath = new Map<string, string[]>();
+  private readonly inflightRelatedLookups = new Set<string>();
 
   setPreferredWorkspaceProject(projectPathOrUri: string | undefined): void {
     const cleaned = projectPathOrUri?.trim() || undefined;
@@ -177,11 +168,12 @@ export class WorkspaceTrustGuard {
         finish();
       });
       const timeout = setTimeout(finish, timeoutMs);
+      timeout.unref?.();
     });
   }
 
   rememberActiveEditor(editor: vscode.TextEditor | undefined = vscode.window.activeTextEditor): void {
-    if (editor) {
+    if (isUsableCodeEditor(editor)) {
       const changedEditor = this.lastActiveEditor && this.lastActiveEditor !== editor;
       this.lastActiveEditor = editor;
       if (changedEditor && this.preferredWorkspaceProject) {
@@ -190,25 +182,43 @@ export class WorkspaceTrustGuard {
           this.preferredWorkspaceProject = undefined;
         }
       }
+      const fsPath = editor.document.uri.fsPath;
+      if (fsPath) {
+        this.rememberPath(this.recentFiles, fsPath);
+      }
     }
-    const path = editor?.document.uri.fsPath;
-    if (!path) {
-      return;
+  }
+
+  forgetClosedDocument(document: vscode.TextDocument | undefined): void {
+    const fsPath = document?.uri?.fsPath;
+    if (this.lastActiveEditor && (this.lastActiveEditor.document === document || (fsPath && this.lastActiveEditor.document.uri.fsPath === fsPath))) {
+      this.lastActiveEditor = undefined;
     }
-    this.rememberPath(this.recentFiles, path);
+    if (fsPath) {
+      this.relatedFilesByPath.delete(fsPath);
+      for (const key of this.relatedFilesCache.keys()) {
+        if (key.startsWith(`${fsPath}\0`)) this.relatedFilesCache.delete(key);
+      }
+    }
   }
 
   getLastActiveEditor(): vscode.TextEditor | undefined {
+    if (this.lastActiveEditor && !isUsableCodeEditor(this.lastActiveEditor)) {
+      this.lastActiveEditor = undefined;
+    }
     return this.lastActiveEditor;
   }
 
   rememberDocumentEdit(document: vscode.TextDocument): void {
-    const path = document.uri.fsPath;
-    if (!path) {
+    if (!isUsableCodeDocument(document)) {
       return;
     }
-    this.rememberPath(this.recentEditedFiles, path);
-    this.rememberPath(this.recentFiles, path);
+    const filePath = document.uri.fsPath;
+    if (!filePath) {
+      return;
+    }
+    this.rememberPath(this.recentEditedFiles, filePath);
+    this.rememberPath(this.recentFiles, filePath);
   }
 
   getSnapshot(): {
@@ -234,7 +244,10 @@ export class WorkspaceTrustGuard {
     relatedFiles?: string[];
   } {
     const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
-    const editor = vscode.window.activeTextEditor ?? this.lastActiveEditor;
+    const activeEditor = isUsableCodeEditor(vscode.window.activeTextEditor)
+      ? vscode.window.activeTextEditor
+      : undefined;
+    const editor = activeEditor ?? this.getLastActiveEditor();
     const document = editor?.document;
     const activeFile = document?.uri.fsPath;
     this.rememberActiveEditor(editor);
@@ -355,61 +368,63 @@ export class WorkspaceTrustGuard {
   }
 
   private resolveRelatedFiles(document: vscode.TextDocument): string[] {
-    const cacheKey = `${document.uri.fsPath}\0${document.version}`;
+    const scheme = typeof document.uri?.scheme === 'string' ? document.uri.scheme : 'file';
+    const fsPath = document.uri?.fsPath;
+    if (!fsPath || (scheme && scheme !== 'file')) {
+      return [];
+    }
+    let content: string;
+    try {
+      content = document.getText();
+    } catch {
+      return this.relatedFilesByPath.get(fsPath) ?? [];
+    }
+    const specifiers = extractRelativeImportSpecifiers(content, document.languageId);
+    if (specifiers.length === 0) {
+      this.relatedFilesByPath.delete(fsPath);
+      return [];
+    }
+    const cacheKey = `${fsPath}\0${document.languageId}\0${specifiers.join('\0')}`;
     const cached = this.relatedFilesCache.get(cacheKey);
-    if (cached) return cached;
-    const baseDir = path.dirname(document.uri.fsPath);
-    const matches = new Set<string>();
-    for (const specifier of this.extractImportReferences(document.getText(), document.languageId)) {
-      const resolved = this.resolveImportReference(baseDir, document.languageId, specifier);
-      if (resolved && resolved !== document.uri.fsPath) matches.add(resolved);
+    if (cached !== undefined) {
+      return cached;
     }
-    const result = Array.from(matches).slice(0, 4);
-    if (this.relatedFilesCache.size >= 32) {
-      const oldest = this.relatedFilesCache.keys().next().value;
-      if (oldest !== undefined) this.relatedFilesCache.delete(oldest);
+    if (!this.inflightRelatedLookups.has(cacheKey)) {
+      this.inflightRelatedLookups.add(cacheKey);
+      void this.refreshRelatedFilesAsync(fsPath, cacheKey, path.dirname(fsPath), document.languageId, specifiers);
     }
-    this.relatedFilesCache.set(cacheKey, result);
-    return result;
+    return this.relatedFilesByPath.get(fsPath) ?? [];
   }
 
-  private extractImportReferences(content: string, languageId: string): string[] {
-    const results: string[] = [];
-    const push = (specifier: string) => { if (specifier.startsWith('.')) results.push(specifier); };
-    if (languageId === 'python') {
-      for (const match of content.matchAll(/^\s*from\s+([.\w]+)\s+import\s+/gm)) push(match[1]);
-      return results;
-    }
-    for (const match of content.matchAll(/from\s+["']([^"']+)["']/g)) push(match[1]);
-    for (const match of content.matchAll(/import\s*\(\s*["']([^"']+)["']\s*\)/g)) push(match[1]);
-    return results;
-  }
-
-  private resolveImportReference(baseDir: string, languageId: string, specifier: string): string | undefined {
-    const candidateBases =
-      languageId === 'python'
-        ? this.resolvePythonSpecifier(baseDir, specifier)
-        : [path.resolve(baseDir, specifier)];
-    const extensions =
-      languageId === 'python'
-        ? ['.py', path.sep + '__init__.py']
-        : ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', path.sep + 'index.ts', path.sep + 'index.tsx', path.sep + 'index.js'];
-    for (const candidateBase of candidateBases) {
-      for (const extension of extensions) {
-        const candidatePath = `${candidateBase}${extension}`;
-        if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isFile()) return candidatePath;
+  private async refreshRelatedFilesAsync(
+    fsPath: string,
+    cacheKey: string,
+    baseDir: string,
+    languageId: string,
+    specifiers: string[],
+  ): Promise<void> {
+    try {
+      const matches = new Set<string>();
+      for (const specifier of specifiers) {
+        if (matches.size >= 4) break;
+        const resolved = await resolveRelativeImportPathAsync(baseDir, languageId, specifier);
+        if (resolved && resolved !== fsPath) matches.add(resolved);
       }
+      const result = Array.from(matches).slice(0, 4);
+      if (this.relatedFilesCache.size >= 32) {
+        const oldest = this.relatedFilesCache.keys().next().value;
+        if (oldest !== undefined) this.relatedFilesCache.delete(oldest);
+      }
+      this.relatedFilesCache.set(cacheKey, result);
+      if (this.relatedFilesByPath.size >= 64 && !this.relatedFilesByPath.has(fsPath)) {
+        const oldestPath = this.relatedFilesByPath.keys().next().value;
+        if (oldestPath !== undefined) this.relatedFilesByPath.delete(oldestPath);
+      }
+      this.relatedFilesByPath.set(fsPath, result);
+    } catch {
+      // Best-effort background enrichment; never block or throw on the extension host main thread.
+    } finally {
+      this.inflightRelatedLookups.delete(cacheKey);
     }
-    return undefined;
-  }
-
-  private resolvePythonSpecifier(baseDir: string, specifier: string): string[] {
-    const leadingDots = specifier.match(/^\.+/)?.[0].length ?? 0;
-    const remainder = specifier.slice(leadingDots).replace(/\./g, path.sep);
-    let resolvedBase = baseDir;
-    for (let index = 1; index < leadingDots; index += 1) {
-      resolvedBase = path.dirname(resolvedBase);
-    }
-    return [path.resolve(resolvedBase, remainder)];
   }
 }

@@ -22,6 +22,8 @@ export interface TrainerRuntimeWorkspaceContext {
 
 export interface WorkbenchHost {
   show(): Promise<void>;
+  /** Reveal whichever workbench surface is already active (editor panel if open/visible, else sidebar). */
+  revealActiveSurface?(): Promise<void>;
   syncState(): Promise<void>;
   postMessage(message: HostMessage): Promise<void>;
   setRefreshHandler(handler: (() => Promise<void>) | undefined): void;

@@ -1,121 +1,8 @@
 import * as crypto from 'node:crypto';
 import type { ComposerLanguage } from '../../../../shared/src/types';
+import { resolvePdfViewerCopy, type PdfViewerCopy } from './pdfjsViewerCopy';
 
-export interface PdfViewerCopy {
-  askCoach: string;
-  searchPlaceholder: string;
-  prevPage: string;
-  nextPage: string;
-  zoomOut: string;
-  zoomIn: string;
-  prevMatch: string;
-  nextMatch: string;
-  noMatches: string;
-  assetsUnavailable: string;
-}
-
-const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
-  'zh-CN': {
-    askCoach: '问教练',
-    searchPlaceholder: '搜索 PDF 正文…',
-    prevPage: '上一页',
-    nextPage: '下一页',
-    zoomOut: '缩小',
-    zoomIn: '放大',
-    prevMatch: '上一处匹配',
-    nextMatch: '下一处匹配',
-    noMatches: '无匹配',
-    assetsUnavailable: 'PDF 渲染资源不可用，请重新安装或构建 Trainer。',
-  },
-  'en-US': {
-    askCoach: 'Ask Coach',
-    searchPlaceholder: 'Search PDF text…',
-    prevPage: 'Previous page',
-    nextPage: 'Next page',
-    zoomOut: 'Zoom out',
-    zoomIn: 'Zoom in',
-    prevMatch: 'Previous match',
-    nextMatch: 'Next match',
-    noMatches: 'No matches',
-    assetsUnavailable: 'PDF viewer assets unavailable. Please reinstall or rebuild Trainer.',
-  },
-  'es-ES': {
-    askCoach: 'Preguntar al tutor',
-    searchPlaceholder: 'Buscar texto en el PDF…',
-    prevPage: 'Página anterior',
-    nextPage: 'Página siguiente',
-    zoomOut: 'Alejar',
-    zoomIn: 'Acercar',
-    prevMatch: 'Coincidencia anterior',
-    nextMatch: 'Siguiente coincidencia',
-    noMatches: 'Sin resultados',
-    assetsUnavailable: 'Los recursos del visor PDF no están disponibles. Reinstala o recompila Trainer.',
-  },
-  'fr-FR': {
-    askCoach: 'Demander au coach',
-    searchPlaceholder: 'Rechercher dans le PDF…',
-    prevPage: 'Page précédente',
-    nextPage: 'Page suivante',
-    zoomOut: 'Zoom arrière',
-    zoomIn: 'Zoom avant',
-    prevMatch: 'Résultat précédent',
-    nextMatch: 'Résultat suivant',
-    noMatches: 'Aucun résultat',
-    assetsUnavailable: 'Les ressources du lecteur PDF sont indisponibles. Réinstallez ou reconstruisez Trainer.',
-  },
-  'de-DE': {
-    askCoach: 'Coach fragen',
-    searchPlaceholder: 'Im PDF suchen…',
-    prevPage: 'Vorherige Seite',
-    nextPage: 'Nächste Seite',
-    zoomOut: 'Verkleinern',
-    zoomIn: 'Vergrößern',
-    prevMatch: 'Vorheriger Treffer',
-    nextMatch: 'Nächster Treffer',
-    noMatches: 'Keine Treffer',
-    assetsUnavailable: 'PDF-Viewer-Dateien fehlen. Bitte Trainer neu installieren oder bauen.',
-  },
-  'ja-JP': {
-    askCoach: 'コーチに質問',
-    searchPlaceholder: 'PDF内を検索…',
-    prevPage: '前のページ',
-    nextPage: '次のページ',
-    zoomOut: '縮小',
-    zoomIn: '拡大',
-    prevMatch: '前の一致',
-    nextMatch: '次の一致',
-    noMatches: '一致なし',
-    assetsUnavailable: 'PDF ビューアーのアセットが見つかりません。Trainer を再インストールしてください。',
-  },
-  'ko-KR': {
-    askCoach: '코치에게 질문',
-    searchPlaceholder: 'PDF 텍스트 검색…',
-    prevPage: '이전 페이지',
-    nextPage: '다음 페이지',
-    zoomOut: '축소',
-    zoomIn: '확대',
-    prevMatch: '이전 결과',
-    nextMatch: '다음 결과',
-    noMatches: '결과 없음',
-    assetsUnavailable: 'PDF 뷰어 리소스를 찾을 수 없습니다. Trainer를 다시 설치하거나 빌드하세요.',
-  },
-  'pt-BR': {
-    askCoach: 'Perguntar ao coach',
-    searchPlaceholder: 'Buscar texto no PDF…',
-    prevPage: 'Página anterior',
-    nextPage: 'Próxima página',
-    zoomOut: 'Diminuir zoom',
-    zoomIn: 'Aumentar zoom',
-    prevMatch: 'Resultado anterior',
-    nextMatch: 'Próximo resultado',
-    noMatches: 'Sem resultados',
-    assetsUnavailable: 'Recursos do visualizador PDF indisponíveis. Reinstale ou recompile o Trainer.',
-  },
-};
-
-export function resolvePdfViewerCopy(language: ComposerLanguage): PdfViewerCopy {
-  return PDF_VIEWER_COPY[language] ?? PDF_VIEWER_COPY['en-US'];
-}
+export { resolvePdfViewerCopy, type PdfViewerCopy };
 
 function escapeHtml(value: string): string {
   return value
@@ -158,6 +45,7 @@ export function buildPdfViewerHtml(options: {
     body { margin: 0; font-family: var(--vscode-font-family, sans-serif); background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
     .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--vscode-panel-border); background: var(--vscode-editorWidget-background); flex-shrink: 0; font-size: 12px; }
     .toolbar button { border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; }
+    .toolbar button:disabled { opacity: 0.45; cursor: default; }
     .toolbar button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
     .toolbar input { background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; padding: 3px 6px; font-size: 12px; }
     .toolbar input.page-input { width: 52px; text-align: center; }
@@ -165,7 +53,11 @@ export function buildPdfViewerHtml(options: {
     .toolbar .search-count { opacity: 0.78; min-width: 44px; text-align: center; }
     .toolbar .spacer { flex: 1; }
     .viewport { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 16px; gap: 16px; }
+    .status-banner { max-width: 520px; width: 100%; padding: 12px 14px; border-radius: 6px; border: 1px solid var(--vscode-panel-border); background: var(--vscode-editorWidget-background); color: var(--vscode-descriptionForeground, var(--vscode-editor-foreground)); font-size: 13px; line-height: 1.5; text-align: center; }
+    .status-banner[hidden] { display: none; }
+    .status-banner.is-error { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-panel-border)); color: var(--vscode-errorForeground, var(--vscode-editor-foreground)); }
     .page-shell { position: relative; box-shadow: 0 2px 12px rgba(0,0,0,0.22); background: #fff; }
+    .page-shell[hidden] { display: none; }
     canvas { display: block; }
     .text-layer { position: absolute; inset: 0; overflow: hidden; opacity: 0.25; line-height: 1; user-select: text; }
     .text-layer span { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
@@ -174,22 +66,23 @@ export function buildPdfViewerHtml(options: {
 </head>
 <body>
   <div class="toolbar">
-    <button id="prev" type="button" title="${escapeHtml(copy.prevPage)}">◀</button>
-    <input id="pageInput" class="page-input" type="number" min="1" value="${Math.max(1, Math.floor(options.initialPage || 1))}" aria-label="${escapeHtml(copy.prevPage)}" />
+    <button id="prev" type="button" title="${escapeHtml(copy.prevPage)}" aria-label="${escapeHtml(copy.prevPage)}">◀</button>
+    <input id="pageInput" class="page-input" type="number" min="1" value="${Math.max(1, Math.floor(options.initialPage || 1))}" aria-label="${escapeHtml(copy.pageNumber)}" />
     <span id="pageTotal">/ 1</span>
-    <button id="next" type="button" title="${escapeHtml(copy.nextPage)}">▶</button>
-    <button id="zoomOut" type="button" title="${escapeHtml(copy.zoomOut)}">−</button>
+    <button id="next" type="button" title="${escapeHtml(copy.nextPage)}" aria-label="${escapeHtml(copy.nextPage)}">▶</button>
+    <button id="zoomOut" type="button" title="${escapeHtml(copy.zoomOut)}" aria-label="${escapeHtml(copy.zoomOut)}">−</button>
     <span id="zoomLabel">125%</span>
-    <button id="zoomIn" type="button" title="${escapeHtml(copy.zoomIn)}">+</button>
-    <input id="searchInput" class="search-input" type="search" placeholder="${escapeHtml(copy.searchPlaceholder)}" />
-    <button id="searchPrev" type="button" title="${escapeHtml(copy.prevMatch)}">↑</button>
-    <button id="searchNext" type="button" title="${escapeHtml(copy.nextMatch)}">↓</button>
-    <span id="searchCount" class="search-count"></span>
+    <button id="zoomIn" type="button" title="${escapeHtml(copy.zoomIn)}" aria-label="${escapeHtml(copy.zoomIn)}">+</button>
+    <input id="searchInput" class="search-input" type="search" placeholder="${escapeHtml(copy.searchPlaceholder)}" aria-label="${escapeHtml(copy.searchPlaceholder)}" />
+    <button id="searchPrev" type="button" title="${escapeHtml(copy.prevMatch)}" aria-label="${escapeHtml(copy.prevMatch)}">↑</button>
+    <button id="searchNext" type="button" title="${escapeHtml(copy.nextMatch)}" aria-label="${escapeHtml(copy.nextMatch)}">↓</button>
+    <span id="searchCount" class="search-count" aria-live="polite"></span>
     <span class="spacer"></span>
     <button id="askCoach" class="primary" type="button">${escapeHtml(copy.askCoach)}</button>
   </div>
   <div class="viewport" id="viewport">
-    <div class="page-shell" id="pageShell">
+    <div class="status-banner" id="statusBanner" role="status" aria-live="polite">${escapeHtml(copy.loading)}</div>
+    <div class="page-shell" id="pageShell" hidden>
       <canvas id="pdfCanvas"></canvas>
       <div class="text-layer" id="textLayer"></div>
     </div>
@@ -203,6 +96,7 @@ export function buildPdfViewerHtml(options: {
     let scale = 1.25;
     let activeRenderTask = null;
     let renderToken = 0;
+    let searchToken = 0;
     let searchQuery = '';
     let searchHitPages = [];
     let searchHitCursor = -1;
@@ -210,11 +104,37 @@ export function buildPdfViewerHtml(options: {
 
     const canvas = document.getElementById('pdfCanvas');
     const textLayer = document.getElementById('textLayer');
+    const pageShell = document.getElementById('pageShell');
+    const statusBanner = document.getElementById('statusBanner');
+    const prevBtn = document.getElementById('prev');
+    const nextBtn = document.getElementById('next');
     const pageInput = document.getElementById('pageInput');
     const pageTotal = document.getElementById('pageTotal');
     const zoomLabel = document.getElementById('zoomLabel');
     const searchInput = document.getElementById('searchInput');
     const searchCount = document.getElementById('searchCount');
+
+    function showStatus(message, isError = false) {
+      statusBanner.textContent = message;
+      statusBanner.classList.toggle('is-error', isError);
+      statusBanner.hidden = false;
+      if (isError) pageShell.hidden = true;
+    }
+
+    function hideStatus() {
+      statusBanner.hidden = true;
+      pageShell.hidden = false;
+    }
+
+    function updateNavButtons() {
+      if (!pdfDoc) {
+        prevBtn.disabled = true;
+        nextBtn.disabled = true;
+        return;
+      }
+      prevBtn.disabled = currentPage <= 1;
+      nextBtn.disabled = currentPage >= pdfDoc.numPages;
+    }
 
     function applyTextLayerHighlights() {
       const needle = searchQuery.trim().toLowerCase();
@@ -224,68 +144,88 @@ export function buildPdfViewerHtml(options: {
       }
     }
 
+    async function cancelActiveRender() {
+      const previous = activeRenderTask;
+      if (!previous) return;
+      activeRenderTask = null;
+      try { previous.cancel(); } catch {}
+      try { await previous.promise; } catch {}
+    }
+
     async function renderPage(num) {
-      if (!pdfDoc) return;
-      const token = ++renderToken;
-      if (activeRenderTask) {
-        try { activeRenderTask.cancel(); } catch {}
-        activeRenderTask = null;
+      if (!pdfDoc) {
+        currentPage = Math.max(1, Math.floor(Number(num) || 1));
+        pageInput.value = String(currentPage);
+        return;
       }
-      currentPage = Math.max(1, Math.min(num, pdfDoc.numPages));
+      const token = ++renderToken;
+      await cancelActiveRender();
+      if (token !== renderToken) return;
+
+      currentPage = Math.max(1, Math.min(Math.floor(Number(num) || 1), pdfDoc.numPages));
       pageInput.value = String(currentPage);
       pageInput.max = String(pdfDoc.numPages);
       pageTotal.textContent = '/ ' + pdfDoc.numPages;
       zoomLabel.textContent = Math.round(scale * 100) + '%';
+      updateNavButtons();
 
-      const page = await pdfDoc.getPage(currentPage);
-      if (token !== renderToken) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const viewport = page.getViewport({ scale });
-      canvas.width = Math.floor(viewport.width * dpr);
-      canvas.height = Math.floor(viewport.height * dpr);
-      canvas.style.width = viewport.width + 'px';
-      canvas.style.height = viewport.height + 'px';
-      const ctx = canvas.getContext('2d');
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const task = page.render({ canvasContext: ctx, viewport });
-      activeRenderTask = task;
       try {
-        await task.promise;
-      } catch (err) {
-        if (err && err.name === 'RenderingCancelledException') return;
-        throw err;
-      } finally {
-        if (activeRenderTask === task) activeRenderTask = null;
-      }
-      if (token !== renderToken) return;
-
-      textLayer.innerHTML = '';
-      textLayer.style.width = viewport.width + 'px';
-      textLayer.style.height = viewport.height + 'px';
-      const content = await page.getTextContent();
-      if (token !== renderToken) return;
-      const util = pdfjs && pdfjs.Util;
-      for (const item of content.items) {
-        if (!item.str) continue;
-        const span = document.createElement('span');
-        span.textContent = item.str;
-        const tx = util && typeof util.transform === 'function'
-          ? util.transform(viewport.transform, item.transform)
-          : [item.transform[0] * scale, item.transform[1] * scale, item.transform[2] * scale, item.transform[3] * scale, item.transform[4] * scale, viewport.height - item.transform[5] * scale];
-        const fontHeight = Math.hypot(tx[2], tx[3]) || Math.abs(item.transform[3] || 12) * scale;
-        const angle = Math.atan2(tx[1], tx[0]);
-        span.style.left = tx[4] + 'px';
-        span.style.top = (tx[5] - fontHeight) + 'px';
-        span.style.fontSize = fontHeight + 'px';
-        if (Math.abs(angle) > 0.01) {
-          span.style.transform = 'rotate(' + angle + 'rad)';
+        const page = await pdfDoc.getPage(currentPage);
+        if (token !== renderToken) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const viewport = page.getViewport({ scale });
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = viewport.width + 'px';
+        canvas.style.height = viewport.height + 'px';
+        const ctx = canvas.getContext('2d');
+        const transform = dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined;
+        // pdfjs-dist v6 resets canvas transforms in beginDrawing(); pass DPR via params.transform.
+        const task = page.render({ canvas, canvasContext: ctx, viewport, transform });
+        activeRenderTask = task;
+        try {
+          await task.promise;
+        } catch (err) {
+          if (err && err.name === 'RenderingCancelledException') return;
+          throw err;
+        } finally {
+          if (activeRenderTask === task) activeRenderTask = null;
         }
-        textLayer.appendChild(span);
+        if (token !== renderToken) return;
+        hideStatus();
+
+        textLayer.innerHTML = '';
+        textLayer.style.width = viewport.width + 'px';
+        textLayer.style.height = viewport.height + 'px';
+        const content = await page.getTextContent();
+        if (token !== renderToken) return;
+        const util = pdfjs && pdfjs.Util;
+        for (const item of content.items) {
+          if (!item.str) continue;
+          const span = document.createElement('span');
+          span.textContent = item.str;
+          const tx = util && typeof util.transform === 'function'
+            ? util.transform(viewport.transform, item.transform)
+            : [item.transform[0] * scale, item.transform[1] * scale, item.transform[2] * scale, item.transform[3] * scale, item.transform[4] * scale, viewport.height - item.transform[5] * scale];
+          const fontHeight = Math.hypot(tx[2], tx[3]) || Math.abs(item.transform[3] || 12) * scale;
+          const angle = Math.atan2(tx[1], tx[0]);
+          span.style.left = tx[4] + 'px';
+          span.style.top = (tx[5] - fontHeight) + 'px';
+          span.style.fontSize = fontHeight + 'px';
+          if (Math.abs(angle) > 0.01) {
+            span.style.transform = 'rotate(' + angle + 'rad)';
+          }
+          textLayer.appendChild(span);
+        }
+        applyTextLayerHighlights();
+      } catch (err) {
+        if (token !== renderToken) return;
+        showStatus(config.copy.loadFailed, true);
       }
-      applyTextLayerHighlights();
     }
 
     async function runSearch(query) {
+      const token = ++searchToken;
       searchQuery = String(query || '').trim();
       searchHitPages = [];
       searchHitCursor = -1;
@@ -296,15 +236,19 @@ export function buildPdfViewerHtml(options: {
       }
       const needle = searchQuery.toLowerCase();
       for (let p = 1; p <= pdfDoc.numPages; p += 1) {
+        if (token !== searchToken) return;
         let text = pageTextCache.get(p);
         if (text === undefined) {
           const page = await pdfDoc.getPage(p);
+          if (token !== searchToken) return;
           const content = await page.getTextContent();
+          if (token !== searchToken) return;
           text = content.items.map((it) => it.str || '').join(' ').toLowerCase();
           pageTextCache.set(p, text);
         }
         if (text.includes(needle)) searchHitPages.push(p);
       }
+      if (token !== searchToken) return;
       if (searchHitPages.length === 0) {
         searchCount.textContent = config.copy.noMatches;
         applyTextLayerHighlights();
@@ -322,26 +266,33 @@ export function buildPdfViewerHtml(options: {
       await renderPage(searchHitPages[searchHitCursor]);
     }
 
-    document.getElementById('prev').addEventListener('click', () => renderPage(currentPage - 1));
-    document.getElementById('next').addEventListener('click', () => renderPage(currentPage + 1));
+    prevBtn.addEventListener('click', () => { void renderPage(currentPage - 1); });
+    nextBtn.addEventListener('click', () => { void renderPage(currentPage + 1); });
     pageInput.addEventListener('change', () => {
       const target = Number.parseInt(pageInput.value, 10);
-      if (Number.isFinite(target)) renderPage(target);
+      if (Number.isFinite(target)) void renderPage(target);
     });
-    document.getElementById('zoomOut').addEventListener('click', () => { scale = Math.max(0.5, scale - 0.25); renderPage(currentPage); });
-    document.getElementById('zoomIn').addEventListener('click', () => { scale = Math.min(4.0, scale + 0.25); renderPage(currentPage); });
+    document.getElementById('zoomOut').addEventListener('click', () => { scale = Math.max(0.5, scale - 0.25); void renderPage(currentPage); });
+    document.getElementById('zoomIn').addEventListener('click', () => { scale = Math.min(4.0, scale + 0.25); void renderPage(currentPage); });
     searchInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
         if (searchInput.value.trim() === searchQuery && searchHitPages.length > 0) {
-          stepSearch(event.shiftKey ? -1 : 1);
+          void stepSearch(event.shiftKey ? -1 : 1);
         } else {
-          runSearch(searchInput.value);
+          void runSearch(searchInput.value);
         }
       }
     });
-    document.getElementById('searchPrev').addEventListener('click', () => stepSearch(-1));
-    document.getElementById('searchNext').addEventListener('click', () => stepSearch(1));
+    const clearSearchIfEmpty = () => {
+      if (!searchInput.value.trim() && (searchQuery || searchHitPages.length > 0 || searchCount.textContent)) {
+        void runSearch('');
+      }
+    };
+    searchInput.addEventListener('input', clearSearchIfEmpty);
+    searchInput.addEventListener('search', clearSearchIfEmpty);
+    document.getElementById('searchPrev').addEventListener('click', () => { void stepSearch(-1); });
+    document.getElementById('searchNext').addEventListener('click', () => { void stepSearch(1); });
     document.getElementById('askCoach').addEventListener('click', () => {
       const selectedText = String(window.getSelection?.() || '').trim();
       vscode?.postMessage({ type: 'pdf/askCoach', pageNumber: currentPage, selectedText });
@@ -354,18 +305,19 @@ export function buildPdfViewerHtml(options: {
         return;
       }
       if (document.activeElement === searchInput || document.activeElement === pageInput) return;
-      if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); renderPage(currentPage - 1); }
-      else if (event.key === 'ArrowRight' || event.key === 'PageDown') { event.preventDefault(); renderPage(currentPage + 1); }
-      else if (event.key === '+' || event.key === '=') { event.preventDefault(); scale = Math.min(4.0, scale + 0.25); renderPage(currentPage); }
-      else if (event.key === '-') { event.preventDefault(); scale = Math.max(0.5, scale - 0.25); renderPage(currentPage); }
+      if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); void renderPage(currentPage - 1); }
+      else if (event.key === 'ArrowRight' || event.key === 'PageDown') { event.preventDefault(); void renderPage(currentPage + 1); }
+      else if (event.key === '+' || event.key === '=') { event.preventDefault(); scale = Math.min(4.0, scale + 0.25); void renderPage(currentPage); }
+      else if (event.key === '-') { event.preventDefault(); scale = Math.max(0.5, scale - 0.25); void renderPage(currentPage); }
     });
     window.addEventListener('message', (event) => {
       const msg = event.data;
       if (msg && msg.type === 'pdf/gotoPage' && Number.isFinite(msg.page)) {
-        renderPage(Number(msg.page));
+        void renderPage(Number(msg.page));
       }
     });
 
+    updateNavButtons();
     if (config.pdfjsModuleUri) {
       import(config.pdfjsModuleUri).then(async (pdfjsLib) => {
         pdfjs = pdfjsLib;
@@ -374,11 +326,11 @@ export function buildPdfViewerHtml(options: {
         }
         pdfDoc = await pdfjsLib.getDocument(config.pdfUri).promise;
         await renderPage(currentPage);
-      }).catch((err) => {
-        pageTotal.textContent = String(err?.message || err);
+      }).catch(() => {
+        showStatus(config.copy.loadFailed, true);
       });
     } else {
-      pageTotal.textContent = config.copy.assetsUnavailable;
+      showStatus(config.copy.assetsUnavailable, true);
     }
   </script>
 </body>

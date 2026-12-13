@@ -5,7 +5,8 @@ import * as vscode from 'vscode';
 
 import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult } from '../core/types';
-import { isComposerLanguage, type ComposerLanguage } from '../../../shared/src/types';
+import type { ComposerLanguage } from '../../../shared/src/types';
+import { resolveHostCommandLanguage } from './hostCommandCopy';
 import { getRuntimeWorkspaceContext } from './workspaceContext';
 
 /**
@@ -50,7 +51,7 @@ export const WORKSPACE_FILE_COPY = {
     noFile: "Aucun fichier à ouvrir n'a été indiqué.",
     notFound: "« {path} » est introuvable dans le projet actuel.",
     outsideProject: "« {path} » est hors du projet actuel et ne sera pas ouvert.",
-    cannotOpen: "« {path} » n'a pas pu être ouvert comme texto.",
+    cannotOpen: "« {path} » n'a pas pu être ouvert comme texte.",
   },
   "de-DE": {
     noFile: "Es wurde keine Datei zum Öffnen angegeben.",
@@ -81,10 +82,7 @@ export const WORKSPACE_FILE_COPY = {
 let highlightType: vscode.TextEditorDecorationType | undefined;
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 
-function hostLanguage(context: CommandContext): ComposerLanguage {
-  const workspaceLanguage = context.getHostState().bootstrap.memory.workspace?.responseLanguage;
-  return isComposerLanguage(workspaceLanguage) ? workspaceLanguage : 'en-US';
-}
+const hostLanguage = (context: CommandContext): ComposerLanguage => resolveHostCommandLanguage(context);
 
 function say(language: ComposerLanguage, key: keyof (typeof WORKSPACE_FILE_COPY)['en-US'], values: Record<string, string>): string {
   const template: string = WORKSPACE_FILE_COPY[language][key];
@@ -118,7 +116,8 @@ function rootUris(context: CommandContext): vscode.Uri[] {
     return uris;
   }
   const template = uris[0];
-  const asUri = /^[A-Za-z]:[\\/]/.test(canonical) ? undefined : vscode.Uri.parse(canonical, true);
+  let asUri: vscode.Uri | undefined;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(canonical)) { try { asUri = vscode.Uri.parse(canonical, true); } catch { asUri = undefined; } }
   if (asUri && asUri.scheme.length > 1) {
     uris.unshift(asUri);
   } else if (template && template.scheme !== 'file') {
@@ -352,6 +351,7 @@ async function highlightRange(editor: vscode.TextEditor, range: vscode.Range): P
     }
     highlightTimer = undefined;
   }, HIGHLIGHT_MS);
+  highlightTimer.unref?.();
 }
 
 export async function openWorkspaceFileCommand(

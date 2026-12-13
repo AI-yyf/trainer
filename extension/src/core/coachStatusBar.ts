@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 
 import { isComposerLanguage, type ComposerLanguage } from '../../../shared/src/types';
 
-import { getWebviewPreferredLanguage } from '../commands/hostLanguageState';
+import { resolveHostCommandLanguage } from '../commands/hostCommandCopy';
 import { COMMAND_IDS } from './constants';
 import type { BootstrapData } from './types';
 
@@ -91,8 +91,7 @@ export class CoachStatusBar {
 
   constructor() {
     this.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 10);
-    this.item.show();
-    this.set(0, false, 'en-US');
+    this.hide();
   }
 
   /** Returns the state shown, so a caller can act on a click. */
@@ -132,7 +131,7 @@ export class CoachStatusBar {
     const responseLanguage = bootstrap?.memory?.workspace?.responseLanguage;
     const language: ComposerLanguage = isComposerLanguage(responseLanguage)
       ? responseLanguage
-      : getWebviewPreferredLanguage() ?? 'en-US';
+      : resolveHostCommandLanguage();
     return this.set(state.dueReviews, state.awaitingVerification, language);
   }
 
