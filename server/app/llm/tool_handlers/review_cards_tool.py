@@ -108,9 +108,10 @@ def _normalize_fill_blank_answers(raw: Any) -> dict[str, str]:
         except ValueError:
             return {}
     if isinstance(raw, dict):
-        return {str(k).strip(): str(v).strip() for k, v in raw.items() if str(k).strip() and str(v or "").strip()}
+        cleaned = {str(k).strip(): str(v).strip() for k, v in raw.items() if str(k).strip() and str(v or "").strip()}
+        return {str(int(k) - 1): v for k, v in cleaned.items()} if cleaned and set(cleaned) == {str(i) for i in range(1, len(cleaned) + 1)} else cleaned
     if isinstance(raw, (list, tuple)):
-        return {str(i + 1): str(v).strip() for i, v in enumerate(raw) if str(v or "").strip()}
+        return {str(i): v for i, v in enumerate([str(item or "").strip() for item in raw if str(item or "").strip()])}
     return {}
 
 

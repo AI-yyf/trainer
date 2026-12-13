@@ -385,8 +385,10 @@ async def test_coach_review_and_practice_cards_and_fsrs_scheduling(tmp_path: Pat
     assert multi_res["ok"] is True and multi_res["quiz_type"] == "multi_choice" and multi_res["card"]["correct_option_indices"] == [0, 2]
     tf_res = await registry.invoke(ctx, "manage_learning_task", {"action": "create_review_card", "title": "TF", "question": "GIL?", "answer_mode": "true_false", "options": ["True", "False"], "correct_option_index": 0})
     assert tf_res["ok"] is True and tf_res["quiz_type"] == "true_false"
-    fill_res = await registry.invoke(ctx, "manage_learning_task", {"action": "create_review_card", "title": "Fill", "question": "Use __1__", "answer_mode": "fill_blank", "fill_blank_answers": {"1": "yield"}})
-    assert fill_res["ok"] is True and fill_res["quiz_type"] == "fill_blank" and fill_res["card"]["fill_blank_answers"] == {"1": "yield"}
+    fill_res = await registry.invoke(ctx, "manage_learning_task", {"action": "create_review_card", "title": "Fill", "question": "SQL __1__ ... __2__", "answer_mode": "fill_blank", "fill_blank_answers": {"1": "WHERE", "2": "GROUP BY"}})
+    assert fill_res["ok"] is True and fill_res["quiz_type"] == "fill_blank" and fill_res["card"]["fill_blank_answers"] == {"0": "WHERE", "1": "GROUP BY"}
+    fill_list = await registry.invoke(ctx, "manage_learning_task", {"action": "create_review_card", "title": "Fill2", "question": "SQL __0__ ... __1__", "answer_mode": "fill_blank", "fill_blank_answers": ["WHERE", "GROUP BY"]})
+    assert fill_list["ok"] is True and fill_list["card"]["fill_blank_answers"] == {"0": "WHERE", "1": "GROUP BY"}
     seen_del: dict[str, Any] = {}
     def _fake_delegate(workspace_id: str, **kw: Any) -> dict[str, Any]:
         seen_del.update(kw)
