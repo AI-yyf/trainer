@@ -29,12 +29,13 @@ SCHEDULE_REVIEW_ACTION_ALIASES = frozenset({
 })
 
 _ANSWER_MODE_ALIASES: dict[str, str] = {
-    "choice": "choice", "mcq": "choice", "single_choice": "choice", "multiple_choice": "choice",
-    "multi_choice": "multi_choice", "multi_select": "multi_choice", "multiple_select": "multi_choice",
-    "checkbox": "multi_choice", "fill_blank": "fill_blank", "fill": "fill_blank",
-    "cloze": "fill_blank", "blank": "fill_blank", "sort": "sort", "order": "sort",
-    "ordering": "sort", "sequence": "sort", "text": "text", "open": "text",
-    "open_recall": "text", "short_answer": "text", "free_text": "text", "flashcard": "text",
+    "choice": "choice", "mcq": "choice", "single_choice": "choice",
+    "multiple_choice": "multi_choice", "multi_choice": "multi_choice",
+    "multi_select": "multi_choice", "multiple_select": "multi_choice", "checkbox": "multi_choice",
+    "true_false": "true_false", "boolean": "true_false", "tf": "true_false", "judge": "true_false",
+    "fill_blank": "fill_blank", "fill": "fill_blank", "cloze": "fill_blank", "blank": "fill_blank",
+    "sort": "sort", "order": "sort", "ordering": "sort", "sequence": "sort",
+    "text": "text", "open": "text", "open_recall": "text", "short_answer": "text", "free_text": "text", "flashcard": "text",
 }
 _REVIEW_ACTION_ALIASES: dict[str, str] = {
     "accept": "accept", "enqueue": "accept", "schedule": "accept", "queue": "accept",
@@ -87,11 +88,41 @@ def _parse_option_index(raw: Any, options_len: int) -> int | None:
     return None if idx is None or idx < 0 or (options_len > 0 and idx >= options_len) else idx
 
 
-def _normalize_answer_mode(raw: Any, *, has_options: bool, has_multi_correct: bool) -> str:
+def _parse_option_indices(raw: Any, options_len: int) -> list[int]:
+    if isinstance(raw, str) and raw.strip().startswith("["):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    out: list[int] = []
+    for item in raw if isinstance(raw, (list, tuple)) else ():
+        if (idx := _parse_option_index(item, options_len)) is not None and idx not in out:
+            out.append(idx)
+    return out
+
+
+def _normalize_fill_blank_answers(raw: Any) -> dict[str, str]:
+    if isinstance(raw, str) and raw.strip()[:1] in {"{", "["}:
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    if isinstance(raw, dict):
+        return {str(k).strip(): str(v).strip() for k, v in raw.items() if str(k).strip() and str(v or "").strip()}
+    if isinstance(raw, (list, tuple)):
+        return {str(i + 1): str(v).strip() for i, v in enumerate(raw) if str(v or "").strip()}
+    return {}
+
+
+def _normalize_answer_mode(
+    raw: Any, *, has_options: bool, has_multi_correct: bool, has_fill_blanks: bool = False, has_sort_order: bool = False,
+) -> str:
     mapped = _ANSWER_MODE_ALIASES.get(str(raw or "").strip().lower().replace("-", "_").replace(" ", "_"))
     if mapped is not None:
         return "multi_choice" if mapped == "choice" and has_multi_correct else mapped
-    return "multi_choice" if has_multi_correct else ("choice" if has_options else "text")
+    if has_fill_blanks:
+        return "fill_blank"
+    return "sort" if has_sort_order else ("multi_choice" if has_multi_correct else ("choice" if has_options else "text"))
 
 
 def _normalize_difficulty(raw: Any) -> str:
@@ -195,36 +226,30 @@ async def _handle_create_review_card(context: ToolContext, args: dict[str, Any])
     resolved_title = title or (question[:80] if question else f"Review: {focus_area}")
     resolved_question = question or f"Recall and explain the core mechanism of {focus_area or resolved_title}."
     options = _normalize_string_list(args.get("options") if args.get("options") is not None else args.get("choices"))
-    correct_indices: list[int] = []
-    if isinstance(args.get("correct_option_indices"), (list, tuple)):
-        for item in args["correct_option_indices"]:
-            idx = _parse_option_index(item, len(options))
-            if idx is not None and idx not in correct_indices:
-                correct_indices.append(idx)
+    correct_indices = _parse_option_indices(args.get("correct_option_indices"), len(options))
+    fill_blank_answers = _normalize_fill_blank_answers(args.get("fill_blank_answers"))
+    correct_sort_order = _parse_option_indices(args.get("correct_sort_order"), len(options))
     raw_idx = args.get("correct_option_index") if args.get("correct_option_index") is not None else args.get("correct_index")
     correct_index = _parse_option_index(raw_idx, len(options))
     if correct_index is None and len(correct_indices) == 1:
         correct_index = correct_indices[0]
     answer_mode = _normalize_answer_mode(
-        args.get("answer_mode") or args.get("quiz_type"),
-        has_options=bool(options),
-        has_multi_correct=len(correct_indices) > 1,
+        args.get("answer_mode") or args.get("quiz_type"), has_options=bool(options),
+        has_multi_correct=len(correct_indices) > 1, has_fill_blanks=bool(fill_blank_answers), has_sort_order=bool(correct_sort_order),
     )
     expected_answer = str(args.get("expected_answer") or args.get("answer") or args.get("solution") or "").strip()
     if not expected_answer and options and correct_index is not None and 0 <= correct_index < len(options):
         expected_answer = options[correct_index]
     hint_ladder = _normalize_string_list(args.get("hint_ladder") if args.get("hint_ladder") is not None else args.get("hints"))
     common_mistakes = _normalize_string_list(args.get("common_mistakes"))
-    difficulty = _normalize_difficulty(args.get("difficulty"))
-    why_now = str(args.get("why_now") or "").strip()
-    card_context = str(args.get("context") or "").strip()
-    due_iso = _utc_now_iso()
+    difficulty, why_now, card_context, due_iso = _normalize_difficulty(args.get("difficulty")), str(args.get("why_now") or "").strip(), str(args.get("context") or "").strip(), _utc_now_iso()
 
     delegate_kwargs: dict[str, Any] = {
         "title": resolved_title, "question": resolved_question,
         "focus_area": focus_area or resolved_title, "target_skill": focus_area or resolved_title,
         "answer_mode": answer_mode, "options": options, "correct_option_index": correct_index,
-        "correct_option_indices": correct_indices, "expected_answer": expected_answer,
+        "correct_option_indices": correct_indices, "fill_blank_answers": fill_blank_answers,
+        "correct_sort_order": correct_sort_order, "expected_answer": expected_answer,
         "hint_ladder": hint_ladder, "common_mistakes": common_mistakes,
         "difficulty": difficulty, "why_now": why_now, "context": card_context,
         "response_language": context.response_language,
@@ -240,7 +265,8 @@ async def _handle_create_review_card(context: ToolContext, args: dict[str, Any])
             why_now=why_now or f"Coach created interactive review card for {focus_area or resolved_title}.",
             problem_statement=resolved_question, question=resolved_question, context=card_context,
             answer_mode=answer_mode, options=options, correct_option_index=correct_index,
-            correct_option_indices=correct_indices, expected_answer=expected_answer,
+            correct_option_indices=correct_indices, fill_blank_answers=fill_blank_answers,
+            correct_sort_order=correct_sort_order, expected_answer=expected_answer,
             hint_ladder=hint_ladder, common_mistakes=common_mistakes, difficulty=difficulty,
             review_state="saved", review_schedule={"state": "new", "due_at": due_iso, "scheduled_by": "coach_tool"},
         )
@@ -270,35 +296,25 @@ async def _handle_create_practice_card(context: ToolContext, args: dict[str, Any
     if memory_service is None:
         return _error_payload("memory_service_unavailable", "Memory service is not available to persist a practice card.")
     title = str(args.get("title") or "").strip()
-    problem = str(
-        args.get("problem_statement") or args.get("question") or args.get("natural_language_goal") or args.get("prompt") or ""
-    ).strip()
+    problem = str(args.get("problem_statement") or args.get("question") or args.get("natural_language_goal") or args.get("prompt") or "").strip()
     focus_area = str(args.get("focus_area") or args.get("concept") or args.get("topic") or "").strip()
     if not (title or problem or focus_area):
         return _error_payload("missing_card_content", "Provide title, question/problem_statement, or focus_area for a practice card.")
     resolved_title = title or (problem[:80] if problem else f"Practice: {focus_area}")
     resolved_problem = problem or f"Complete a hands-on exercise focused on {focus_area or resolved_title}."
     deliverable = str(args.get("deliverable") or "").strip()
-    acceptance = _normalize_string_list(
-        args.get("acceptance_criteria") if args.get("acceptance_criteria") is not None else args.get("grading_rubric")
-    )
+    acceptance = _normalize_string_list(args.get("acceptance_criteria") if args.get("acceptance_criteria") is not None else args.get("grading_rubric"))
     hints = _normalize_string_list(args.get("hint_ladder") if args.get("hint_ladder") is not None else args.get("hints"))
-    files_to_touch = _normalize_string_list(args.get("files_to_touch"))
-    verification_steps = _normalize_string_list(args.get("verification_steps"))
-    expected_answer = str(args.get("expected_answer") or "").strip()
-    difficulty = _normalize_difficulty(args.get("difficulty"))
-    why_now = str(args.get("why_now") or "").strip()
+    files_to_touch, verification_steps = _normalize_string_list(args.get("files_to_touch")), _normalize_string_list(args.get("verification_steps"))
+    expected_answer, difficulty, why_now = str(args.get("expected_answer") or "").strip(), _normalize_difficulty(args.get("difficulty")), str(args.get("why_now") or "").strip()
 
     delegate_kwargs: dict[str, Any] = {
-        "title": resolved_title, "problem_statement": resolved_problem,
-        "focus_area": focus_area or resolved_title, "target_skill": focus_area or resolved_title,
-        "deliverable": deliverable, "acceptance_criteria": acceptance, "hint_ladder": hints,
-        "files_to_touch": files_to_touch, "verification_steps": verification_steps,
+        "title": resolved_title, "problem_statement": resolved_problem, "focus_area": focus_area or resolved_title,
+        "target_skill": focus_area or resolved_title, "deliverable": deliverable, "acceptance_criteria": acceptance,
+        "hint_ladder": hints, "files_to_touch": files_to_touch, "verification_steps": verification_steps,
         "difficulty": difficulty, "why_now": why_now, "response_language": context.response_language,
     }
-    card_dict, delegated_due = await _call_delegate_if_available(
-        memory_service, "create_and_activate_practice_card", context.workspace_id, delegate_kwargs
-    )
+    card_dict, delegated_due = await _call_delegate_if_available(memory_service, "create_and_activate_practice_card", context.workspace_id, delegate_kwargs)
     if not card_dict:
         card_obj = TrainingCardCandidateSnapshot(
             card_id=f"practice-card-{uuid4().hex[:10]}", card_type="practice", title=resolved_title,
@@ -310,12 +326,8 @@ async def _handle_create_practice_card(context: ToolContext, args: dict[str, Any
             files_to_touch=files_to_touch, verification_steps=verification_steps,
             expected_answer=expected_answer, difficulty=difficulty, review_state="saved",
         )
-        final_card = _persist_and_activate_card(memory_service, context.workspace_id, card_obj)
-        card_dict = _dump_model(final_card)
-    return _card_tool_response(
-        action="create_practice_card", card_type="practice", card_dict=card_dict,
-        due_at=delegated_due, sessions_refreshed=_refresh_sessions_safe(context.runtime, context.workspace_id),
-    )
+        card_dict = _dump_model(_persist_and_activate_card(memory_service, context.workspace_id, card_obj))
+    return _card_tool_response(action="create_practice_card", card_type="practice", card_dict=card_dict, due_at=delegated_due, sessions_refreshed=_refresh_sessions_safe(context.runtime, context.workspace_id))
 
 
 async def _handle_schedule_review(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -326,16 +338,14 @@ async def _handle_schedule_review(context: ToolContext, args: dict[str, Any]) ->
     concept = str(args.get("concept") or args.get("focus_area") or args.get("title") or args.get("topic") or "").strip()
     focus_area = str(args.get("focus_area") or "").strip()
     if card_id and not concept and callable(getattr(memory_service, "get_card", None)):
-        card = memory_service.get_card(context.workspace_id, card_id)
-        if card is not None:
+        if (card := memory_service.get_card(context.workspace_id, card_id)) is not None:
             concept = str(getattr(card, "focus_area", "") or getattr(card, "title", "") or "").strip()
             focus_area = focus_area or str(getattr(card, "focus_area", "") or "").strip()
     if not concept:
         return _error_payload("missing_concept", "Provide concept, focus_area, or card_id to schedule or update a review.")
     review_action = _REVIEW_ACTION_ALIASES.get(str(args.get("review_action") or "accept").strip().lower(), "accept")
     raw_rating = str(args.get("rating") or "").strip().lower()
-    rating = raw_rating if raw_rating in _VALID_RATINGS else None
-    verified_recall = bool(args.get("verified_recall"))
+    rating, verified_recall = (raw_rating if raw_rating in _VALID_RATINGS else None), bool(args.get("verified_recall"))
     created = memory_service.apply_review_queue_action(
         context.workspace_id, concept, review_action, focus_area=focus_area or concept,
         task_hint=str(args.get("task_hint") or "").strip(), note=str(args.get("note") or "").strip(),
@@ -344,22 +354,16 @@ async def _handle_schedule_review(context: ToolContext, args: dict[str, Any]) ->
     card_fsrs: dict[str, Any] | None = None
     if card_id and verified_recall and rating is not None and callable(getattr(memory_service, "schedule_training_card_recall", None)):
         try:
-            card_fsrs = memory_service.schedule_training_card_recall(
-                context.workspace_id, training_card_id=card_id, passed=rating != "again", rating=rating,
-            )
+            card_fsrs = memory_service.schedule_training_card_recall(context.workspace_id, training_card_id=card_id, passed=rating != "again", rating=rating)
         except Exception as exc:
             logger.debug("schedule_training_card_recall skipped: %s", exc)
     entries = [_dump_model(item) for item in (created or [])]
-    next_review_at = str((entries[0].get("next_review_at") if entries else "") or "")
-    if not next_review_at and isinstance(card_fsrs, dict):
-        next_review_at = str(card_fsrs.get("next_review_at") or "")
-    rating_part = f", rating={rating}" if rating else ""
-    due_part = f", next_review_at={next_review_at}" if next_review_at else ""
+    next_review_at = str((entries[0].get("next_review_at") if entries else "") or (card_fsrs.get("next_review_at") if isinstance(card_fsrs, dict) else "") or "")
+    rating_part, due_part = (f", rating={rating}" if rating else ""), (f", next_review_at={next_review_at}" if next_review_at else "")
     return {
         "ok": True, "domain": "learning_state", "action": "schedule_review", "concept": concept,
         "review_action": review_action, "rating": rating, "next_review_at": next_review_at,
-        "entries": entries, "card_id": card_id or None,
-        "sessions_refreshed": _refresh_sessions_safe(context.runtime, context.workspace_id),
+        "entries": entries, "card_id": card_id or None, "sessions_refreshed": _refresh_sessions_safe(context.runtime, context.workspace_id),
         "_llm_content": f"Updated review schedule for '{concept}' (review_action={review_action}{rating_part}{due_part}).",
     }
 
@@ -376,10 +380,7 @@ async def _handle_inspect_review_state(context: ToolContext, args: dict[str, Any
     snapshot = memory_service.snapshot(context.workspace_id)
     due_reviews = [_dump_model(item) for item in (getattr(snapshot, "due_reviews", None) or [])]
     if query:
-        due_reviews = [
-            it for it in due_reviews
-            if query in f"{it.get('concept', '')} {it.get('reason', '')} {it.get('focus_area', '')}".lower()
-        ]
+        due_reviews = [it for it in due_reviews if query in f"{it.get('concept', '')} {it.get('reason', '')} {it.get('focus_area', '')}".lower()]
     review_cards: list[dict[str, Any]] = []
     practice_cards: list[dict[str, Any]] = []
     active_card: dict[str, Any] | None = None
@@ -393,7 +394,6 @@ async def _handle_inspect_review_state(context: ToolContext, args: dict[str, Any
         (review_cards if d.get("card_type") == "flash" else practice_cards).append(compact)
     return {
         "ok": True, "domain": "learning_state", "due_review_count": len(due_reviews),
-        "due_reviews": due_reviews[:limit], "active_card": active_card,
-        "review_cards": review_cards[:limit], "practice_cards": practice_cards[:limit],
-        "review_rhythm": str(getattr(snapshot, "review_rhythm", "") or ""),
+        "due_reviews": due_reviews[:limit], "active_card": active_card, "review_cards": review_cards[:limit],
+        "practice_cards": practice_cards[:limit], "review_rhythm": str(getattr(snapshot, "review_rhythm", "") or ""),
     }

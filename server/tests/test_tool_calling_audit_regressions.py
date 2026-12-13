@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import pytest
 
-from app.core.models import CapabilityFlags, ProviderConfig
+from app.core.models import CapabilityFlags, ProviderConfig, ProviderProtocol
 from app.features.learning.memory.service import MemoryService
 from app.features.repository import TrainerRepository
 from app.llm.agent_binding import ProviderAgentBinding
@@ -47,8 +47,8 @@ from app.llm.tool_handlers.workspace_files import _handle_list_workspace_files
 from app.llm.tool_primitives import ORTHOGONAL_PRIMITIVE_NAMES, register_orthogonal_primitives
 
 
-def _cfg(protocol: str, base_url: str, model: str, **kw: Any) -> ProviderConfig:
-    return ProviderConfig(name="test", api_key_ref="test", protocol=protocol, base_url=base_url, model=model, **kw)
+def _cfg(protocol: ProviderProtocol, base_url: str, model: str, **kw: Any) -> ProviderConfig:
+    return ProviderConfig(name="test", apiKeyRef="test", protocol=protocol, baseUrl=base_url, model=model, **kw)
 
 
 def test_argument_parsing_repairs_schema_coercion_and_dotfile_paths() -> None:
@@ -289,8 +289,8 @@ def test_doom_loop_canonical_signature_search_refinement_and_guards() -> None:
     empty_q1 = _tool_results_signature([{"id": "c1", "name": "learning_inspect", "result": {"ok": True, "folders": [], "total": 0}}], [{"id": "c1", "name": "learning_inspect", "arguments": '{"action":"memory","query":"first"}'}])
     empty_q2 = _tool_results_signature([{"id": "c2", "name": "learning_inspect", "result": {"ok": True, "folders": [], "total": 0}}], [{"id": "c2", "name": "learning_inspect", "arguments": '{"action":"memory","query":"second"}'}])
     assert empty_q1 != empty_q2
-    assert is_prompt_too_long_error("Unsupported parameter: max_tokens is not supported") is False
-    assert is_prompt_too_long_error("Request exceeds max_tokens limit") is True
+    assert is_prompt_too_long_error(ValueError("Unsupported parameter: max_tokens is not supported")) is False
+    assert is_prompt_too_long_error(ValueError("Request exceeds max_tokens limit")) is True
     assert clip_before_trainer_image_ref("Look ![diag](trainer-image://img_1") == "Look"
     downgraded = _downgrade_plain_attachment_delivery({"attachments_present": True, "attachments_delivered_to_model": True}, reason="plain_fallback")
     assert downgraded["attachments_delivered_to_model"] is False and downgraded["attachments_delivery_reason"] == "plain_fallback"
@@ -370,15 +370,10 @@ async def test_coach_review_and_practice_cards_and_fsrs_scheduling(tmp_path: Pat
         "deliverable": "lru.py", "acceptance_criteria": ["O(1) get and put"],
     })
     assert practice_res["ok"] is True and practice_res["card_type"] == "practice"
-    blocked = await registry.invoke(
-        ToolContext(runtime=runtime, workspace_id="ws-cards", extra={"closed_book_assessment": True}),
-        "manage_learning_task", {"action": "create_practice_card", "title": "Nope"},
-    )
+    blocked = await registry.invoke(ToolContext(runtime=runtime, workspace_id="ws-cards", extra={"closed_book_assessment": True}), "manage_learning_task", {"action": "create_practice_card", "title": "Nope"})
     assert blocked["ok"] is False and blocked["error"] == "closed_book_practice_card_blocked"
 
-    sched = await registry.invoke(ctx, "manage_learning_task", {
-        "action": "schedule_review", "concept": "closures", "review_action": "done", "verified_recall": True, "rating": "good",
-    })
+    sched = await registry.invoke(ctx, "manage_learning_task", {"action": "schedule_review", "concept": "closures", "review_action": "done", "verified_recall": True, "rating": "good"})
     assert sched["ok"] is True and sched["review_action"] == "done" and sched["next_review_at"]
     inspected = await registry.invoke(ctx, "learning_inspect", {"action": "review"})
     assert inspected["ok"] is True and any(c["card_id"] == review_res["card_id"] for c in inspected["review_cards"])
@@ -386,12 +381,16 @@ async def test_coach_review_and_practice_cards_and_fsrs_scheduling(tmp_path: Pat
     refused = await registry.invoke(ctx, "manage_learning_task", {"action": "specify_task", "natural_language_goal": "test"})
     assert refused["ok"] is False and refused["error"] == "live_formal_plan_required"
 
-    delegated_rt = SimpleNamespace(
-        memory_service=SimpleNamespace(create_and_activate_review_card=lambda workspace_id, title="", question="", **_kw: {"card": {"card_id": "del-card-1", "card_type": "flash", "title": title, "question": question, "answer_mode": "text"}, "due_at": "2026-12-15T00:00:00Z"}),
-        refresh_workspace_sessions=lambda _ws: None,
-    )
-    del_res = await registry.invoke(
-        ToolContext(runtime=delegated_rt, workspace_id="ws-del"),
-        "manage_learning_task", {"action": "create_review_card", "title": "Delegated Card", "question": "Q?"},
-    )
-    assert del_res["ok"] is True and del_res["card_id"] == "del-card-1" and del_res["due_at"] == "2026-12-15T00:00:00Z"
+    multi_res = await registry.invoke(ctx, "manage_learning_task", {"action": "create_review_card", "title": "Multi", "question": "Pick all", "answer_mode": "multiple_choice", "options": ["A", "B", "C"], "correct_option_indices": [0, 2]})
+    assert multi_res["ok"] is True and multi_res["quiz_type"] == "multi_choice" and multi_res["card"]["correct_option_indices"] == [0, 2]
+    tf_res = await registry.invoke(ctx, "manage_learning_task", {"action": "create_review_card", "title": "TF", "question": "GIL?", "answer_mode": "true_false", "options": ["True", "False"], "correct_option_index": 0})
+    assert tf_res["ok"] is True and tf_res["quiz_type"] == "true_false"
+    fill_res = await registry.invoke(ctx, "manage_learning_task", {"action": "create_review_card", "title": "Fill", "question": "Use __1__", "answer_mode": "fill_blank", "fill_blank_answers": {"1": "yield"}})
+    assert fill_res["ok"] is True and fill_res["quiz_type"] == "fill_blank" and fill_res["card"]["fill_blank_answers"] == {"1": "yield"}
+    seen_del: dict[str, Any] = {}
+    def _fake_delegate(workspace_id: str, **kw: Any) -> dict[str, Any]:
+        seen_del.update(kw)
+        return {"card": {"card_id": "del-card-1", "card_type": "flash", "title": kw["title"], "question": kw["question"], "answer_mode": kw["answer_mode"], "correct_sort_order": kw["correct_sort_order"]}, "due_at": "2026-12-15T00:00:00Z"}
+    delegated_rt = SimpleNamespace(memory_service=SimpleNamespace(create_and_activate_review_card=_fake_delegate), refresh_workspace_sessions=lambda _ws: None)
+    del_res = await registry.invoke(ToolContext(runtime=delegated_rt, workspace_id="ws-del"), "manage_learning_task", {"action": "create_review_card", "title": "Order Steps", "question": "Sort", "answer_mode": "sort", "options": ["s2", "s1"], "correct_sort_order": [1, 0]})
+    assert del_res["ok"] is True and del_res["card_id"] == "del-card-1" and seen_del["correct_sort_order"] == [1, 0] and seen_del["fill_blank_answers"] == {}
