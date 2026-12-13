@@ -81,7 +81,8 @@ def test_multi_model_compat_control_role_gemini_parallel_ids_thinking_and_dsml()
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "hi"},
             {"role": "control", "content": "<system-reminder>stay focused</system-reminder>"},
-        ]
+        ],
+        strict_single_system=True,
     )
     assert [m["role"] for m in formatted] == ["system", "user", "user"]
 

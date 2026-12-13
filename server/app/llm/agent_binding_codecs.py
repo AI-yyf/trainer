@@ -428,7 +428,7 @@ def _finalize_parsed_response(
 
 
 def _format_openai_messages(
-    messages: list[dict[str, Any]], *, attachments: list[dict[str, Any]] | None = None, vision_enabled: bool = False,
+    messages: list[dict[str, Any]], *, attachments: list[dict[str, Any]] | None = None, vision_enabled: bool = False, strict_single_system: bool = False,
 ) -> list[dict[str, Any]]:
     """Translate canonical OpenAI-format history to the OpenAI SDK shape."""
     formatted: list[dict[str, Any]] = []
@@ -440,7 +440,7 @@ def _format_openai_messages(
     for index, msg in enumerate(messages):
         role = str(msg.get("role") or "")
         if role == "control":
-            formatted.append({"role": "user", "content": str(msg.get("content") or "")})
+            formatted.append({"role": "user" if strict_single_system else "system", "content": str(msg.get("content") or "")})
         elif role == "tool":
             formatted.append({"role": "tool", "tool_call_id": str(msg.get("tool_call_id") or ""), "content": str(msg.get("content") or "")})
         elif role == "assistant" and msg.get("tool_calls"):

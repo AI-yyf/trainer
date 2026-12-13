@@ -231,28 +231,15 @@ interface ActiveRemoteVerification {
 let activeRemoteVerification: ActiveRemoteVerification | undefined;
 
 const PYTESTABLE_EXTENSIONS = new Set(['.py']);
+const TS_VERIFY_EXTENSIONS = new Set(['.ts', '.tsx']);
+const JS_VERIFY_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.cjs']);
 
-/**
- * Localized one-line outcome summaries for the streaming remote verification.
- * The host posts them before the webview can localize, so they ship in the
- * workspace response language (same resolution rule as provider host copy).
- *
- * The `*_summary_*` kinds are the evidence summaries recorded with the
- * attestation; they carry the run description, so they need two placeholders
- * beyond the exit code.
- */
+/** Localized one-line outcome summaries for streaming remote verification. */
 type RemoteVerificationSummaryKind =
-  | 'passed'
-  | 'failed'
-  | 'timed_out'
-  | 'cancelled'
-  | 'interrupted'
-  | 'artifact_unavailable'
-  | 'attestation_undelivered'
-  | 'attestation_summary_passed'
-  | 'attestation_summary_failed'
-  | 'remote_attestation_summary_passed'
-  | 'remote_attestation_summary_failed';
+  | 'passed' | 'failed' | 'timed_out' | 'cancelled' | 'interrupted'
+  | 'artifact_unavailable' | 'attestation_undelivered'
+  | 'attestation_summary_passed' | 'attestation_summary_failed'
+  | 'remote_attestation_summary_passed' | 'remote_attestation_summary_failed';
 
 const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
   ComposerLanguage,
@@ -390,16 +377,20 @@ function buildActiveFileVerificationSpec(
   activeFile: { fsPath: string; path?: string; cwd?: string; languageId?: string },
 ): RemoteProcessSpec | undefined {
   const targetPath = activeFile.path || activeFile.fsPath;
-  const extension = path.posix.extname(targetPath.replace(/\\/g, '/')).toLowerCase();
-  if (!PYTESTABLE_EXTENSIONS.has(extension)) {
-    return undefined;
+  const normalized = targetPath.replace(/\\/g, '/');
+  const extension = path.posix.extname(normalized).toLowerCase();
+  const baseCwd = activeFile.cwd ? { cwd: activeFile.cwd } : {};
+  if (PYTESTABLE_EXTENSIONS.has(extension)) {
+    return { executable: 'python', args: ['-m', 'pytest', targetPath, '-q', '--no-header'], ...baseCwd, timeout_ms: 10 * 60_000 };
   }
-  return {
-    executable: 'python',
-    args: ['-m', 'pytest', targetPath, '-q', '--no-header'],
-    ...(activeFile.cwd ? { cwd: activeFile.cwd } : {}),
-    timeout_ms: 10 * 60_000,
-  };
+  if (TS_VERIFY_EXTENSIONS.has(extension)) {
+    return { executable: 'tsc', args: ['--noEmit'], ...baseCwd, timeout_ms: 5 * 60_000 };
+  }
+  if (JS_VERIFY_EXTENSIONS.has(extension)) {
+    const isTestFile = /\.(?:test|spec)\.[cm]?jsx?$/i.test(normalized);
+    return { executable: 'node', args: [isTestFile ? '--test' : '--check', targetPath], ...baseCwd, timeout_ms: 5 * 60_000 };
+  }
+  return undefined;
 }
 
 export async function remoteVerifyActiveFileCommand(context: CommandContext, payload?: unknown): Promise<CommandExecutionResult> {
@@ -451,7 +442,9 @@ export async function remoteVerifyActiveFileCommand(context: CommandContext, pay
   let captured: CapturedRemoteArtifact | undefined;
   try {
     const environment = await context.workspaceGateway.environment(targetFolder?.uri);
-    spec.executable = environment.os === 'win32' ? 'python' : 'python3';
+    if (spec.executable === 'python') {
+      spec.executable = environment.os === 'win32' ? 'python' : 'python3';
+    }
     if (scope.cardId) captured = await captureRemoteVerificationArtifact(context, editor.document.uri);
   } catch {
     context.outputChannel.appendLine('[remote] remote environment or artifact unavailable; trusted evidence requires a stable hash.');

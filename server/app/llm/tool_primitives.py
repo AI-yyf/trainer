@@ -911,13 +911,14 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
     for secret_root in secret_data_roots:
         _emit_rule(f'(deny file-read* (subpath "{_sbpl_escape(secret_root)}"))')
 
-    for extra_deny in ("/Volumes", "/Network", "/private/var/root", "/private/tmp", "/tmp"):
+    for extra_deny in (
+        "/Volumes", "/Network", "/private/var/root",
+        "/private/tmp", "/tmp", "/private/var/folders", "/var/folders",
+    ):
         cand_extra = _lexical_norm_path(extra_deny)
         if _is_within_lexical(cand_extra, resolved_lib) or _is_within_lexical(resolved_lib, cand_extra):
             continue
         _emit_rule(f'(deny file-read* (subpath "{_sbpl_escape_str(cand_extra)}"))')
-    for var_folder in ("/private/var/folders", "/var/folders"):
-        _emit_rule(f'(deny file-read* (subpath "{var_folder}"))')
 
     _emit_rule(f'(allow file-read* (subpath "{lib_escaped}"))')
     guard_dir = _ensure_python_audit_guard_dir(resolved_lib)

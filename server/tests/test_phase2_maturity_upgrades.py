@@ -136,10 +136,13 @@ def test_linux_bwrap_apparmor_diagnostics_and_windows_appcontainer_dispatch(
     assert "--ro" in wrapped and str(proj.resolve()) in wrapped
 
 
-def test_macos_seatbelt_seals_var_folders_and_standalone_configs(tmp_path: Path) -> None:
-    lib = tmp_path / "lib"
-    lib.mkdir()
-    profile = tool_primitives._build_macos_seatbelt_profile(lib, None)
+def test_macos_seatbelt_seals_var_folders_and_standalone_configs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guard_dir = tmp_path / "guard"
+    guard_dir.mkdir()
+    monkeypatch.setattr(tool_primitives, "_ensure_python_audit_guard_dir", lambda _root: guard_dir)
+    profile = tool_primitives._build_macos_seatbelt_profile(Path("/opt/trainer-library-test"), None)
     assert '(deny file-read* (subpath "/private/var/folders"))' in profile
     assert ".trainer/browser/provider.json" in profile
     assert ".trainer/browser-home.json" in profile

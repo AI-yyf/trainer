@@ -946,7 +946,7 @@ class ProviderAgentBinding:
     async def _openai_chat_call(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
     ) -> dict[str, Any]:
-        formatted = _format_openai_messages(messages, attachments=self._attachments, vision_enabled=self._vision_enabled)
+        formatted = _format_openai_messages(messages, attachments=self._attachments, vision_enabled=self._vision_enabled, strict_single_system="api.openai.com" not in str(getattr(self._provider_service, "base_url", "") or "").lower())
         if lane_result := await attempt_chat_lane(self, formatted=formatted, tools=tools):
             return lane_result
         client = self._provider_service._get_client()  # noqa: SLF001
@@ -976,7 +976,7 @@ class ProviderAgentBinding:
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
     ) -> AsyncGenerator[dict[str, Any], None]:
         client = self._provider_service._get_client()  # noqa: SLF001
-        formatted = _format_openai_messages(messages, attachments=self._attachments, vision_enabled=self._vision_enabled)
+        formatted = _format_openai_messages(messages, attachments=self._attachments, vision_enabled=self._vision_enabled, strict_single_system="api.openai.com" not in str(getattr(self._provider_service, "base_url", "") or "").lower())
         kwargs = self._provider_service._apply_request_defaults({  # noqa: SLF001
             "messages": formatted, "temperature": self._temperature, "max_tokens": self._max_tokens,
             "stream": True, "stream_options": {"include_usage": True}, **_openai_tool_payload(tools),

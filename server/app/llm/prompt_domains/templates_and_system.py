@@ -885,13 +885,15 @@ def _attached_material_grounding(
             re.IGNORECASE,
         )
     )
-    if current_file and not current_file_already_in_context and (parts or explicit_file_request):
+    if current_file and (parts or explicit_file_request):
         path = str(current_file.get("path") or "current file").strip()
-        language = str(current_file.get("language_id") or "").strip()
-        content = str(current_file.get("content_excerpt") or current_file.get("content") or "").strip()
-        if content:
-            fence = f"```{language}\n" if language else "```\n"
-            parts.append(f"- {path}\n{fence}{content[:6000]}\n```")
+        if current_file_already_in_context:
+            parts.append(f"- `{path}` (already included in Runtime Context above; use it as source of truth without re-pasting).")
+        else:
+            language = str(current_file.get("language_id") or "").strip()
+            content = str(current_file.get("content_excerpt") or current_file.get("content") or "").strip()
+            if content:
+                parts.append(f"- {path}\n" + (f"```{language}\n" if language else "```\n") + f"{content[:6000]}\n```")
     return "\n\n".join(parts)
 
 

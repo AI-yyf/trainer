@@ -2,7 +2,7 @@
   "name": "trainer-workspace-companion",
   "displayName": "Trainer Workspace Companion",
   "description": "Remote workspace capabilities for the local Trainer extension.",
-  "version": "1.0.0",
+  "version": "1.6.7",
   "publisher": "local",
   "private": true,
   "engines": { "vscode": "^1.96.0" },

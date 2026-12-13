@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { SIDECAR_DEFAULTS, STORAGE_KEYS } from './constants';
 import { recordSidecarReadyMs, recordSidecarStart } from './runtimeMetrics';
 import { SidecarHttpClient } from './httpClient';
-import { killProcessTree } from '../host/sidecarManager';
+import { killProcessTree } from '../host/sidecarManager'; import { enrichMacQuarantineHint } from './macosQuarantineRecovery';
 import type { ManagedDataFolderView, SidecarDetailCode, SidecarStatus } from './types';
 
 interface LaunchCandidate {
@@ -877,7 +877,7 @@ export class SidecarProcessManager implements vscode.Disposable {
     }
 
     if (healthError) {
-      const detail = healthError instanceof Error ? healthError.message : String(healthError);
+      const detail = enrichMacQuarantineHint(healthError instanceof Error ? healthError.message : String(healthError), candidate.command);
       const tail = stderrTail.trim();
       const enrichedDetail = tail ? `${detail}\nSidecar output: ${tail}` : detail;
       const didExit = await this.terminateChild(child);

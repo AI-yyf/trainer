@@ -263,7 +263,7 @@ type RemoteCompanionCapabilityFlags = {
 };
 
 export type RemoteCompanionCapabilities = {
-  protocol_version: 2;
+  protocol_version: 2; companion_version?: string;
   available: boolean;
   workspace_uri?: string;
   workspace_uris?: string[];

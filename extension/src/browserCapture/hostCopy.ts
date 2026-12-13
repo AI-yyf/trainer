@@ -114,7 +114,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     deepLinkIgnoredLog: '已忽略无法识别的深链：{uri}',
     deepLinkUnconfirmedLog: '资源 {resourceId} 的深链在 {attempts} 次尝试后仍无法确认工作台可见',
     deepLinkOpenedLog: '深链已打开资源 {resourceId}（投递尝试 {attempts} 次）',
-    onboardingPrompt: '想在浏览器中使用 Trainer 学习侧边栏、一键采集网页并同步登录 Cookie 吗？点击生成 .zip 扩展安装包，在浏览器扩展页开启开发者模式后直接拖入即可安装。',
+    onboardingPrompt: '想在浏览器中使用 Trainer 学习侧边栏与一键网页/PDF 采集吗？点击生成 .zip 扩展安装包，在浏览器扩展页开启开发者模式后直接拖入即可安装（Edge 用户也可通过免费商店安装）。',
     onboardingInstall: '生成扩展安装包 (.zip)',
     onboardingNotNow: '暂不',
     pickBrowserPlaceholder: '选择要打开扩展页的浏览器',
@@ -187,7 +187,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'deep link for {resourceId} could not confirm a visible workbench after {attempts} attempts',
     deepLinkOpenedLog:
       'deep link opened resource {resourceId} (delivery attempts: {attempts})',
-    onboardingPrompt: 'Want the Trainer side panel, 1-click capture, and login cookie sync in your browser? Generate the .zip package and drag it onto your browser\'s extensions page with Developer mode enabled.',
+    onboardingPrompt: 'Want the Trainer side panel and 1-click web/PDF capture in your browser? Generate the .zip package and drag it onto your browser\'s extensions page with Developer mode enabled.',
     onboardingInstall: 'Generate Extension Package (.zip)',
     onboardingNotNow: 'Not now',
     pickBrowserPlaceholder: 'Pick a browser to open its extensions page',
@@ -264,7 +264,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'el enlace profundo de {resourceId} no pudo confirmar un área de trabajo visible tras {attempts} intentos',
     deepLinkOpenedLog:
       'el enlace profundo abrió el recurso {resourceId} (intentos de entrega: {attempts})',
-    onboardingPrompt: '¿Quieres el panel lateral de Trainer, captura con un clic y sincronización de cookies en tu navegador? Genera el paquete .zip y arrástralo a la página de extensiones con el modo desarrollador activado.',
+    onboardingPrompt: '¿Quieres el panel lateral de Trainer y la captura web/PDF con un clic en tu navegador? Genera el paquete .zip y arrástralo a la página de extensiones con el modo desarrollador activado.',
     onboardingInstall: 'Generar paquete de extensión (.zip)',
     onboardingNotNow: 'Ahora no',
     pickBrowserPlaceholder: 'Elige un navegador para abrir su página de extensiones',
@@ -341,7 +341,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'le lien profond de {resourceId} n’a pas pu confirmer un espace de travail visible après {attempts} tentatives',
     deepLinkOpenedLog:
       'le lien profond a ouvert la ressource {resourceId} (tentatives de livraison : {attempts})',
-    onboardingPrompt: 'Vous voulez le panneau latéral Trainer, la capture en un clic et la synchronisation des cookies ? Générez le paquet .zip et glissez-le sur la page des extensions en mode développeur.',
+    onboardingPrompt: 'Vous voulez le panneau latéral Trainer et la capture web/PDF en un clic dans votre navigateur ? Générez le paquet .zip et glissez-le sur la page des extensions en mode développeur.',
     onboardingInstall: 'Générer le paquet d’extension (.zip)',
     onboardingNotNow: 'Plus tard',
     pickBrowserPlaceholder: 'Choisissez un navigateur pour ouvrir sa page d’extensions',
@@ -418,7 +418,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'Deep-Link für {resourceId} konnte nach {attempts} Versuchen kein sichtbares Workbench-Fenster bestätigen',
     deepLinkOpenedLog:
       'Deep-Link hat Ressource {resourceId} geöffnet (Zustellversuche: {attempts})',
-    onboardingPrompt: 'Trainer-Seitenleiste, Ein-Klick-Erfassung und Cookie-Sync im Browser nutzen? Erzeuge das .zip-Paket und ziehe es bei aktiviertem Entwicklermodus auf die Erweiterungsseite.',
+    onboardingPrompt: 'Trainer-Seitenleiste und Ein-Klick-Web-/PDF-Erfassung im Browser nutzen? Erzeuge das .zip-Paket und ziehe es bei aktiviertem Entwicklermodus auf die Erweiterungsseite.',
     onboardingInstall: 'Erweiterungspaket erzeugen (.zip)',
     onboardingNotNow: 'Später',
     pickBrowserPlaceholder: 'Browser wählen, um dessen Erweiterungsseite zu öffnen',
@@ -497,7 +497,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       '{resourceId} のディープリンクは {attempts} 回試行してもワークベンチの表示を確認できませんでした',
     deepLinkOpenedLog:
       'ディープリンクでリソース {resourceId} を開きました（配信試行: {attempts} 回）',
-    onboardingPrompt: 'ブラウザーで Trainer 学習サイドパネルや Cookie 同期を使いますか？.zip パッケージを作成し、拡張機能ページ（デベロッパーモード）へドラッグ＆ドロップするだけで導入できます。',
+    onboardingPrompt: 'ブラウザーで Trainer 学習サイドパネルやワンクリック Web/PDF 取り込みを使いますか？.zip パッケージを作成し、拡張機能ページ（デベロッパーモード）へドラッグ＆ドロップするだけで導入できます。',
     onboardingInstall: '拡張パッケージを生成 (.zip)',
     onboardingNotNow: '今はしない',
     pickBrowserPlaceholder: '拡張機能ページを開くブラウザーを選択',
@@ -571,7 +571,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       '{resourceId} 딥링크가 {attempts}회 시도 후에도 워크벤치 표시를 확인하지 못했습니다',
     deepLinkOpenedLog:
       '딥링크로 리소스 {resourceId}을(를) 열었습니다(전달 시도: {attempts}회)',
-    onboardingPrompt: '브라우저에서 Trainer 학습 사이드 패널과 로그인 쿠키 동기화를 사용하시겠습니까? .zip 패키지를 생성해 확장 프로그램 페이지(개발자 모드)로 끌어다 놓기만 하면 설치됩니다.',
+    onboardingPrompt: '브라우저에서 Trainer 학습 사이드 패널과 원클릭 웹/PDF 수집을 사용하시겠습니까? .zip 패키지를 생성해 확장 프로그램 페이지(개발자 모드)로 끌어다 놓기만 하면 설치됩니다.',
     onboardingInstall: '확장 패키지 생성 (.zip)',
     onboardingNotNow: '나중에',
     pickBrowserPlaceholder: '확장 프로그램 페이지를 열 브라우저 선택',
@@ -650,7 +650,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'o link profundo de {resourceId} não conseguiu confirmar um workbench visível após {attempts} tentativas',
     deepLinkOpenedLog:
       'o link profundo abriu o recurso {resourceId} (tentativas de entrega: {attempts})',
-    onboardingPrompt: 'Quer usar o painel lateral do Trainer, captura em 1 clique e sincronização de cookies no navegador? Gere o pacote .zip e arraste-o para a página de extensões com o modo desenvolvedor ativado.',
+    onboardingPrompt: 'Quer usar o painel lateral do Trainer e a captura web/PDF em 1 clique no navegador? Gere o pacote .zip e arraste-o para a página de extensões com o modo desenvolvedor ativado.',
     onboardingInstall: 'Gerar pacote da extensão (.zip)',
     onboardingNotNow: 'Agora não',
     pickBrowserPlaceholder: 'Escolha um navegador para abrir a página de extensões',

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -58,14 +59,20 @@ export async function findAvailableLoopbackPort() {
   });
 }
 
-export async function probeBundledSidecarHealth(port, timeoutMs = HEALTH_REQUEST_TIMEOUT_MS) {
+export async function probeBundledSidecarHealth(
+  port,
+  timeoutMs = HEALTH_REQUEST_TIMEOUT_MS,
+  token = "",
+) {
   return new Promise((resolve) => {
+    const headers = token ? { "X-Trainer-Token": token } : undefined;
     const request = http.get(
       {
         hostname: "127.0.0.1",
         port,
         path: "/health",
         timeout: timeoutMs,
+        ...(headers ? { headers } : {}),
       },
       (response) => {
         let body = "";
@@ -160,6 +167,12 @@ export async function verifyBundledSidecarRuntime({
   const runtime = resolveBundledSidecarRuntime({ extensionDir, targetPlatform });
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "trainer-sidecar-runtime-"));
   const port = await findPort();
+  const sidecarToken =
+    String(env.TRAINER_SIDECAR_TOKEN ?? "").trim() || crypto.randomBytes(24).toString("base64url");
+  const effectiveProbe =
+    probeHealth === probeBundledSidecarHealth
+      ? (p) => probeBundledSidecarHealth(p, HEALTH_REQUEST_TIMEOUT_MS, sidecarToken)
+      : probeHealth;
   let child;
   let output = "";
 
@@ -172,6 +185,7 @@ export async function verifyBundledSidecarRuntime({
         env: {
           ...env,
           TRAINER_DATA_DIR: dataDirectory,
+          TRAINER_SIDECAR_TOKEN: sidecarToken,
         },
         stdio: "pipe",
         windowsHide: true,
@@ -188,7 +202,7 @@ export async function verifyBundledSidecarRuntime({
       port,
       startupTimeoutMs,
       pollIntervalMs,
-      probeHealth,
+      probeHealth: effectiveProbe,
     });
     return {
       ...runtime,

@@ -115,10 +115,23 @@ def _wrap_readonly_project_sandbox_with_backend(
             f'(allow file-read* (subpath "{_sbpl_escape(resolved_project)}"))',
             f'(deny file-write* (subpath "{_sbpl_escape(resolved_project)}"))',
         ]
+        ancestor_targets: list[Path] = [resolved_project]
         if cwd:
             with contextlib.suppress(OSError):
                 resolved_cwd = Path(cwd).resolve()
                 lines.append(f'(allow file-read* (subpath "{_sbpl_escape(resolved_cwd)}"))')
+                ancestor_targets.append(resolved_cwd)
+        seen_ancestors: set[str] = set()
+        for target_root in ancestor_targets:
+            node = target_root.parent
+            while True:
+                key = str(node)
+                if key not in seen_ancestors:
+                    seen_ancestors.add(key)
+                    lines.append(f'(allow file-read-metadata (literal "{_sbpl_escape(node)}"))')
+                if node.parent == node:
+                    break
+                node = node.parent
         for secret_path in isolated_dirs:
             lines.append(f'(deny file-read* file-write* (subpath "{_sbpl_escape(secret_path)}"))')
         return [sb, "-p", "\n".join(lines), *argv], "macos_seatbelt"

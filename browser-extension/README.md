@@ -8,7 +8,7 @@
 
 - **按需数据通道（零 Cookie 读取）**：不读取也不同步任何网站 Cookie；`content-selection.js` 与 `pdf-float.js` 提供划词与 PDF 浮窗入口，仅在用户主动触发采集或侧边栏提问时读取当前标签页可见正文并发送给本地 Sidecar。
 - **服务端抓取**：正文、快照、权威去重全部由本地 Trainer sidecar 完成（网页 → 正文抽取；PDF → 下载后 PDF ingest；GitHub → repo URL + README/结构）。
-- **通信与权限边界**：`manifest.json` 声明 `activeTab`/`tabs`/`scripting`/`sidePanel` 与 `host_permissions` 以支持按需正文抽取与 PDF 浮窗，所有写入通信严格限定在本地回环（`http://127.0.0.1/*`、`http://localhost/*`）。
+- **通信与权限边界**：`manifest.json` 将必选 `host_permissions` 严格收紧为本地回环（`http://127.0.0.1/*`、`http://localhost/*`），全网网页权限置于 `optional_host_permissions` 并配合 `activeTab`/`tabs`/`scripting`/`sidePanel` 按需触发；完整隐私说明见仓库根目录 [PRIVACY.md](../PRIVACY.md)。
 
 ## 个人侧栏
 

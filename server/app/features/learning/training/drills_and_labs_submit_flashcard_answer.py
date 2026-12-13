@@ -228,8 +228,11 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
             dependency_key = _normalize_dependency_key(card.dependency_key)
             current = structured._dependency_mastery.get(dependency_key) or {}
             current_stage = str(current.get("mastery_stage") or "understood")
-            next_stage = "recalled" if credited_correct else current_stage
-            if credited_correct:
+            substantive_dep_pass = credited_correct or (
+                correct and len(answer_text.split()) >= 4
+            )
+            next_stage = "recalled" if substantive_dep_pass else current_stage
+            if substantive_dep_pass:
                 structured.upsert_dependency_mastery(
                     dependency_key,
                     dependency_name=str(current.get("dependency_name") or dependency_key),

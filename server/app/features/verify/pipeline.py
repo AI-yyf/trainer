@@ -20,6 +20,7 @@ from .project_sandbox import (
     _copy_project_to_sandbox_with_reason,
     _path_is_within,
     _snippet_filename_for_language,
+    project_sandbox_degrade_summary,
 )
 from .verifiers import VerifierPack, verifier_pack_for
 
@@ -289,8 +290,8 @@ class EvaluationPipeline:
                     )
                 ),
             }
-            if sandbox_degrade_reason in _PROJECT_SANDBOX_DEGRADE_SUMMARIES:
-                degrade_summary = _PROJECT_SANDBOX_DEGRADE_SUMMARIES[sandbox_degrade_reason]
+            degrade_summary = project_sandbox_degrade_summary(sandbox_degrade_reason)
+            if degrade_summary is not None:
                 checks.append(
                     CheckResult(
                         name="project-sandbox-scope",

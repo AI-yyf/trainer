@@ -19,7 +19,8 @@ import type {
   RemoteSnapshotOptions,
   RemoteSnapshotResult,
 } from '../../shared/src/remoteProtocol';
-import { createVerificationSessionManager } from './verificationSessions';
+import { createVerificationSessionManager } from './verificationSessions'; import { wrapLinuxBwrapVerification } from './linuxBwrapSandbox';
+const COMPANION_VERSION: string = (() => { try { return String((require('../../../package.json') as { version?: string }).version || '1.6.7'); } catch { return '1.6.7'; } })();
 
 const MAX_READ_BYTES = 1_000_000;
 const MAX_SEARCH_RESULTS = 200;
@@ -58,12 +59,9 @@ function spawnVerificationProcess(
   cwd: string | undefined,
 ) {
   const detached = process.platform !== 'win32';
-  const child = spawn(spec.executable, spec.args, {
-    cwd,
-    env: spec.env ? { ...process.env, ...spec.env } : process.env,
-    shell: false,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    detached,
+  const wrapped = wrapLinuxBwrapVerification(spec.executable, spec.args, cwd);
+  const child = spawn(wrapped.executable, wrapped.args, {
+    cwd, env: spec.env ? { ...process.env, ...spec.env } : process.env, shell: false, stdio: ['ignore', 'pipe', 'pipe'], detached,
   });
   const stdoutChunks: Array<(chunk: string) => void> = [];
   const stderrChunks: Array<(chunk: string) => void> = [];
@@ -143,7 +141,7 @@ function describeCapabilities(): RemoteCompanionCapabilities {
   const folders = vscode.workspace.workspaceFolders ?? [];
   const folder = folders[0];
   return {
-    protocol_version: 2,
+    protocol_version: 2, companion_version: COMPANION_VERSION,
     available: Boolean(folder),
     workspace_uri: folder?.uri.toString(),
     workspace_uris: folders.map((item) => item.uri.toString()),

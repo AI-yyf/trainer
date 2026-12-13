@@ -339,9 +339,8 @@ export async function launchBrowserCaptureCommand(
   }
 
   const doneMessage = copy('launchBrowserDone', { browser: selected.label });
-  context.outputChannel.appendLine(
-    `[browser-capture] launched ${selected.label} with --load-extension=${installed.targetDir} (profile=${profileDir}, handshakeSeeded=${Boolean(seed)})`,
-  );
+  const chrome137Hint = selected.id === 'chrome' ? ' (Note: Chrome 137+ disables --load-extension; if not loaded, drag the .zip onto chrome://extensions or use Microsoft Edge Add-ons.)' : '';
+  context.outputChannel.appendLine(`[browser-capture] launched ${selected.label} with --load-extension=${installed.targetDir} (profile=${profileDir}, handshakeSeeded=${Boolean(seed)})${chrome137Hint}`);
   void vscode.window.showInformationMessage(doneMessage);
   return {
     ok: true,

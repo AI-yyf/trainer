@@ -65,6 +65,7 @@ export type WorkspaceCapabilities = {
   companionAvailable?: boolean;
   /** Companion protocol version; undefined when the companion is absent. */
   protocolVersion?: number;
+  companionVersion?: string;
 };
 
 export type WorkspaceFileStat = RemoteFileStat;
@@ -155,6 +156,7 @@ export function companionCapabilitiesToWorkspaceCapabilities(
     remoteName: capabilities.remote_name,
     companionAvailable: capabilities.available,
     protocolVersion: capabilities.protocol_version,
+    ...(capabilities.companion_version ? { companionVersion: capabilities.companion_version } : {}),
   };
 }
 

@@ -101,7 +101,7 @@ const SEED_PLAN = `
 import json, sys
 from pathlib import Path
 from app.core.models import LearningPlan, PlanStage
-from app.db.repository import TrainerRepository
+from app.features.repository import TrainerRepository
 repository = TrainerRepository(Path(sys.argv[1]))
 plan = LearningPlan(
     id=sys.argv[3],
@@ -119,7 +119,7 @@ print(json.dumps({"revision": repository.get_plan_revision(sys.argv[2], plan.id)
 const SEED_MASTERY = `
 import json, sys
 from pathlib import Path
-from app.db.repository import TrainerRepository
+from app.features.repository import TrainerRepository
 from app.features.learning.memory.service import StructuredMemoryService
 repository = TrainerRepository(Path(sys.argv[1]))
 entry = repository.load_structured_memory_entry(sys.argv[2])
@@ -137,7 +137,7 @@ print(json.dumps({"score": service._mastery[sys.argv[3]].score}))
 const READ_TRUTH = `
 import json, sys
 from pathlib import Path
-from app.db.repository import TrainerRepository
+from app.features.repository import TrainerRepository
 repository = TrainerRepository(Path(sys.argv[1]))
 entry = repository.load_structured_memory_entry(sys.argv[2])
 plan_record = repository.get_plan_by_id(sys.argv[3])

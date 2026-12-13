@@ -56,6 +56,23 @@ _PROJECT_SANDBOX_DEGRADE_SUMMARIES: dict[str, str] = {
     ),
 }
 
+
+def project_sandbox_degrade_summary(reason: str | None) -> str | None:
+    """Return a current-threshold diagnostic summary for sandbox degradation."""
+    if reason == "file_count_limit_exceeded":
+        return (
+            f"Project exceeds the full-sandbox copy cap ({_PROJECT_COPY_MAX_FILES} files); "
+            "evaluation degraded to an isolated single-file sandbox (cross-file imports and project tests were skipped)."
+        )
+    if reason == "byte_limit_exceeded":
+        return (
+            f"Project exceeds the full-sandbox copy cap ({_PROJECT_COPY_MAX_BYTES // (1024 * 1024)} MiB); "
+            "evaluation degraded to an isolated single-file sandbox (cross-file imports and project tests were skipped)."
+        )
+    if reason in _PROJECT_SANDBOX_DEGRADE_SUMMARIES:
+        return _PROJECT_SANDBOX_DEGRADE_SUMMARIES[reason]
+    return None
+
 def _copy_project_to_sandbox_with_reason(project_root: Path, sandbox: Path) -> tuple[bool, str | None]:
     """Copy a bounded, symlink-free project tree and return any degrade reason."""
     if not project_root.is_dir():

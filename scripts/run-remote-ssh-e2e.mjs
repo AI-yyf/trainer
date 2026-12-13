@@ -13,9 +13,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import Module from "node:module";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "..");
 
 const PORT = Number(process.env.TRAINER_REMOTE_SSH_PORT || 2222);
 const login = os.userInfo().username;
@@ -101,10 +106,179 @@ function waitForPort(port, timeoutMs = 10_000) {
   });
 }
 
+async function runCompiledCompanionLayer0() {
+  console.log("== Trainer remote-ssh E2E (Layer 0: compiled remote-extension + RemoteWorkspaceGateway) ==");
+  const companionEntry = path.join(repoRoot, "remote-extension", "dist", "remote-extension", "src", "extension.js");
+  const gatewayEntry = path.join(repoRoot, "extension", "dist", "extension", "src", "workspace", "remoteWorkspaceGateway.js");
+  if (!fs.existsSync(companionEntry) || !fs.existsSync(gatewayEntry)) {
+    throw new Error("Compiled remote-extension or extension dist artifacts missing; run `npm run build` first.");
+  }
+
+  const expectedVersion = JSON.parse(fs.readFileSync(path.join(repoRoot, "extension", "package.json"), "utf8")).version;
+  const layer0Dir = path.join(tempRoot, "companion-workspace");
+  fs.mkdirSync(layer0Dir, { recursive: true });
+  const encodedFile = path.join(layer0Dir, "notes#1%demo.js");
+  fs.writeFileSync(encodedFile, "export const answer = 42;\n", "utf8");
+
+  const makeUri = (fsPath) => {
+    const normalized = fsPath.replace(/\\/g, "/");
+    const encodedPath = normalized.split("/").map((seg) => encodeURIComponent(seg)).join("/");
+    return {
+      scheme: "file",
+      authority: "",
+      path: normalized,
+      fsPath,
+      query: "",
+      fragment: "",
+      toString: (skipEncoding = false) => (skipEncoding ? `file://${normalized}` : `file://${encodedPath}`),
+    };
+  };
+  const parseUri = (raw) => {
+    const text = String(raw || "");
+    if (text.startsWith("file://")) {
+      const body = text.slice("file://".length);
+      try {
+        return makeUri(decodeURIComponent(body));
+      } catch {
+        return makeUri(body);
+      }
+    }
+    return makeUri(text);
+  };
+
+  const registeredCommands = new Map();
+  const vscodeMock = {
+    env: { remoteName: "ssh-remote" },
+    FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
+    Uri: {
+      file: (p) => makeUri(p),
+      parse: (raw) => parseUri(raw),
+      joinPath: (base, ...segs) => makeUri(path.join(base.fsPath, ...segs)),
+    },
+    commands: {
+      registerCommand: (id, handler) => {
+        registeredCommands.set(id, handler);
+        return { dispose: () => registeredCommands.delete(id) };
+      },
+      executeCommand: async (id, ...args) => {
+        const fn = registeredCommands.get(id);
+        if (!fn) throw new Error(`Command not registered: ${id}`);
+        return fn(...args);
+      },
+    },
+    workspace: {
+      isTrusted: true,
+      workspaceFolders: [{ uri: makeUri(layer0Dir), name: "companion-workspace", index: 0 }],
+      fs: {
+        stat: async (u) => {
+          const st = await fs.promises.stat(u.fsPath);
+          return { type: st.isDirectory() ? 2 : 1, size: st.size, ctime: st.ctimeMs, mtime: st.mtimeMs };
+        },
+        readFile: async (u) => new Uint8Array(await fs.promises.readFile(u.fsPath)),
+        readDirectory: async (u) => {
+          const entries = await fs.promises.readdir(u.fsPath, { withFileTypes: true });
+          return entries.map((e) => [e.name, e.isDirectory() ? 2 : 1]);
+        },
+      },
+      findFiles: async () => [makeUri(encodedFile)],
+    },
+    languages: { getDiagnostics: () => [] },
+    window: { activeTextEditor: undefined },
+  };
+
+  const req = Module.createRequire(import.meta.url);
+  const origLoad = Module._load;
+  Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === "vscode") return vscodeMock;
+    return origLoad.call(this, request, parent, isMain);
+  };
+  let companionMod;
+  let gatewayMod;
+  try {
+    delete req.cache[req.resolve(companionEntry)];
+    delete req.cache[req.resolve(gatewayEntry)];
+    companionMod = req(companionEntry);
+    gatewayMod = req(gatewayEntry);
+  } finally {
+    Module._load = origLoad;
+  }
+
+  const subscriptions = [];
+  companionMod.activate({ subscriptions });
+  const gateway = new gatewayMod.RemoteWorkspaceGateway("ssh-remote");
+
+  try {
+    await stepAsync("Layer 0: RemoteWorkspaceGateway negotiates companion capabilities & synced version", async () => {
+      const caps = await gateway.capabilities();
+      if (!caps.companionAvailable || caps.protocolVersion !== 2 || !caps.verify) {
+        throw new Error(`Unexpected capabilities: ${JSON.stringify(caps)}`);
+      }
+      if (caps.companionVersion !== expectedVersion) {
+        throw new Error(`Expected companionVersion=${expectedVersion}, got ${caps.companionVersion}`);
+      }
+    });
+
+    await stepAsync("Layer 0: encoded #/% URI read & sha256 hash round-trip via companion", async () => {
+      const targetUri = makeUri(encodedFile);
+      const text = await gateway.readText(targetUri);
+      if (!text.includes("answer = 42")) {
+        throw new Error(`Unexpected file content: ${text}`);
+      }
+      const digest = await gateway.hashArtifact(targetUri);
+      const expectedHash = crypto.createHash("sha256").update("export const answer = 42;\n").digest("hex");
+      if (digest !== expectedHash) {
+        throw new Error(`Hash mismatch: ${digest} !== ${expectedHash}`);
+      }
+    });
+
+    await stepAsync("Layer 0: allowlisted read-only JS verification runs through companion", async () => {
+      const result = await gateway.runVerification({
+        executable: "node",
+        args: ["--check", encodedFile],
+        cwd: makeUri(layer0Dir).toString(),
+        timeout_ms: 15_000,
+      });
+      if (result.state !== "completed" || result.result !== "passed" || result.exit_code !== 0) {
+        throw new Error(`Expected passed node --check, got ${JSON.stringify(result)}`);
+      }
+    });
+
+    await stepAsync("Layer 0: non-allowlisted build runner (cargo build) is rejected by companion", async () => {
+      const response = await registeredCommands.get("trainer.remote.request")({
+        op: "verify_start",
+        spec: { executable: "cargo", args: ["build"], cwd: makeUri(layer0Dir).toString() },
+      });
+      if (response.ok) {
+        throw new Error("Expected cargo build to be denied by companion allowlist.");
+      }
+    });
+  } finally {
+    companionMod.deactivate();
+    for (const sub of subscriptions) sub.dispose?.();
+  }
+}
+
+async function stepAsync(name, fn) {
+  try {
+    const value = await fn();
+    completed.push(name);
+    console.log(`  ok  ${name}`);
+    return value;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    failures.push(`${name}: ${message}`);
+    console.error(`  ✖  ${name}: ${message}`);
+    return undefined;
+  }
+}
+
 async function main() {
+  await runCompiledCompanionLayer0();
+
   console.log("== Trainer remote-ssh E2E (§十 layer 1) ==");
   if (!platformSupportsSshd()) {
-    console.log("SKIP: sshd is unavailable on this platform (expected outside Linux CI).");
+    console.log("SKIP (Layer 1): sshd is unavailable on this platform (expected outside Linux CI).");
+    reportAndCleanup();
     return;
   }
 
