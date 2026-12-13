@@ -23,6 +23,7 @@ importScripts(
   'background/queueAndCapture.js',
   'background/pairingAndDiscovery.js',
   'background/autoSync.js',
+  'background/autoSyncStream.js',
   'background/pageAndCookies.js',
   'background/relayAndCommands.js'
 );
@@ -193,7 +194,7 @@ const MESSAGE_HANDLERS = {
   'trainer:reload-extension': async () => applyPendingExtensionUpdate(),
   'trainer:apply-update': async () => applyPendingExtensionUpdate(),
   'trainer:staged-update-hint': async (message) => handleStagedExtensionSignal(message),
-  'trainer:panel-activity': async () => ({ ok: true }),
+  'trainer:panel-activity': async (message, sender) => recordRuntimePanelActivity(message, sender),
   // Explicit user action: bind & deliver items queued while unpaired to the
   // currently active paired project so they never stay permanently trapped.
   'trainer:deliver-unscoped': async () => {
@@ -526,7 +527,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 async function ensureAlarm() {
   const existing = await chrome.alarms.get(FLUSH_ALARM);
-  if (!existing) {
+  if (!existing || existing.periodInMinutes !== FLUSH_PERIOD_MINUTES) {
     chrome.alarms.create(FLUSH_ALARM, {
       delayInMinutes: FLUSH_PERIOD_MINUTES,
       periodInMinutes: FLUSH_PERIOD_MINUTES

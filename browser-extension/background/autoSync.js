@@ -2,38 +2,39 @@
 
 /**
  * Real-time unconscious auto-sync controller for unpacked Trainer Capture installs.
- *
- * Bridges four signals into one safe-boundary reload state machine:
- *   1. True loaded bundle hash captured in `chrome.storage.session` (survives MV3
- *      SW idle restarts; automatically wiped by Chrome on `chrome.runtime.reload()`
- *      and browser restart so same-version hash updates never read overwritten disk
- *      markers or loop on stale storage).
- *   2. Live SSE watcher on `/browser/chat/events/stream` while paired & awake.
- *   3. `chrome.runtime.onConnect` UI port registry (`trainer-sidepanel`, `trainer-popup`)
- *      with activity state (`streaming`, `hasDraft`, `hidden`) — never closes a visible
- *      Side Panel/popup silently; reloads immediately once UI disconnects or goes hidden+idle.
- *   4. Throttled `chrome.windows.onFocusChanged` + 30s `chrome.alarms` fallbacks.
+ * Locks the loaded hash in `chrome.storage.session`, watches `/browser/chat/events/stream`
+ * SSE, tracks UI ports + `runtime.sendMessage` panel activity (180ms reload on port
+ * disconnect; 60s continuous hidden+idle window so tab switches never kill the Side Panel),
+ * and pairs with throttled window-focus + 30s alarm fallbacks.
  */
 
 const AUTO_SYNC_UI_PORT_NAMES = new Set(['trainer-sidepanel', 'trainer-popup']);
-const AUTO_SYNC_FOCUS_THROTTLE_MS = 8000;
 const AUTO_SYNC_DISCONNECT_GRACE_MS = 180;
-const AUTO_SYNC_SSE_BACKOFF_BASE_MS = 2000;
-const AUTO_SYNC_SSE_BACKOFF_MAX_MS = 30000;
+const AUTO_SYNC_HIDDEN_IDLE_MS = 60000;
+const AUTO_SYNC_RUNTIME_ACTIVITY_TTL_MS = 90000;
+const AUTO_SYNC_RUNTIME_STREAMING_TTL_MS = 300000;
 
 let loadedMarkerMemory = null;
-let bgEventStreamAbort = null;
-let bgEventStreamKey = '';
-let bgEventStreamReconnectTimer = null;
-let bgEventStreamBackoffMs = AUTO_SYNC_SSE_BACKOFF_BASE_MS;
 let deferredReloadTimer = null;
-let lastWindowFocusCheckAt = 0;
 let pendingUpdateNotice = null;
 const connectedUiPorts = new Map();
+const runtimePanelActivities = new Map();
+
+function hiddenIdleWindowMs() {
+  const override = typeof self !== 'undefined' ? Number(self.__TRAINER_AUTO_SYNC_HIDDEN_IDLE_MS) : NaN;
+  return Number.isFinite(override) && override > 0 ? override : AUTO_SYNC_HIDDEN_IDLE_MS;
+}
 
 function unrefIfPossible(timer) {
   if (timer && typeof timer.unref === 'function') timer.unref();
   return timer;
+}
+
+function clearDeferredReloadTimer() {
+  if (deferredReloadTimer !== null) {
+    clearTimeout(deferredReloadTimer);
+    deferredReloadTimer = null;
+  }
 }
 
 function hasSessionStorage() {
@@ -93,15 +94,57 @@ async function captureLoadedBundleMarker(options) {
   return normalized;
 }
 
-function hasVisibleOrBusyUiPort() {
+function pruneRuntimePanelActivities(now) {
+  for (const [key, state] of runtimePanelActivities.entries()) {
+    const ttl = state.streaming ? AUTO_SYNC_RUNTIME_STREAMING_TTL_MS : AUTO_SYNC_RUNTIME_ACTIVITY_TTL_MS;
+    if (now - state.updatedAt > ttl) runtimePanelActivities.delete(key);
+  }
+}
+
+function isActivityBlockingReload(state, now) {
+  if (!state.hidden || state.streaming || state.hasDraft) return true;
+  if (!state.hiddenSince) return true;
+  return now - state.hiddenSince < hiddenIdleWindowMs();
+}
+
+function remainingHiddenIdleMs(now) {
+  pruneRuntimePanelActivities(now);
+  let maxRemaining = 0;
+  let sawHiddenIdle = false;
+  for (const state of [...connectedUiPorts.values(), ...runtimePanelActivities.values()]) {
+    if (state.name === 'trainer-popup' || !state.hidden || state.streaming || state.hasDraft || !state.hiddenSince) {
+      return null;
+    }
+    sawHiddenIdle = true;
+    const rem = Math.max(0, hiddenIdleWindowMs() - (now - state.hiddenSince));
+    if (rem > maxRemaining) maxRemaining = rem;
+  }
+  return sawHiddenIdle ? maxRemaining : null;
+}
+
+function hasVisibleOrBusyUiPort(now = Date.now()) {
+  pruneRuntimePanelActivities(now);
   for (const state of connectedUiPorts.values()) {
-    if (!state.hidden || state.streaming || state.hasDraft) return true;
+    if (isActivityBlockingReload(state, now)) return true;
+  }
+  for (const state of runtimePanelActivities.values()) {
+    if (isActivityBlockingReload(state, now)) return true;
   }
   return false;
 }
 
-function hasHiddenIdleSidePanelOnly() {
-  return connectedUiPorts.size > 0 && !hasVisibleOrBusyUiPort();
+function hasHiddenIdleSidePanelOnly(now = Date.now()) {
+  pruneRuntimePanelActivities(now);
+  let sawPanel = false;
+  for (const state of connectedUiPorts.values()) {
+    if (state.name === 'trainer-popup' || isActivityBlockingReload(state, now)) return false;
+    sawPanel = true;
+  }
+  for (const state of runtimePanelActivities.values()) {
+    if (isActivityBlockingReload(state, now)) return false;
+    sawPanel = true;
+  }
+  return sawPanel;
 }
 
 function notifyUiPortsUpdateState(pending) {
@@ -120,13 +163,14 @@ function notifyUiPortsUpdateState(pending) {
       // Port already closed; onDisconnect cleans it up.
     }
   }
+  if (next) {
+    const waitMs = remainingHiddenIdleMs(Date.now());
+    if (waitMs !== null) scheduleDeferredUpdateCheck(Math.max(50, waitMs));
+  }
 }
 
 function scheduleDeferredUpdateCheck(delayMs) {
-  if (deferredReloadTimer !== null) {
-    clearTimeout(deferredReloadTimer);
-    deferredReloadTimer = null;
-  }
+  clearDeferredReloadTimer();
   if (!pendingUpdateNotice) return;
   deferredReloadTimer = unrefIfPossible(
     setTimeout(() => {
@@ -161,16 +205,54 @@ async function handleStagedExtensionSignal(signal) {
   return await maybeAutoReloadUnpackedExtension(merged, { deferIfUiOpen: true });
 }
 
+function applyActivitySnapshot(state, message, now) {
+  if (typeof message.streaming === 'boolean') state.streaming = message.streaming;
+  if (typeof message.hasDraft === 'boolean') state.hasDraft = message.hasDraft;
+  if (typeof message.hidden === 'boolean') state.hidden = message.hidden;
+  state.updatedAt = now;
+  if (!state.hidden || state.streaming || state.hasDraft) {
+    state.hiddenSince = 0;
+    clearDeferredReloadTimer();
+    return;
+  }
+  if (!state.hiddenSince) state.hiddenSince = now;
+  const waitMs = remainingHiddenIdleMs(now);
+  if (waitMs !== null) {
+    if (pendingUpdateNotice) scheduleDeferredUpdateCheck(Math.max(50, waitMs));
+    else void hydratePendingUpdateNotice().then((notice) => {
+      const latestWait = notice ? remainingHiddenIdleMs(Date.now()) : null;
+      if (latestWait !== null) scheduleDeferredUpdateCheck(Math.max(50, latestWait));
+    });
+  }
+}
+
 function updatePortActivity(port, message) {
   const existing = connectedUiPorts.get(port);
   if (!existing || !message || typeof message !== 'object') return;
-  if (typeof message.streaming === 'boolean') existing.streaming = message.streaming;
-  if (typeof message.hasDraft === 'boolean') existing.hasDraft = message.hasDraft;
-  if (typeof message.hidden === 'boolean') existing.hidden = message.hidden;
-  existing.updatedAt = Date.now();
-  if (pendingUpdateNotice && !hasVisibleOrBusyUiPort()) {
-    scheduleDeferredUpdateCheck(AUTO_SYNC_DISCONNECT_GRACE_MS);
-  }
+  applyActivitySnapshot(existing, message, Date.now());
+}
+
+function runtimeSenderKey(sender) {
+  return String(
+    sender?.documentId || sender?.url || (sender?.tab?.id !== undefined ? `tab:${sender.tab.id}` : 'sidepanel')
+  );
+}
+
+function recordRuntimePanelActivity(message, sender) {
+  if (!message || typeof message !== 'object') return { ok: false };
+  const key = runtimeSenderKey(sender);
+  const now = Date.now();
+  const existing = runtimePanelActivities.get(key) || {
+    name: 'trainer-sidepanel',
+    streaming: false,
+    hasDraft: false,
+    hidden: false,
+    hiddenSince: 0,
+    updatedAt: now
+  };
+  runtimePanelActivities.set(key, existing);
+  applyActivitySnapshot(existing, message, now);
+  return { ok: true };
 }
 
 async function hydratePendingUpdateNotice() {
@@ -198,12 +280,10 @@ function registerAutoSyncPort(port) {
     streaming: false,
     hasDraft: false,
     hidden: false,
+    hiddenSince: 0,
     updatedAt: Date.now()
   });
-  if (deferredReloadTimer !== null) {
-    clearTimeout(deferredReloadTimer);
-    deferredReloadTimer = null;
-  }
+  clearDeferredReloadTimer();
   const postNotice = (notice) => {
     if (!notice || !connectedUiPorts.has(port)) return;
     try {
@@ -224,6 +304,7 @@ function registerAutoSyncPort(port) {
   });
   port.onDisconnect?.addListener(() => {
     connectedUiPorts.delete(port);
+    if (port.sender) runtimePanelActivities.delete(runtimeSenderKey(port.sender));
     if (!hasVisibleOrBusyUiPort()) {
       void hydratePendingUpdateNotice().then((notice) => {
         if (notice && !hasVisibleOrBusyUiPort()) scheduleDeferredUpdateCheck(AUTO_SYNC_DISCONNECT_GRACE_MS);
@@ -252,138 +333,4 @@ async function applyPendingExtensionUpdate() {
     reason: (result && result.reason) || '',
     targetVersion: (result && result.targetVersion) || ''
   };
-}
-
-function stopBackgroundEventStream() {
-  if (bgEventStreamReconnectTimer !== null) {
-    clearTimeout(bgEventStreamReconnectTimer);
-    bgEventStreamReconnectTimer = null;
-  }
-  if (bgEventStreamAbort) {
-    const controller = bgEventStreamAbort;
-    bgEventStreamAbort = null;
-    try {
-      controller.abort();
-    } catch (_error) {
-      // Ignore abort errors.
-    }
-  }
-  bgEventStreamKey = '';
-}
-
-function scheduleBackgroundEventStreamReconnect(expectedKey) {
-  if (bgEventStreamReconnectTimer !== null || !expectedKey) return;
-  const delay = bgEventStreamBackoffMs;
-  bgEventStreamBackoffMs = Math.min(bgEventStreamBackoffMs * 2, AUTO_SYNC_SSE_BACKOFF_MAX_MS);
-  bgEventStreamReconnectTimer = unrefIfPossible(
-    setTimeout(() => {
-      bgEventStreamReconnectTimer = null;
-      void ensureBackgroundEventStream();
-    }, delay)
-  );
-}
-
-function parseSseDataPayload(frameText) {
-  const dataLines = [];
-  for (const rawLine of String(frameText || '').split(/\r?\n/)) {
-    if (rawLine.startsWith('data:')) dataLines.push(rawLine.slice(5).trimStart());
-  }
-  if (!dataLines.length) return null;
-  try {
-    const parsed = JSON.parse(dataLines.join('\n'));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (_error) {
-    return null;
-  }
-}
-
-async function consumeBackgroundSseFrame(frameText) {
-  const payload = parseSseDataPayload(frameText);
-  if (!payload || (payload.type !== 'snapshot' && payload.kind !== 'staged_extension_updated')) return;
-  const stagedVersion = String(payload.staged_extension_version || '').trim();
-  const stagedHash = String(payload.staged_extension_hash || '').trim();
-  if (stagedVersion || stagedHash) {
-    await handleStagedExtensionSignal({
-      stagedExtensionVersion: stagedVersion,
-      stagedExtensionHash: stagedHash
-    });
-  }
-}
-
-async function ensureBackgroundEventStream(options) {
-  if (
-    autoReloadInFlight ||
-    typeof fetch !== 'function' ||
-    typeof AbortController !== 'function' ||
-    typeof TextDecoder !== 'function' ||
-    typeof chrome === 'undefined' ||
-    !chrome.runtime?.onConnect
-  ) {
-    return;
-  }
-  const auth = await TrainerCapture.loadAuth();
-  if (!auth.baseUrl || !auth.credential) {
-    stopBackgroundEventStream();
-    return;
-  }
-  const key = `${auth.baseUrl}|${auth.workspaceId}|${auth.credential}`;
-  if (!(options && options.forceRestart) && bgEventStreamAbort && bgEventStreamKey === key) return;
-  stopBackgroundEventStream();
-  const controller = new AbortController();
-  bgEventStreamAbort = controller;
-  bgEventStreamKey = key;
-
-  void (async () => {
-    let shouldReconnect = false;
-    try {
-      const response = await fetch(`${auth.baseUrl}${TrainerCapture.API.chatEventsStream}`, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${auth.credential}`, Accept: 'text/event-stream' },
-        cache: 'no-store',
-        signal: controller.signal
-      });
-      if (!response || response.status === 401 || response.status === 403 || response.status === 404) return;
-      if (!response.ok || !response.body || typeof response.body.getReader !== 'function') {
-        shouldReconnect = response.status >= 500;
-        return;
-      }
-      bgEventStreamBackoffMs = AUTO_SYNC_SSE_BACKOFF_BASE_MS;
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      while (!controller.signal.aborted) {
-        const { done, value } = await reader.read();
-        if (done) {
-          shouldReconnect = !controller.signal.aborted;
-          break;
-        }
-        buffer += decoder.decode(value, { stream: true });
-        let boundary = buffer.search(/\r?\n\r?\n/);
-        while (boundary !== -1) {
-          const frame = buffer.slice(0, boundary);
-          const sepLen = buffer.slice(boundary).startsWith('\r\n\r\n') ? 4 : 2;
-          buffer = buffer.slice(boundary + sepLen);
-          await consumeBackgroundSseFrame(frame);
-          boundary = buffer.search(/\r?\n\r?\n/);
-        }
-      }
-    } catch (_error) {
-      shouldReconnect = !controller.signal.aborted;
-    } finally {
-      if (bgEventStreamAbort === controller) {
-        bgEventStreamAbort = null;
-        bgEventStreamKey = '';
-        if (shouldReconnect && !controller.signal.aborted) scheduleBackgroundEventStreamReconnect(key);
-      }
-    }
-  })();
-}
-
-function handleBrowserWindowFocused(windowId) {
-  if (typeof chrome !== 'undefined' && chrome.windows && windowId === chrome.windows.WINDOW_ID_NONE) return;
-  const now = Date.now();
-  if (now - lastWindowFocusCheckAt < AUTO_SYNC_FOCUS_THROTTLE_MS) return;
-  lastWindowFocusCheckAt = now;
-  void ensureBackgroundEventStream();
-  void pollStagedExtensionUpdate();
 }

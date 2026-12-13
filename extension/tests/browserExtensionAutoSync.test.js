@@ -99,6 +99,8 @@ function loadAutoSyncWorker({
   installType = 'development',
   getDiskBundleMarker = () => ({ version: manifestVersion, contentHash: 'hash-old' }),
   openContexts = [],
+  existingAlarm = undefined,
+  hiddenIdleMs = undefined,
   respond = () => undefined,
   onReload = () => undefined,
 } = {}) {
@@ -106,6 +108,7 @@ function loadAutoSyncWorker({
   const sharedSource = fs.readFileSync(path.join(EXTENSION_ROOT, 'shared.js'), 'utf8');
   const listeners = {};
   const reloadCalls = [];
+  const createdAlarms = [];
   let activeContexts = openContexts;
 
   const chrome = {
@@ -156,7 +159,12 @@ function loadAutoSyncWorker({
     sidePanel: { open: async () => undefined, setOptions: async () => undefined, setPanelBehavior: async () => undefined },
     tabs: { query: async () => [], get: async () => undefined },
     notifications: { create: async () => 'n', onClicked: { addListener() {} } },
-    alarms: { get: async () => undefined, create() {}, clear: async () => true, onAlarm: { addListener: (fn) => { listeners.alarm = fn; } } },
+    alarms: {
+      get: async () => existingAlarm,
+      create: (name, info) => { createdAlarms.push({ name, info }); },
+      clear: async () => true,
+      onAlarm: { addListener: (fn) => { listeners.alarm = fn; } },
+    },
     action: { setBadgeText: async () => undefined, setBadgeBackgroundColor: async () => undefined },
   };
 
@@ -214,11 +222,14 @@ function loadAutoSyncWorker({
     },
   });
   vm.runInContext('self = globalThis;', context, { filename: 'self.js' });
+  if (typeof hiddenIdleMs === 'number') {
+    context.__TRAINER_AUTO_SYNC_HIDDEN_IDLE_MS = hiddenIdleMs;
+  }
   vm.runInContext(backgroundSource, context, { filename: 'background.js' });
 
-  const send = (message) =>
+  const send = (message, sender = {}) =>
     new Promise((resolve, reject) => {
-      listeners.message(message, {}, resolve);
+      listeners.message(message, sender, resolve);
       setTimeout(() => reject(new Error(`Timed out waiting for ${message.type}`)), 4000);
     });
   const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -228,6 +239,7 @@ function loadAutoSyncWorker({
     storage,
     session,
     reloadCalls,
+    createdAlarms,
     connectPort: (port) => listeners.connect?.(port),
     triggerAlarm: (name) => listeners.alarm?.({ name }),
     triggerFocus: (windowId) => listeners.focusChanged?.(windowId),
@@ -522,7 +534,7 @@ test('evaluateUnpackedAutoReload enforces rapid-attempt cooldown against oscilla
   assert.equal(decision.reason, 'cooldown');
 });
 
-test('store installs never auto-reload, while unpacked hidden+idle sidepanel reloads on trainer:staged-update-hint', async () => {
+test('store installs never auto-reload; brief tab-switch never kills an open Side Panel while sustained hidden+idle reloads cleanly', async () => {
   const storeSse = createSseStream([
     `event: snapshot\ndata: ${JSON.stringify({ type: 'snapshot', workspace_id: 'ws-store', staged_extension_version: '1.6.8', staged_extension_hash: 'hash-new' })}\n\n`,
   ]);
@@ -542,7 +554,8 @@ test('store installs never auto-reload, while unpacked hidden+idle sidepanel rel
   assert.equal(storeWorker.reloadCalls.length, 0, 'store installs must never call chrome.runtime.reload()');
   storeSse.close();
 
-  const devWorker = loadAutoSyncWorker({
+  // Default 60s hidden-idle window: switching tabs briefly must NEVER close the open Side Panel!
+  const briefTabSwitchWorker = loadAutoSyncWorker({
     installType: 'development',
     storage: {
       [AUTH_KEYS.baseUrl]: 'http://127.0.0.1:8765',
@@ -551,16 +564,84 @@ test('store installs never auto-reload, while unpacked hidden+idle sidepanel rel
     },
     session: {},
     manifestVersion: '1.6.7',
+    openContexts: [{ contextType: 'SIDE_PANEL' }],
     getDiskBundleMarker: () => ({ version: '1.6.7', contentHash: 'hash-old' }),
     respond: () => undefined,
   });
-  await devWorker.settle();
+  await briefTabSwitchWorker.settle();
+  const briefPort = createFakePort('trainer-sidepanel');
+  briefTabSwitchWorker.connectPort(briefPort);
+  briefPort.emitMessage({ type: 'trainer:panel-activity', streaming: false, hasDraft: false, hidden: true });
+  briefPort.emitMessage({ type: 'trainer:staged-update-hint', stagedExtensionVersion: '1.6.8', stagedExtensionHash: 'hash-new' });
+  await briefTabSwitchWorker.settle(320);
+  assert.equal(briefTabSwitchWorker.reloadCalls.length, 0, 'a brief tab-switch must NOT reload and close an open Side Panel');
+
+  // Sustained continuous hidden+idle past full threshold reloads cleanly (and returning visible cancels it).
+  const sustainedWorker = loadAutoSyncWorker({
+    installType: 'development',
+    hiddenIdleMs: 140,
+    storage: {
+      [AUTH_KEYS.baseUrl]: 'http://127.0.0.1:8765',
+      [AUTH_KEYS.credential]: 'tok-dev',
+      [AUTH_KEYS.workspaceId]: 'ws-dev',
+    },
+    session: {},
+    manifestVersion: '1.6.7',
+    openContexts: [{ contextType: 'SIDE_PANEL' }],
+    getDiskBundleMarker: () => ({ version: '1.6.7', contentHash: 'hash-old' }),
+    respond: () => undefined,
+  });
+  await sustainedWorker.settle();
   const panelPort = createFakePort('trainer-sidepanel');
-  devWorker.connectPort(panelPort);
-  panelPort.emitMessage({ type: 'trainer:panel-activity', streaming: false, hasDraft: false, hidden: true });
+  sustainedWorker.connectPort(panelPort);
   panelPort.emitMessage({ type: 'trainer:staged-update-hint', stagedExtensionVersion: '1.6.8', stagedExtensionHash: 'hash-new' });
-  await devWorker.settle(260);
-  assert.equal(devWorker.reloadCalls.length, 1, 'hidden+idle sidepanel must allow immediate silent reload on update hint');
+  panelPort.emitMessage({ type: 'trainer:panel-activity', streaming: false, hasDraft: false, hidden: true });
+  await sustainedWorker.settle(60);
+  // Returning to the tab before the threshold cancels the pending hidden-idle reload.
+  panelPort.emitMessage({ type: 'trainer:panel-activity', streaming: false, hasDraft: false, hidden: false });
+  await sustainedWorker.settle(180);
+  assert.equal(sustainedWorker.reloadCalls.length, 0, 'returning to visible before threshold must cancel deferred reload');
+
+  // Staying hidden+idle continuously past the threshold completes silent reload.
+  panelPort.emitMessage({ type: 'trainer:panel-activity', streaming: false, hasDraft: false, hidden: true });
+  await sustainedWorker.settle(230);
+  assert.equal(sustainedWorker.reloadCalls.length, 1, 'sustained continuous hidden+idle past full window must reload cleanly');
+});
+
+test('runtime.sendMessage trainer:panel-activity blocks auto-reload identically to port path, and ensureAlarm refreshes upgraded period', async () => {
+  const worker = loadAutoSyncWorker({
+    installType: 'development',
+    hiddenIdleMs: 120,
+    existingAlarm: { name: 'trainer-capture-flush', periodInMinutes: 1 },
+    storage: {
+      [AUTH_KEYS.baseUrl]: 'http://127.0.0.1:8765',
+      [AUTH_KEYS.credential]: 'tok-msg-activity',
+      [AUTH_KEYS.workspaceId]: 'ws-msg',
+    },
+    session: {},
+    manifestVersion: '1.6.7',
+    getDiskBundleMarker: () => ({ version: '1.6.7', contentHash: 'hash-old' }),
+    respond: () => undefined,
+  });
+  await worker.settle();
+  assert.ok(
+    worker.createdAlarms.some((a) => a.name === 'trainer-capture-flush' && a.info.periodInMinutes === 0.5),
+    'ensureAlarm must refresh legacy 1-minute alarm to 0.5 minutes on upgrade',
+  );
+
+  // Send streaming/draft activity via runtime.sendMessage (without connecting a port).
+  const sender = { documentId: 'doc-panel-1', url: 'chrome-extension://trainer-sync-test/sidepanel/sidepanel.html' };
+  const ack = await worker.send({ type: 'trainer:panel-activity', streaming: true, hasDraft: true, hidden: false }, sender);
+  assert.equal(ack.ok, true);
+
+  await worker.send({ type: 'trainer:staged-update-hint', stagedExtensionVersion: '1.6.8', stagedExtensionHash: 'hash-new' }, sender);
+  await worker.settle(220);
+  assert.equal(worker.reloadCalls.length, 0, 'runtime.sendMessage streaming/draft activity must block reload');
+
+  // Once sender transitions to continuous hidden+idle past threshold, deferred reload fires cleanly.
+  await worker.send({ type: 'trainer:panel-activity', streaming: false, hasDraft: false, hidden: true }, sender);
+  await worker.settle(220);
+  assert.equal(worker.reloadCalls.length, 1, 'clearing runtime.sendMessage activity past hidden-idle window must allow reload');
 });
 
 test('windows.onFocusChanged triggers throttled update check and ignores WINDOW_ID_NONE', async () => {
