@@ -65,14 +65,16 @@ class MemoryServiceStructured(MemoryServiceIdentity):
         if not callable(get_rev):
             return
         db_rev = get_rev(workspace_id)
-        if not isinstance(db_rev, int):
+        if db_rev is not None and not isinstance(db_rev, int):
             return
-        if db_rev <= self._structured_revisions.get(workspace_id, 0):
+        effective_rev = db_rev if isinstance(db_rev, int) else 0
+        if effective_rev == self._structured_revisions.get(workspace_id, 0):
             return
         entry = self.repository.load_structured_memory_entry(workspace_id)
         if entry is None:
-            return
-        payload, revision = entry
+            payload, revision = {}, 0
+        else:
+            payload, revision = entry
         self._reload_structured_in_place(existing, payload)
         self._structured_revisions[workspace_id] = revision
         self._structured_baselines[workspace_id] = deepcopy(payload)

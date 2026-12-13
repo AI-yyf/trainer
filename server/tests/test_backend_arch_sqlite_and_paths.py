@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from app.api.domains.state import scoped_turn_memory_cache, turn_memory_snapshot
 from app.core.config import AppSettings
@@ -61,6 +63,12 @@ def test_multi_window_sqlite_memory_and_probe_token_parity(tmp_path: Path) -> No
         assert tok_1 == tok_2
         snap_after = mem_a.snapshot("ws-mw")
         assert snap_after.workspace["active_focus"] == "updated-by-window-b"
+
+        # Resetting/deleting structured memory externally (revision drops to 0) reloads cleanly.
+        with repo_b.connect(immediate=True) as conn:
+            conn.execute("DELETE FROM structured_memory WHERE workspace_id = ?", ("ws-mw",))
+        snap_reset = mem_a.snapshot("ws-mw")
+        assert not snap_reset.workspace.get("active_focus")
 
         # Closing releases the probe and re-probing gets a strictly newer epoch.
         repo_a.close()
@@ -233,3 +241,62 @@ def test_workspace_path_normalization_symlinks_and_windows_case(tmp_path: Path) 
         assert repo.resolve_context_id("c:/users/alice/winproj/") == "ctx-win"
     finally:
         repo.close()
+
+
+def test_concurrent_admission_mode_race_never_poisons_none_or_raises_keyerror(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    app = create_app(_make_settings(tmp_path))
+    rt = app.state.runtime
+    try:
+        # Part A: deterministic TOCTOU stale-None write-back race.
+        reader_loaded_none = threading.Event()
+        writer_committed = threading.Event()
+        orig_load = rt.repository.load_workspace_admission_mode
+
+        def _paused_load(ws_id: str) -> str | None:
+            result = orig_load(ws_id)
+            if ws_id == "ws-race-none" and result is None and not reader_loaded_none.is_set():
+                reader_loaded_none.set()
+                assert writer_committed.wait(timeout=5.0)
+            return result
+
+        monkeypatch.setattr(rt.repository, "load_workspace_admission_mode", _paused_load)
+        reader_result: list[str | None] = []
+
+        def _reader() -> None:
+            reader_result.append(rt.get_workspace_admission_mode("ws-race-none"))
+
+        t = threading.Thread(target=_reader)
+        t.start()
+        assert reader_loaded_none.wait(timeout=5.0)
+        rt.set_workspace_admission_mode("ws-race-none", "browse")
+        writer_committed.set()
+        t.join(timeout=5.0)
+        assert not t.is_alive()
+        assert reader_result == [None]
+        monkeypatch.setattr(rt.repository, "load_workspace_admission_mode", orig_load)
+        # Stale None from Thread A must NOT have poisoned the cache.
+        assert rt.get_workspace_admission_mode("ws-race-none") == "browse"
+
+        # Part B: concurrent reader/writer stress must never raise KeyError.
+        errors: list[BaseException] = []
+
+        def _stress(worker_id: int) -> None:
+            try:
+                for step in range(40):
+                    ws = f"ws-stress-{step % 4}"
+                    if worker_id % 2 == 0:
+                        rt.set_workspace_admission_mode(ws, "browse" if step % 2 == 0 else "managed")
+                    else:
+                        mode = rt.get_workspace_admission_mode(ws)
+                        assert mode in (None, "browse", "managed", "ignored")
+            except BaseException as exc:  # pragma: no cover - regression assertion
+                errors.append(exc)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(_stress, range(8)))
+        assert errors == []
+    finally:
+        rt.resource_service.close()
+        rt.repository.close()

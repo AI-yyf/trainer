@@ -403,47 +403,50 @@ class TrainerRuntime:
     _held_session_locks_guard: Lock = field(
         default_factory=Lock, init=False, repr=False, compare=False
     )
-    _workspace_admission_modes: dict[str, str | None] = field(
-        default_factory=dict, init=False, repr=False, compare=False
-    )
-    _workspace_admission_modes_token: tuple[int, int, int] | None = field(
-        default=None, init=False, repr=False, compare=False
-    )
+    _workspace_admission_modes: dict[str, str | None] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _workspace_admission_state: tuple[int, tuple[int, int, int] | None] = field(default=(0, None), init=False, repr=False, compare=False)
+    _workspace_admission_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
 
     def set_workspace_admission_mode(self, workspace_id: str, mode: str) -> None:
-        normalized_ws = str(workspace_id or "").strip()
-        normalized_mode = str(mode or "").strip().lower()
+        normalized_ws, normalized_mode = str(workspace_id or "").strip(), str(mode or "").strip().lower()
         if not normalized_ws or normalized_mode not in {"managed", "browse", "ignored"}:
             return
         canonical = self.repository.resolve_context_id(normalized_ws) or normalized_ws
-        # Persist to SQLite first, then clear cached aliases (including prior None misses).
+        # Persist to SQLite first, then invalidate under lock so concurrent writes stay linearizable.
         self.repository.save_workspace_admission_mode(normalized_ws, normalized_mode)
         if canonical != normalized_ws:
             self.repository.save_workspace_admission_mode(canonical, normalized_mode)
-        self._workspace_admission_modes.clear()
-        self._workspace_admission_modes[normalized_ws] = normalized_mode
-        self._workspace_admission_modes[canonical] = normalized_mode
-        self._workspace_admission_modes_token = sqlite_state_token(self.repository)
+        with self._workspace_admission_lock:
+            epoch, _ = self._workspace_admission_state
+            self._workspace_admission_modes.clear()
+            self._workspace_admission_state = (epoch + 1, sqlite_state_token(self.repository))
 
     def get_workspace_admission_mode(self, workspace_id: str) -> str | None:
         normalized_ws = str(workspace_id or "").strip()
         if not normalized_ws:
             return None
-        db_token = sqlite_state_token(self.repository)
-        if self._workspace_admission_modes_token != db_token:
-            self._workspace_admission_modes.clear()
-            self._workspace_admission_modes_token = db_token
-        if normalized_ws in self._workspace_admission_modes:
-            return self._workspace_admission_modes[normalized_ws]
+        with self._workspace_admission_lock:
+            epoch, cached_token = self._workspace_admission_state
+            db_token = sqlite_state_token(self.repository)
+            if cached_token != db_token:
+                self._workspace_admission_modes.clear()
+                self._workspace_admission_state = (epoch, db_token)
+            if normalized_ws in self._workspace_admission_modes:
+                return self._workspace_admission_modes[normalized_ws]
+            state_snapshot = (epoch, db_token)
         canonical = self.repository.resolve_context_id(normalized_ws) or normalized_ws
+        stored, matched = None, normalized_ws
         for candidate in dict.fromkeys((normalized_ws, canonical)):
-            stored = self.repository.load_workspace_admission_mode(candidate)
-            if stored is not None:
+            value = self.repository.load_workspace_admission_mode(candidate)
+            if value is not None:
+                stored, matched = value, candidate
+                break
+        with self._workspace_admission_lock:
+            if self._workspace_admission_state == state_snapshot and sqlite_state_token(self.repository) == db_token:
                 self._cache_workspace_admission_mode(normalized_ws, stored)
-                self._cache_workspace_admission_mode(candidate, stored)
-                return stored
-        self._cache_workspace_admission_mode(normalized_ws, None)
-        return None
+                if stored is not None and matched != normalized_ws:
+                    self._cache_workspace_admission_mode(matched, stored)
+        return stored
 
     def _cache_workspace_admission_mode(self, workspace_id: str, mode: str | None) -> None:
         """Memoize one bounded lookup; SQLite remains the authoritative source."""
