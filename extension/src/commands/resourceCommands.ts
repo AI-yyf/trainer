@@ -7,6 +7,7 @@ import { getRuntimeWorkspaceId, withWorkspaceQuery } from "./workspaceContext";
 import { isComposerLanguage } from "../../../shared/src/types";
 import { hostCommandCopy } from "./hostCommandCopy";
 import { sidecarStatusMessage } from "../core/sidecarStatusCopy";
+import { v1Post } from "../core/v1Contract";
 import { resourceMutationAdmissionBlock, resourceResponseLanguage, RESOURCE_CAPTURE_TIMEOUT_MS, RESOURCE_INDEX_TIMEOUT_MS, libraryFailure, errorSidecarDetail, refreshResourceLearningState, buildResourceIndexMessage, asRecord, asString, asStringArray } from "./resources/shared";
 import { isResourceCapturePayloadRecord } from "./resources/importAndExport";
 
@@ -170,7 +171,7 @@ export async function organizeResourceCommand(
 
   const tags = asStringArray(request.tags)?.map((tag) => tag.trim()).filter(Boolean);
   try {
-    const organized = await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/resources/organize', {
+    const organized = await v1Post<unknown>(context.sidecarClient, status.port, '/v1/library/resources/organize', {
       session_id: context.getSessionId(),
       workspace_id: getRuntimeWorkspaceId(context) || asString(request.workspace_id)?.trim() || undefined,
       resource_id: resourceId,
@@ -336,7 +337,8 @@ export async function cancelResourceOrganizationCommand(
   try {
     const status = await context.sidecarManager.ensureRunning();
     if (status.lifecycle === 'ready' && status.port) {
-      await context.sidecarClient.postJson(
+      await v1Post(
+        context.sidecarClient,
         status.port,
         '/v1/library/organization/cancel',
         {

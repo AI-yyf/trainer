@@ -39,7 +39,7 @@ def configure_sqlite_connection(
     *,
     busy_timeout_ms: int = DEFAULT_SQLITE_BUSY_TIMEOUT_MS,
     wal_mode: bool = True,
-    foreign_keys: bool = False,
+    foreign_keys: bool = True,
 ) -> sqlite3.Connection:
     """Apply standard row_factory, busy_timeout, WAL, and FK pragmas to a SQLite connection."""
     connection.row_factory = sqlite3.Row
@@ -65,7 +65,7 @@ def open_sqlite_connection(
     timeout: float = DEFAULT_SQLITE_TIMEOUT_SECONDS,
     busy_timeout_ms: int = DEFAULT_SQLITE_BUSY_TIMEOUT_MS,
     wal_mode: bool = True,
-    foreign_keys: bool = False,
+    foreign_keys: bool = True,
     check_same_thread: bool = True,
     isolation_level: Literal["DEFERRED", "EXCLUSIVE", "IMMEDIATE"] | None = "DEFERRED",
 ) -> sqlite3.Connection:
@@ -136,17 +136,13 @@ def managed_sqlite_connection(
     timeout: float = DEFAULT_SQLITE_TIMEOUT_SECONDS,
     busy_timeout_ms: int = DEFAULT_SQLITE_BUSY_TIMEOUT_MS,
     wal_mode: bool = True,
-    foreign_keys: bool = False,
+    foreign_keys: bool = True,
     check_same_thread: bool = True,
 ) -> Iterator[sqlite3.Connection]:
     """Yield a configured SQLite connection, commit on success, rollback on error, and close."""
     connection = open_sqlite_connection(
-        database_path,
-        timeout=timeout,
-        busy_timeout_ms=busy_timeout_ms,
-        wal_mode=wal_mode,
-        foreign_keys=foreign_keys,
-        check_same_thread=check_same_thread,
+        database_path, timeout=timeout, busy_timeout_ms=busy_timeout_ms,
+        wal_mode=wal_mode, foreign_keys=foreign_keys, check_same_thread=check_same_thread,
     )
     try:
         yield connection
@@ -157,7 +153,6 @@ def managed_sqlite_connection(
     finally:
         connection.close()
 
-
 @contextmanager
 def immediate_transaction(
     database_path: str | Path,
@@ -165,17 +160,13 @@ def immediate_transaction(
     timeout: float = DEFAULT_SQLITE_TIMEOUT_SECONDS,
     busy_timeout_ms: int = DEFAULT_SQLITE_BUSY_TIMEOUT_MS,
     wal_mode: bool = True,
-    foreign_keys: bool = False,
+    foreign_keys: bool = True,
     check_same_thread: bool = True,
 ) -> Iterator[sqlite3.Connection]:
     """Open a write-locked ``BEGIN IMMEDIATE`` transaction and deterministically close."""
     with managed_sqlite_connection(
-        database_path,
-        timeout=timeout,
-        busy_timeout_ms=busy_timeout_ms,
-        wal_mode=wal_mode,
-        foreign_keys=foreign_keys,
-        check_same_thread=check_same_thread,
+        database_path, timeout=timeout, busy_timeout_ms=busy_timeout_ms,
+        wal_mode=wal_mode, foreign_keys=foreign_keys, check_same_thread=check_same_thread,
     ) as connection:
         if not connection.in_transaction:
             connection.execute("BEGIN IMMEDIATE")
@@ -274,10 +265,7 @@ class SqliteConnectionPool:
     def __init__(self, database_path: Path) -> None:
         self.database_path = database_path
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        # Monotonic counter bumped whenever a statement mutates rows (INSERT/
-        # UPDATE/DELETE detected via sqlite total_changes delta). Consumers such
-        # as MemoryService.snapshot use it as a cheap "did any persisted state
-        # change" key; it never decreases for the lifetime of the repository.
+        # Monotonic write-generation counter bumped when commits mutate rows.
         self.write_generation = 0
         self._write_generation_lock = threading.Lock()
         self._local = threading.local()
@@ -320,6 +308,7 @@ class SqliteConnectionPool:
         self._local.connection = connection
         self._local.database_path = target_path
         self._local.depth = 0
+        self._local.in_write_tx = False
         tid = threading.get_ident()
         with self._connections_lock:
             self._open_connections.append((tid, connection))
@@ -332,6 +321,7 @@ class SqliteConnectionPool:
             self._local.connection = None
             self._local.database_path = None
             self._local.depth = 0
+            self._local.in_write_tx = False
         if conn is not None:
             with self._connections_lock:
                 self._open_connections = [
@@ -345,6 +335,7 @@ class SqliteConnectionPool:
         self._local.connection = None
         self._local.database_path = None
         self._local.depth = 0
+        self._local.in_write_tx = False
         with self._connections_lock:
             conns = [conn for _, conn in self._open_connections]
             self._open_connections.clear()
@@ -352,11 +343,19 @@ class SqliteConnectionPool:
             with suppress(sqlite3.Error):
                 conn.close()
 
+    def connect(self, *, immediate: bool = False):
+        """Public alias of ``_connect`` so sibling stores share one pooled lifecycle."""
+        return self._connect(immediate=immediate)
+
     @contextmanager
     def _connect(self, *, immediate: bool = False):
         connection = self._get_thread_connection()
         depth = int(getattr(self._local, "depth", 0))
         if depth > 0:
+            if immediate and not getattr(self._local, "in_write_tx", False):
+                if not connection.in_transaction:
+                    connection.execute("BEGIN IMMEDIATE")
+                    self._local.in_write_tx = True
             sp_name = f"sp_nested_{depth}"
             connection.execute(f"SAVEPOINT {sp_name}")
             self._local.depth = depth + 1
@@ -371,9 +370,9 @@ class SqliteConnectionPool:
             finally:
                 self._local.depth = depth
             return
-
         changes_before = connection.total_changes
         self._local.depth = 1
+        self._local.in_write_tx = bool(immediate)
         committed = False
         broken = False
         try:
@@ -393,6 +392,7 @@ class SqliteConnectionPool:
             raise
         finally:
             self._local.depth = 0
+            self._local.in_write_tx = False
             if committed and connection.total_changes > changes_before:
                 with self._write_generation_lock:
                     self.write_generation += 1

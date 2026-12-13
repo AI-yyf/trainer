@@ -118,17 +118,14 @@ class AttemptStoreRecordEvidence(AttemptStoreMarkEvidenceResource):
         # survives per artifact and a newer failed evaluation demotes a
         # stale verified attempt.
         trust_rank = {"self_reported": 0, "model_review": 1, "static_analysis": 2, "controlled_check": 3}
-        connection = self._connect()
         superseded_ids: list[str] = []
-        try:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._connection_scope(immediate=True) as connection:
             live_rows = connection.execute(
                 "SELECT evidence_id, payload FROM training_evidence WHERE attempt_id = ? ORDER BY created_at",
                 (attempt_id,),
             ).fetchall()
             items = [json.loads(row["payload"]) for row in live_rows]
             if skip_if is not None and skip_if(items):
-                connection.rollback()
                 return None
             # T-0040: evidence for content whose source is already flagged
             # deleted is born flagged — a deleted-source citation must never
@@ -202,11 +199,5 @@ class AttemptStoreRecordEvidence(AttemptStoreMarkEvidenceResource):
                 for item in items:
                     if item.get("evidence_id") in superseded_ids:
                         self._on_evidence_event("training_evidence_superseded", item, connection)
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
         payload["is_current"] = True
         return payload

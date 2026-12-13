@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, Response
 
-from app.api.runtime import TrainerRuntime
 from app.core.models import (
     LibraryGroupsResponse,
     ResourceCanonicalizeRequest,
@@ -21,9 +20,14 @@ from app.core.models import (
 
 from .export_service import export_library_resource, render_library_export
 from .schemas import (
+    LibraryExportRenderRequest,
+    LibraryGroupCreateRequest,
+    LibraryGroupRenameRequest,
+    LibraryGroupTrashRequest,
     LibraryResourceItem,
     LibraryResourcesResponse,
     LibrarySearchResponse,
+    LibrarySessionScopeRequest,
 )
 from .service import (
     create_library_group,
@@ -42,6 +46,9 @@ from .write_service import (
     organize_library_resource,
     restore_library_resource,
 )
+
+if TYPE_CHECKING:
+    from app.api.runtime import TrainerRuntime
 
 
 def build_library_v1_router(runtime: TrainerRuntime) -> APIRouter:
@@ -84,16 +91,16 @@ def build_library_v1_router(runtime: TrainerRuntime) -> APIRouter:
         return list_library_groups(runtime, session_id=session_id, workspace_id=workspace_id)
 
     @router.post("/groups")
-    def library_create_group(payload: dict[str, Any]) -> dict[str, object]:
-        return create_library_group(runtime, payload if isinstance(payload, dict) else {})
+    def library_create_group(payload: LibraryGroupCreateRequest) -> dict[str, object]:
+        return create_library_group(runtime, payload.model_dump(exclude_none=True))
 
     @router.post("/groups/rename")
-    def library_rename_group(payload: dict[str, Any]) -> dict[str, object]:
-        return rename_library_group(runtime, payload if isinstance(payload, dict) else {})
+    def library_rename_group(payload: LibraryGroupRenameRequest) -> dict[str, object]:
+        return rename_library_group(runtime, payload.model_dump(exclude_none=True))
 
     @router.delete("/groups")
-    def library_trash_group(payload: dict[str, Any]) -> dict[str, object]:
-        return trash_library_group(runtime, payload if isinstance(payload, dict) else {})
+    def library_trash_group(payload: LibraryGroupTrashRequest) -> dict[str, object]:
+        return trash_library_group(runtime, payload.model_dump(exclude_none=True))
 
     @router.post("/resources/delete")
     def library_delete_resource(payload: ResourceDeleteRequest) -> dict[str, object]:
@@ -128,9 +135,9 @@ def build_library_v1_router(runtime: TrainerRuntime) -> APIRouter:
         )
 
     @router.post("/export/render")
-    def library_export_render(payload: dict[str, Any]) -> Response:
+    def library_export_render(payload: LibraryExportRenderRequest) -> Response:
         content_bytes, media_type, disposition = render_library_export(
-            payload if isinstance(payload, dict) else {}
+            payload.model_dump(exclude_none=True)
         )
         return Response(
             content=content_bytes,
@@ -139,12 +146,12 @@ def build_library_v1_router(runtime: TrainerRuntime) -> APIRouter:
         )
 
     @router.post("/organization/cancel")
-    def library_organization_cancel(payload: dict[str, Any]) -> dict[str, object]:
-        return cancel_library_organization(runtime, payload if isinstance(payload, dict) else {})
+    def library_organization_cancel(payload: LibrarySessionScopeRequest) -> dict[str, object]:
+        return cancel_library_organization(runtime, payload.model_dump(exclude_none=True))
 
     @router.post("/migration/markdown-only")
-    def library_markdown_only_migration(payload: dict[str, Any]) -> dict[str, object]:
-        return migrate_library_markdown_only(runtime, payload if isinstance(payload, dict) else {})
+    def library_markdown_only_migration(payload: LibrarySessionScopeRequest) -> dict[str, object]:
+        return migrate_library_markdown_only(runtime, payload.model_dump(exclude_none=True))
 
     @router.post("/canonicalize/analyze")
     def library_canonicalize_analyze(payload: ResourceCanonicalizeRequest) -> dict[str, object]:

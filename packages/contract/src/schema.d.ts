@@ -38,6 +38,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/coach/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Coach Session */
+        delete: operations["delete_coach_session_v1_coach_sessions__session_id__delete"];
+        options?: never;
+        head?: never;
+        /** Rename Coach Session */
+        patch: operations["rename_coach_session_v1_coach_sessions__session_id__patch"];
+        trace?: never;
+    };
     "/v1/learning/plan": {
         parameters: {
             query?: never;
@@ -83,6 +101,23 @@ export interface paths {
         get: operations["get_isolated_memory_v1_learning_memory_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/learning/reviews/action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Learning Review Action */
+        post: operations["apply_learning_review_action_v1_learning_reviews_action_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -412,6 +447,51 @@ export interface components {
             /** Canonical Tool Count */
             canonical_tool_count: number;
         };
+        /** CoachSessionDeleteResponse */
+        CoachSessionDeleteResponse: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Session Id */
+            session_id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Next Active Session Id */
+            next_active_session_id?: string | null;
+        };
+        /** CoachSessionRenameRequest */
+        CoachSessionRenameRequest: {
+            /** Workspace Id */
+            workspace_id?: string | null;
+            /** Title */
+            title: string;
+            /** Summary */
+            summary?: string | null;
+        };
+        /** CoachSessionRenameResponse */
+        CoachSessionRenameResponse: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Session Id */
+            session_id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+        };
         /**
          * CoachSessionSummary
          * @description One stored coaching session, projected from the real session-list summarizer.
@@ -492,6 +572,20 @@ export interface components {
              */
             milestone_count: number;
         };
+        /** LearningReviewActionResponse */
+        LearningReviewActionResponse: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Detail */
+            detail: string;
+            /** Actions */
+            actions?: {
+                [key: string]: unknown;
+            }[];
+        };
         /**
          * LearningReviewItem
          * @description One due review, projected 1:1 from the FSRS-backed ``ReviewQueueItem``.
@@ -536,6 +630,38 @@ export interface components {
             /** Items */
             items?: components["schemas"]["LearningReviewItem"][];
         };
+        /** LibraryExportRenderRequest */
+        LibraryExportRenderRequest: {
+            /**
+             * Markdown
+             * @default
+             */
+            markdown: string;
+            /** Title */
+            title?: string | null;
+            /**
+             * Format
+             * @default markdown
+             */
+            format: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LibraryGroupCreateRequest */
+        LibraryGroupCreateRequest: {
+            /** Session Id */
+            session_id?: string | null;
+            /** Workspace Id */
+            workspace_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Path */
+            path?: string | null;
+            /** Parent Path */
+            parent_path?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * LibraryGroupNode
          * @description One real folder in the Trainer Library group tree.
@@ -560,6 +686,34 @@ export interface components {
             resource_count: number;
             /** Children */
             children?: components["schemas"]["LibraryGroupNode"][];
+        };
+        /** LibraryGroupRenameRequest */
+        LibraryGroupRenameRequest: {
+            /** Session Id */
+            session_id?: string | null;
+            /** Workspace Id */
+            workspace_id?: string | null;
+            /** Path */
+            path?: string | null;
+            /** From Path */
+            from_path?: string | null;
+            /** To Path */
+            to_path?: string | null;
+            /** New Name */
+            new_name?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LibraryGroupTrashRequest */
+        LibraryGroupTrashRequest: {
+            /** Session Id */
+            session_id?: string | null;
+            /** Workspace Id */
+            workspace_id?: string | null;
+            /** Path */
+            path?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * LibraryGroupsResponse
@@ -772,6 +926,15 @@ export interface components {
             };
             /** Hits */
             hits?: components["schemas"]["LibrarySearchHit"][];
+        };
+        /** LibrarySessionScopeRequest */
+        LibrarySessionScopeRequest: {
+            /** Session Id */
+            session_id?: string | null;
+            /** Workspace Id */
+            workspace_id?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * ResourceCanonicalizeRequest
@@ -1024,6 +1187,43 @@ export interface components {
             /** Items */
             items?: components["schemas"]["ResourceTrashItem"][];
         };
+        /** ReviewQueueActionRequest */
+        ReviewQueueActionRequest: {
+            /** Workspace Id */
+            workspace_id: string;
+            /** Concept */
+            concept: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "accept" | "snooze" | "reset" | "skip" | "done";
+            /**
+             * Scope
+             * @default single
+             */
+            scope: string;
+            /**
+             * Focus Area
+             * @default
+             */
+            focus_area: string;
+            /**
+             * Task Hint
+             * @default
+             */
+            task_hint: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Batch Limit
+             * @default 4
+             */
+            batch_limit: number;
+        };
         /**
          * SourceIntakeDeclaration
          * @description Unverified source metadata supplied during resource intake.
@@ -1267,6 +1467,77 @@ export interface operations {
             };
         };
     };
+    delete_coach_session_v1_coach_sessions__session_id__delete: {
+        parameters: {
+            query?: {
+                workspace_id?: string | null;
+                active_session_id?: string | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachSessionDeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_coach_session_v1_coach_sessions__session_id__patch: {
+        parameters: {
+            query?: {
+                workspace_id?: string | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoachSessionRenameRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachSessionRenameResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_learning_plan_v1_learning_plan_get: {
         parameters: {
             query: {
@@ -1347,6 +1618,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LearningMemoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_learning_review_action_v1_learning_reviews_action_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewQueueActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearningReviewActionResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1497,9 +1801,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["LibraryGroupCreateRequest"];
             };
         };
         responses: {
@@ -1534,9 +1836,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["LibraryGroupTrashRequest"];
             };
         };
         responses: {
@@ -1571,9 +1871,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["LibraryGroupRenameRequest"];
             };
         };
         responses: {
@@ -1745,9 +2043,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["LibraryExportRenderRequest"];
             };
         };
         responses: {
@@ -1780,9 +2076,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["LibrarySessionScopeRequest"];
             };
         };
         responses: {
@@ -1817,9 +2111,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["LibrarySessionScopeRequest"];
             };
         };
         responses: {

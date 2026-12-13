@@ -68,6 +68,146 @@
         }
       }
     },
+    "/v1/coach/sessions/{session_id}": {
+      "patch": {
+        "tags": [
+          "coach"
+        ],
+        "summary": "Rename Coach Session",
+        "operationId": "rename_coach_session_v1_coach_sessions__session_id__patch",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoachSessionRenameRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoachSessionRenameResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "coach"
+        ],
+        "summary": "Delete Coach Session",
+        "operationId": "delete_coach_session_v1_coach_sessions__session_id__delete",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "active_session_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Active Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoachSessionDeleteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/learning/plan": {
       "get": {
         "tags": [
@@ -177,6 +317,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LearningMemoryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/learning/reviews/action": {
+      "post": {
+        "tags": [
+          "learning"
+        ],
+        "summary": "Apply Learning Review Action",
+        "operationId": "apply_learning_review_action_v1_learning_reviews_action_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewQueueActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearningReviewActionResponse"
                 }
               }
             }
@@ -417,9 +598,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": true,
-                "title": "Payload"
+                "$ref": "#/components/schemas/LibraryGroupCreateRequest"
               }
             }
           }
@@ -460,9 +639,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": true,
-                "title": "Payload"
+                "$ref": "#/components/schemas/LibraryGroupTrashRequest"
               }
             }
           }
@@ -504,9 +681,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "type": "object",
-                "title": "Payload"
+                "$ref": "#/components/schemas/LibraryGroupRenameRequest"
               }
             }
           },
@@ -758,9 +933,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "type": "object",
-                "title": "Payload"
+                "$ref": "#/components/schemas/LibraryExportRenderRequest"
               }
             }
           },
@@ -799,9 +972,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "type": "object",
-                "title": "Payload"
+                "$ref": "#/components/schemas/LibrarySessionScopeRequest"
               }
             }
           },
@@ -844,9 +1015,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "type": "object",
-                "title": "Payload"
+                "$ref": "#/components/schemas/LibrarySessionScopeRequest"
               }
             }
           },
@@ -1098,6 +1267,108 @@
         ],
         "title": "CoachHealthResponse"
       },
+      "CoachSessionDeleteResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "next_active_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Active Session Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "workspace_id"
+        ],
+        "title": "CoachSessionDeleteResponse"
+      },
+      "CoachSessionRenameRequest": {
+        "properties": {
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "CoachSessionRenameRequest"
+      },
+      "CoachSessionRenameResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "workspace_id"
+        ],
+        "title": "CoachSessionRenameResponse"
+      },
       "CoachSessionSummary": {
         "properties": {
           "session_id": {
@@ -1243,6 +1514,32 @@
         ],
         "title": "LearningPlanSummary"
       },
+      "LearningReviewActionResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Actions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "LearningReviewActionResponse"
+      },
       "LearningReviewItem": {
         "properties": {
           "concept": {
@@ -1339,6 +1636,96 @@
         ],
         "title": "LearningReviewQueueResponse"
       },
+      "LibraryExportRenderRequest": {
+        "properties": {
+          "markdown": {
+            "type": "string",
+            "title": "Markdown",
+            "default": ""
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "format": {
+            "type": "string",
+            "title": "Format",
+            "default": "markdown"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "LibraryExportRenderRequest"
+      },
+      "LibraryGroupCreateRequest": {
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "parent_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Path"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "LibraryGroupCreateRequest"
+      },
       "LibraryGroupNode": {
         "properties": {
           "path": {
@@ -1374,6 +1761,119 @@
         ],
         "title": "LibraryGroupNode",
         "description": "One real folder in the Trainer Library group tree.\n\n``path`` is relative to the library management root (``Trainer Library``),\n``workspace_path`` is relative to the workspace root."
+      },
+      "LibraryGroupRenameRequest": {
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "from_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Path"
+          },
+          "to_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Path"
+          },
+          "new_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Name"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "LibraryGroupRenameRequest"
+      },
+      "LibraryGroupTrashRequest": {
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "LibraryGroupTrashRequest"
       },
       "LibraryGroupsResponse": {
         "properties": {
@@ -1691,6 +2191,35 @@
           "query"
         ],
         "title": "LibrarySearchResponse"
+      },
+      "LibrarySessionScopeRequest": {
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "LibrarySessionScopeRequest"
       },
       "ResourceCanonicalizeRequest": {
         "properties": {
@@ -2413,6 +2942,61 @@
           "workspace_id"
         ],
         "title": "ResourceTrashResponse"
+      },
+      "ReviewQueueActionRequest": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "concept": {
+            "type": "string",
+            "title": "Concept"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "snooze",
+              "reset",
+              "skip",
+              "done"
+            ],
+            "title": "Action"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope",
+            "default": "single"
+          },
+          "focus_area": {
+            "type": "string",
+            "title": "Focus Area",
+            "default": ""
+          },
+          "task_hint": {
+            "type": "string",
+            "title": "Task Hint",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          },
+          "batch_limit": {
+            "type": "integer",
+            "title": "Batch Limit",
+            "default": 4
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id",
+          "concept",
+          "action"
+        ],
+        "title": "ReviewQueueActionRequest"
       },
       "SourceIntakeDeclaration": {
         "properties": {

@@ -52,8 +52,15 @@ def terminate_process_tree(pid: int, *, timeout: float = 2.0) -> None:
             with contextlib.suppress(OSError):
                 killpg(pid, signal.SIGTERM)
                 sent_term = True
-            if sent_term and parent is None:
-                time.sleep(min(0.25, max(0.05, timeout / 4.0)))
+            if sent_term:
+                grace = min(1.5, max(0.25, timeout / 2.0)) if parent is None else 0.15
+                deadline = time.monotonic() + grace
+                while time.monotonic() < deadline:
+                    try:
+                        killpg(pid, 0)
+                    except OSError:
+                        break
+                    time.sleep(0.05)
             with contextlib.suppress(OSError):
                 killpg(pid, signal.SIGKILL)
 
@@ -145,22 +152,94 @@ def macos_seatbelt_bin() -> str | None:
 
 
 @functools.lru_cache(maxsize=1)
-def linux_bwrap_bin() -> str | None:
-    """Absolute path of a usable Linux ``bwrap``, or ``None``."""
-
+def linux_bwrap_diagnostics() -> tuple[str | None, str, str]:
+    """Probe Linux ``bwrap`` and return ``(bin_path, reason_code, detail)``."""
     if not sys.platform.startswith("linux"):
-        return None
+        return None, "non_linux", ""
     bwrap = shutil.which("bwrap")
     if not bwrap:
-        return None
+        return (
+            None,
+            "bwrap_not_installed",
+            "Linux bubblewrap (bwrap) is not installed; install it with `sudo apt install bubblewrap` (or your distro package manager).",
+        )
     true_bin = shutil.which("true") or "/bin/true"
     try:
         probe = subprocess.run(
             [bwrap, "--ro-bind", "/", "/", "--", true_bin],
             capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, "bwrap_probe_failed", f"Linux bwrap probe failed: {exc}"
+    if probe.returncode == 0:
+        return bwrap, "available", ""
+    stderr_lower = (probe.stderr or "").lower()
+    if (
+        "permission denied" in stderr_lower
+        or "operation not permitted" in stderr_lower
+        or "setting up uid map" in stderr_lower
+        or "cannot create user namespace" in stderr_lower
+    ):
+        return (
+            None,
+            "apparmor_userns_restricted",
+            "Linux bwrap is installed but blocked by unprivileged user namespace restrictions (common on Ubuntu 24.04 AppArmor). "
+            "Enable bwrap AppArmor profile or run: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.",
+        )
+    return (
+        None,
+        "bwrap_probe_failed",
+        f"Linux bwrap probe exited with code {probe.returncode}: {(probe.stderr or '').strip()[:200]}",
+    )
+
+
+@functools.lru_cache(maxsize=1)
+def linux_bwrap_bin() -> str | None:
+    """Absolute path of a usable Linux ``bwrap``, or ``None``."""
+    bwrap, _reason, _detail = linux_bwrap_diagnostics()
+    return bwrap
+
+
+@functools.lru_cache(maxsize=1)
+def windows_appcontainer_bin() -> str | None:
+    """Absolute path of a usable native Windows AppContainer helper, or ``None``."""
+    if sys.platform != "win32":
         return None
-    return bwrap if probe.returncode == 0 else None
+    candidates: list[Path] = []
+    env_override = (os.environ.get("TRAINER_WIN_SANDBOX_BIN") or "").strip()
+    if env_override:
+        candidates.append(Path(env_override))
+    exe_dir = Path(sys.executable).resolve().parent
+    candidates.append(exe_dir / "trainer-win-sandbox.exe")
+    repo_candidate = (
+        Path(__file__).resolve().parents[3]
+        / "tools"
+        / "trainer-win-sandbox"
+        / "target"
+        / "release"
+        / "trainer-win-sandbox.exe"
+    )
+    candidates.append(repo_candidate)
+    which_hit = shutil.which("trainer-win-sandbox.exe") or shutil.which("trainer-win-sandbox")
+    if which_hit:
+        candidates.append(Path(which_hit))
+    for cand in candidates:
+        if not cand.is_file():
+            continue
+        try:
+            probe = subprocess.run(
+                [str(cand), "--probe"],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if probe.returncode == 0:
+            return str(cand.resolve())
+    return None

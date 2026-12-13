@@ -27,7 +27,7 @@ import { stripHostLastTestSecrets } from "../../../shared/src/hostLastTestGovern
 import { normalizeAssistanceLevel } from "../../../shared/src/assistanceLevel";
 import { hostCommandCopy, resolveHostCommandLanguage } from "./hostCommandCopy";
 import { trainingHostCopy, type TrainingHostCopyKey } from "./trainingHostCopy";
-import { sidecarStatusMessage } from "../core/sidecarStatusCopy";
+import { sidecarStatusMessage } from "../core/sidecarStatusCopy"; import { v1Post } from "../core/v1Contract";
 
 type ActiveTrainingCardStream = {
   messageId: string;
@@ -2204,9 +2204,9 @@ export async function trainingReviewQueueActionCommand(
     return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
   }
   try {
-    const response = await context.sidecarClient.postJson<{ ok: boolean; detail: string }>(
-      status.port,
-      '/training/review-queue/action',
+    const response = await v1Post<{ ok: boolean; detail: string }>(
+      context.sidecarClient, status.port,
+      '/v1/learning/reviews/action',
       {
         workspace_id: workspaceId,
         concept: p?.concept ?? '',

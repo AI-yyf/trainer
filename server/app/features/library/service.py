@@ -13,13 +13,10 @@ own those contracts, and the browser lane dispatches to them.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
-from app.api.domains.training import effective_response_language
-from app.api.domains.workspace import current_workspace_id, routing_learner_state
-from app.api.runtime import TrainerRuntime
 from app.core.models import (
     LibraryGroupNode,
     LibraryGroupsResponse,
@@ -31,8 +28,16 @@ from app.features.learning.pedagogy.material_recommendation import (
     routing_from_learner_state,
 )
 from app.features.library.resources.library import LibraryError, LibraryService
+from app.features.workspace.runtime_helpers import (
+    current_workspace_id,
+    effective_response_language,
+    routing_learner_state,
+)
 
 from .write_service import payload_workspace_id
+
+if TYPE_CHECKING:
+    from app.api.runtime import TrainerRuntime
 
 _FILTER_KEYS = (
     "project_scope",

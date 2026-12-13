@@ -6,18 +6,26 @@ converged surface cannot drift from the legacy one it is replacing.
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import asyncio
+from typing import TYPE_CHECKING
 
-from app.api.domains.workspace import summarize_session_list_payload
-from app.api.runtime import TrainerRuntime
+from fastapi import APIRouter, HTTPException
+
+from app.features.workspace.runtime_helpers import summarize_session_list_payload
 from app.llm.tool_schemas import ORTHOGONAL_PRIMITIVE_NAMES
 from app.platform.version import SIDECAR_VERSION
 
 from .schemas import (
     CoachHealthResponse,
+    CoachSessionDeleteResponse,
+    CoachSessionRenameRequest,
+    CoachSessionRenameResponse,
     CoachSessionsResponse,
     CoachSessionSummary,
 )
+
+if TYPE_CHECKING:
+    from app.api.runtime import TrainerRuntime
 
 
 def _as_str(value: object) -> str:
@@ -60,5 +68,71 @@ def build_coach_v1_router(runtime: TrainerRuntime) -> APIRouter:
                 )
             )
         return CoachSessionsResponse(workspace_id=workspace_id, sessions=sessions)
+
+    @router.patch("/sessions/{session_id}", response_model=CoachSessionRenameResponse)
+    async def rename_coach_session(
+        session_id: str,
+        body: CoachSessionRenameRequest,
+        workspace_id: str | None = None,
+    ) -> CoachSessionRenameResponse:
+        cleaned_session_id = str(session_id or "").strip()
+        resolved_ws = str(body.workspace_id or workspace_id or "").strip() or None
+        async with runtime.acquire_session_lock(cleaned_session_id):
+            try:
+                state = await asyncio.to_thread(
+                    runtime.rename_session,
+                    cleaned_session_id,
+                    workspace_id=resolved_ws,
+                    title=body.title,
+                    summary=body.summary,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if state is None:
+                raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
+            return CoachSessionRenameResponse(
+                ok=True,
+                session_id=state.session_id,
+                workspace_id=state.workspace_id,
+                title=state.title,
+                summary=state.summary,
+            )
+
+    @router.delete("/sessions/{session_id}", response_model=CoachSessionDeleteResponse)
+    async def delete_coach_session(
+        session_id: str,
+        workspace_id: str | None = None,
+        active_session_id: str | None = None,
+    ) -> CoachSessionDeleteResponse:
+        cleaned_session_id = str(session_id or "").strip()
+        if runtime.is_turn_in_flight(cleaned_session_id):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot delete a session while a turn is currently running.",
+            )
+        async with runtime.acquire_session_lock(cleaned_session_id):
+            try:
+                deleted, resolved_ws, next_active = await asyncio.to_thread(
+                    runtime.delete_session,
+                    cleaned_session_id,
+                    workspace_id=workspace_id,
+                    active_session_id=active_session_id,
+                    lock_held=True,
+                )
+            except RuntimeError as exc:
+                if str(exc) == "session_in_flight":
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Cannot delete a session while a turn is currently running.",
+                    ) from exc
+                raise
+            if not deleted or not resolved_ws:
+                raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
+            return CoachSessionDeleteResponse(
+                ok=True,
+                session_id=cleaned_session_id,
+                workspace_id=resolved_ws,
+                next_active_session_id=next_active,
+            )
 
     return router

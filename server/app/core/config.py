@@ -50,22 +50,25 @@ class AppSettings:
 
     @classmethod
     def from_env(cls) -> "AppSettings":
+        base = Settings()
         data_dir = Path(
             os.getenv(
                 "TRAINER_DATA_DIR",
                 str(Path.home() / ".trainer" / "server-data"),
             )
         )
+        host = os.getenv("TRAINER_HOST") or base.sidecar_host
+        port = int(os.getenv("TRAINER_PORT") or str(base.sidecar_port))
+        database_name = os.getenv("TRAINER_DB_NAME") or base.database_name
         return cls(
             app_name=os.getenv("TRAINER_APP_NAME", "Trainer Server"),
-            host=os.getenv("TRAINER_HOST", "127.0.0.1"),
-            port=int(os.getenv("TRAINER_PORT", "8765")),
+            host=host,
+            port=port,
             data_dir=data_dir,
-            database_name=os.getenv("TRAINER_DB_NAME", "trainer.db"),
+            database_name=database_name,
             default_session_stage=os.getenv("TRAINER_DEFAULT_SESSION_STAGE", "intake"),
             summary_message_limit=int(os.getenv("TRAINER_SUMMARY_MESSAGE_LIMIT", "6")),
-            enable_network_fetch=os.getenv("TRAINER_ENABLE_NETWORK_FETCH", "").strip().lower()
-            in {"1", "true", "yes", "on"},
+            enable_network_fetch=base.enable_network_fetch,
         )
 
 

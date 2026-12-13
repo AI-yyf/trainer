@@ -1,0 +1,24 @@
+[package]
+name = "trainer-win-sandbox"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Native Windows AppContainer + Job Object kernel sandbox launcher for Trainer"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+] }

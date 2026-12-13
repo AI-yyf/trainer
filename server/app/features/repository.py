@@ -14,6 +14,8 @@ from .library.repo import LIBRARY_SCHEMA, LibraryRepository
 from .providers.repo import PROVIDERS_SCHEMA, ProvidersRepository
 from .workspace.repo import WORKSPACE_SCHEMA, WorkspaceRepository
 
+SCHEMA_USER_VERSION = 2
+
 
 class TrainerRepository(
     SqliteConnectionPool,
@@ -33,6 +35,10 @@ class TrainerRepository(
         needs_backup = False
         if self.database_path.is_file() and self.database_path.stat().st_size > 0:
             with self._connect() as probe_conn:
+                ver_row = probe_conn.execute("PRAGMA user_version").fetchone()
+                current_user_version = int(ver_row[0]) if ver_row is not None else 0
+                if current_user_version < SCHEMA_USER_VERSION:
+                    needs_backup = True
                 row = probe_conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name='identity_schema_migrations'"
                 ).fetchone()
@@ -61,3 +67,4 @@ class TrainerRepository(
             self._migrate_legacy_memory_to_global(connection)
             self._backfill_structured_memory_columns(connection)
             self._backfill_session_columns(connection)
+            connection.execute(f"PRAGMA user_version = {SCHEMA_USER_VERSION}")

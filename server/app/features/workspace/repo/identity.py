@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import TYPE_CHECKING, Any
 
+from ....core.identity import DEFAULT_LOCAL_OWNER_ID as DEFAULT_LOCAL_OWNER_ID
 from ....core.models import LocalOwner
 
 IDENTITY_SCHEMA: tuple[str, ...] = (
@@ -23,8 +24,6 @@ IDENTITY_SCHEMA: tuple[str, ...] = (
     );
     """,
 )
-
-DEFAULT_LOCAL_OWNER_ID = "local-trainer"
 
 DEFAULT_LOCAL_OWNER_NAME = "Local Trainer"
 

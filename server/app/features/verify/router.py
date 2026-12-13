@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import TYPE_CHECKING
 
-from app.api.runtime import TrainerRuntime
+from fastapi import APIRouter
 
 from .capability import build_verify_capability
 from .schemas import VerifyCapabilityResponse
+
+if TYPE_CHECKING:
+    from app.api.runtime import TrainerRuntime
 
 
 def build_verify_v1_router(_runtime: TrainerRuntime) -> APIRouter:

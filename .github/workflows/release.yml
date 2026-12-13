@@ -77,6 +77,12 @@ jobs:
       - name: Check package sources
         run: npm run check
 
+      - name: Build native Windows AppContainer sandbox helper
+        if: runner.os == 'Windows'
+        run: |
+          cargo build --release --manifest-path tools/trainer-win-sandbox/Cargo.toml
+          tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --probe
+
       - name: Package VSIX (${{ matrix.target }})
         id: package-vsix
         run: npm run package:vsix --prefix extension

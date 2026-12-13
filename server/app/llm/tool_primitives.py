@@ -41,7 +41,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from ..core.config import SIDECAR_SECRET_ENV_VARS
-from ..platform.process import linux_bwrap_bin, macos_seatbelt_bin
+from ..platform.process import linux_bwrap_bin, macos_seatbelt_bin, windows_appcontainer_bin
 from .learner_code_guard import is_closed_book_turn
 from .library_exec_capability import (
     LibraryExecCapability,
@@ -279,43 +279,20 @@ _LIBRARY_EXEC_FORBIDDEN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _SENSITIVE_HOST_HOME_SUBPATHS: tuple[str, ...] = (
-    ".ssh",
-    ".aws",
-    ".gnupg",
-    ".kube",
-    ".docker",
-    ".azure",
-    ".config/gcloud",
-    ".config/gh",
-    "Library/Keychains",
-    "Library/Cookies",
-    "Library/Accounts",
-    "Library/Mail",
-    "Library/Messages",
-    "Library/Safari",
+    ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure",
+    ".config/gcloud", ".config/gh", "Library/Keychains", "Library/Cookies",
+    "Library/Accounts", "Library/Mail", "Library/Messages", "Library/Safari",
 )
 
 _SENSITIVE_HOST_HOME_LITERALS: tuple[str, ...] = (
-    ".netrc",
-    ".npmrc",
-    ".pypirc",
-    ".gitconfig",
-    ".git-credentials",
-    ".env",
-    ".bash_history",
-    ".zsh_history",
-    ".python_history",
+    ".netrc", ".npmrc", ".pypirc", ".gitconfig", ".git-credentials",
+    ".env", ".bash_history", ".zsh_history", ".python_history",
+    ".trainer/browser/provider.json", ".trainer/browser-home.json",
 )
 
 _ALLOWED_SYSTEM_EXEC_PREFIXES: tuple[str, ...] = (
-    "/usr/bin/",
-    "/usr/local/bin/",
-    "/usr/sbin/",
-    "/bin/",
-    "/sbin/",
-    "/opt/homebrew/bin/",
-    "/opt/homebrew/opt/",
-    "/opt/homebrew/Cellar/",
+    "/usr/bin/", "/usr/local/bin/", "/usr/sbin/", "/bin/", "/sbin/",
+    "/opt/homebrew/bin/", "/opt/homebrew/opt/", "/opt/homebrew/Cellar/",
     "/Library/Developer/CommandLineTools/usr/bin/",
 )
 
@@ -797,14 +774,17 @@ def _ensure_python_audit_guard_dir(library_root: Path) -> Path:
 
 def _macos_sandbox_exec_usable() -> bool:
     """Thin wrapper kept as the monkeypatch point for the library_exec tests."""
-
     return macos_seatbelt_bin() is not None
 
 
 def _linux_bwrap_bin() -> str | None:
     """Thin wrapper kept as the monkeypatch point for the library_exec tests."""
-
     return linux_bwrap_bin()
+
+
+def _windows_appcontainer_bin() -> str | None:
+    """Thin wrapper kept as the monkeypatch point for Windows AppContainer tests."""
+    return windows_appcontainer_bin()
 
 
 def _lexical_norm_path(raw: str | Path) -> Path:
@@ -936,8 +916,12 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
         if _is_within_lexical(cand_extra, resolved_lib) or _is_within_lexical(resolved_lib, cand_extra):
             continue
         _emit_rule(f'(deny file-read* (subpath "{_sbpl_escape_str(cand_extra)}"))')
+    for var_folder in ("/private/var/folders", "/var/folders"):
+        _emit_rule(f'(deny file-read* (subpath "{var_folder}"))')
 
     _emit_rule(f'(allow file-read* (subpath "{lib_escaped}"))')
+    guard_dir = _ensure_python_audit_guard_dir(resolved_lib)
+    _emit_rule(f'(allow file-read* (subpath "{_sbpl_escape(guard_dir)}"))')
     for runtime_root_raw in {sys.prefix, sys.base_prefix}:
         if not runtime_root_raw:
             continue
@@ -1269,6 +1253,14 @@ def _build_sandboxed_exec_argv(
         argv.extend(_bwrap_secret_deny_args(resolved_lib))
         argv.extend(["--chdir", str(resolved_lib), "/bin/sh", "-c", command])
         return argv, "linux_bwrap"
+    win_sandbox = _windows_appcontainer_bin()
+    if win_sandbox:
+        comspec = (os.environ.get("ComSpec") or "").strip() or shutil.which("cmd.exe") or "cmd.exe"
+        win_argv: list[str] = [win_sandbox, "--mode", "library-exec", "--rw", str(resolved_lib), "--cwd", str(resolved_lib)]
+        for rel in (*_TRASH_DIRNAMES, *_PROTECTED_LIBRARY_SUBPATHS, *_PROTECTED_LIBRARY_READ_DENY_SUBPATHS):
+            win_argv.extend(["--deny", str(_lexical_norm_path(resolved_lib / rel))])
+        win_argv.extend(["--", comspec, "/d", "/c", command])
+        return win_argv, "windows_appcontainer"
     return _build_direct_audited_fallback_argv(command)
 
 

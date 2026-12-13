@@ -15,7 +15,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ....platform.db import open_sqlite_connection
+from ....platform.db import (
+    SqliteConnectionPool,
+    immediate_transaction,
+    managed_sqlite_connection,
+    open_sqlite_connection,
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS resource_versions (
@@ -94,13 +99,23 @@ def provenance_payload(
 class ResourceVersionStore:
     """Tracks retained content versions and citations per resource."""
 
-    def __init__(self, database_path: str | Path) -> None:
+    def __init__(
+        self,
+        database_path: str | Path,
+        *,
+        pool: SqliteConnectionPool | None = None,
+    ) -> None:
         self._path = Path(database_path)
+        self._pool = pool
         self._ensure_schema()
 
+    def _connection_scope(self, *, immediate: bool = False):
+        if self._pool is not None:
+            return self._pool.connect(immediate=immediate)
+        return immediate_transaction(self._path) if immediate else managed_sqlite_connection(self._path)
+
     def _ensure_schema(self) -> None:
-        connection = open_sqlite_connection(self._path)
-        try:
+        with self._connection_scope() as connection:
             connection.executescript(_SCHEMA)
             columns = {
                 str(row[1])
@@ -110,9 +125,6 @@ class ResourceVersionStore:
                 connection.execute(
                     "ALTER TABLE resource_versions ADD COLUMN location TEXT NOT NULL DEFAULT ''"
                 )
-            connection.commit()
-        finally:
-            connection.close()
 
     def _connect(self) -> sqlite3.Connection:
         return open_sqlite_connection(self._path)
@@ -128,10 +140,7 @@ class ResourceVersionStore:
         """Record a new content version and return its provenance metadata."""
         content_hash = compute_content_hash(content)
         normalized_location = normalize_location(location)
-        connection = self._connect()
-        try:
-            if not connection.in_transaction:
-                connection.execute("BEGIN IMMEDIATE")
+        with self._connection_scope(immediate=True) as connection:
             existing = connection.execute(
                 """SELECT version_id, workspace_id, resource_id, content_hash,
                           version, location, created_at
@@ -164,9 +173,6 @@ class ResourceVersionStore:
                     now,
                 ),
             )
-            connection.commit()
-        finally:
-            connection.close()
         return provenance_payload(
             resource_id=resource_id,
             version_id=version_id,
@@ -184,8 +190,7 @@ class ResourceVersionStore:
 
     def current_version(self, workspace_id: str, resource_id: str) -> dict[str, Any] | None:
         """Return the current version row, or ``None`` for a legacy resource."""
-        connection = self._connect()
-        try:
+        with self._connection_scope() as connection:
             row = connection.execute(
                 """SELECT version_id, workspace_id, resource_id, content_hash,
                           version, location, created_at
@@ -194,8 +199,6 @@ class ResourceVersionStore:
                    ORDER BY version DESC LIMIT 1""",
                 (workspace_id, resource_id),
             ).fetchone()
-        finally:
-            connection.close()
         return self._version_payload(row) if row else None
 
     def provenance(
@@ -247,8 +250,7 @@ class ResourceVersionStore:
             "created_at": now,
             "payload": dict(payload or {}),
         }
-        connection = self._connect()
-        try:
+        with self._connection_scope() as connection:
             connection.execute(
                 """INSERT OR IGNORE INTO resource_citations
                    (citation_id, workspace_id, resource_id, version_id, content_hash,
@@ -265,9 +267,6 @@ class ResourceVersionStore:
                     now,
                 ),
             )
-            connection.commit()
-        finally:
-            connection.close()
         return citation
 
     def record_version_if_changed(

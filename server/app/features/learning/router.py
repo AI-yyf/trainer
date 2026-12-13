@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter
 
-from app.api.runtime import TrainerRuntime
+from app.core.models import ReviewQueueActionRequest
+from app.features.workspace.runtime_helpers import refresh_workspace_sessions
 
 from .schemas import (
     LearningMemoryResponse,
     LearningPlanSummary,
+    LearningReviewActionResponse,
     LearningReviewItem,
     LearningReviewQueueResponse,
 )
+
+if TYPE_CHECKING:
+    from app.api.runtime import TrainerRuntime
 
 #: Snapshot fields derived from owner-wide profile/memory. A workspace running in
 #: project memory scope must never receive them: the memory service already filters
@@ -82,6 +89,27 @@ def build_learning_v1_router(runtime: TrainerRuntime) -> APIRouter:
             memory_scope=scope,
             isolated=isolated,
             workspace_memory=raw,
+        )
+
+    @router.post("/reviews/action", response_model=LearningReviewActionResponse)
+    def apply_learning_review_action(
+        request: ReviewQueueActionRequest,
+    ) -> LearningReviewActionResponse:
+        actions = runtime.memory_service.apply_review_queue_action(
+            request.workspace_id,
+            concept=request.concept,
+            action=request.action,
+            scope=request.scope,
+            focus_area=request.focus_area,
+            task_hint=request.task_hint,
+            note=request.note,
+            batch_limit=request.batch_limit,
+        )
+        refresh_workspace_sessions(runtime, request.workspace_id)
+        return LearningReviewActionResponse(
+            ok=True,
+            detail=f"Applied review queue action '{request.action}'.",
+            actions=[item.model_dump(mode="json") for item in actions],
         )
 
     return router

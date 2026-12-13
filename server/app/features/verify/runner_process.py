@@ -25,6 +25,9 @@ from ...platform.process import (
     prepare_windows_command_argv,
     terminate_process_tree,
 )
+from ...platform.process import (
+    windows_appcontainer_bin as _windows_appcontainer_bin,
+)
 from ...platform.win_job_object import WindowsProcessJobObject
 
 DEFAULT_EVALUATOR_STREAM_CAP_BYTES = 2 * 1024 * 1024
@@ -107,8 +110,15 @@ def _wrap_readonly_project_sandbox_with_backend(
             "(version 1)",
             "(allow default)",
             "(deny network*)",
+            '(deny file-read* (subpath "/private/var/folders"))',
+            '(deny file-read* (subpath "/var/folders"))',
+            f'(allow file-read* (subpath "{_sbpl_escape(resolved_project)}"))',
             f'(deny file-write* (subpath "{_sbpl_escape(resolved_project)}"))',
         ]
+        if cwd:
+            with contextlib.suppress(OSError):
+                resolved_cwd = Path(cwd).resolve()
+                lines.append(f'(allow file-read* (subpath "{_sbpl_escape(resolved_cwd)}"))')
         for secret_path in isolated_dirs:
             lines.append(f'(deny file-read* file-write* (subpath "{_sbpl_escape(secret_path)}"))')
         return [sb, "-p", "\n".join(lines), *argv], "macos_seatbelt"
@@ -133,6 +143,22 @@ def _wrap_readonly_project_sandbox_with_backend(
                 wrapped.extend(["--ro-bind", "/dev/null", str(secret_path)])
         wrapped.extend(["--", *argv])
         return wrapped, "linux_bwrap"
+
+    win_sandbox = _windows_appcontainer_bin()
+    if win_sandbox:
+        win_wrapped: list[str] = [
+            win_sandbox,
+            "--mode",
+            "project-verify",
+            "--ro",
+            str(resolved_project),
+        ]
+        if cwd:
+            with contextlib.suppress(OSError):
+                resolved_cwd = Path(cwd).resolve()
+                win_wrapped.extend(["--rw", str(resolved_cwd), "--cwd", str(resolved_cwd)])
+        win_wrapped.extend(["--", *argv])
+        return win_wrapped, "windows_appcontainer"
 
     return argv, "none"
 

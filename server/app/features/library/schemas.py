@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class LibraryResourceItem(BaseModel):
@@ -68,3 +68,47 @@ class LibrarySearchResponse(BaseModel):
     ranking_strategy: str = "lexical_first"
     filters: dict[str, str] = Field(default_factory=dict)
     hits: list[LibrarySearchHit] = Field(default_factory=list)
+
+
+class LibraryGroupCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    session_id: str | None = None
+    workspace_id: str | None = None
+    name: str | None = None
+    path: str | None = None
+    parent_path: str | None = None
+
+
+class LibraryGroupRenameRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    session_id: str | None = None
+    workspace_id: str | None = None
+    path: str | None = None
+    from_path: str | None = None
+    to_path: str | None = None
+    new_name: str | None = None
+
+
+class LibraryGroupTrashRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    session_id: str | None = None
+    workspace_id: str | None = None
+    path: str | None = None
+
+
+class LibrarySessionScopeRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    session_id: str | None = None
+    workspace_id: str | None = None
+
+
+class LibraryExportRenderRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    markdown: str = ""
+    title: str | None = None
+    format: str = "markdown"

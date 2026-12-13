@@ -17,11 +17,16 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Collection
-from contextlib import closing, nullcontext
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, cast
 
-from ..platform.db import open_sqlite_connection
+from ..platform.db import (
+    SqliteConnectionPool,
+    immediate_transaction,
+    managed_sqlite_connection,
+    open_sqlite_connection,
+)
 from .models import EventLedgerEntry, EventReversibility, utc_now_iso
 
 _EPOCH_BUMP_EVENT_TYPES = frozenset({"workspace_reset", "sandbox_workspace_cleared"})
@@ -118,13 +123,23 @@ def entry_from_row(row: sqlite3.Row) -> EventLedgerEntry:
 class EventLedgerStore:
     """SQLite-backed append-only ledger store on the sidecar database."""
 
-    def __init__(self, database_path: str | Path) -> None:
+    def __init__(
+        self,
+        database_path: str | Path,
+        *,
+        pool: SqliteConnectionPool | None = None,
+    ) -> None:
         self._path = Path(database_path)
+        self._pool = pool
         self._ensure_schema()
 
+    def _connection_scope(self, *, immediate: bool = False):
+        if self._pool is not None:
+            return self._pool.connect(immediate=immediate)
+        return immediate_transaction(self._path) if immediate else managed_sqlite_connection(self._path)
+
     def _ensure_schema(self) -> None:
-        connection = open_sqlite_connection(self._path)
-        try:
+        with self._connection_scope() as connection:
             connection.executescript(_SCHEMA)
             cols = {str(r[1]) for r in connection.execute("PRAGMA table_info(event_ledger)").fetchall()}
             if "workspace_epoch" not in cols:
@@ -158,9 +173,6 @@ class EventLedgerStore:
             connection.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_event_ledger_workspace_seq_unique ON event_ledger(workspace_id, seq)"
             )
-            connection.commit()
-        finally:
-            connection.close()
 
     def _connect(self) -> sqlite3.Connection:
         return open_sqlite_connection(self._path)
@@ -181,82 +193,70 @@ class EventLedgerStore:
         key = idempotency_key.strip()
         workspace = workspace_id or entry.project_id
         connection_scope = (
-            nullcontext(transaction) if transaction is not None else closing(self._connect())
+            nullcontext(transaction)
+            if transaction is not None
+            else self._connection_scope(immediate=True)
         )
         with connection_scope as connection:
-            started_tx = False
-            if transaction is None and not connection.in_transaction:
-                connection.execute("BEGIN IMMEDIATE")
-                started_tx = True
-            try:
-                coord_row = connection.execute(
-                    "SELECT COALESCE(MAX(workspace_epoch), 0), COALESCE(MAX(seq), 0) FROM event_ledger WHERE workspace_id = ?",
-                    (workspace,),
+            coord_row = connection.execute(
+                "SELECT COALESCE(MAX(workspace_epoch), 0), COALESCE(MAX(seq), 0) FROM event_ledger WHERE workspace_id = ?",
+                (workspace,),
+            ).fetchone()
+            current_epoch = int(coord_row[0]) if coord_row is not None else 0
+            next_seq = (int(coord_row[1]) if coord_row is not None else 0) + 1
+            assigned_epoch = (
+                entry.workspace_epoch
+                if entry.workspace_epoch > current_epoch
+                else (current_epoch + 1 if entry.event_type in _EPOCH_BUMP_EVENT_TYPES else current_epoch)
+            )
+            assigned_seq = max(next_seq, entry.seq)
+            persisted_entry = entry.model_copy(
+                update={"workspace_epoch": assigned_epoch, "seq": assigned_seq}
+            )
+            cursor = connection.execute(
+                _INSERT_SQL,
+                (
+                    persisted_entry.event_id,
+                    workspace,
+                    persisted_entry.event_type,
+                    persisted_entry.occurred_at,
+                    persisted_entry.actor,
+                    persisted_entry.scope,
+                    persisted_entry.project_id,
+                    _json_text(persisted_entry.source_chain),
+                    _json_text(persisted_entry.payload_ref),
+                    _json_text(persisted_entry.before_state_ref),
+                    _json_text(persisted_entry.after_state_ref),
+                    persisted_entry.reversibility,
+                    persisted_entry.audit_note,
+                    key,
+                    utc_now_iso(),
+                    assigned_epoch,
+                    assigned_seq,
+                ),
+            )
+            created = cursor.rowcount > 0
+            if not created:
+                row = connection.execute(
+                    "SELECT * FROM event_ledger WHERE workspace_id = ? AND idempotency_key = ?",
+                    (workspace, key),
                 ).fetchone()
-                current_epoch = int(coord_row[0]) if coord_row is not None else 0
-                next_seq = (int(coord_row[1]) if coord_row is not None else 0) + 1
-                assigned_epoch = (
-                    entry.workspace_epoch
-                    if entry.workspace_epoch > current_epoch
-                    else (current_epoch + 1 if entry.event_type in _EPOCH_BUMP_EVENT_TYPES else current_epoch)
-                )
-                assigned_seq = max(next_seq, entry.seq)
-                persisted_entry = entry.model_copy(
-                    update={"workspace_epoch": assigned_epoch, "seq": assigned_seq}
-                )
-                cursor = connection.execute(
-                    _INSERT_SQL,
-                    (
-                        persisted_entry.event_id,
-                        workspace,
-                        persisted_entry.event_type,
-                        persisted_entry.occurred_at,
-                        persisted_entry.actor,
-                        persisted_entry.scope,
-                        persisted_entry.project_id,
-                        _json_text(persisted_entry.source_chain),
-                        _json_text(persisted_entry.payload_ref),
-                        _json_text(persisted_entry.before_state_ref),
-                        _json_text(persisted_entry.after_state_ref),
-                        persisted_entry.reversibility,
-                        persisted_entry.audit_note,
-                        key,
-                        utc_now_iso(),
-                        assigned_epoch,
-                        assigned_seq,
-                    ),
-                )
-                created = cursor.rowcount > 0
-                if not created:
-                    row = connection.execute(
-                        "SELECT * FROM event_ledger WHERE workspace_id = ? AND idempotency_key = ?",
-                        (workspace, key),
-                    ).fetchone()
-                    if row is None:
-                        raise RuntimeError(
-                            "Event ledger reported a replay conflict without a stored entry."
-                        )
-                    replayed = entry_from_row(row)
-                    if started_tx and connection.in_transaction:
-                        connection.commit()
-                    return replayed, False
-                if started_tx and connection.in_transaction:
-                    connection.commit()
-            except BaseException:
-                if started_tx and connection.in_transaction:
-                    connection.rollback()
-                raise
+                if row is None:
+                    raise RuntimeError(
+                        "Event ledger reported a replay conflict without a stored entry."
+                    )
+                return entry_from_row(row), False
         return persisted_entry, True
 
     def find_event(self, event_id: str) -> tuple[str, EventLedgerEntry] | None:
-        with closing(self._connect()) as connection:
+        with self._connection_scope() as connection:
             row = connection.execute(
                 "SELECT * FROM event_ledger WHERE event_id = ?", (event_id,)
             ).fetchone()
         return (str(row["workspace_id"]), entry_from_row(row)) if row is not None else None
 
     def find_reversal(self, event_id: str) -> EventLedgerEntry | None:
-        with closing(self._connect()) as connection:
+        with self._connection_scope() as connection:
             row = connection.execute(
                 """
                 SELECT * FROM event_ledger
@@ -269,7 +269,7 @@ class EventLedgerStore:
         return entry_from_row(row) if row is not None else None
 
     def current_workspace_coords(self, workspace_id: str) -> tuple[int, int]:
-        with closing(self._connect()) as connection:
+        with self._connection_scope() as connection:
             row = connection.execute(
                 "SELECT COALESCE(MAX(workspace_epoch), 0), COALESCE(MAX(seq), 0) FROM event_ledger WHERE workspace_id = ?",
                 (workspace_id,),
@@ -334,7 +334,7 @@ class EventLedgerStore:
                 if newest_first
                 else "ORDER BY entry.occurred_at, entry.rowid"
             )
-        with closing(self._connect()) as connection:
+        with self._connection_scope() as connection:
             rows = connection.execute(
                 "SELECT entry.* FROM event_ledger AS entry"
                 + where + f" {order} LIMIT ? OFFSET ?",
@@ -352,7 +352,7 @@ class EventLedgerStore:
         filters = [("workspace_id", workspace_id), ("project_id", project_id), ("event_type", event_type)]
         clauses = [f"{name} = ?" for name, value in filters if value is not None]
         args = [value for _, value in filters if value is not None]
-        with closing(self._connect()) as connection:
+        with self._connection_scope() as connection:
             where = " WHERE " + " AND ".join(clauses) if clauses else ""
             row = connection.execute("SELECT COUNT(*) AS n FROM event_ledger" + where, args).fetchone()
         return int(row["n"]) if row is not None else 0
@@ -368,7 +368,7 @@ class EventLedgerStore:
         if not key:
             return None
         connection_scope = (
-            nullcontext(transaction) if transaction is not None else closing(self._connect())
+            nullcontext(transaction) if transaction is not None else self._connection_scope()
         )
         with connection_scope as connection:
             row = connection.execute(

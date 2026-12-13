@@ -30,7 +30,14 @@ def library_exec_capability() -> LibraryExecCapability:
     # Imported here rather than at module scope: ``tool_primitives`` imports this module for
     # its schema description, so a top-level import would be a cycle. Reading the probes at
     # call time also keeps them the single source of truth for tests that patch the lane.
-    from .tool_primitives import _linux_bwrap_bin, _macos_sandbox_exec_usable
+    import sys
+
+    from ..platform.process import linux_bwrap_diagnostics
+    from .tool_primitives import (
+        _linux_bwrap_bin,
+        _macos_sandbox_exec_usable,
+        _windows_appcontainer_bin,
+    )
 
     if _macos_sandbox_exec_usable():
         return LibraryExecCapability(
@@ -48,16 +55,29 @@ def library_exec_capability() -> LibraryExecCapability:
             reason_code="",
             summary="library_exec runs under the Linux bubblewrap kernel sandbox (bwrap).",
         )
+    if _windows_appcontainer_bin():
+        return LibraryExecCapability(
+            kernel_sandbox=True,
+            backend="windows_appcontainer",
+            echo_only=False,
+            reason_code="",
+            summary="library_exec runs under the Windows AppContainer kernel sandbox (trainer-win-sandbox).",
+        )
     echo_available = bool(shutil.which("echo")) or os.path.exists("/bin/echo")
+    detail = (
+        "No OS kernel sandbox on this host (neither macOS sandbox-exec, Linux bwrap, nor Windows AppContainer): "
+        "library_exec fails closed and can only run a bare echo."
+    )
+    if sys.platform.startswith("linux"):
+        _bin, _reason, diag = linux_bwrap_diagnostics()
+        if diag:
+            detail = f"{detail} {diag}"
     return LibraryExecCapability(
         kernel_sandbox=False,
         backend="none",
         echo_only=echo_available,
         reason_code="kernel_sandbox_unavailable",
-        summary=(
-            "No OS kernel sandbox on this host (neither macOS sandbox-exec nor Linux bwrap): "
-            "library_exec fails closed and can only run a bare echo."
-        ),
+        summary=detail,
     )
 
 

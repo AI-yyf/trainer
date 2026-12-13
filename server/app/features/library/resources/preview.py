@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from .canonical import optional_import, read_zip_member_bounded
+from .canonical import read_zip_member_bounded
 from .preview_convert import (
     _convert_archive_to_markdown,
     _convert_odf_to_markdown,
@@ -227,15 +227,9 @@ class PreviewService:
         )
 
 def _convert_with_markitdown(file_path: str) -> str | None:
-    markitdown_mod = optional_import("markitdown")
-    if markitdown_mod is None:
-        return None
-    try:
-        result = markitdown_mod.MarkItDown().convert(file_path)
-        return result.text_content
-    except Exception as exc:
-        logger.debug("MarkItDown conversion failed for %s: %s", file_path, exc)
-        return None
+    """Compatibility hook retained for tests; pure-Python stdlib converters handle all formats."""
+    del file_path
+    return None
 
 def _convert_openxml_to_markdown(file_path: str) -> str | None:
     suffix = Path(file_path).suffix.lower()

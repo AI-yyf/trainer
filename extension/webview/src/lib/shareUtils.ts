@@ -5,6 +5,7 @@
 
 import type { ComposerLanguage, ConversationMessage } from "./types";
 import { withPreviewSidecarTokenHeaders } from "./browserPreviewAdapter";
+import { buildV1Url } from "./v1Contract";
 import {
   formatChatConversationMarkdown,
   formatChatReplyMarkdown,
@@ -208,7 +209,7 @@ export async function runBrowserPreviewChatExport(options: {
       });
     } else if (ensureSidecarBaseUrl) {
       const baseUrl = await ensureSidecarBaseUrl();
-      const response = await fetch(`${baseUrl}/v1/library/export/render`, {
+      const response = await fetch(buildV1Url(baseUrl, "/v1/library/export/render"), {
         method: "POST",
         headers: withPreviewSidecarTokenHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({

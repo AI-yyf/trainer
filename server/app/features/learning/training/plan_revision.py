@@ -23,7 +23,12 @@ from typing import Any, Callable, cast
 from ....core.model_domains.foundations_and_provider import utc_now_iso
 from ....core.models import LearningPlan, TrainingPlanBinding
 from ....core.workspace_live_identity import formal_plan_is_live_runtime_identity
-from ....platform.db import open_sqlite_connection
+from ....platform.db import (
+    SqliteConnectionPool,
+    immediate_transaction,
+    managed_sqlite_connection,
+    open_sqlite_connection,
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS plan_revisions (
@@ -74,31 +79,35 @@ class PlanRevisionPreconditionRequired(Exception):
 class PlanRevisionStore:
     """Revision-tracked plan persistence with optimistic locking."""
 
-    def __init__(self, database_path: str | Path) -> None:
+    def __init__(
+        self,
+        database_path: str | Path,
+        *,
+        pool: SqliteConnectionPool | None = None,
+    ) -> None:
         self._path = Path(database_path)
+        self._pool = pool
         self._ensure_schema()
 
+    def _connection_scope(self, *, immediate: bool = False):
+        if self._pool is not None:
+            return self._pool.connect(immediate=immediate)
+        return immediate_transaction(self._path) if immediate else managed_sqlite_connection(self._path)
+
     def _ensure_schema(self) -> None:
-        connection = open_sqlite_connection(self._path)
-        try:
+        with self._connection_scope() as connection:
             connection.executescript(_SCHEMA)
-            connection.commit()
-        finally:
-            connection.close()
 
     def _connect(self) -> sqlite3.Connection:
         return open_sqlite_connection(self._path)
 
     def current_revision(self, workspace_id: str, plan_id: str) -> int:
-        connection = self._connect()
-        try:
+        with self._connection_scope() as connection:
             row = connection.execute(
                 "SELECT MAX(revision) AS rev FROM plan_revisions WHERE workspace_id = ? AND plan_id = ?",
                 (workspace_id, plan_id),
             ).fetchone()
             return (row["rev"] if row and row["rev"] is not None else 0)
-        finally:
-            connection.close()
 
     def save_with_revision(
         self,
@@ -115,9 +124,7 @@ class PlanRevisionStore:
         Returns the new revision info on success.
         Raises PlanRevisionConflict on a stale expected_revision.
         """
-        connection = self._connect()
-        try:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._connection_scope(immediate=True) as connection:
             # Read the head revision on the SAME connection that holds the
             # write lock; a second connection here would self-deadlock.
             row = connection.execute(
@@ -128,10 +135,8 @@ class PlanRevisionStore:
             new_revision = current + 1
 
             if expected_revision is None and not allow_legacy and current > 0:
-                connection.rollback()
                 raise PlanRevisionPreconditionRequired(workspace_id, plan_id, current)
             if expected_revision is not None and expected_revision != current:
-                connection.rollback()
                 raise PlanRevisionConflict(workspace_id, plan_id, expected_revision, current)
 
             revision_id = f"rev-{uuid.uuid4().hex}"
@@ -143,12 +148,6 @@ class PlanRevisionStore:
                 (revision_id, workspace_id, plan_id, new_revision,
                  json.dumps(payload, ensure_ascii=False), now, created_by),
             )
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
 
         return {
             "revision_id": revision_id,
@@ -158,16 +157,13 @@ class PlanRevisionStore:
         }
 
     def get_latest_payload(self, workspace_id: str, plan_id: str) -> dict[str, Any] | None:
-        connection = self._connect()
-        try:
+        with self._connection_scope() as connection:
             row = connection.execute(
                 """SELECT payload FROM plan_revisions
                    WHERE workspace_id = ? AND plan_id = ?
                    ORDER BY revision DESC LIMIT 1""",
                 (workspace_id, plan_id),
             ).fetchone()
-        finally:
-            connection.close()
         return json.loads(row["payload"]) if row else None
 
 

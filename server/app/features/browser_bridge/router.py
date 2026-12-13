@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter
 
-from app.api.runtime import TrainerRuntime
-
 from .schemas import BrowserBridgeStatusResponse
+
+if TYPE_CHECKING:
+    from app.api.runtime import TrainerRuntime
 
 
 def build_browser_bridge_v1_router(runtime: TrainerRuntime) -> APIRouter:

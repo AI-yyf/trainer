@@ -45,9 +45,28 @@ def main() -> int:
             v1_app.include_router(build_v1_router(runtime))
             schema = v1_app.openapi()
             v1_paths = schema.get("paths", {})
-            route_count = sum(
-                len(methods) for methods in v1_paths.values() if isinstance(methods, dict)
-            )
+            v1_ops = {
+                (method.upper(), route_path)
+                for route_path, methods in v1_paths.items()
+                if isinstance(methods, dict)
+                for method in methods
+            }
+            live_paths = full_app.openapi().get("paths", {})
+            live_v1_ops = {
+                (method.upper(), route_path)
+                for route_path, methods in live_paths.items()
+                if str(route_path).startswith("/v1/") and isinstance(methods, dict)
+                for method in methods
+            }
+            if v1_ops != live_v1_ops:
+                missing = sorted(live_v1_ops - v1_ops)
+                extra = sorted(v1_ops - live_v1_ops)
+                print(
+                    f"ERROR: live FastAPI /v1/ routes drifted from build_v1_router (missing={missing}, extra={extra})",
+                    file=sys.stderr,
+                )
+                return 1
+            route_count = len(v1_ops)
             if route_count > MAX_V1_ROUTES:
                 print(f"ERROR: /v1/ route count {route_count} > {MAX_V1_ROUTES}", file=sys.stderr)
                 return 1

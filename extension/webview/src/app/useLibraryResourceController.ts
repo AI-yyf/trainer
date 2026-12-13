@@ -17,7 +17,7 @@ import type {
   ResourceOrganizeInput,
   ResourceSearchRequest,
 } from "../components/resources/ResourcesWorkbenchView";
-import { goalTitleFromConversation } from "./appHelpers";
+import { goalTitleFromConversation } from "./appHelpers"; import { buildV1Url, v1Route } from "../lib/v1Contract";
 import { appUiCopy } from "../lib/i18n/appUiCopy";
 import {
   parseLibraryFolderTree,
@@ -1144,7 +1144,7 @@ export function useLibraryResourceController({
         const browserPreview = await requireBrowserPreviewAdapter();
         const baseUrl = await browserPreview.ensureBrowserPreviewSidecar();
         const response = await fetch(
-          `${baseUrl}/v1/library/groups?session_id=${encodeURIComponent(previewSessionId ?? "")}`,
+          buildV1Url(baseUrl, "/v1/library/groups", { session_id: previewSessionId ?? "" }),
           { headers: withPreviewSidecarTokenHeaders() },
         );
         if (!response.ok) {
@@ -1193,7 +1193,7 @@ export function useLibraryResourceController({
     async (path: string): Promise<ResourceMutationOutcome> => {
       const folderPath = path.trim();
       if (isBrowserPreview && !browserPreviewFixture) {
-        return mutatePreviewLibraryFolder("POST", "/v1/library/groups", { path: folderPath });
+        return mutatePreviewLibraryFolder("POST", v1Route("post", "/v1/library/groups"), { path: folderPath });
       }
       const answer = await requestLibraryFolderOperation("trainer.library.folders.create", {
         path: folderPath,
@@ -1219,7 +1219,7 @@ export function useLibraryResourceController({
       const folderPath = path.trim();
       const nextFolderPath = nextPath.trim();
       if (isBrowserPreview && !browserPreviewFixture) {
-        return mutatePreviewLibraryFolder("POST", "/v1/library/groups/rename", {
+        return mutatePreviewLibraryFolder("POST", v1Route("post", "/v1/library/groups/rename"), {
           path: folderPath,
           new_path: nextFolderPath,
         });
@@ -1248,7 +1248,7 @@ export function useLibraryResourceController({
     async (path: string): Promise<ResourceMutationOutcome> => {
       const folderPath = path.trim();
       if (isBrowserPreview && !browserPreviewFixture) {
-        return mutatePreviewLibraryFolder("DELETE", "/v1/library/groups", { path: folderPath });
+        return mutatePreviewLibraryFolder("DELETE", v1Route("delete", "/v1/library/groups"), { path: folderPath });
       }
       const answer = await requestLibraryFolderOperation("trainer.library.folders.delete", {
         path: folderPath,

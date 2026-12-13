@@ -94,6 +94,79 @@ for (const rel of forbiddenLegacyFiles) {
   }
 }
 
+// 5. Strict top-level backend layer boundaries (no upward runtime imports).
+// Enforces platform <- core <- features/llm <- api without requiring Python in node-only checks.
+const forbiddenUpwardEdges = {
+  platform: new Set(['core', 'features', 'llm', 'api', 'main', 'standalone']),
+  core: new Set(['features', 'llm', 'api', 'main', 'standalone']),
+  features: new Set(['api', 'main', 'standalone']),
+  llm: new Set(['api', 'main', 'standalone']),
+};
+
+function scanBackendLayerBoundaries(layerName) {
+  const layerDir = path.join(repoRoot, 'server', 'app', layerName);
+  if (!fs.existsSync(layerDir)) return;
+  const forbidden = forbiddenUpwardEdges[layerName];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === '__pycache__' || entry.name.startsWith('.')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.name.endsWith('.py')) continue;
+      const relFromApp = path.relative(path.join(repoRoot, 'server', 'app'), full).split(path.sep);
+      const lines = fs.readFileSync(full, 'utf8').split(/\r?\n/);
+      let inTypeChecking = false;
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const indent = line.length - line.trimStart().length;
+        if (indent === 0) {
+          inTypeChecking = /^if\s+TYPE_CHECKING\s*:/.test(trimmed);
+          if (inTypeChecking) continue;
+          const absMatch = trimmed.match(/^(?:from|import)\s+app\.([a-zA-Z0-9_]+)/);
+          if (absMatch && forbidden.has(absMatch[1])) {
+            failures.push(`Forbidden upward import (${layerName} -> ${absMatch[1]}): ${path.relative(repoRoot, full)}:${i + 1}`);
+          }
+          const relMatch = trimmed.match(/^from\s+(\.+)([a-zA-Z0-9_]*)/);
+          if (relMatch) {
+            const dots = relMatch[1].length;
+            const modHead = relMatch[2];
+            const pkgParts = relFromApp.slice(0, -1);
+            const up = dots - 1;
+            if (up <= pkgParts.length) {
+              const targetParts = pkgParts.slice(0, pkgParts.length - up);
+              if (modHead) targetParts.push(modHead);
+              const targetLayer = targetParts[0];
+              if (targetLayer && forbidden.has(targetLayer)) {
+                failures.push(`Forbidden upward relative import (${layerName} -> ${targetLayer}): ${path.relative(repoRoot, full)}:${i + 1}`);
+              }
+            }
+          }
+        }
+      }
+    }
+  };
+  walk(layerDir);
+}
+for (const layerName of Object.keys(forbiddenUpwardEdges)) {
+  scanBackendLayerBoundaries(layerName);
+}
+
+// 6. Contract adoption gate: both Extension Host and Webview must actively bind to `packages/contract/src/schema`.
+for (const [surfaceName, bridgePath] of [
+  ['extension host', 'extension/src/core/v1Contract.ts'],
+  ['webview', 'extension/webview/src/lib/v1Contract.ts'],
+]) {
+  const full = path.join(repoRoot, bridgePath);
+  if (!fs.existsSync(full) || !fs.readFileSync(full, 'utf8').includes('packages/contract/src/schema')) {
+    failures.push(`Missing active OpenAPI /v1/ contract binding for ${surfaceName}: ${bridgePath}`);
+  }
+}
+
 if (failures.length > 0) {
   console.error('[verify-architecture-guardrails] FAILED:');
   for (const item of failures) {
@@ -102,4 +175,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log('[verify-architecture-guardrails] OK (v1 contract <= 60 routes, zero # type: ignore, legacy removals intact)');
+console.log('[verify-architecture-guardrails] OK (v1 contract <= 60 routes, zero # type: ignore, strict layer boundaries, legacy removals intact)');

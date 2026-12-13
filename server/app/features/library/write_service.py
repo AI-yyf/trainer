@@ -13,12 +13,10 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
-from app.api.domains.workspace import current_workspace_id, refresh_workspace_sessions
-from app.api.runtime import TrainerRuntime
 from app.core.models import (
     ResourceCanonicalizeRequest,
     ResourceDeleteRequest,
@@ -27,7 +25,14 @@ from app.core.models import (
     ResourceRestoreRequest,
 )
 from app.features.browser_bridge import BrowserBridgeService
+from app.features.workspace.runtime_helpers import (
+    current_workspace_id,
+    refresh_workspace_sessions,
+)
 from app.llm.tools import cancel_resource_organization_pending
+
+if TYPE_CHECKING:
+    from app.api.runtime import TrainerRuntime
 
 logger = logging.getLogger(__name__)
 

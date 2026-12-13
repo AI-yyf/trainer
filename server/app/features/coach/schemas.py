@@ -26,3 +26,24 @@ class CoachSessionSummary(BaseModel):
 class CoachSessionsResponse(BaseModel):
     workspace_id: str
     sessions: list[CoachSessionSummary] = Field(default_factory=list)
+
+
+class CoachSessionRenameRequest(BaseModel):
+    workspace_id: str | None = None
+    title: str
+    summary: str | None = None
+
+
+class CoachSessionRenameResponse(BaseModel):
+    ok: bool = True
+    session_id: str
+    workspace_id: str
+    title: str = ""
+    summary: str = ""
+
+
+class CoachSessionDeleteResponse(BaseModel):
+    ok: bool = True
+    session_id: str
+    workspace_id: str
+    next_active_session_id: str | None = None

@@ -194,7 +194,7 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
             "Legacy Trainer registration recovery was unavailable; current scoped data was preserved."
         )
     event_ledger = EventLedgerService(
-        EventLedgerStore(database_path),
+        EventLedgerStore(database_path, pool=repository),
         workspace_resolver=lambda wid: repository.resolve_context_id(wid) or wid,
     )
 
@@ -238,9 +238,13 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
                 transaction=transaction,
             )
 
-    attempt_store = AttemptStore(database_path, on_evidence_event=_record_evidence_ledger_event)
-    plan_revision_store = PlanRevisionStore(database_path)
-    resource_version_store = ResourceVersionStore(database_path)
+    attempt_store = AttemptStore(
+        database_path,
+        on_evidence_event=_record_evidence_ledger_event,
+        pool=repository,
+    )
+    plan_revision_store = PlanRevisionStore(database_path, pool=repository)
+    resource_version_store = ResourceVersionStore(database_path, pool=repository)
     recover_runtime_paths(database_path, data_dir)
     research_db_path = data_dir / "research.db"
     qdrant_path = settings.qdrant_path if isinstance(settings, Settings) else data_dir / "qdrant"

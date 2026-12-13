@@ -8,9 +8,9 @@ Enforces the architectural contract:
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import TYPE_CHECKING
 
-from app.api.runtime import TrainerRuntime
+from fastapi import APIRouter
 
 from .browser_bridge import build_browser_bridge_v1_router
 from .coach.router import build_coach_v1_router
@@ -19,6 +19,9 @@ from .library.router import build_library_v1_router
 from .providers.router import build_providers_v1_router
 from .verify.router import build_verify_v1_router
 from .workspace.router import build_workspace_v1_router
+
+if TYPE_CHECKING:
+    from app.api.runtime import TrainerRuntime
 
 MAX_V1_ROUTES = 60
 

@@ -127,7 +127,7 @@ function createContext(overrides = {}) {
         if (requestPath === '/training/reflect' || requestPath === '/training/return') {
           return { ok: true, workspace: {} };
         }
-        if (requestPath === '/training/review-queue/action') {
+        if (requestPath === '/v1/learning/reviews/action') {
           return { ok: true, detail: 'Review queue action recorded.' };
         }
         if (requestPath === '/training/review-artifact/action') {
@@ -1330,7 +1330,7 @@ test('trainingReviewQueueActionCommand sends workspace_id to sidecar', async () 
   });
 
   assert.equal(reviewResult.ok, true);
-  assert.equal(reviewContext.__postCalls[0][1], '/training/review-queue/action');
+  assert.equal(reviewContext.__postCalls[0][1], '/v1/learning/reviews/action');
   assert.deepEqual(reviewContext.__postCalls[0][2], {
     workspace_id: 'F:\\trainer-training',
     concept: 'retry policy',

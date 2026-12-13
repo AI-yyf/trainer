@@ -215,8 +215,6 @@ function runPyInstaller(paths) {
     "--hidden-import",
     "trafilatura",
     "--hidden-import",
-    "markitdown",
-    "--hidden-import",
     "tree_sitter",
     "--hidden-import",
     "tree_sitter_python",
@@ -246,13 +244,13 @@ function runPyInstaller(paths) {
     "trafilatura",
     // Exclude dev-only, unused, or heavy optional modules so the frozen binary
     // ships fewer native libraries and pays far less cold-start OS scanning.
-    //
-    // `numpy`, `onnxruntime` and `pytz` used to be excluded here, which made
-    // two shipped capabilities unimportable in the frozen sidecar:
-    // `markitdown` hard-depends on `magika`, which imports numpy and
-    // onnxruntime at import time, and `trafilatura` pulls `dateparser`, which
-    // imports pytz. Both are named in `--hidden-import` above.
+    // `markitdown` (and its magika -> onnxruntime + sympy + numpy tree) was removed
+    // in favor of Trainer's built-in pure-Python OpenXML/ODF/RTF/EPUB/EML parsers.
     ...[
+      "numpy",
+      "onnxruntime",
+      "sympy",
+      "magika",
       "watchfiles",
       "uvloop",
       "httptools",
@@ -306,10 +304,50 @@ function copyBundle(paths) {
     packagedTrees: [path.join("bundled", "bin", paths.platform)],
   });
   copyCondaRuntimeDlls({ serverDir: paths.serverDir, internalDir: path.join(bundleRoot, "_internal") });
+  pruneBabelLocaleData(path.join(bundleRoot, "_internal"));
+  copyWindowsAppContainerHelper({ extensionDir: paths.extensionDir, bundleRoot, platform: paths.platform });
 
   const bundledExecutable = path.join(bundleRoot, entryName);
   if (!paths.platform.startsWith("win32-")) {
     fs.chmodSync(bundledExecutable, 0o755);
+  }
+}
+
+function copyWindowsAppContainerHelper({ extensionDir, bundleRoot, platform }) {
+  if (!platform.startsWith("win32-")) {
+    return;
+  }
+  const repoRoot = path.resolve(extensionDir, "..");
+  const candidate = path.join(
+    repoRoot,
+    "tools",
+    "trainer-win-sandbox",
+    "target",
+    "release",
+    "trainer-win-sandbox.exe",
+  );
+  if (fs.existsSync(candidate)) {
+    fs.copyFileSync(candidate, path.join(bundleRoot, "trainer-win-sandbox.exe"));
+    console.log("Bundled native Windows AppContainer sandbox helper (trainer-win-sandbox.exe).");
+  }
+}
+
+const KEPT_BABEL_LOCALE_PREFIXES = new Set([
+  "root", "en", "zh", "es", "fr", "de", "ja", "ko", "pt", "ru", "ar", "it", "nl", "pl", "tr", "vi",
+]);
+
+function pruneBabelLocaleData(internalDir) {
+  const localeDir = path.join(internalDir, "babel", "locale-data");
+  if (!fs.existsSync(localeDir)) {
+    return;
+  }
+  for (const entry of fs.readdirSync(localeDir)) {
+    if (!entry.endsWith(".dat")) continue;
+    const stem = entry.slice(0, -4);
+    const prefix = stem.split("_")[0].toLowerCase();
+    if (!KEPT_BABEL_LOCALE_PREFIXES.has(prefix)) {
+      fs.rmSync(path.join(localeDir, entry), { force: true });
+    }
   }
 }
 

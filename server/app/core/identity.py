@@ -7,11 +7,9 @@ import threading
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
-from ..features.repository import TrainerRepository
-from ..features.workspace.repo.identity import DEFAULT_LOCAL_OWNER_ID
 from .event_ledger import EVENT_SOUL_UPDATED, EventLedgerService
 from .models import (
     GlobalUserProfile,
@@ -22,14 +20,13 @@ from .models import (
     UserIdentityFilesSnapshot,
 )
 
-AUTO_GENERATED_BANNER = (
-    "<!-- AUTO-GENERATED READ-ONLY PROJECTION FROM SQLITE SSOT. "
-    "DO NOT EDIT DIRECTLY; CHANGES ARE OVERWRITTEN BY TRAINER. -->\n\n"
-)
+if TYPE_CHECKING:
+    from ..features.repository import TrainerRepository
 
-_LEGACY_DEFAULT_SOUL_HASHES: frozenset[str] = frozenset({
-    "ea68bb52898d8a41f9c817c52f929bb5805cd8f349603263841cf7ea0b1f9468",
-})
+DEFAULT_LOCAL_OWNER_ID = "local-trainer"
+
+AUTO_GENERATED_BANNER = "<!-- AUTO-GENERATED READ-ONLY PROJECTION FROM SQLITE SSOT. DO NOT EDIT DIRECTLY; CHANGES ARE OVERWRITTEN BY TRAINER. -->\n\n"
+_LEGACY_DEFAULT_SOUL_HASHES: frozenset[str] = frozenset({"ea68bb52898d8a41f9c817c52f929bb5805cd8f349603263841cf7ea0b1f9468"})
 
 DEFAULT_SOUL_MARKDOWN = """# Trainer Soul
 

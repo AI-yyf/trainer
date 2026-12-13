@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from app.api.runtime import TrainerRuntime
+if TYPE_CHECKING:
+    from app.api.runtime import TrainerRuntime
 
 
 class WorkspaceRootInfo(BaseModel):

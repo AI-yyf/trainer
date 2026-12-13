@@ -9,9 +9,12 @@ than returning a fabricated catalog.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter
 
-from app.api.runtime import TrainerRuntime
+if TYPE_CHECKING:
+    from app.api.runtime import TrainerRuntime
 
 
 def build_providers_v1_router(_runtime: TrainerRuntime) -> APIRouter:

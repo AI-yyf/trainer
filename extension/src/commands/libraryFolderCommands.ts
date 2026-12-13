@@ -4,6 +4,7 @@ import { mergeMemorySummarySnapshot } from '../core/workbenchData';
 import { getRuntimeWorkspaceId, withWorkspaceQuery } from './workspaceContext';
 import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
 import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
+import { v1Delete, v1Get, v1Post } from '../core/v1Contract';
 
 /**
  * Internal bridge commands for the Library's real-folder space.
@@ -59,8 +60,9 @@ export async function libraryFoldersListCommand(
       throw new Error(sidecarStatusMessage(status, resolveHostCommandLanguage(context)) ?? 'Sidecar is unavailable.');
     }
     const workspaceId = getRuntimeWorkspaceId(context);
-    const query = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : '';
-    const tree = await context.sidecarClient.getJson<unknown>(status.port, `/v1/library/groups${query}`);
+    const tree = await v1Get<unknown>(context.sidecarClient, status.port, '/v1/library/groups', {
+      workspace_id: workspaceId || undefined,
+    });
     await answerLibraryFolders(context, operationId, true, '', tree);
     return { ok: true };
   } catch (error) {
@@ -105,21 +107,22 @@ async function mutateLibraryFolder(
       session_id: context.getSessionId(),
     };
     if (operation === 'create') {
-      await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/groups', body);
+      await v1Post<unknown>(context.sidecarClient, status.port, '/v1/library/groups', body);
     } else if (operation === 'rename') {
-      await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/groups/rename', {
+      await v1Post<unknown>(context.sidecarClient, status.port, '/v1/library/groups/rename', {
         ...body,
         new_path: nextPath,
       });
     } else {
-      await context.sidecarClient.deleteJson<unknown>(status.port, '/v1/library/groups', body);
+      await v1Delete<unknown>(context.sidecarClient, status.port, '/v1/library/groups', body);
     }
     let updatedFolders: unknown;
     try {
-      const query = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : '';
-      updatedFolders = await context.sidecarClient.getJson<unknown>(
+      updatedFolders = await v1Get<unknown>(
+        context.sidecarClient,
         status.port,
-        `/v1/library/groups${query}`,
+        '/v1/library/groups',
+        { workspace_id: workspaceId || undefined },
       );
     } catch {
       updatedFolders = undefined;

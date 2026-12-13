@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        os: [ubuntu-22.04, ubuntu-24.04, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,13 +30,24 @@ jobs:
         with:
           version: '0.12.10'
       - run: uv sync --project server --frozen --extra dev --python 3.12
+      - name: Build native Windows AppContainer sandbox helper
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if command -v cargo >/dev/null 2>&1; then
+            cargo build --release --manifest-path tools/trainer-win-sandbox/Cargo.toml
+            tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --probe
+          fi
       - name: Install Linux sandbox and transport
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap openssh-server
           sudo install -d -m 0755 /run/sshd
-          bwrap --ro-bind / / -- true
+          if ! bwrap --ro-bind / / -- true; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+            bwrap --ro-bind / / -- true
+          fi
       - name: Python source gates
         shell: bash
         run: |

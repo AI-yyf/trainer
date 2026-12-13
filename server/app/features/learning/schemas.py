@@ -40,3 +40,9 @@ class LearningMemoryResponse(BaseModel):
     memory_scope: str = "personal"
     isolated: bool = False
     workspace_memory: dict[str, Any] = Field(default_factory=dict)
+
+
+class LearningReviewActionResponse(BaseModel):
+    ok: bool = True
+    detail: str
+    actions: list[dict[str, Any]] = Field(default_factory=list)

@@ -31,9 +31,7 @@ class AttemptStoreMarkEvidenceResource(AttemptStoreCore):
         if not scope or not rid or not current:
             return 0
         updated = 0
-        connection = self._connect()
-        try:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._connection_scope(immediate=True) as connection:
             rows = connection.execute(
                 "SELECT evidence_id, payload FROM training_evidence WHERE workspace_id = ?",
                 (scope,),
@@ -58,9 +56,6 @@ class AttemptStoreMarkEvidenceResource(AttemptStoreCore):
                     (json.dumps(payload, ensure_ascii=False), row["evidence_id"]),
                 )
                 updated += 1
-            connection.commit()
-        finally:
-            connection.close()
         return updated
 
     def clear_evidence_resource_version_stale(
@@ -77,9 +72,7 @@ class AttemptStoreMarkEvidenceResource(AttemptStoreCore):
         if not scope or not rid or not current:
             return 0
         updated = 0
-        connection = self._connect()
-        try:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._connection_scope(immediate=True) as connection:
             rows = connection.execute(
                 "SELECT evidence_id, payload FROM training_evidence WHERE workspace_id = ?",
                 (scope,),
@@ -102,9 +95,6 @@ class AttemptStoreMarkEvidenceResource(AttemptStoreCore):
                     (json.dumps(payload, ensure_ascii=False), row["evidence_id"]),
                 )
                 updated += 1
-            connection.commit()
-        finally:
-            connection.close()
         return updated
 
     def mark_evidence_source_deleted(
@@ -115,13 +105,11 @@ class AttemptStoreMarkEvidenceResource(AttemptStoreCore):
         TR-076: old citations show "deleted source" instead of silently
         pointing to nothing. Returns the number of records flagged.
         """
-        connection = self._connect()
         updated = 0
-        try:
+        with self._connection_scope(immediate=True) as connection:
             # T-0040: the scan+update must hold the write lock so a concurrent
             # transactional record_evidence cannot interleave and have its
             # supersede pointer wiped by this method's pre-read payloads.
-            connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
                 "SELECT evidence_id, payload FROM training_evidence WHERE workspace_id = ?",
                 (workspace_id,),
@@ -144,9 +132,6 @@ class AttemptStoreMarkEvidenceResource(AttemptStoreCore):
                     (json.dumps(payload, ensure_ascii=False), row["evidence_id"]),
                 )
                 updated += 1
-            connection.commit()
-        finally:
-            connection.close()
         return updated
 
     def clear_evidence_source_deleted(
@@ -154,11 +139,9 @@ class AttemptStoreMarkEvidenceResource(AttemptStoreCore):
     ) -> int:
         """Undo TR-076 flags when a deleted resource is restored: citations
         point at real content again. Returns the number of records cleared."""
-        connection = self._connect()
         updated = 0
-        try:
+        with self._connection_scope(immediate=True) as connection:
             # T-0040: same write-lock discipline as the mark path.
-            connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
                 "SELECT evidence_id, payload FROM training_evidence WHERE workspace_id = ?",
                 (workspace_id,),
@@ -190,9 +173,6 @@ class AttemptStoreMarkEvidenceResource(AttemptStoreCore):
                     (json.dumps(payload, ensure_ascii=False), row["evidence_id"]),
                 )
                 updated += 1
-            connection.commit()
-        finally:
-            connection.close()
         return updated
 
     def list_workspace_evidence(
@@ -210,8 +190,7 @@ class AttemptStoreMarkEvidenceResource(AttemptStoreCore):
         if not scope:
             return []
         safe_limit = max(1, min(int(limit), 200))
-        connection = self._connect()
-        try:
+        with self._connection_scope() as connection:
             rows = connection.execute(
                 """
                 SELECT payload FROM training_evidence
@@ -221,15 +200,12 @@ class AttemptStoreMarkEvidenceResource(AttemptStoreCore):
                 """,
                 (scope, safe_limit),
             ).fetchall()
-        finally:
-            connection.close()
         return [json.loads(row["payload"]) for row in rows]
 
     def _write_evidence_row(self, evidence_id: str, payload: dict[str, Any]) -> None:
         """Direct row write, retained for test seeding of mutated evidence
         states (self_reported demotion, source_deleted simulation)."""
-        connection = self._connect()
-        try:
+        with self._connection_scope() as connection:
             connection.execute(
                 "INSERT OR REPLACE INTO training_evidence (evidence_id, workspace_id, attempt_id, created_at, payload) VALUES (?, ?, ?, ?, ?)",
                 (
@@ -240,29 +216,20 @@ class AttemptStoreMarkEvidenceResource(AttemptStoreCore):
                     json.dumps(payload, ensure_ascii=False),
                 ),
             )
-            connection.commit()
-        finally:
-            connection.close()
 
     def list_evidence_rows(self, attempt_id: str) -> list[sqlite3.Row]:
-        connection = self._connect()
-        try:
+        with self._connection_scope() as connection:
             return connection.execute(
                 "SELECT evidence_id, workspace_id, attempt_id, created_at, payload FROM training_evidence WHERE attempt_id = ? ORDER BY created_at",
                 (attempt_id,),
             ).fetchall()
-        finally:
-            connection.close()
 
     def _read_attempt_row(self, attempt_id: str) -> sqlite3.Row | None:
-        connection = self._connect()
-        try:
+        with self._connection_scope() as connection:
             return connection.execute(
                 "SELECT attempt_id, workspace_id, card_id, payload FROM training_attempts WHERE attempt_id = ?",
                 (attempt_id,),
             ).fetchone()
-        finally:
-            connection.close()
 
     def get_attempt_payload(self, attempt_id: str) -> dict[str, Any] | None:
         row = self._read_attempt_row(attempt_id)

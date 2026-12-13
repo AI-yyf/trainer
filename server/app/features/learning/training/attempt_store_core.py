@@ -9,7 +9,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ....platform.db import open_sqlite_connection
+from ....platform.db import (
+    SqliteConnectionPool,
+    immediate_transaction,
+    managed_sqlite_connection,
+    open_sqlite_connection,
+)
 from .assistance import merge_assistance_level, normalize_assistance_level
 from .attempt_store_schema import (
     _ACTIVE_STATUSES,
@@ -27,18 +32,21 @@ class AttemptStoreCore:
         database_path: str | Path,
         *,
         on_evidence_event: Callable[[str, dict[str, Any], sqlite3.Connection], None] | None = None,
+        pool: SqliteConnectionPool | None = None,
     ) -> None:
         self._path = Path(database_path)
         self._on_evidence_event = on_evidence_event
+        self._pool = pool
         self._ensure_schema()
 
+    def _connection_scope(self, *, immediate: bool = False):
+        if self._pool is not None:
+            return self._pool.connect(immediate=immediate)
+        return immediate_transaction(self._path) if immediate else managed_sqlite_connection(self._path)
+
     def _ensure_schema(self) -> None:
-        connection = open_sqlite_connection(self._path)
-        try:
+        with self._connection_scope() as connection:
             connection.executescript(_SCHEMA)
-            connection.commit()
-        finally:
-            connection.close()
 
     def _connect(self) -> sqlite3.Connection:
         return open_sqlite_connection(self._path)
@@ -72,18 +80,11 @@ class AttemptStoreCore:
             "created_at": now,
             "updated_at": now,
         }
-        connection = self._connect()
-        try:
+        with self._connection_scope() as connection:
             connection.execute(
                 "INSERT INTO training_attempts (attempt_id, workspace_id, card_id, payload) VALUES (?, ?, ?, ?)",
                 (attempt_id, workspace_id, card_id, json.dumps(payload, ensure_ascii=False)),
             )
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
         return payload
 
     @staticmethod
@@ -129,9 +130,7 @@ class AttemptStoreCore:
             "created_at": now,
             "updated_at": now,
         }
-        connection = self._connect()
-        try:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._connection_scope(immediate=True) as connection:
             existing = self._active_payload(connection, workspace_id, card_id)
             if existing is not None:
                 existing["assistance_level"] = merge_assistance_level(
@@ -149,26 +148,16 @@ class AttemptStoreCore:
                     "UPDATE training_attempts SET payload = ? WHERE attempt_id = ?",
                     (json.dumps(existing, ensure_ascii=False), existing["attempt_id"]),
                 )
-                connection.commit()
                 return existing
             connection.execute(
                 "INSERT INTO training_attempts (attempt_id, workspace_id, card_id, payload) VALUES (?, ?, ?, ?)",
                 (attempt_id, workspace_id, card_id, json.dumps(payload, ensure_ascii=False)),
             )
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
         return payload
 
     def find_active_attempt(self, workspace_id: str, card_id: str) -> dict[str, Any] | None:
-        connection = self._connect()
-        try:
+        with self._connection_scope() as connection:
             return self._active_payload(connection, workspace_id, card_id)
-        finally:
-            connection.close()
 
     def update_attempt(
         self,
@@ -185,19 +174,15 @@ class AttemptStoreCore:
         # Read-modify-write inside one IMMEDIATE transaction so concurrent
         # field updates (answer + hint) merge instead of last-writer-wins
         # clobbering each other (T-0017).
-        connection = self._connect()
-        try:
-            connection.execute("BEGIN IMMEDIATE")
+        with self._connection_scope(immediate=True) as connection:
             row = connection.execute(
                 "SELECT payload FROM training_attempts WHERE attempt_id = ?",
                 (attempt_id,),
             ).fetchone()
             if row is None:
-                connection.rollback()
                 return None
             payload = json.loads(row["payload"])
             if workspace_id is not None and payload.get("workspace_id") != workspace_id:
-                connection.rollback()
                 return None
             if answer_draft is not None:
                 payload["answer_draft"] = answer_draft
@@ -221,13 +206,7 @@ class AttemptStoreCore:
                 "UPDATE training_attempts SET payload = ? WHERE attempt_id = ?",
                 (json.dumps(payload, ensure_ascii=False), attempt_id),
             )
-            connection.commit()
             return payload
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
 
     def list_attempts(
         self,
@@ -242,8 +221,7 @@ class AttemptStoreCore:
         callers can choose the evidence view they need and workspace scope is
         explicit at the query boundary.
         """
-        connection = self._connect()
-        try:
+        with self._connection_scope() as connection:
             if card_id is None:
                 rows = connection.execute(
                     "SELECT payload FROM training_attempts "
@@ -256,6 +234,4 @@ class AttemptStoreCore:
                     "WHERE workspace_id = ? AND card_id = ? ORDER BY rowid",
                     (workspace_id, card_id),
                 ).fetchall()
-        finally:
-            connection.close()
         return [json.loads(row["payload"]) for row in rows]

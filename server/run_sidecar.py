@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import logging
 import os
+import secrets
 import signal
 import stat
 import sys
@@ -205,6 +207,21 @@ def start_parent_watchdog(
     return stop_event
 
 
+def ensure_production_sidecar_token(*, reload_mode: bool = False) -> str:
+    """Ensure production sidecar launches fail closed when TRAINER_SIDECAR_TOKEN is unset."""
+    existing = os.environ.get("TRAINER_SIDECAR_TOKEN", "").strip()
+    if existing:
+        return existing
+    if reload_mode or os.environ.get("TRAINER_ALLOW_UNAUTHENTICATED_DEV") == "1":
+        return ""
+    generated = secrets.token_urlsafe(32)
+    os.environ["TRAINER_SIDECAR_TOKEN"] = generated
+    logging.getLogger("trainer.sidecar").warning(
+        "TRAINER_SIDECAR_TOKEN was unset; generated an ephemeral per-instance token (fail-closed)."
+    )
+    return generated
+
+
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--pdf-worker" in argv:
@@ -223,6 +240,7 @@ def main(argv: list[str] | None = None) -> None:
     # Parse CLI flags before importing uvicorn/FastAPI/app.main so --help and
     # argument errors exit immediately without loading hundreds of modules.
     args = parse_args(argv)
+    ensure_production_sidecar_token(reload_mode=bool(args.reload))
     import uvicorn
 
     from app.main import create_app

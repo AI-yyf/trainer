@@ -8,17 +8,19 @@ workspace, so the converged routes and the browser lane share one implementation
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
-from app.api.domains.workspace import current_workspace_id
-from app.api.runtime import TrainerRuntime
 from app.features.library.resources.pdf_export import (
     ExportRenderError,
     parse_export_render_payload,
     render_export_bytes,
 )
+from app.features.workspace.runtime_helpers import current_workspace_id
+
+if TYPE_CHECKING:
+    from app.api.runtime import TrainerRuntime
 
 _EXPORT_FORMATS = frozenset({"markdown", "md", "pdf"})
 
