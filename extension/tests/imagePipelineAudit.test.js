@@ -12,20 +12,14 @@ const linkedom = require('linkedom');
 
 function installTsLoader() {
   for (const ext of ['.ts', '.tsx']) {
-    if (!require.extensions[ext]) {
-      require.extensions[ext] = (mod, filename) => {
-        const { outputText } = typescript.transpileModule(fs.readFileSync(filename, 'utf8'), {
-          compilerOptions: {
-            module: typescript.ModuleKind.CommonJS,
-            target: typescript.ScriptTarget.ES2020,
-            jsx: typescript.JsxEmit.ReactJSX,
-            esModuleInterop: true,
-          },
-          fileName: filename,
-        });
-        mod._compile(outputText, filename);
-      };
-    }
+    if (require.extensions[ext]) continue;
+    require.extensions[ext] = (mod, filename) => {
+      const { outputText } = typescript.transpileModule(fs.readFileSync(filename, 'utf8'), {
+        compilerOptions: { module: typescript.ModuleKind.CommonJS, target: typescript.ScriptTarget.ES2020, jsx: typescript.JsxEmit.ReactJSX, esModuleInterop: true },
+        fileName: filename,
+      });
+      mod._compile(outputText, filename);
+    };
   }
 }
 
@@ -36,76 +30,51 @@ function loadImageAttachmentsModule({ workerImpl, protocol = 'https:', surface =
   delete require.cache[targetPath];
   const prevWindow = globalThis.window;
   const prevWorker = globalThis.Worker;
+  const restore = () => {
+    Module._load = originalLoad;
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+    if (prevWorker === undefined) delete globalThis.Worker; else globalThis.Worker = prevWorker;
+  };
   globalThis.window = {
     __TRAINER_SURFACE__: surface,
     location: { protocol, pathname: surface === 'sidepanel' ? '/sidepanel/sidepanel.html' : '/index.html' },
   };
-  if (workerImpl === null) {
-    delete globalThis.Worker;
-  } else if (workerImpl) {
-    globalThis.Worker = workerImpl;
-  }
+  if (workerImpl === null) delete globalThis.Worker;
+  else if (workerImpl) globalThis.Worker = workerImpl;
   Module._load = function patchedLoad(request, parent, isMain) {
     if (request === './imageAttachmentWorker?worker&inline') {
-      return workerImpl ?? function ThrowingWorker() {
-        throw new Error('CSP blocked inline worker');
-      };
+      return workerImpl ?? function ThrowingWorker() { throw new Error('CSP blocked inline worker'); };
     }
     return originalLoad.call(this, request, parent, isMain);
   };
   try {
-    const mod = require(targetPath);
-    return {
-      mod,
-      restore() {
-        Module._load = originalLoad;
-        if (prevWindow === undefined) delete globalThis.window;
-        else globalThis.window = prevWindow;
-        if (prevWorker === undefined) delete globalThis.Worker;
-        else globalThis.Worker = prevWorker;
-      },
-    };
+    return { mod: require(targetPath), restore };
   } catch (err) {
-    Module._load = originalLoad;
-    if (prevWindow === undefined) delete globalThis.window;
-    else globalThis.window = prevWindow;
-    if (prevWorker === undefined) delete globalThis.Worker;
-    else globalThis.Worker = prevWorker;
+    restore();
     throw err;
   }
 }
 
 function minimalPngBytes() {
-  // Valid 1x1 RGB PNG (IHDR + IDAT + IEND)
   return Uint8Array.from([
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-    0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde,
-    0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54,
-    0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00,
-    0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0,
-    0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
-    0xae, 0x42, 0x60, 0x82,
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde,
+    0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00,
+    0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
   ]);
 }
 
 function minimalJpegHeaderBytes() {
-  // Minimal valid JPEG SOI + SOF0 (16x12) + EOI for header + magic byte sniffing
   return Uint8Array.from([
-    0xff, 0xd8,
-    0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x0c, 0x00, 0x10, 0x03,
-    0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00,
-    0xff, 0xd9,
+    0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x0c, 0x00, 0x10, 0x03,
+    0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, 0xff, 0xd9,
   ]);
 }
 
 function fakeFile(bytes, { name = 'shot.png', type = 'image/png' } = {}) {
   const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   return {
-    name,
-    type,
-    size: bytes.byteLength,
+    name, type, size: bytes.byteLength,
     slice(start = 0, end = bytes.byteLength) {
       const sub = bytes.slice(start, end);
       return { arrayBuffer: async () => sub.buffer.slice(sub.byteOffset, sub.byteOffset + sub.byteLength) };
@@ -320,6 +289,104 @@ test('sidebarRenderState expands localResourceRoots with library, workspace, and
     const fakeWebview = { options: { enableScripts: true, localResourceRoots: [extUri] } };
     syncWebviewLocalResourceRoots(fakeWebview, extUri, state);
     assert.ok(fakeWebview.options.localResourceRoots.length >= 6);
+  } finally {
+    Module._load = originalLoad;
+  }
+});
+
+test('imageAttachments composites white background before drawImage when falling back to JPEG', async () => {
+  const ops = [];
+  const prevCreateImageBitmap = globalThis.createImageBitmap;
+  const prevDocument = globalThis.document;
+  globalThis.createImageBitmap = async () => ({ width: 16, height: 12, close() {} });
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      return {
+        width: 0,
+        height: 0,
+        getContext() {
+          return {
+            set fillStyle(val) { ops.push(['fillStyle', val]); },
+            fillRect(x, y, w, h) { ops.push(['fillRect', x, y, w, h]); },
+            drawImage() { ops.push(['drawImage']); },
+          };
+        },
+        toBlob(cb, mime) {
+          if (mime === 'image/jpeg') cb(fakeFile(minimalJpegHeaderBytes(), { type: 'image/jpeg' }));
+          else cb(null);
+        },
+      };
+    },
+  };
+  const { mod, restore } = loadImageAttachmentsModule({ protocol: 'chrome-extension:', surface: 'sidepanel' });
+  try {
+    // Oversized PNG (> 175 KiB sidepanel budget) triggers canvas re-encode fallback to image/jpeg.
+    const bigPng = new Uint8Array(190_000);
+    bigPng.set(minimalPngBytes());
+    const staged = await mod.readImageAttachments([fakeFile(bigPng, { name: 'transparent.png', type: 'image/png' })]);
+    assert.equal(staged.length, 1);
+    assert.equal(staged[0].mimeType, 'image/jpeg');
+    const fillIdx = ops.findIndex(([op, v]) => op === 'fillStyle' && v === '#ffffff');
+    const rectIdx = ops.findIndex(([op], idx) => idx > fillIdx && op === 'fillRect');
+    const drawIdx = ops.findIndex(([op], idx) => idx > rectIdx && op === 'drawImage');
+    assert.ok(fillIdx >= 0 && rectIdx > fillIdx && drawIdx > rectIdx, `Expected white fillRect before drawImage, got ${JSON.stringify(ops)}`);
+  } finally {
+    if (prevCreateImageBitmap === undefined) delete globalThis.createImageBitmap;
+    else globalThis.createImageBitmap = prevCreateImageBitmap;
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+    restore();
+  }
+});
+
+test('useImageAttachmentStaging preserves batch 1 across rapid queued batches before React re-renders', async () => {
+  installTsLoader();
+  const originalLoad = Module._load;
+  const hookPath = path.resolve(__dirname, '..', 'webview', 'src', 'lib', 'useImageAttachmentStaging.ts');
+  delete require.cache[hookPath];
+  const seenExistingCounts = [];
+  let seq = 0;
+  Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === 'react') {
+      return {
+        useRef: (init) => ({ current: init }),
+        useState: (init) => [init, () => undefined],
+        useEffect: () => undefined,
+        useCallback: (fn) => fn,
+      };
+    }
+    if (request === './imageAttachments') {
+      return {
+        ImageAttachmentError: class ImageAttachmentError extends Error { constructor(code) { super(code); this.code = code; } },
+        estimateImageAttachmentBytes: (item) => item.byteSize ?? 10,
+        resolveImageAttachmentBudget: () => ({ imageBytes: 6_000_000, totalBytes: 12_000_000, minimumResizeScale: 0.75 }),
+        readImageAttachments: async (files, opts) => {
+          seenExistingCounts.push((opts.existing ?? []).length);
+          await Promise.resolve();
+          return files.map((f) => ({ id: `att-${++seq}`, kind: 'image', mimeType: 'image/png', dataBase64: 'AA==', name: f.name, byteSize: 10 }));
+        },
+      };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  try {
+    const { useImageAttachmentStaging } = require(hookPath);
+    const commits = [];
+    const hook = useImageAttachmentStaging({
+      scope: 'session-1',
+      language: 'en-US',
+      attachments: [],
+      onChange: (next) => commits.push(next),
+    });
+    const first = hook.stage([{ name: 'first.png' }]);
+    const second = hook.stage([{ name: 'second.png' }]);
+    await Promise.all([first, second]);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(seenExistingCounts, [0, 1], 'Batch 2 must see batch 1 as existing before React re-renders');
+    assert.equal(commits.length, 2);
+    assert.deepEqual(commits[0].map((a) => a.name), ['first.png']);
+    assert.deepEqual(commits[1].map((a) => a.name), ['first.png', 'second.png']);
   } finally {
     Module._load = originalLoad;
   }

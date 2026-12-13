@@ -66,6 +66,7 @@ export function useImageAttachmentStaging(options: {
       const totalBytes = merged.reduce((sum, item) => sum + estimateImageAttachmentBytes(item), 0);
       if (merged.length > LIMITS.count) throw new ImageAttachmentError("count");
       if (totalBytes > budget.totalBytes) throw new ImageAttachmentError("total");
+      latest.current = { ...latest.current, attachments: merged };
       latest.current.onChange?.(merged);
     } catch (failure) {
       if (controller.signal.aborted || latest.current.scope !== start.scope) return;

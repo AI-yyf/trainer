@@ -60,6 +60,10 @@ async function renderScaledBlob(
   const canvas = new OffscreenCanvas(Math.max(1, width), Math.max(1, height));
   const context = canvas.getContext("2d");
   if (!context) throw new ImageError("unavailable");
+  if (mime === "image/jpeg") {
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  }
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   return canvas.convertToBlob(quality === undefined ? { type: mime } : { type: mime, quality });
 }

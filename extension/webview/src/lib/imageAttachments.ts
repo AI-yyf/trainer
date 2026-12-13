@@ -175,6 +175,10 @@ async function canvasToBlob(
   canvas.height = Math.max(1, height);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new ImageAttachmentError("unavailable");
+  if (mime === "image/jpeg") {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
   draw(ctx, canvas.width, canvas.height);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, quality));
   if (!blob) throw new ImageAttachmentError("decode");
