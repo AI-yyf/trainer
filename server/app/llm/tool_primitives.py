@@ -47,54 +47,26 @@ from .library_exec_capability import (
     LibraryExecCapability,
     library_exec_capability,
 )
-from .library_exec_process import (
-    EXEC_OVERFLOW_FACTOR as _EXEC_OVERFLOW_FACTOR,
-)
+from .library_exec_process import EXEC_OVERFLOW_FACTOR as _EXEC_OVERFLOW_FACTOR
 from .library_exec_process import (
     PROTECTED_LIBRARY_READ_DENY_SUBPATHS as _PROTECTED_LIBRARY_READ_DENY_SUBPATHS,
 )
-from .library_exec_process import (
-    PROTECTED_LIBRARY_SUBPATHS as _PROTECTED_LIBRARY_SUBPATHS,
-)
-from .library_exec_process import (
-    PYTHON_AUDIT_SITECUSTOMIZE as _PYTHON_AUDIT_SITECUSTOMIZE,
-)
-from .library_exec_process import (
-    SEATBELT_BRIDGING_HELPERS as _SEATBELT_BRIDGING_HELPERS,
-)
-from .library_exec_process import (
-    abandon_process_group as _abandon_process_group,
-)
-from .library_exec_process import (
-    bwrap_secret_deny_args as _bwrap_secret_deny_args,
-)
-from .library_exec_process import (
-    collect_process_output as _collect_process_output,
-)
+from .library_exec_process import PROTECTED_LIBRARY_SUBPATHS as _PROTECTED_LIBRARY_SUBPATHS
+from .library_exec_process import PYTHON_AUDIT_SITECUSTOMIZE as _PYTHON_AUDIT_SITECUSTOMIZE
+from .library_exec_process import SEATBELT_BRIDGING_HELPERS as _SEATBELT_BRIDGING_HELPERS
+from .library_exec_process import abandon_process_group as _abandon_process_group
+from .library_exec_process import bwrap_secret_deny_args as _bwrap_secret_deny_args
+from .library_exec_process import collect_process_output as _collect_process_output
 from .library_exec_process import (
     protected_library_read_deny_reason as _protected_library_read_deny_reason,
 )
-from .library_exec_process import (
-    read_file_nofollow as _read_file_nofollow,
-)
-from .library_exec_process import (
-    sbpl_deny_file_read_subpaths as _sbpl_deny_file_read_subpaths,
-)
-from .library_exec_process import (
-    sbpl_deny_file_write_subpaths as _sbpl_deny_file_write_subpaths,
-)
-from .library_exec_process import (
-    sbpl_deny_process_exec as _sbpl_deny_process_exec,
-)
-from .library_exec_process import (
-    sidecar_secret_deny_paths as _sidecar_secret_deny_paths,
-)
-from .library_exec_process import (
-    terminate_process_group as _terminate_process_group,
-)
-from .library_exec_process import (
-    validate_library_target_path as _validate_library_target_path,
-)
+from .library_exec_process import read_file_nofollow as _read_file_nofollow
+from .library_exec_process import sbpl_deny_file_read_subpaths as _sbpl_deny_file_read_subpaths
+from .library_exec_process import sbpl_deny_file_write_subpaths as _sbpl_deny_file_write_subpaths
+from .library_exec_process import sbpl_deny_process_exec as _sbpl_deny_process_exec
+from .library_exec_process import sidecar_secret_deny_paths as _sidecar_secret_deny_paths
+from .library_exec_process import terminate_process_group as _terminate_process_group
+from .library_exec_process import validate_library_target_path as _validate_library_target_path
 from .library_write_dispatch import (
     _handle_library_write,
     _library_mutation_allowed_in_agent_turn,
@@ -122,6 +94,15 @@ from .tool_handlers.registry_core import (
     _explicit_learning_note_request_allowed,
     _formal_plan_mutation_allowed,
     _task_mint_tool_allowed,
+)
+from .tool_handlers.review_cards_tool import (
+    PRACTICE_CARD_ACTION_ALIASES,
+    REVIEW_CARD_ACTION_ALIASES,
+    SCHEDULE_REVIEW_ACTION_ALIASES,
+    _handle_create_practice_card,
+    _handle_create_review_card,
+    _handle_inspect_review_state,
+    _handle_schedule_review,
 )
 from .tool_handlers.search_and_research import (
     _handle_analyze_project_impact,
@@ -389,7 +370,10 @@ async def _handle_project_read(context: ToolContext, args: dict[str, Any]) -> di
                 mapped["pattern"] = query_text
         result = await _handle_list_workspace_files(context, mapped)
     elif action == "read":
-        result = await _handle_read_workspace_file(context, args)
+        mapped = dict(args)
+        if not mapped.get("path") and mapped.get("file"):
+            mapped["path"] = mapped["file"]
+        result = await _handle_read_workspace_file(context, mapped)
     elif action == "modules":
         result = await _handle_list_project_modules(context, args)
     elif action == "symbol":
@@ -1688,8 +1672,21 @@ async def _handle_learning_inspect(context: ToolContext, args: dict[str, Any]) -
                         result["personal_profile"] = personal.get("profile")
             except Exception as exc:
                 logger.debug("Optional personal memory attachment skipped: %s", exc)
+            try:
+                review_state = await _handle_inspect_review_state(context, {"limit": 5})
+                if isinstance(review_state, dict) and review_state.get("ok") is True:
+                    result = dict(result)
+                    result["review_summary"] = {
+                        "due_review_count": review_state.get("due_review_count", 0),
+                        "active_card": review_state.get("active_card"),
+                        "due_reviews": review_state.get("due_reviews", [])[:3],
+                    }
+            except Exception as exc:
+                logger.debug("Optional review summary attachment skipped: %s", exc)
     elif action == "personal_memory":
         result = await _handle_inspect_personal_memory(context, args)
+    elif action in {"review", "review_queue", "cards"}:
+        result = await _handle_inspect_review_state(context, args)
     elif action == "skills":
         result = await _handle_list_skills(context, args)
     else:
@@ -1833,12 +1830,21 @@ async def _handle_manage_learning_task_tool(
     context: ToolContext, args: dict[str, Any]
 ) -> dict[str, Any]:
     action = str(args.get("action") or "").strip().lower()
+    if action in REVIEW_CARD_ACTION_ALIASES:
+        return await _handle_create_review_card(context, args)
+    if action in PRACTICE_CARD_ACTION_ALIASES:
+        return await _handle_create_practice_card(context, args)
+    if action in SCHEDULE_REVIEW_ACTION_ALIASES:
+        return await _handle_schedule_review(context, args)
     if action not in {"specify_task", "next_task"}:
         return {
             "ok": False,
             "domain": "learning_state",
             "error": "invalid_action",
-            "detail": "manage_learning_task action must be 'specify_task' or 'next_task'.",
+            "detail": (
+                "manage_learning_task action must be one of: specify_task, next_task, "
+                "create_review_card, create_practice_card, schedule_review."
+            ),
         }
     return await _handle_learning_action(context, {**args, "action": action})
 
@@ -1893,8 +1899,8 @@ _ACTION_OR_MUTATION_TOOL_CUE_PATTERN = re.compile(
     r"|资料库|图书馆|文件|代码|仓库|项目|源码|目录|函数|类|报错|错误|异常|调试|日志|终端"
     r"|联网|搜索|检索|查一下|查查|论文|文档|官网|最新|网页"
     r"|保存|写入|修改|编辑|整理|删除|恢复|导入|导出|创建|新建|生成|画图|配图|图解|示意图|脑图|流程图"
-    r"|运行|执行|脚本|命令|测试|验证|检查|核验|评估|打分|计划|规划|路线图|卡片|练习|刷题|复习|记录|记住|记忆|目标"
-    r"|\b(?:file|code|repo|project|workspace|library|search|web|fetch|url|paper|docs|save|write|edit|delete|restore|import|export|create|diagram|image|draw|run|exec|execute|script|command|test|verify|check|plan|roadmap|card|review|remember|memory|goal)\b"
+    r"|运行|执行|脚本|命令|测试|验证|检查|核验|评估|打分|计划|规划|路线图|卡片|练习|刷题|复习|出题|考考|测验|闪卡|记录|记住|记忆|目标"
+    r"|\b(?:file|code|repo|project|workspace|library|search|web|fetch|url|paper|docs|save|write|edit|delete|restore|import|export|create|diagram|image|draw|run|exec|execute|script|command|test|verify|check|plan|roadmap|card|review|practice|quiz|flashcard|remember|memory|goal)\b"
     r")",
     re.IGNORECASE,
 )

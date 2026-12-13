@@ -360,7 +360,8 @@ _PROMPT_TOO_LONG_MARKERS = (
     "context window",
     "context_window",
     "please reduce the length",
-    "max_tokens",
+    "exceeds max_tokens",
+    "max_tokens limit",
     "maxcontext",
 )
 _TRUNCATED_STOP_MARKERS = frozenset(
@@ -534,17 +535,10 @@ def truncated_tool_failure(name: str) -> dict[str, Any]:
 
 
 def _call_action(call: dict[str, Any]) -> str:
-    raw_args = call.get("arguments")
-    if isinstance(raw_args, dict):
-        return str(raw_args.get("action") or "").strip().lower()
-    if isinstance(raw_args, str) and raw_args.strip():
-        try:
-            parsed = json.loads(raw_args)
-            if isinstance(parsed, dict):
-                return str(parsed.get("action") or "").strip().lower()
-        except (TypeError, ValueError):
-            return ""
-    return ""
+    from .tool_handlers.argument_parsing import coerce_tool_arguments_dict
+
+    parsed = coerce_tool_arguments_dict(call.get("arguments"))
+    return str(parsed.get("action") or "").strip().lower()
 
 
 def _is_read_only_tool_call(call: dict[str, Any]) -> bool:

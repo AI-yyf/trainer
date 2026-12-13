@@ -498,14 +498,7 @@ def clamp_anthropic_thinking_budget(
     *,
     enforce_min_budget: bool = True,
 ) -> dict[str, Any]:
-    """Make an enabled Anthropic ``thinking`` record acceptable to the API.
-
-    Anthropic enforces three strict constraints when extended thinking is on:
-    1. ``budget_tokens >= 1024`` on official Anthropic endpoints.
-    2. ``max_tokens > budget_tokens``.
-    3. ``temperature`` (other than 1), ``top_k``, and ``top_p < 0.95`` are
-       rejected with HTTP 400.
-    """
+    """Clamp enabled Anthropic thinking budget (>=1024 on official API, <max_tokens, strip sampling)."""
     thinking = payload.get("thinking")
     if not isinstance(thinking, dict):
         return payload
@@ -541,6 +534,7 @@ def clamp_anthropic_thinking_budget(
 
 ANTHROPIC_ADAPTIVE_THINKING_REPAIR = "anthropic_adaptive_thinking"
 OPENAI_RESPONSES_SUMMARY_OMIT_REPAIR = "openai_responses_omit_reasoning_summary"
+OPENAI_RESPONSES_REASONING_OMIT_REPAIR = "openai_responses_omit_reasoning"
 GEMINI_INCLUDE_THOUGHTS_OMIT_REPAIR = "gemini_omit_include_thoughts"
 
 _ANTHROPIC_ADAPTIVE_EFFORT_MAP: dict[ReasoningEffortLevel, str] = {
@@ -558,6 +552,15 @@ def response_rejects_responses_reasoning_summary(error: BaseException) -> bool:
         return False
     text = _error_text(error).lower()
     return bool(text and "summary" in text and ("reasoning" in text or bool(_REJECTION_RE.search(text))))
+
+
+def response_rejects_responses_reasoning(error: BaseException) -> bool:
+    """Return True when an OpenAI Responses gateway rejects ``reasoning`` / ``reasoning.effort``."""
+    status = _status_code(error)
+    if status is not None and status not in {400, 422}:
+        return False
+    text = _error_text(error).lower()
+    return bool(text and ("reasoning" in text or "reasoning_effort" in text) and _REJECTION_RE.search(text))
 
 
 def response_rejects_gemini_include_thoughts(status_code: int, body_text: str) -> bool:
@@ -599,44 +602,34 @@ def anthropic_adaptive_thinking_payload(
 
 
 # --- unsupported-parameter repair ---------------------------------------------
-# Reasoning models on the OpenAI chat wire refuse parameters the runtime sends
-# by default: ``max_tokens`` ("use max_completion_tokens instead") and a
-# non-default ``temperature``. The provider names the offending parameter in its
-# HTTP 400, so one repaired replay is exact rather than guesswork.
-
 _MAX_TOKENS_PARAM_RE = re.compile(r"\bmax_tokens\b", re.IGNORECASE)
 _TEMPERATURE_PARAM_RE = re.compile(r"\btemperature\b", re.IGNORECASE)
+_REASONING_EFFORT_PARAM_RE = re.compile(r"\b(?:reasoning_effort|reasoningEffort)\b", re.IGNORECASE)
 
 
 def chat_parameter_repairs(error: BaseException) -> tuple[str, ...]:
-    """Parameters an upstream HTTP 400 explicitly named as unsupported.
-
-    Returns any of ``("max_tokens", "temperature")``; ``()`` when the failure is
-    not a parameter rejection, so unrelated errors keep their normal handling.
-    """
+    """Parameters an upstream HTTP 400 explicitly named as unsupported."""
     status = _status_code(error)
     if status is not None and status != 400:
         return ()
     text = _error_text(error)
     if not text or not _REJECTION_RE.search(text):
         return ()
-    repairs: list[str] = []
-    if _MAX_TOKENS_PARAM_RE.search(text):
-        repairs.append("max_tokens")
-    if _TEMPERATURE_PARAM_RE.search(text):
-        repairs.append("temperature")
-    return tuple(repairs)
+    return tuple(
+        name
+        for name, rx in (
+            ("max_tokens", _MAX_TOKENS_PARAM_RE),
+            ("temperature", _TEMPERATURE_PARAM_RE),
+            ("reasoning_effort", _REASONING_EFFORT_PARAM_RE),
+        )
+        if rx.search(text)
+    )
 
 
 def repair_chat_parameters(
     payload: dict[str, Any], repairs: tuple[str, ...]
 ) -> dict[str, Any] | None:
-    """Rebuild ``payload`` without the named parameters.
-
-    ``max_tokens`` moves to ``max_completion_tokens`` (same value), which is the
-    documented replacement; ``temperature`` is simply omitted so the model's
-    default applies. Returns ``None`` when nothing there is left to repair.
-    """
+    """Rebuild ``payload`` without the named unsupported parameters."""
     if not repairs:
         return None
     out = dict(payload)
@@ -647,4 +640,16 @@ def repair_chat_parameters(
     if "temperature" in repairs and "temperature" in out:
         out.pop("temperature")
         changed = True
+    if "reasoning_effort" in repairs:
+        for key in ("reasoning_effort", "reasoningEffort"):
+            if key in out:
+                out.pop(key, None)
+                changed = True
+        if isinstance(raw_eb := out.get("extra_body"), dict):
+            eb = {k: v for k, v in raw_eb.items() if k not in {"reasoning_effort", "reasoningEffort"}}
+            if len(eb) != len(raw_eb):
+                changed = True
+                out["extra_body"] = eb
+                if not eb:
+                    out.pop("extra_body", None)
     return out if changed else None

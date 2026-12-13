@@ -66,6 +66,7 @@ from .provider.text import ReasoningBlockFilter
 from .provider.thinking import (
     ANTHROPIC_ADAPTIVE_THINKING_REPAIR,
     GEMINI_INCLUDE_THOUGHTS_OMIT_REPAIR,
+    OPENAI_RESPONSES_REASONING_OMIT_REPAIR,
     OPENAI_RESPONSES_SUMMARY_OMIT_REPAIR,
     anthropic_adaptive_thinking_payload,
     apply_reasoning_effort_to_payload,
@@ -74,6 +75,7 @@ from .provider.thinking import (
     learned_param_repairs,
     remember_param_repairs,
     response_rejects_gemini_include_thoughts,
+    response_rejects_responses_reasoning,
     response_rejects_responses_reasoning_summary,
     response_requires_anthropic_adaptive_thinking,
 )
@@ -89,6 +91,7 @@ from .provider_service import (
     _require_provider_runtime_response,
     _visible_model_text,
 )
+from .tool_handlers.argument_parsing import deduplicate_tool_call_ids
 
 logger = logging.getLogger("trainer.llm.agent_binding")
 
@@ -202,12 +205,7 @@ class ProviderAgentBinding:
         return normalized
 
     def _http_failure(self, *, status_code: int, body: object | None) -> ProviderRuntimeResponseError:
-        assessment = assess_provider_error(
-            self._protocol,
-            body,
-            status_code=status_code,
-            api_key=self._api_key_for_diagnostics(),
-        )
+        assessment = assess_provider_error(self._protocol, body, status_code=status_code, api_key=self._api_key_for_diagnostics())
         category, retryable = assessment.category, assessment.retryable
         if category == "provider_error":
             if status_code in {401, 403}:
@@ -216,65 +214,28 @@ class ProviderAgentBinding:
                 category, retryable = "quota_exhausted", False
             elif status_code == 429:
                 category, retryable = "rate_limit", True
-        detail = (
-            assessment.diagnostic
-            if category == "protocol_mismatch"
-            else f"Provider request failed (HTTP {status_code})."
-        )
-        return ProviderRuntimeResponseError(
-            category=category, detail=detail, retryable=retryable, status_code=status_code
-        )
+        detail = assessment.diagnostic if category == "protocol_mismatch" else f"Provider request failed (HTTP {status_code})."
+        return ProviderRuntimeResponseError(category=category, detail=detail, retryable=retryable, status_code=status_code)
 
-    def _sse_error_failure(
-        self,
-        event: dict[str, Any],
-        *,
-        protocol: str,
-    ) -> ProviderRuntimeResponseError:
+    def _sse_error_failure(self, event: dict[str, Any], *, protocol: str) -> ProviderRuntimeResponseError:
         raw_error = event.get("error")
         err_dict = raw_error if isinstance(raw_error, dict) else {}
         raw_code = err_dict.get("code")
-        status_code = (
-            int(raw_code)
-            if isinstance(raw_code, int) and not isinstance(raw_code, bool) and raw_code >= 400
-            else None
-        )
-        assessment = assess_provider_error(
-            protocol,
-            event,
-            status_code=status_code,
-            api_key=self._api_key_for_diagnostics(),
-        )
+        status_code = int(raw_code) if isinstance(raw_code, int) and not isinstance(raw_code, bool) and raw_code >= 400 else None
+        assessment = assess_provider_error(protocol, event, status_code=status_code, api_key=self._api_key_for_diagnostics())
         category, retryable = assessment.category, assessment.retryable
-        err_type = str(
-            err_dict.get("type") or err_dict.get("status") or event.get("type") or ""
-        ).strip().lower()
+        err_type = str(err_dict.get("type") or err_dict.get("status") or event.get("type") or "").strip().lower()
         if category == "provider_error":
             if err_type in {"rate_limit_error", "resource_exhausted"} or status_code == 429:
                 category, retryable = "rate_limit", True
-            elif err_type in {"overloaded_error", "unavailable", "internal", "api_error"} or (
-                status_code is not None and status_code >= 500
-            ):
+            elif err_type in {"overloaded_error", "unavailable", "internal", "api_error"} or (status_code is not None and status_code >= 500):
                 category, retryable = "upstream_unavailable", True
             elif err_type in {"authentication_error", "permission_error", "permission_denied", "unauthenticated"} or status_code in {401, 403}:
                 category, retryable = "invalid_key_or_permission", False
-        raw_message = (
-            str(err_dict.get("message") or "").strip()
-            if err_dict
-            else (str(raw_error).strip() if isinstance(raw_error, str) else "")
-        )
-        safe_message = (
-            safe_provider_diagnostic(raw_message, api_key=self._api_key_for_diagnostics())
-            if raw_message
-            else ""
-        )
+        raw_message = str(err_dict.get("message") or "").strip() if err_dict else (str(raw_error).strip() if isinstance(raw_error, str) else "")
+        safe_message = safe_provider_diagnostic(raw_message, api_key=self._api_key_for_diagnostics()) if raw_message else ""
         detail = safe_message or assessment.diagnostic or f"Provider {protocol} stream reported an error."
-        return ProviderRuntimeResponseError(
-            category=category,
-            detail=detail,
-            retryable=retryable,
-            status_code=status_code,
-        )
+        return ProviderRuntimeResponseError(category=category, detail=detail, retryable=retryable, status_code=status_code)
 
     @staticmethod
     def _premature_eof_failure(*, protocol: str) -> ProviderRuntimeResponseError:
@@ -332,11 +293,24 @@ class ProviderAgentBinding:
     @staticmethod
     def _ordered_tool_calls(state: dict[int, dict[str, Any]], *, sort_keys: bool = True) -> list[dict[str, Any]]:
         items = (item for _, item in sorted(state.items())) if sort_keys else state.values()
-        return [
-            {"id": item["id"] or item["name"], "name": item["name"], "arguments": item["arguments"]}
-            for item in items
-            if item["name"]
-        ]
+        return deduplicate_tool_call_ids(
+            [{"id": item["id"] or item["name"], "name": item["name"], "arguments": item["arguments"]} for item in items if item["name"]]
+        )
+
+    def _drain_filter_reasoning(
+        self,
+        reasoning_filter: ReasoningBlockFilter,
+        reasoning_tracker: _ReasoningStreamTracker,
+        emitted_reasoning: bool,
+    ) -> tuple[bool, list[dict[str, Any]]]:
+        events: list[dict[str, Any]] = []
+        if (think_piece := reasoning_filter.consume_reasoning()) and self._emit_activity:
+            if not emitted_reasoning:
+                emitted_reasoning = True
+                events.append({"type": "provider_activity", "phase": "model_reasoning"})
+            if r_event := reasoning_tracker.push(think_piece):
+                events.append(r_event)
+        return emitted_reasoning, events
 
     def _finalize_stream_event(
         self,
@@ -422,6 +396,13 @@ class ProviderAgentBinding:
                     else:
                         attempt_kwargs.pop("reasoning", None)
                     continue
+                if "reasoning" in attempt_kwargs and response_rejects_responses_reasoning(exc):
+                    remember_param_repairs(
+                        getattr(self._provider_service, "_config", None),
+                        (OPENAI_RESPONSES_REASONING_OMIT_REPAIR,),
+                    )
+                    attempt_kwargs.pop("reasoning", None)
+                    continue
                 raise
         return await fn(model=candidate, **attempt_kwargs)
 
@@ -463,10 +444,13 @@ class ProviderAgentBinding:
         reasoning_items: list[dict[str, Any]] = []
         tool_call_state: dict[int, dict[str, Any]] = {}
         saw_incomplete = False
+        saw_terminal_event = False
+        saw_any_event = False
         try:
             async for event in _iterate_provider_stream_with_cancellation(
                 response_stream, None, idle_timeout=STREAM_IDLE_TIMEOUT_SECONDS
             ):
+                saw_any_event = True
                 event_type = str(getattr(event, "type", "") or "")
                 if "reasoning" in event_type:
                     if not emitted_reasoning:
@@ -511,20 +495,16 @@ class ProviderAgentBinding:
                             if self._emit_activity:
                                 yield {"type": "provider_activity", "phase": "tool_drafting", "name": slot["name"]}
                     arguments = getattr(item, "arguments", None)
-                    if isinstance(arguments, str):
+                    if isinstance(arguments, str) and arguments:
                         slot["arguments"] = arguments
-                    elif arguments is not None:
+                    elif arguments is not None and not isinstance(arguments, str):
                         slot["arguments"] = _ensure_json_arguments(arguments)
                 elif event_type == "response.output_text.delta":
                     if piece := str(getattr(event, "delta", "") or ""):
                         filtered_piece = reasoning_filter.push(piece)
-                        if think_piece := reasoning_filter.consume_reasoning():
-                            if self._emit_activity:
-                                if not emitted_reasoning:
-                                    emitted_reasoning = True
-                                    yield {"type": "provider_activity", "phase": "model_reasoning"}
-                                if r_event := reasoning_tracker.push(think_piece):
-                                    yield r_event
+                        emitted_reasoning, r_evs = self._drain_filter_reasoning(reasoning_filter, reasoning_tracker, emitted_reasoning)
+                        for r_ev in r_evs:
+                            yield r_ev
                         if visible_piece := trimmer.push(filtered_piece):
                             text_buffer += visible_piece
                             yield {"type": "delta", "delta": visible_piece}
@@ -532,9 +512,16 @@ class ProviderAgentBinding:
                     if piece := str(getattr(event, "delta", "") or ""):
                         index = int(getattr(event, "output_index", 0) or 0)
                         tool_call_state.setdefault(index, {"id": "", "name": "", "arguments": ""})["arguments"] += piece
+                elif event_type == "response.function_call_arguments.done":
+                    done_args = getattr(event, "arguments", None)
+                    if isinstance(done_args, str) and done_args:
+                        index = int(getattr(event, "output_index", 0) or 0)
+                        tool_call_state.setdefault(index, {"id": "", "name": "", "arguments": ""})["arguments"] = done_args
                 elif event_type == "response.completed":
+                    saw_terminal_event = True
                     break
                 elif event_type == "response.incomplete":
+                    saw_terminal_event = True
                     saw_incomplete = True
                     break
                 elif event_type in {"response.failed", "error"}:
@@ -558,16 +545,15 @@ class ProviderAgentBinding:
             await response_stream_cm.__aexit__(None, None, None)
 
         flushed_piece = reasoning_filter.flush()
-        if think_tail := reasoning_filter.consume_reasoning():
-            if self._emit_activity:
-                if not emitted_reasoning:
-                    emitted_reasoning = True
-                    yield {"type": "provider_activity", "phase": "model_reasoning"}
-                if r_event := reasoning_tracker.push(think_tail):
-                    yield r_event
+        emitted_reasoning, r_evs = self._drain_filter_reasoning(reasoning_filter, reasoning_tracker, emitted_reasoning)
+        for r_ev in r_evs:
+            yield r_ev
         if tail := trimmer.push(flushed_piece):
             text_buffer += tail
             yield {"type": "delta", "delta": tail}
+        final_status = str(_get_field(final_response, "status", "") or "").strip().lower()
+        if not saw_terminal_event and final_status not in {"completed", "incomplete"} and (saw_any_event or text_buffer or tool_call_state):
+            raise self._premature_eof_failure(protocol="openai_responses")
         tool_calls = self._ordered_tool_calls(tool_call_state, sort_keys=True)
         if not tool_calls and tools:
             tool_calls = reasoning_filter.consume_captured_tool_calls()
@@ -580,7 +566,6 @@ class ProviderAgentBinding:
             final_reasoning_text = "\n\n".join(
                 seg for ri in reasoning_items if (seg := _extract_responses_reasoning_item_text(ri))
             )
-        final_status = str(_get_field(final_response, "status", "") or "").strip().lower()
         incomplete_details = _get_field(final_response, "incomplete_details", None)
         incomplete_reason = (
             _get_field(incomplete_details, "reason", None)
@@ -735,13 +720,9 @@ class ProviderAgentBinding:
                                     piece = part.get("text")
                                     if isinstance(piece, str) and piece:
                                         filtered_piece = reasoning_filter.push(piece)
-                                        if think_piece := reasoning_filter.consume_reasoning():
-                                            if self._emit_activity:
-                                                if not emitted_reasoning:
-                                                    emitted_reasoning = True
-                                                    yield {"type": "provider_activity", "phase": "model_reasoning"}
-                                                if r_event := reasoning_tracker.push(think_piece):
-                                                    yield r_event
+                                        emitted_reasoning, r_evs = self._drain_filter_reasoning(reasoning_filter, reasoning_tracker, emitted_reasoning)
+                                        for r_ev in r_evs:
+                                            yield r_ev
                                         if visible_piece := trimmer.push(filtered_piece):
                                             text_buffer += visible_piece
                                             yield {"type": "delta", "delta": visible_piece}
@@ -752,32 +733,31 @@ class ProviderAgentBinding:
                                     args = fc.get("args") if fc.get("args") is not None else fc.get("arguments")
                                     sig = part.get("thoughtSignature") or part.get("thought_signature")
                                     resolved_sig = str(sig) if isinstance(sig, str) and sig else None
-                                    matched = (
-                                        next((e for e in tool_call_entries if call_id and e.get("id") == call_id), None)
+                                    matched_pair = (
+                                        next(((idx, e) for idx, e in enumerate(tool_call_entries) if call_id and e.get("id") == call_id), None)
                                         if call_id else None
                                     )
-                                    if matched is None:
-                                        base_id = call_id or name
+                                    if matched_pair is None:
                                         tool_call_entries.append({
-                                            "id": f"{base_id}:{len(tool_call_entries)}" if any(e.get("id") == base_id for e in tool_call_entries) else base_id, "name": name,
+                                            "id": call_id, "name": name,
                                             "arguments": dict(args) if isinstance(args, dict) else (str(args) if args is not None else {}),
                                         })
                                         thought_signatures.append(resolved_sig)
                                         if self._emit_activity:
                                             yield {"type": "provider_activity", "phase": "tool_drafting", "name": name}
-                                    elif isinstance(args, dict):
-                                        cur = matched.get("arguments")
-                                        matched["arguments"] = self._merge_record(cur, args) if isinstance(cur, dict) else dict(args)
-                                    elif args is not None:
-                                        matched["arguments"] = str(args)
+                                    else:
+                                        m_idx, matched = matched_pair
+                                        if resolved_sig and not thought_signatures[m_idx]:
+                                            thought_signatures[m_idx] = resolved_sig
+                                        if isinstance(args, dict):
+                                            cur = matched.get("arguments")
+                                            matched["arguments"] = self._merge_record(cur, args) if isinstance(cur, dict) else dict(args)
+                                        elif args is not None:
+                                            matched["arguments"] = str(args)
                     flushed_piece = reasoning_filter.flush()
-                    if think_tail := reasoning_filter.consume_reasoning():
-                        if self._emit_activity:
-                            if not emitted_reasoning:
-                                emitted_reasoning = True
-                                yield {"type": "provider_activity", "phase": "model_reasoning"}
-                            if r_event := reasoning_tracker.push(think_tail):
-                                yield r_event
+                    emitted_reasoning, r_evs = self._drain_filter_reasoning(reasoning_filter, reasoning_tracker, emitted_reasoning)
+                    for r_ev in r_evs:
+                        yield r_ev
                     if tail := trimmer.push(flushed_piece):
                         text_buffer += tail
                         yield {"type": "delta", "delta": tail}
@@ -786,10 +766,10 @@ class ProviderAgentBinding:
         if finish_reason is None and not saw_done_marker[0]:
             raise self._premature_eof_failure(protocol="gemini_generate_content")
 
-        tool_calls = [
-            {"id": item["id"] or item["name"], "name": item["name"], "arguments": item["arguments"] if item["arguments"] is not None else {}}
+        tool_calls = deduplicate_tool_call_ids([
+            {"id": item["id"], "name": item["name"], "arguments": item["arguments"] if item["arguments"] is not None else {}}
             for item in tool_call_entries if item["name"]
-        ]
+        ])
         if not tool_calls and tools:
             tool_calls = reasoning_filter.consume_captured_tool_calls()
         final_payload = {
@@ -946,7 +926,8 @@ class ProviderAgentBinding:
     async def _openai_chat_call(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
     ) -> dict[str, Any]:
-        formatted = _format_openai_messages(messages, attachments=self._attachments, vision_enabled=self._vision_enabled, strict_single_system="api.openai.com" not in str(getattr(self._provider_service, "base_url", "") or "").lower())
+        strict_single = bool(self._base_url) and "api.openai.com" not in self._base_url.lower()
+        formatted = _format_openai_messages(messages, attachments=self._attachments, vision_enabled=self._vision_enabled, strict_single_system=strict_single)
         if lane_result := await attempt_chat_lane(self, formatted=formatted, tools=tools):
             return lane_result
         client = self._provider_service._get_client()  # noqa: SLF001
@@ -976,7 +957,8 @@ class ProviderAgentBinding:
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
     ) -> AsyncGenerator[dict[str, Any], None]:
         client = self._provider_service._get_client()  # noqa: SLF001
-        formatted = _format_openai_messages(messages, attachments=self._attachments, vision_enabled=self._vision_enabled, strict_single_system="api.openai.com" not in str(getattr(self._provider_service, "base_url", "") or "").lower())
+        strict_single = bool(self._base_url) and "api.openai.com" not in self._base_url.lower()
+        formatted = _format_openai_messages(messages, attachments=self._attachments, vision_enabled=self._vision_enabled, strict_single_system=strict_single)
         kwargs = self._provider_service._apply_request_defaults({  # noqa: SLF001
             "messages": formatted, "temperature": self._temperature, "max_tokens": self._max_tokens,
             "stream": True, "stream_options": {"include_usage": True}, **_openai_tool_payload(tools),
@@ -997,6 +979,8 @@ class ProviderAgentBinding:
         reasoning_tracker = _ReasoningStreamTracker()
         emitted_reasoning, emitted_tool_drafts = False, set()
         tool_call_state: dict[int, dict[str, Any]] = {}
+        raw_index_to_slot: dict[int, int] = {}
+        call_id_to_slot: dict[str, int] = {}
         finish_reason: str | None = None
         saw_any_chunk = False
         done = [False]
@@ -1007,15 +991,16 @@ class ProviderAgentBinding:
             saw_any_chunk = True
             if _get_field(chunk, "usage", None) is not None and (cu := _usage_payload(chunk)):
                 stream_usage_payload = cu
-            choice = chunk.choices[0] if getattr(chunk, "choices", None) else None
+            choices = _get_field(chunk, "choices", None)
+            choice = choices[0] if isinstance(choices, list) and choices else None
             if choice is None:
                 continue
-            if isinstance(cf := getattr(choice, "finish_reason", None), str) and cf.strip():
+            if isinstance(cf := _get_field(choice, "finish_reason", None), str) and cf.strip():
                 finish_reason, done[0] = cf, True
-            delta = getattr(choice, "delta", None)
+            delta = _get_field(choice, "delta", None)
             if delta is None:
                 continue
-            if isinstance(rc := getattr(delta, "reasoning_content", None), str) and rc:
+            if isinstance(rc := _get_field(delta, "reasoning_content", None), str) and rc:
                 reasoning_content_parts.append(rc)
             delta_reasoning = _extract_reasoning_field_text(delta)
             if delta_reasoning:
@@ -1025,20 +1010,16 @@ class ProviderAgentBinding:
                         yield {"type": "provider_activity", "phase": "model_reasoning"}
                 if r_event := reasoning_tracker.push(delta_reasoning):
                     yield r_event
-            elif not emitted_reasoning and any(bool(getattr(delta, f, None)) for f in ("reasoning_content", "reasoning", "thinking")):
+            elif not emitted_reasoning and any(bool(_get_field(delta, f, None)) for f in ("reasoning_content", "reasoning", "thinking")):
                 emitted_reasoning = True
                 if self._emit_activity:
                     yield {"type": "provider_activity", "phase": "model_reasoning"}
-            piece = getattr(delta, "content", None)
+            piece = _get_field(delta, "content", None)
             if isinstance(piece, str) and piece:
                 filtered_piece = reasoning_filter.push(piece)
-                if think_piece := reasoning_filter.consume_reasoning():
-                    if self._emit_activity:
-                        if not emitted_reasoning:
-                            emitted_reasoning = True
-                            yield {"type": "provider_activity", "phase": "model_reasoning"}
-                        if r_event := reasoning_tracker.push(think_piece):
-                            yield r_event
+                emitted_reasoning, r_evs = self._drain_filter_reasoning(reasoning_filter, reasoning_tracker, emitted_reasoning)
+                for r_ev in r_evs:
+                    yield r_ev
                 if visible_piece := trimmer.push(filtered_piece):
                     text_buffer += visible_piece
                     yield {"type": "delta", "delta": visible_piece}
@@ -1046,40 +1027,56 @@ class ProviderAgentBinding:
                     emitted_reasoning = True
                     if self._emit_activity:
                         yield {"type": "provider_activity", "phase": "model_reasoning"}
-            for delta_call in getattr(delta, "tool_calls", []) or []:
-                raw_index, delta_id = getattr(delta_call, "index", None), str(getattr(delta_call, "id", None) or "")
-                if raw_index is not None:
-                    index = int(raw_index)
+            for delta_call in _get_field(delta, "tool_calls", None) or []:
+                raw_index = _get_field(delta_call, "index", None)
+                delta_id = str(_get_field(delta_call, "id", None) or "")
+                fn = _get_field(delta_call, "function", None)
+                delta_name = str(_get_field(fn, "name", None) or "") if fn is not None else ""
+                if delta_id and delta_id in call_id_to_slot:
+                    index = call_id_to_slot[delta_id]
+                elif raw_index is not None:
+                    ri = int(raw_index)
+                    mapped = raw_index_to_slot.get(ri, ri)
+                    existing = tool_call_state.get(mapped)
+                    if existing and delta_id and existing.get("id") and existing["id"] != delta_id:
+                        index = (max(tool_call_state) + 1) if tool_call_state else 0
+                    else:
+                        index = mapped
+                    raw_index_to_slot[ri] = index
                 else:
                     last_idx = max(tool_call_state) if tool_call_state else 0
-                    index = last_idx + 1 if (delta_id and tool_call_state and tool_call_state[last_idx].get("id") not in {"", delta_id}) else last_idx
+                    last_slot = tool_call_state.get(last_idx)
+                    starts_new = bool(
+                        last_slot and (
+                            (delta_id and last_slot.get("id") not in {"", delta_id})
+                            or (not delta_id and delta_name and last_slot.get("name") and str(last_slot.get("arguments") or "").strip().endswith("}"))
+                        )
+                    )
+                    index = last_idx + 1 if starts_new else last_idx
                 slot = tool_call_state.setdefault(index, {"id": "", "name": "", "arguments": ""})
-                if getattr(delta_call, "id", None):
-                    slot["id"] = str(delta_call.id)
-                if (fn := getattr(delta_call, "function", None)) is None:
+                if delta_id:
+                    slot["id"] = delta_id
+                    call_id_to_slot[delta_id] = index
+                if fn is None:
                     continue
-                if getattr(fn, "name", None):
-                    slot["name"] = str(fn.name)
+                if delta_name:
+                    slot["name"] = delta_name
                     if index not in emitted_tool_drafts:
                         emitted_tool_drafts.add(index)
                         if self._emit_activity:
                             yield {"type": "provider_activity", "phase": "tool_drafting", "name": slot["name"]}
-                if getattr(fn, "arguments", None):
-                    slot["arguments"] += str(fn.arguments)
+                if (delta_args := _get_field(fn, "arguments", None)) is not None and delta_args != "":
+                    slot["arguments"] += str(delta_args)
 
         flushed_piece = reasoning_filter.flush()
-        if think_tail := reasoning_filter.consume_reasoning():
-            if self._emit_activity:
-                if not emitted_reasoning:
-                    emitted_reasoning = True
-                    yield {"type": "provider_activity", "phase": "model_reasoning"}
-                if r_event := reasoning_tracker.push(think_tail):
-                    yield r_event
+        emitted_reasoning, r_evs = self._drain_filter_reasoning(reasoning_filter, reasoning_tracker, emitted_reasoning)
+        for r_ev in r_evs:
+            yield r_ev
         if tail := trimmer.push(flushed_piece):
             text_buffer += tail
             yield {"type": "delta", "delta": tail}
 
-        tool_calls = self._ordered_tool_calls(tool_call_state, sort_keys=False)
+        tool_calls = self._ordered_tool_calls(tool_call_state, sort_keys=True)
         if not tool_calls and tools:
             tool_calls = reasoning_filter.consume_captured_tool_calls()
         if not text_buffer.strip() and not tool_calls:
@@ -1271,7 +1268,9 @@ class ProviderAgentBinding:
                                     }
                                 elif block_type == "tool_use":
                                     block_name = str(block.get("name") or "")
-                                    tool_block_states[block_index] = {"id": str(block.get("id") or ""), "name": block_name, "arguments": ""}
+                                    raw_input = block.get("input")
+                                    init_args = _ensure_json_arguments(raw_input) if isinstance(raw_input, dict) and raw_input else ""
+                                    tool_block_states[block_index] = {"id": str(block.get("id") or ""), "name": block_name, "arguments": init_args}
                                     if block_name and self._emit_activity:
                                         yield {"type": "provider_activity", "phase": "tool_drafting", "name": block_name}
                             elif event_type == "content_block_delta":
@@ -1291,13 +1290,9 @@ class ProviderAgentBinding:
                                             yield r_event
                                 elif delta_kind == "text_delta" and (piece := str(delta.get("text") or "")):
                                     filtered_piece = reasoning_filter.push(piece)
-                                    if think_piece := reasoning_filter.consume_reasoning():
-                                        if self._emit_activity:
-                                            if not emitted_reasoning:
-                                                emitted_reasoning = True
-                                                yield {"type": "provider_activity", "phase": "model_reasoning"}
-                                            if r_event := reasoning_tracker.push(think_piece):
-                                                yield r_event
+                                    emitted_reasoning, r_evs = self._drain_filter_reasoning(reasoning_filter, reasoning_tracker, emitted_reasoning)
+                                    for r_ev in r_evs:
+                                        yield r_ev
                                     if visible_piece := trimmer.push(filtered_piece):
                                         text_buffer += visible_piece
                                         yield {"type": "delta", "delta": visible_piece}
@@ -1314,13 +1309,9 @@ class ProviderAgentBinding:
                                 done[0] = True
                                 break
                     flushed_piece = reasoning_filter.flush()
-                    if think_tail := reasoning_filter.consume_reasoning():
-                        if self._emit_activity:
-                            if not emitted_reasoning:
-                                emitted_reasoning = True
-                                yield {"type": "provider_activity", "phase": "model_reasoning"}
-                            if r_event := reasoning_tracker.push(think_tail):
-                                yield r_event
+                    emitted_reasoning, r_evs = self._drain_filter_reasoning(reasoning_filter, reasoning_tracker, emitted_reasoning)
+                    for r_ev in r_evs:
+                        yield r_ev
                     if tail := trimmer.push(flushed_piece):
                         text_buffer += tail
                         yield {"type": "delta", "delta": tail}
@@ -1330,7 +1321,7 @@ class ProviderAgentBinding:
             if saw_any_event or text_buffer or tool_block_states or _url_is_anthropic(self._base_url):
                 raise self._premature_eof_failure(protocol="anthropic_messages")
 
-        tool_calls = self._ordered_tool_calls(tool_block_states, sort_keys=False)
+        tool_calls = self._ordered_tool_calls(tool_block_states, sort_keys=True)
         if not tool_calls and tools:
             tool_calls = reasoning_filter.consume_captured_tool_calls()
         if not text_buffer.strip() and not tool_calls:
@@ -1562,9 +1553,12 @@ class ProviderAgentBinding:
             )
             merged = self._apply_effort(merged, defaults, "openai_responses")
         provider_cfg = getattr(self._provider_service, "_config", None)
-        if isinstance(merged.get("reasoning"), dict):
+        repairs = learned_param_repairs(provider_cfg)
+        if OPENAI_RESPONSES_REASONING_OMIT_REPAIR in repairs:
+            merged.pop("reasoning", None)
+        elif isinstance(merged.get("reasoning"), dict):
             next_reasoning = dict(merged["reasoning"])
-            if OPENAI_RESPONSES_SUMMARY_OMIT_REPAIR in learned_param_repairs(provider_cfg):
+            if OPENAI_RESPONSES_SUMMARY_OMIT_REPAIR in repairs:
                 next_reasoning.pop("summary", None)
             elif next_reasoning.get("effort"):
                 next_reasoning.setdefault("summary", "auto")
@@ -1627,18 +1621,8 @@ class ProviderAgentBinding:
                         merged["max_tokens"] = cap
                         merged_max = cap
                     clamped_thinking = merged.get("thinking")
-                    clamped_bt = (
-                        clamped_thinking.get("budget_tokens", clamped_thinking.get("budgetTokens"))
-                        if isinstance(clamped_thinking, dict)
-                        else None
-                    )
-                    if (
-                        isinstance(clamped_bt, int)
-                        and not isinstance(clamped_bt, bool)
-                        and isinstance(merged_max, int)
-                        and not isinstance(merged_max, bool)
-                        and merged_max <= clamped_bt
-                    ):
+                    clamped_bt = clamped_thinking.get("budget_tokens", clamped_thinking.get("budgetTokens")) if isinstance(clamped_thinking, dict) else None
+                    if isinstance(clamped_bt, int) and not isinstance(clamped_bt, bool) and isinstance(merged_max, int) and not isinstance(merged_max, bool) and merged_max <= clamped_bt:
                         merged["max_tokens"] = min(cap, max(merged_max, clamped_bt + 1024))
                 elif isinstance(merged_max, int) and not isinstance(merged_max, bool) and merged_max <= bt:
                     merged = {**merged, "max_tokens": bt + 1024}

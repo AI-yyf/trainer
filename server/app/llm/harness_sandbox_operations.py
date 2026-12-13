@@ -28,7 +28,9 @@ SANDBOX_OPERATION_LOG_LIMIT = 128
 
 
 def _normalize_sandbox_op_relpath(raw_path: Any) -> str:
-    return str(raw_path or "").strip().replace("\\", "/").lstrip("./").rstrip("/")
+    from .tool_handlers.argument_parsing import normalize_relative_posix_path
+
+    return normalize_relative_posix_path(raw_path).rstrip("/")
 
 
 def sandbox_operation_key(
