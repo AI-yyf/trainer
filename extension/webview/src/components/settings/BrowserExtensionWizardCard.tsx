@@ -3,6 +3,8 @@ import { trainerCommands } from "../../../../../shared/src/commands";
 import type { ComposerLanguage } from "../../lib/types";
 import { postMessage as postWebviewMessage, subscribeToHostMessages } from "../../lib/vscode";
 import { CheckMarkIcon } from "../icons/CoachIcons";
+import { BrowserCompanionConnectedSummary } from "./BrowserCompanionConnectedView";
+import { browserSyncStatusCopy } from "./useBrowserCompanionStatus";
 
 interface BrowserWizardCopy {
   badge: string;
@@ -331,6 +333,7 @@ type Step1Mode = "unpacked" | "zip";
 interface InstallReceiptState {
   zipPath?: string;
   targetDir?: string;
+  version?: string;
   revealed?: boolean;
   openedBrowser?: string;
   extensionsUrl?: string;
@@ -375,6 +378,7 @@ export function BrowserExtensionWizardCard({
           setInstallReceipt({
             zipPath: message.payload.zipPath,
             targetDir: message.payload.targetDir,
+            version: message.payload.version,
             revealed: message.payload.revealed,
             openedBrowser: message.payload.openedBrowser,
             extensionsUrl: message.payload.extensionsUrl,
@@ -387,14 +391,13 @@ export function BrowserExtensionWizardCard({
           }));
         }
       } else if (message.type === "browserCapture/statusResult") {
-        if (message.payload.paired) {
-          setExtensionPaired(true);
-        }
-        if (message.payload.zipPath || message.payload.targetDir) {
+        setExtensionPaired(message.payload.paired === true);
+        if (message.payload.zipPath || message.payload.targetDir || message.payload.version) {
           setInstallReceipt((current) => ({
             ...current,
             zipPath: message.payload.zipPath ?? current?.zipPath,
             targetDir: message.payload.targetDir ?? current?.targetDir,
+            version: message.payload.version ?? current?.version,
           }));
         }
       }
@@ -508,42 +511,9 @@ export function BrowserExtensionWizardCard({
   const step1Busy = step1State === "generating";
   const isZipFlow = step1Mode === "zip";
   const step1BusyLabel = isZipFlow ? copy.step1PreparingZip : copy.step1PreparingUnpacked;
-  const zipButtonLabel =
-    step1Busy && isZipFlow
-      ? copy.step1PreparingZip
-      : step1Done && installReceipt?.zipPath
-        ? copy.fallbackZipRegenerate
-        : copy.fallbackZipAction;
-
-  return (
-    <div
-      className={`browser-wizard${compact ? " browser-wizard--compact" : ""}`}
-      data-testid="browser-extension-wizard"
-    >
-      <div className="browser-wizard__top-row">
-        {!compact ? (
-          <div className="browser-wizard__head">
-            <span className="eyebrow">{copy.title}</span>
-            {!hideBrowsersLine ? <span className="browser-wizard__browsers">{copy.browsers}</span> : null}
-          </div>
-        ) : !hideBrowsersLine ? (
-          <span className="browser-wizard__browsers">{copy.browsers}</span>
-        ) : null}
-        {extensionPaired ? (
-          <span className="browser-wizard__status browser-wizard__status--ok" data-testid="settings-browser-status-paired">
-            ● {copy.statusConnected}
-          </span>
-        ) : step1Done ? (
-          <span className="browser-wizard__status browser-wizard__status--waiting">
-            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2.5 2.5" aria-hidden="true">
-              <circle cx="8" cy="8" r="4.8" />
-            </svg>{" "}
-            {isZipFlow ? copy.statusWaitingDrop : copy.statusWaitingUnpacked}
-          </span>
-        ) : null}
-      </div>
-      <p className="browser-wizard__pitch">{copy.pitch}</p>
-
+  const zipButtonLabel = step1Busy && isZipFlow ? copy.step1PreparingZip : step1Done && installReceipt?.zipPath ? copy.fallbackZipRegenerate : copy.fallbackZipAction;
+  const syncCopy = browserSyncStatusCopy(language);
+  const setupStepsList = (
       <ol className="browser-wizard__steps">
         <li className={`browser-wizard__step${step1Done || extensionPaired ? " is-done" : ""}`}>
           <span className="browser-wizard__step-title">
@@ -710,6 +680,33 @@ export function BrowserExtensionWizardCard({
           </details>
         </li>
       </ol>
+  );
+
+  return (
+    <div className={`browser-wizard${compact ? " browser-wizard--compact" : ""}`} data-testid="browser-extension-wizard">
+      <div className="browser-wizard__top-row">
+        {!compact ? (
+          <div className="browser-wizard__head">
+            <span className="eyebrow">{copy.title}</span>
+            {!hideBrowsersLine ? <span className="browser-wizard__browsers">{copy.browsers}</span> : null}
+          </div>
+        ) : !hideBrowsersLine ? <span className="browser-wizard__browsers">{copy.browsers}</span> : null}
+        {extensionPaired ? (
+          <span className="browser-wizard__status browser-wizard__status--ok" data-testid="settings-browser-status-paired">● {syncCopy.connectedAutoSync}</span>
+        ) : step1Done ? (
+          <span className="browser-wizard__status browser-wizard__status--waiting">
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2.5 2.5" aria-hidden="true"><circle cx="8" cy="8" r="4.8" /></svg>{" "}
+            {isZipFlow ? copy.statusWaitingDrop : copy.statusWaitingUnpacked}
+          </span>
+        ) : null}
+      </div>
+      <p className="browser-wizard__pitch">{copy.pitch}</p>
+      {extensionPaired ? (
+        <BrowserCompanionConnectedSummary language={language} version={installReceipt?.version} fixedFolderPath={fixedFolderPath}
+          copiedValue={copiedValue} copyDoneLabel={copy.copyDone} folderHintLabel={copy.step1FolderHint}
+          step1Busy={step1Busy} step1BusyLabel={step1BusyLabel}
+          onCopyFolder={() => handleCopyText(fixedFolderPath)} onResyncFolder={handleTriggerUnpackedInstall}>{setupStepsList}</BrowserCompanionConnectedSummary>
+      ) : setupStepsList}
     </div>
   );
 }

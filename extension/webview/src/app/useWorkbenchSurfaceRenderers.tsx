@@ -33,6 +33,7 @@ import {
 } from "../../../../shared/src/planOrientationGovernance";
 import { type CoachArtifactBlockData } from "../components/coach/CoachArtifactBlock";
 import { CoachConversationView } from "../components/coach/CoachConversationView";
+import { CoachWelcomeShortcutHint } from "../components/coach/StreamRecoveryActions";
 import {
   ArrowRightIcon,
   ChevronRightIcon
@@ -381,9 +382,8 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       return (
         <div className="coach-empty-state coach-empty-state--welcome coach-empty-state--conversation">
           <h2>{appUiCopy(layout.composerLanguage, "你在做什么？")}</h2>
-          <p className="coach-empty-state__lead">
-            {appUiCopy(layout.composerLanguage, "可以从当前代码、一篇文章或一个问题开始。")}
-          </p>
+          <p className="coach-empty-state__lead">{appUiCopy(layout.composerLanguage, "可以从当前代码、一篇文章或一个问题开始。")}</p>
+          <CoachWelcomeShortcutHint language={layout.composerLanguage} />
         </div>
       );
     }

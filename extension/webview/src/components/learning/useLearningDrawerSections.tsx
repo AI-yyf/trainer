@@ -12,6 +12,7 @@ import type {
   LearningDrawerConceptRow,
   LearningDrawerConceptStatus,
 } from "./LearningDrawer";
+import { LearningDrawerDuePreview } from "./LearningDrawerNavAndPreview";
 
 /**
  * The learning drawer's three sections, assembled outside App.
@@ -32,6 +33,7 @@ interface LearningDrawerGoalControls {
 
 interface LearningDrawerReviewItem {
   title?: string;
+  meta?: string;
   focusArea?: string;
   taskHint?: string;
 }
@@ -70,6 +72,7 @@ interface LearningDrawerSections {
   practice: {
     dueCount: number;
     cardTitle?: string;
+    detail?: ReactNode;
     notice?: ReactNode;
     actionLabel?: string;
     onAction?: () => void;
@@ -151,6 +154,16 @@ export function useLearningDrawerSections(input: LearningDrawerSectionsInput): L
     practice: {
       dueCount: summary.dueCount,
       cardTitle: practiceAddsSomething ? summary.dueCardTitle : undefined,
+      detail:
+        summary.dueCount > 0 && input.reviewItems.length > 0 ? (
+          <LearningDrawerDuePreview
+            language={language}
+            items={input.reviewItems.map((item) => ({
+              title: item.title ?? item.focusArea ?? "",
+              meta: item.meta,
+            }))}
+          />
+        ) : undefined,
       notice: sectionNotice(input.operationMessage, input.operationMessageSurface, "training", language),
       actionLabel: summary.dueCount || practiceAddsSomething
         ? templateCopy[language].startReview

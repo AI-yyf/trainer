@@ -1,14 +1,17 @@
 import { useId,useState } from "react";
+import type { ProviderProtocol } from "../../../../../shared/src/models";
 import { isNewApiConnectionType,parseProviderConnectionPaste } from "../../../../../shared/src/providerGateway";
 import { providerBaseUrlIsLocalService } from "../../../../../shared/src/providerStatus";
 import type { ComposerLanguage } from "../../../../../shared/src/types";
 import { resolveCopy } from "../../lib/i18n/copy";
 import { QUICK_SETUP_COPY,type QuickSetupLanguage } from "../../lib/i18n/segments/settingsInlineText";
+import { ONBOARDING_QUICK_PROVIDERS, onboardingQuickCopy } from "../firstlook/onboardingQuickCopy";
 import { CheckMarkIcon } from "../icons";
 import { DoneIcon } from "../icons/inline";
 
 interface ProviderQuickSetupDraft {
   name: string;
+  protocol?: ProviderProtocol;
   baseUrl: string;
   model: string;
   apiKey: string;
@@ -41,6 +44,7 @@ export function ProviderQuickSetup({
   onSave,
 }: ProviderQuickSetupProps) {
   const [pasteHint, setPasteHint] = useState<string | null>(null);
+  const quickCopy = onboardingQuickCopy(language);
   // The tick beside a step is a picture; the words behind it are what a
   // screen reader needs, so each finished step names itself in text.
   const doneLabel = resolveCopy(language).stageDone;
@@ -81,6 +85,31 @@ export function ProviderQuickSetup({
     }}>
       <div className="settings-quick-setup__head">
         <strong>{copy(language, "title")}</strong>
+      </div>
+
+      <div className="onboarding-setup__presets" role="group" aria-label={quickCopy.quickProvidersLabel}>
+        {ONBOARDING_QUICK_PROVIDERS.map((preset) => {
+          const selected = draft.baseUrl.trim() === preset.baseUrl;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              className={`button button--ghost button--compact onboarding-setup__preset${selected ? " is-selected" : ""}`}
+              aria-pressed={selected}
+              onClick={() => {
+                setPasteHint(null);
+                onDraftChange({
+                  name: preset.id,
+                  protocol: preset.protocol,
+                  baseUrl: preset.baseUrl,
+                  model: preset.model,
+                });
+              }}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
       </div>
 
       <label className="settings-field">

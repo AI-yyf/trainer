@@ -6,6 +6,7 @@ import {
 
 import { CollapseSection } from "../../common/CollapseSection";
 import type { ComposerLanguage } from "../../../lib/types";
+import { isBrowserSidePanelSurface } from "../../../lib/vscode";
 import { settingsText } from "../settingsText";
 import type { CoachSettingsSheetController } from "../useCoachSettingsSheetController";
 
@@ -177,6 +178,7 @@ export function AdvancedSettingsSection({ controller }: AdvancedSettingsSectionP
               </div>
             </CollapseSection>
 
+            {!isBrowserSidePanelSurface() ? (
             <CollapseSection
               level={2}
               persistenceKey="settings-advanced-context"
@@ -226,6 +228,7 @@ export function AdvancedSettingsSection({ controller }: AdvancedSettingsSectionP
                   ) : null}
               </div>
             </CollapseSection>
+            ) : null}
 
           </div>
     </>

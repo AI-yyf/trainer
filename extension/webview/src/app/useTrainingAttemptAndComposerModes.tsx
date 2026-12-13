@@ -36,6 +36,7 @@ import {
 } from "../lib/vscode";
 import { type PlanComposerMode, useComposerDockAnchor } from "./composerHooks";
 import { useTrainingAttemptLifecycle } from "./useTrainingCommands";
+import { useWorkbenchState } from "./useWorkbenchState";
 
 // ContextMenu type imported from useMenuState
 import {
@@ -638,10 +639,10 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
   useEffect(() => {
     const wasActive = streamWasActiveRef.current;
     streamWasActiveRef.current = streaming.isStreaming;
-    if (wasActive && !streaming.isStreaming && streaming.completionStopReason !== "cancelled") {
+    if (wasActive && !streaming.isStreaming && streaming.completionStopReason !== "cancelled" && !streaming.streamError) {
       streamResumeDraftRef.current = "";
     }
-  }, [streaming.completionStopReason, streaming.isStreaming]);
+  }, [streaming.completionStopReason, streaming.isStreaming, streaming.streamError]);
 
   // A composer panel is a dialog: opening it moves focus inside, Tab stays
   // inside, and closing hands focus back to whatever opened it. Escape is
@@ -678,18 +679,17 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     };
 
     if (openMenu === "resources") {
+      const attached = ctx.activeComposerResourceIds;
+      const toggleResource = (resourceId: string) => {
+        const next = attached.includes(resourceId) ? attached.filter((id) => id !== resourceId) : [...attached, resourceId];
+        useWorkbenchState.getState().writeComposerResourceRefs(composerDraftScope, next, "replace");
+      };
       return (
-        <ComposerResourcesMenu
-          copy={t}
-          panel={panel}
-          composerLanguage={layout.composerLanguage}
-          localize={appUiCopy}
-          resources={data.resources}
-          isBrowserPreview={isBrowserPreview}
+        <ComposerResourcesMenu copy={t} panel={panel} composerLanguage={layout.composerLanguage} localize={appUiCopy}
+          resources={data.resources} attachedResourceIds={attached} onToggleResource={toggleResource}
+          isBrowserPreview={isBrowserPreview} uploadLimit={RESOURCE_UPLOAD_LIMIT}
           uploadInputRefs={{ filesInputRef: uploadFilesInputRef, folderInputRef: uploadFolderInputRef }}
-          uploadLimit={RESOURCE_UPLOAD_LIMIT}
-          onTriggerUpload={triggerResourceUpload}
-        />
+          onTriggerUpload={triggerResourceUpload} />
       );
     }
 

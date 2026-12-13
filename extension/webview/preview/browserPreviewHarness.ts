@@ -6872,6 +6872,23 @@ export function installBrowserPreviewHarness(): void {
         }
         if (
           message.type === "command/execute" &&
+          message.payload.commandId === "trainer.browserCapture.status"
+        ) {
+          const params = new URLSearchParams(window.location.search);
+          const paired = params.get("browserPaired") === "1";
+          emitBrowserPreviewHostMessage({
+            type: "browserCapture/statusResult",
+            payload: {
+              prepared: true,
+              paired,
+              version: "0.0.0-preview",
+              targetDir: "~/.trainer/browser-capture",
+            },
+          });
+          return;
+        }
+        if (
+          message.type === "command/execute" &&
           message.payload.commandId === trainerCommands.trustWorkspaceWindow
         ) {
           // Host-side half of trust: re-attest to the live sidecar so the

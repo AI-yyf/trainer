@@ -17,6 +17,8 @@ import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalo
 import { parseToolCallArguments } from "../../../../shared/src/turnProcessTimeline";
 import type { WebviewSyncEnvelope } from "../../../../shared/src/webviewSync";
 import { extractSidePanelCompleteExtras, parseSidecarHttpError } from "./sidePanelStreamHelpers";
+import { createSidePanelAutoSyncBridge, extractSseStagedUpdateHint } from "./sidePanelAutoSyncBridge";
+import type { ChromeExtensionGlobals, ChromeTabLike } from "./chromeExtensionApi";
 import {
   buildStreamRequestBody,
   buildTrainingLaneRequest,
@@ -126,45 +128,6 @@ interface BrowserPairedAuth {
   workspaceName: string;
 }
 
-interface ChromeTabLike {
-  id?: number;
-  windowId?: number;
-  url?: string;
-  title?: string;
-  active?: boolean;
-}
-
-interface ChromeExtensionGlobals {
-  storage?: {
-    local?: {
-      get(keys: string | string[] | Record<string, unknown>, callback?: (items: Record<string, unknown>) => void): Promise<Record<string, unknown>> | void;
-      set(items: Record<string, unknown>, callback?: () => void): Promise<void> | void;
-    };
-    onChanged?: {
-      addListener(listener: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void): void;
-      removeListener(listener: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void): void;
-    };
-  };
-  runtime?: {
-    sendMessage(message: Record<string, unknown>, callback?: (response: unknown) => void): Promise<unknown> | void;
-    getManifest?(): { version?: string };
-    lastError?: { message?: string };
-    onMessage?: {
-      addListener(listener: (message: Record<string, unknown>) => void): void;
-      removeListener(listener: (message: Record<string, unknown>) => void): void;
-    };
-  };
-  tabs?: {
-    query(queryInfo: Record<string, unknown>): Promise<ChromeTabLike[]>;
-    create?(createProperties: { url: string }): Promise<ChromeTabLike> | void;
-    onActivated?: { addListener(listener: () => void): void; removeListener(listener: () => void): void };
-    onUpdated?: {
-      addListener(listener: (tabId: number, changeInfo: Record<string, unknown>, tab: ChromeTabLike) => void): void;
-      removeListener(listener: (tabId: number, changeInfo: Record<string, unknown>, tab: ChromeTabLike) => void): void;
-    };
-  };
-}
-
 interface ChromeSidePanelPlatformAdapter {
   storageGet?: (defaults: Record<string, unknown>) => Promise<Record<string, unknown>>;
   storageSet?: (items: Record<string, unknown>) => Promise<void>;
@@ -176,6 +139,7 @@ interface ChromeSidePanelPlatformAdapter {
 
 interface CreateChromeSidePanelTransportOptions {
   initialPersistedState?: PersistedWorkbenchState;
+  initialWorkspaceId?: string;
   platform?: ChromeSidePanelPlatformAdapter;
   enableEventStream?: boolean;
 }
@@ -372,8 +336,9 @@ export function createChromeSidePanelTransport(
   let syncRevision = 0;
   let sessionSwitchEpoch = 0;
   let activeSessionId = "";
-  let activeWorkspaceId = "browser-workspace";
+  let activeWorkspaceId = nonEmptyString(options.initialWorkspaceId) ?? "browser-workspace";
   let currentAuth: BrowserPairedAuth | null = null;
+  let pendingQuestionWhileHidden = false;
   let activeTabMeta: { id?: number; windowId?: number; url: string; title: string } | null = null;
   let latestBootstrap: BootstrapData | undefined;
   let activeStreamAbort: AbortController | null = null;
@@ -725,11 +690,11 @@ export function createChromeSidePanelTransport(
 
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let reconnectDelay = 1500;
-  const schedulePersonalReconnect = (): void => {
-    if (!personalHome || !shouldConnectEventStream || !subscriptions.size || reconnectTimer !== undefined) return;
+  const scheduleReconnect = (): void => {
+    if (!shouldConnectEventStream || !subscriptions.size || reconnectTimer !== undefined) return;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined;
-      if (subscriptions.size) void fetchBootstrapSnapshot(undefined, { follow: false }).catch(schedulePersonalReconnect);
+      if (subscriptions.size) void fetchBootstrapSnapshot(undefined, { follow: false }).catch(scheduleReconnect);
     }, reconnectDelay);
     reconnectDelay = Math.min(30000, reconnectDelay * 2);
   };
@@ -740,35 +705,26 @@ export function createChromeSidePanelTransport(
   };
 
   const emitOfflineBootstrap = async (needsPairing: boolean, pinnedWorkspaceId = ""): Promise<void> => {
-    if (!needsPairing) schedulePersonalReconnect();
+    if (!needsPairing) scheduleReconnect();
     const tab = await readPassiveActiveTab();
-    const payload = mapSidecarSnapshotToBootstrapData(
-      {},
-      {
-        workspaceId: personalHome?.workspaceId || pinnedWorkspaceId || activeWorkspaceId,
-        workspaceName:
-          (pinnedWorkspaceId && pinnedProjectName(pinnedWorkspaceId)) ||
-          currentAuth?.workspaceName ||
-          "Trainer",
-        paired: false,
-        needsPairing,
-        activeTab: tab,
-      },
-    );
-    // A brief service restart should leave the last confirmed conversation readable.
-    if (personalHome && latestBootstrap && activeWorkspaceId === personalHome.workspaceId) {
+    const targetWorkspaceId = personalHome?.workspaceId || pinnedWorkspaceId || activeWorkspaceId;
+    const payload = mapSidecarSnapshotToBootstrapData({}, {
+      workspaceId: targetWorkspaceId,
+      workspaceName: (pinnedWorkspaceId && pinnedProjectName(pinnedWorkspaceId)) || currentAuth?.workspaceName || "Trainer",
+      paired: false,
+      needsPairing,
+      activeTab: tab,
+    });
+    // Keep the last confirmed conversation readable during a brief service restart or reload.
+    if (!needsPairing && latestBootstrap && targetWorkspaceId && targetWorkspaceId === activeWorkspaceId) {
       payload.conversation = latestBootstrap.conversation;
       payload.sessionLabel = latestBootstrap.sessionLabel;
     }
     latestBootstrap = payload;
-    emitHostMessage({
-      type: "bootstrap",
-      sync: nextSyncEnvelope(activeWorkspaceId, activeSessionId || "offline"),
-      payload,
-    });
+    emitHostMessage({ type: "bootstrap", sync: nextSyncEnvelope(activeWorkspaceId, activeSessionId || "offline"), payload });
     emitSidePanelProjects({
       connection: needsPairing ? "needs-pairing" : "offline",
-      workspaceId: personalHome?.workspaceId || pinnedWorkspaceId || activeWorkspaceId,
+      workspaceId: targetWorkspaceId,
       workspaceName: pinnedWorkspaceId ? pinnedProjectName(pinnedWorkspaceId) : "",
       pinnedWorkspaceId,
     });
@@ -1212,6 +1168,11 @@ export function createChromeSidePanelTransport(
         await consumeSseFrames(
           response.body,
           (frameText) => {
+            const stagedHint = extractSseStagedUpdateHint(frameText);
+            if (stagedHint) {
+              autoSyncBridge.reportStagedUpdateHint(stagedHint);
+              if (stagedHint.kind === "staged-update-event") return;
+            }
             if (frameText.includes("event: workspace_event") && !eventStreamRefreshPending) {
               if (activeStreamAbort) {
                 deferredWorkspaceEventRefresh = true;
@@ -2529,7 +2490,10 @@ export function createChromeSidePanelTransport(
       )
     ) {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
+        pendingQuestionWhileHidden = false;
         void fetchBootstrapSnapshot(undefined, { follow: false });
+      } else {
+        pendingQuestionWhileHidden = true;
       }
       return;
     }
@@ -2573,8 +2537,30 @@ export function createChromeSidePanelTransport(
   };
 
   let attachedChromeApi: ChromeExtensionGlobals | undefined;
+  const autoSyncBridge = createSidePanelAutoSyncBridge({
+    sendRuntimeMessage: sendToRuntime,
+    flushPersistedState: async () => {
+      if (persistedState !== undefined) {
+        await setInStorage({ [webviewStateStorageKey(activeWorkspaceId)]: persistedState });
+      }
+    },
+  });
+
+  const handleVisibilityChange = (): void => {
+    if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+    if (pendingQuestionWhileHidden) {
+      pendingQuestionWhileHidden = false;
+      void fetchBootstrapSnapshot(undefined, { follow: false });
+    } else if (!currentAuth && sidePanelStatus.connection === "offline") {
+      void fetchBootstrapSnapshot(undefined, { follow: false });
+    }
+  };
 
   const attachChromeListeners = (): void => {
+    autoSyncBridge.start();
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
     if (attachedChromeApi) return;
     const chromeApi = getChromeApi();
     if (!chromeApi) return;
@@ -2586,6 +2572,10 @@ export function createChromeSidePanelTransport(
   };
 
   const detachChromeListeners = (): void => {
+    autoSyncBridge.stop();
+    if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    }
     if (!attachedChromeApi) return;
     const chromeApi = attachedChromeApi;
     attachedChromeApi = undefined;
@@ -2645,7 +2635,8 @@ export async function installChromeSidePanelTransport(): Promise<WorkbenchHostTr
     wsKey !== WEBVIEW_STATE_STORAGE_KEY ? (await storageGet({ [wsKey]: null }))[wsKey] : stored[WEBVIEW_STATE_STORAGE_KEY];
   const initialPersistedState =
     rawState && typeof rawState === "object" ? (rawState as PersistedWorkbenchState) : undefined;
-  const transport = createChromeSidePanelTransport({ initialPersistedState });
+  const initialWorkspaceId = String(workspaceId ?? "").trim() || undefined;
+  const transport = createChromeSidePanelTransport({ initialPersistedState, initialWorkspaceId });
   registerWorkbenchHostTransport(transport);
   return transport;
 }

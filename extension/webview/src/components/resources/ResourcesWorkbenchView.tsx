@@ -6,7 +6,8 @@ import { trainerCommands } from "../../../../../shared/src/commands";
 import { resolveResourceOpenTarget } from "../../../../../shared/src/resourceOpen";
 import { resolveResourceOrganizationConfirmCopy } from "../../lib/i18n/resourceComposerCopy";
 import { useTranslation } from "../../lib/i18n/context";
-import { postMessage } from "../../lib/vscode";
+import { isBrowserSidePanelSurface, postMessage } from "../../lib/vscode";
+import { LibraryBoundaryNote, resourceSurfaceCopy } from "./LibraryBoundaryNote";
 import { addLibraryFolderPath, flattenLibraryFolders, libraryFolderName, libraryFolderParentPath, libraryFolderTreeFromResources, mergeLibraryFolderTrees, normalizeLibraryFolderPath, removeLibraryFolderPath, renameLibraryFolderPath, type LibraryFolderNode } from "../../lib/libraryFolders";
 import type { LibraryMigrationSummary, ResourceRecord } from "../../lib/types";
 import { CheckMarkIcon, EditRenameIcon, FolderIcon, LinkIcon, PageIcon, PlusIcon, RefreshIcon, TrashIcon, UploadIcon, XMarkIcon } from "../icons";
@@ -1773,15 +1774,8 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
           <div className="resources-anchored-chips" role="list" aria-label={isZhLocale ? "已锁定资料" : "Anchored sources"}>
             {anchoredResources.map((item) => (
               <span key={item.id} className="resources-anchored-chip" role="listitem">
-                <span className="resources-anchored-chip__label" title={item.title}>
-                  {formatLibraryResourceTitle(item)}
-                </span>
-                <button
-                  type="button"
-                  className="resources-anchored-chip__remove"
-                  aria-label={`${isZhLocale ? "移除" : "Remove"} ${item.title}`}
-                  onClick={() => updateAnchoredIds(effectiveAnchoredIds.filter((id) => id !== item.id))}
-                >
+                <span className="resources-anchored-chip__label" title={item.title}>{formatLibraryResourceTitle(item)}</span>
+                <button type="button" className="resources-anchored-chip__remove" aria-label={`${isZhLocale ? "移除" : "Remove"} ${item.title}`} onClick={() => updateAnchoredIds(effectiveAnchoredIds.filter((id) => id !== item.id))}>
                   <XMarkIcon size={12} aria-hidden="true" />
                 </button>
               </span>
@@ -1789,6 +1783,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
           </div>
         </div>
       ) : null}
+      <LibraryBoundaryNote language={language} />
       </div>
       )}</div><div>
 
@@ -1870,76 +1865,73 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
           aria-label={localize(language, "addResource")}
           onKeyDown={handleImportMenuKeyDown}
         >
-          {onImportWorkspace ? (
+          {isBrowserSidePanelSurface() ? (
             <button
               className="menu-list__item"
               type="button"
               role="menuitem"
-              onClick={() => runImportAction(onImportWorkspace)}
+              data-testid="resources-import-current-page"
+              onClick={() => {
+                closeImportMenu();
+                postMessage({ type: "command/execute", payload: { commandId: "trainer.browserCapture.captureActiveTab" } });
+              }}
             >
-              <span className="menu-list__icon" aria-hidden="true">
-                <FolderIcon size={14} />
-              </span>
-              <span className="menu-list__body">
-                <strong>{localize(language, "importWorkspace")}</strong>
-              </span>
+              <span className="menu-list__icon" aria-hidden="true"><PageIcon size={14} /></span>
+              <span className="menu-list__body"><strong>{resourceSurfaceCopy(language).captureActiveTab}</strong></span>
             </button>
-          ) : null}
-          <button
-            className="menu-list__item"
-            type="button"
-            role="menuitem"
-            data-import-pdf-entry="true"
-            onClick={() => {
-              closeImportMenu();
-              if (!canWriteResources) {
-                return;
-              }
-              postMessage({
-                type: "command/execute",
-                payload: {
-                  commandId: trainerCommands.uploadResource,
-                  payload: {
-                    mode: "pdf",
-                    ...(activeFolderPath ? { targetFolder: activeFolderPath } : {}),
-                  },
-                },
-              });
-            }}
-          >
-            <span className="menu-list__icon" aria-hidden="true">
-              <PageIcon size={14} />
-            </span>
-            <span className="menu-list__body">
-              <strong>{resourceImportPdfLabel[language]}</strong>
-            </span>
-          </button>
-          <button
-            className="menu-list__item"
-            type="button"
-            role="menuitem"
-            onClick={() => runImportAction(onImportFiles)}
-          >
-            <span className="menu-list__icon" aria-hidden="true">
-              <UploadIcon size={14} />
-            </span>
-            <span className="menu-list__body">
-              <strong>{t("addFiles")}</strong>
-            </span>
-          </button>
-          <button
-            className="menu-list__item"
-            type="button"
-            role="menuitem"
-            onClick={() => runImportAction(onImportFolder)}
-          >
-            <span className="menu-list__icon" aria-hidden="true">
-              <FolderIcon size={14} />
-            </span>
-            <span className="menu-list__body">
-              <strong>{t("addFolder")}</strong>
-            </span>
-          </button>
+          ) : (
+            <>
+              {onImportWorkspace ? (
+                <button className="menu-list__item" type="button" role="menuitem" onClick={() => runImportAction(onImportWorkspace)}>
+                  <span className="menu-list__icon" aria-hidden="true"><FolderIcon size={14} /></span>
+                  <span className="menu-list__body"><strong>{localize(language, "importWorkspace")}</strong></span>
+                </button>
+              ) : null}
+              <button
+                className="menu-list__item"
+                type="button"
+                role="menuitem"
+                data-import-pdf-entry="true"
+                onClick={() => {
+                  closeImportMenu();
+                  if (!canWriteResources) return;
+                  postMessage({
+                    type: "command/execute",
+                    payload: { commandId: trainerCommands.uploadResource, payload: { mode: "pdf", ...(activeFolderPath ? { targetFolder: activeFolderPath } : {}) } },
+                  });
+                }}
+              >
+                <span className="menu-list__icon" aria-hidden="true"><PageIcon size={14} /></span>
+                <span className="menu-list__body"><strong>{resourceImportPdfLabel[language]}</strong></span>
+              </button>
+              <button
+                className="menu-list__item"
+                type="button"
+                role="menuitem"
+                onClick={() => runImportAction(onImportFiles)}
+              >
+                <span className="menu-list__icon" aria-hidden="true">
+                  <UploadIcon size={14} />
+                </span>
+                <span className="menu-list__body">
+                  <strong>{t("addFiles")}</strong>
+                </span>
+              </button>
+              <button
+                className="menu-list__item"
+                type="button"
+                role="menuitem"
+                onClick={() => runImportAction(onImportFolder)}
+              >
+                <span className="menu-list__icon" aria-hidden="true">
+                  <FolderIcon size={14} />
+                </span>
+                <span className="menu-list__body">
+                  <strong>{t("addFolder")}</strong>
+                </span>
+              </button>
+            </>
+          )}
           <button
             className="menu-list__item"
             type="button"
@@ -2952,7 +2944,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
           >
             <span className="menu-list__body"><strong>{localize(language, "finderOpenFolder")}</strong></span>
           </button>
-          {canWriteResources && onImportFiles ? (
+          {!isBrowserSidePanelSurface() && canWriteResources && onImportFiles ? (
             <button
               className="menu-list__item"
               type="button"
@@ -2970,7 +2962,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
               <span className="menu-list__body"><strong>{t("addFiles")}</strong></span>
             </button>
           ) : null}
-          {canWriteResources && onImportWorkspace ? (
+          {!isBrowserSidePanelSurface() && canWriteResources && onImportWorkspace ? (
             <button
               className="menu-list__item"
               type="button"

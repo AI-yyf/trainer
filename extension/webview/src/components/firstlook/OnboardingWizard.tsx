@@ -1,4 +1,5 @@
 import { useEffect,useId,useMemo,useRef,useState } from "react";
+import type { ProviderProtocol } from "../../../../../shared/src/models";
 import type { OnboardingStep } from "../../../../../shared/src/onboarding";
 import { parseProviderConnectionPaste } from "../../../../../shared/src/providerGateway";
 import { providerBaseUrlIsLocalService } from "../../../../../shared/src/providerStatus";
@@ -7,6 +8,7 @@ import { useTranslation } from "../../lib/i18n/context";
 import { CheckMarkIcon } from "../icons/CoachIcons";
 import { BrowserExtensionWizardCard, browserWizardPromoCopy } from "../settings/BrowserExtensionWizardCard";
 import { ONBOARDING_QUICK_PROVIDERS, onboardingQuickCopy } from "./onboardingQuickCopy";
+import { useOnboardingModelDiscovery } from "./useOnboardingModelDiscovery";
 
 /**
  * §十六 conversation-first cold start (§四十八: extracted component).
@@ -28,7 +30,7 @@ interface OnboardingWizardProps {
   draftApiKey: string;
   draftModel: string;
   hasStoredApiKey: boolean;
-  onDraftChange: (patch: { baseUrl?: string; apiKey?: string; model?: string }) => void;
+  onDraftChange: (patch: { name?: string; protocol?: ProviderProtocol; baseUrl?: string; apiKey?: string; model?: string }) => void;
   onListModels?: (baseUrl: string, apiKey: string) => Promise<string[]>;
   onChooseWorkspaceRoot?: () => void;
   onTrustWindow?: () => void;
@@ -73,10 +75,6 @@ export function OnboardingWizard({
     () => stepToPanel(activeStepId),
   );
   const userToggledRef = useRef(false);
-  const fetchSeqRef = useRef(0);
-  const [modelOptions, setModelOptions] = useState<string[]>([]);
-  const [modelAutoState, setModelAutoState] = useState<"idle" | "loading" | "auto" | "failed">("idle");
-  const fetchedModelsKeyRef = useRef("");
   const modelPanelId = useId();
   const workspacePanelId = useId();
   const browserPanelId = useId();
@@ -107,49 +105,19 @@ export function OnboardingWizard({
     (Boolean(draftApiKey.trim()) || hasStoredApiKey || isLocalService) &&
     Boolean(draftModel.trim());
 
-  // A relay paste carries only address + key. The save path demands a model,
-  // so fetch the catalog once address and key exist and prefill the first
-  // entry — without this the wizard's Save & connect can never succeed.
-  const modelFetchKey = `${expandedPanel === "model"}\u0000${draftBaseUrl.trim()}\u0000${draftApiKey.trim()}`;
-  const draftModelTrimmed = draftModel.trim();
-  const listModels = onListModels;
-  useEffect(() => {
-    const [expanded, base, key] = modelFetchKey.split("\u0000");
-    if (expanded !== "true" || !listModels) {
-      return;
-    }
-    if (!base || !(key || hasStoredApiKey || providerBaseUrlIsLocalService(base))) {
-      return;
-    }
-    if (fetchedModelsKeyRef.current === modelFetchKey) {
-      return;
-    }
-    const seq = ++fetchSeqRef.current;
-    const timer = window.setTimeout(() => {
-      fetchedModelsKeyRef.current = modelFetchKey;
-      setModelAutoState("loading");
-      listModels(base, key)
-        .then((models) => {
-          if (fetchSeqRef.current !== seq) {
-            return;
-          }
-          setModelOptions(models);
-          setModelAutoState(models.length > 0 ? "auto" : "failed");
-          if (models.length > 0 && !draftModelTrimmed) {
-            onDraftChange({ model: models[0] });
-          }
-        })
-        .catch(() => {
-          if (fetchSeqRef.current !== seq) {
-            return;
-          }
-          setModelAutoState("failed");
-        });
-    }, 500);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [modelFetchKey, listModels, hasStoredApiKey, draftModelTrimmed, onDraftChange]);
+  const {
+    modelOptions,
+    state: modelAutoState,
+    retry: retryModelDiscovery,
+  } = useOnboardingModelDiscovery({
+    active: expandedPanel === "model",
+    baseUrl: draftBaseUrl,
+    apiKey: draftApiKey,
+    model: draftModel,
+    hasStoredApiKey,
+    onListModels,
+    onAutoSelectModel: (firstModel) => onDraftChange({ model: firstModel }),
+  });
 
   if (complete) {
     return null;
@@ -166,7 +134,7 @@ export function OnboardingWizard({
     onDraftChange({ baseUrl: value });
   };
 
-  const togglePanel = (panel: "model" | "workspace") => {
+  const togglePanel = (panel: "model" | "workspace" | "browser") => {
     userToggledRef.current = true;
     setExpandedPanel((current) => (current === panel ? null : panel));
   };
@@ -206,7 +174,16 @@ export function OnboardingWizard({
           </button>
         </div>
         {expandedPanel === "model" ? (
-          <div className="onboarding-setup__panel" id={modelPanelId}>
+          <form
+            className="onboarding-setup__panel"
+            id={modelPanelId}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (connectionReady && !busy) {
+                onSaveConnection();
+              }
+            }}
+          >
             <p className="onboarding-setup__detail">{t("onboardingModelDetail")}</p>
             <div className="onboarding-setup__presets" role="group" aria-label={quickCopy.quickProvidersLabel}>
               {ONBOARDING_QUICK_PROVIDERS.map((preset) => {
@@ -219,7 +196,12 @@ export function OnboardingWizard({
                     aria-pressed={selected}
                     onClick={() => {
                       setPasteHint(null);
-                      onDraftChange({ baseUrl: preset.baseUrl, model: preset.model });
+                      onDraftChange({
+                        name: preset.id,
+                        protocol: preset.protocol,
+                        baseUrl: preset.baseUrl,
+                        model: preset.model,
+                      });
                     }}
                   >
                     {preset.label}
@@ -268,15 +250,29 @@ export function OnboardingWizard({
             {modelAutoState === "loading" ? (
               <p className="onboarding-setup__hint" role="status">{quickCopy.modelsLoading}</p>
             ) : modelAutoState === "auto" && modelOptions.length > 0 ? (
-              <p className="onboarding-setup__hint">{t("onboardingModelNameAuto")}</p>
+              <p className="onboarding-setup__hint" role="status">{t("onboardingModelNameAuto")}</p>
+            ) : modelAutoState === "listed" && modelOptions.length > 0 ? (
+              <p className="onboarding-setup__hint" role="status">
+                {quickCopy.modelsFetchedCount.replace("{n}", String(modelOptions.length))}
+              </p>
             ) : modelAutoState === "failed" ? (
-              <p className="onboarding-setup__hint">{quickCopy.modelsFetchFailed}</p>
+              <p className="onboarding-setup__hint onboarding-setup__hint--retry" role="status">
+                <span>{quickCopy.modelsFetchFailed}</span>
+                {onListModels ? (
+                  <button
+                    type="button"
+                    className="onboarding-setup__link"
+                    onClick={retryModelDiscovery}
+                  >
+                    {quickCopy.modelsRetry}
+                  </button>
+                ) : null}
+              </p>
             ) : null}
             <button
-              type="button"
+              type="submit"
               className="button button--accent"
               disabled={!connectionReady || busy}
-              onClick={() => onSaveConnection()}
             >
               {t("onboardingModelSave")}
             </button>
@@ -302,7 +298,7 @@ export function OnboardingWizard({
                 {t("onboardingOpenSettings")}
               </button>
             ) : null}
-          </div>
+          </form>
         ) : null}
 
         <div
@@ -369,7 +365,7 @@ export function OnboardingWizard({
                 data-testid="onboarding-browser-extension-toggle"
                 aria-expanded={expandedPanel === "browser"}
                 aria-controls={expandedPanel === "browser" ? browserPanelId : undefined}
-                onClick={() => setExpandedPanel((current) => (current === "browser" ? null : "browser"))}
+                onClick={() => togglePanel("browser")}
               >
                 {expandedPanel === "browser" ? browserPromo.close : browserPromo.action}
               </button>

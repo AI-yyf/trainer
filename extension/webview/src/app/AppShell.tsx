@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { formatGlobalShortcut } from "../components/coach/StreamRecoveryActions";
 import { ChevronLeftIcon, CloseIcon, HistoryIcon, LearningNavIcon, ResourcesIcon, SettingsIcon } from "../components/icons";
 import { firstEnabledInput, useModalFocus } from "../lib/modalFocus";
 import type { ActiveWorkbenchView, ComposerLanguage } from "../lib/types";
@@ -167,7 +168,7 @@ export function AppShell({
               className="app-shell-header__utility"
               data-testid="trainer-learning-toggle"
               aria-label={LEARNING_LABEL[language]}
-              title={LEARNING_LABEL[language]}
+              title={`${LEARNING_LABEL[language]} (${formatGlobalShortcut("⇧⌘L", "Ctrl+Shift+L")})`}
               aria-haspopup="dialog"
               aria-expanded={learningOpen === true}
               aria-controls={learningOpen === true ? overlayPanelIds.learning : undefined}
@@ -182,7 +183,7 @@ export function AppShell({
             className="app-shell-header__utility"
             data-testid="trainer-history-toggle"
             aria-label={HISTORY_LABEL[language]}
-            title={HISTORY_LABEL[language]}
+            title={`${HISTORY_LABEL[language]} (${formatGlobalShortcut("⇧⌘H", "Ctrl+Shift+H")})`}
             aria-haspopup="dialog"
             aria-expanded={historyOpen}
             aria-controls={historyOpen ? overlayPanelIds.history : undefined}
