@@ -134,6 +134,23 @@ def schedule_recall_reinforcement(
         logger.warning("recall reinforcement scheduling failed", exc_info=True)
 
 
+def _resolve_honest_recall_rating(
+    correct: bool,
+    assistance_level: str,
+    explicit_rating: str | None = None,
+) -> str:
+    """Resolve an FSRS grade without allowing self-ratings to inflate failed/assisted recall."""
+    base = recall_rating_for(correct, assistance_level)
+    requested = str(explicit_rating or "").strip().lower()
+    if requested not in {"again", "hard", "good", "easy"}:
+        return base
+    if not correct:
+        return "again"
+    if assistance_level != "independent":
+        return "again" if requested == "again" else "hard"
+    return requested
+
+
 def record_recall_evidence(
     runtime: "TrainerRuntime",
     *,
@@ -146,6 +163,7 @@ def record_recall_evidence(
     assistance_level: str = "independent",
     immediate_dimension: str = "comprehension",
     allow_missing_card: bool = False,
+    explicit_rating: str | None = None,
 ) -> dict[str, Any] | None:
     """Persist one answered recall as capability evidence without a parallel store."""
     workspace = str(workspace_id or "").strip()
@@ -159,7 +177,7 @@ def record_recall_evidence(
     canonical_assistance = normalize_assistance_level(assistance_level)
     card_record = memory.get_card(workspace, card)
     scheduled: dict[str, Any] | None = None
-    rating = recall_rating_for(correct, canonical_assistance)
+    rating = _resolve_honest_recall_rating(correct, canonical_assistance, explicit_rating)
     if card_record is None:
         if not allow_missing_card:
             return None
@@ -226,4 +244,71 @@ def record_recall_evidence(
         "delayed_recall": delayed,
         "rating": rating,
         "scheduled": scheduled,
+    }
+
+
+def try_adjust_answered_flashcard_rating(
+    runtime: "TrainerRuntime",
+    *,
+    workspace_id: str,
+    card_id: str,
+    explicit_rating: str | None,
+    learner_answer: str = "",
+    selected_option_index: int | None = None,
+    selected_option_indices: list[int] | None = None,
+    fill_blank_answers: dict[Any, Any] | None = None,
+    sort_order: list[int] | None = None,
+    assistance_level: object | None = None,
+) -> dict[str, object] | None:
+    """Adjust FSRS rating on an already-answered flashcard without re-grading or duplicating attempts."""
+    requested = str(explicit_rating or "").strip().lower()
+    if requested not in {"again", "hard", "good", "easy"}:
+        return None
+    has_fresh_structured = (
+        selected_option_index is not None
+        or bool(selected_option_indices)
+        or bool(fill_blank_answers)
+        or bool(sort_order)
+    )
+    if has_fresh_structured:
+        return None
+    memory = getattr(runtime, "memory_service", None)
+    if memory is None:
+        return None
+    card = memory.get_card(workspace_id, card_id)
+    if card is None or card.status not in {"answered", "reviewed"}:
+        return None
+    submitted_text = str(learner_answer or "").strip()
+    existing_text = str(card.learner_answer or "").strip()
+    if submitted_text and existing_text and submitted_text != existing_text:
+        return None
+    last_feedback = dict(card.last_feedback) if isinstance(card.last_feedback, dict) else {}
+    passed = bool(last_feedback.get("correct", True))
+    canonical_assistance = resolve_recall_assistance_level(
+        runtime, workspace_id, card_id, assistance_level
+    )
+    clamped_rating = _resolve_honest_recall_rating(passed, canonical_assistance, requested)
+    scheduled = memory.schedule_training_card_recall(
+        workspace_id,
+        training_card_id=card_id,
+        passed=passed,
+        rating=clamped_rating,
+        replace_last_review=True,
+    )
+    score_raw = last_feedback.get("score")
+    score = float(score_raw) if isinstance(score_raw, (int, float)) else (1.0 if passed else 0.0)
+    detail = str(last_feedback.get("detail") or "Flashcard recall rating updated.")
+    return {
+        "correct": passed,
+        "score": score,
+        "detail": detail,
+        "feedback": last_feedback,
+        "card_status": card.status,
+        "retry_required": not passed,
+        "attempt": None,
+        "recall_evidence": {
+            "rating": clamped_rating,
+            "scheduled": scheduled,
+            "adjusted": True,
+        },
     }

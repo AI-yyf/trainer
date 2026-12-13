@@ -230,9 +230,12 @@ CardGenerationStreamInterrupted = CardGenerationStreamError
 
 _SOURCE_MAP: dict[str, TrainingCardCreatedFrom] = {
     "conversation_gap": "conversation",
+    "coach_action_flashcard_create": "conversation",
     "plan_requirement": "plan",
     "resource_knowledge": "resource",
     "practice_feedback": "practice_feedback",
     "dependency_mastery": "dependency_mastery",
     "review_due": "review_due",
+    "review_queue": "review_due",
+    "review": "review_due",
 }

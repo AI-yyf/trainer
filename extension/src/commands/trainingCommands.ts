@@ -979,8 +979,8 @@ export async function trainingGenerateCardCommand(
   if (status.lifecycle !== "ready" || !status.port) {
     return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, "sidecarUnavailable") };
   }
-  // If submode is "flash", override cardType to "flash"
-  const finalCardType = submode === "flash" ? "flash" : cardType;
+  // If submode is "flash" or source targets due reviews, keep cardType as "flash"
+  const finalCardType = submode === "flash" || source === "review_due" || source === "review_queue" ? "flash" : cardType;
   const currentFile = getCurrentTrainingFilePayload(context);
   const responseLanguage = getTrainingResponseLanguage(context);
   const streamingState = readTrainerStreamingState(context);
@@ -1816,6 +1816,7 @@ export async function trainingFlashcardAnswerCommand(
     selectedOptionIndices?: number[];
     fillBlankAnswers?: Record<number, string>;
     sortOrder?: number[];
+    rating?: string;
   } | undefined;
   const learnerAnswer = p?.learnerAnswer ?? p?.answer ?? '';
   const workspaceId = getRuntimeWorkspaceId(context);
@@ -1830,16 +1831,11 @@ export async function trainingFlashcardAnswerCommand(
       ...(p?.assistanceLevel && { assistance_level: normalizeAssistanceLevel(p.assistanceLevel) }),
       learner_answer: learnerAnswer,
       selected_option_index: p?.selectedOptionIndex ?? null,
+      ...(Array.isArray(p?.selectedOptionIndices) ? { selected_option_indices: p.selectedOptionIndices } : {}),
+      ...(p?.fillBlankAnswers && typeof p.fillBlankAnswers === 'object' ? { fill_blank_answers: p.fillBlankAnswers } : {}),
+      ...(Array.isArray(p?.sortOrder) ? { sort_order: p.sortOrder } : {}),
+      ...(typeof p?.rating === 'string' && p.rating.trim() ? { rating: p.rating.trim() } : {}),
     };
-    if (Array.isArray(p?.selectedOptionIndices)) {
-      requestBody.selected_option_indices = p.selectedOptionIndices;
-    }
-    if (p?.fillBlankAnswers && typeof p.fillBlankAnswers === 'object') {
-      requestBody.fill_blank_answers = p.fillBlankAnswers;
-    }
-    if (Array.isArray(p?.sortOrder)) {
-      requestBody.sort_order = p.sortOrder;
-    }
     const response = await context.sidecarClient.postJson<{
       correct: boolean;
       score?: number;
@@ -2210,7 +2206,7 @@ export async function trainingReviewQueueActionCommand(
       {
         workspace_id: workspaceId,
         concept: p?.concept ?? '',
-        action: p?.action ?? '',
+        action: p?.action === 'start' ? 'accept' : (p?.action ?? ''),
         scope: p?.scope ?? 'single',
         batch_limit: p?.batchLimit ?? 4,
         focus_area: p?.focusArea ?? '',

@@ -166,9 +166,9 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     trainingState?.trainingEventLedger?.[0];
   const trainingCardType = trainingRestoreForeground
     ? (selectedTrainingCardCandidate?.type ?? "practice")
-    : (trainingState?.selectedCardType ??
+    : (selectedTrainingCardCandidate?.type ??
+      trainingState?.selectedCardType ??
       rawTrainingRouteCard?.type ??
-      selectedTrainingCardCandidate?.type ??
       "practice");
   const authoritativeSelectedCardId = data.workspaceProjection?.hasCardAuthority
     ? data.workspaceProjection.selectedCardId

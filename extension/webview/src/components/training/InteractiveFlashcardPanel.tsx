@@ -1,0 +1,334 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+
+import { trainerCommands } from "../../../../../shared/src/commands";
+import { useWorkbenchState } from "../../app/useWorkbenchState";
+import type { ComposerLanguage, TrainingCardCandidate } from "../../lib/types";
+import { postMessage } from "../../lib/vscode";
+import {
+  FlashcardFeedbackSection,
+  FlashcardStructuredControls,
+} from "./InteractiveFlashcardControls";
+import {
+  interactiveFlashcardCopy,
+  type FlashRecallRating,
+  type NormalizedFlashAnswerMode,
+} from "./interactiveFlashcardCopy";
+
+export interface FlashcardAnswerSubmission {
+  cardId: string;
+  learnerAnswer: string;
+  selectedOptionIndex?: number;
+  selectedOptionIndices?: number[];
+  fillBlankAnswers?: Record<number, string>;
+  sortOrder?: number[];
+  rating?: FlashRecallRating;
+}
+
+export interface InteractiveFlashcardPanelProps {
+  language: ComposerLanguage;
+  cardId?: string;
+  promptText?: string;
+  selectedCardStatus?: string;
+  busy?: boolean;
+  response?: ReactNode;
+  cardOverride?: Pick<
+    TrainingCardCandidate,
+    "cardId" | "type" | "answerMode" | "choices" | "expectedAnswer" | "learnerAnswer" | "status" | "question"
+  >;
+  onSubmitAnswer?: (payload: FlashcardAnswerSubmission) => void;
+  onRetryCard?: (cardId: string) => void;
+}
+
+export function normalizeFlashAnswerMode(
+  rawMode: string | undefined,
+  choices: readonly string[],
+): NormalizedFlashAnswerMode {
+  const normalized = (rawMode ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (
+    normalized === "multiple_choice" ||
+    normalized === "multi_choice" ||
+    normalized === "multi_select" ||
+    normalized === "checkbox"
+  ) {
+    return choices.length > 0 ? "multiple_choice" : "text";
+  }
+  if (normalized === "true_false" || normalized === "boolean" || normalized === "tf") {
+    return choices.length > 0 ? "true_false" : "text";
+  }
+  if (
+    normalized === "single_choice" ||
+    normalized === "choice" ||
+    normalized === "mcq" ||
+    normalized === "single_select"
+  ) {
+    return choices.length > 0 ? "single_choice" : "text";
+  }
+  if (
+    normalized === "fill_blank" ||
+    normalized === "fill_in_blank" ||
+    normalized === "fill" ||
+    normalized === "cloze"
+  ) {
+    return "fill_blank";
+  }
+  if (normalized === "sorting" || normalized === "sort" || normalized === "order" || normalized === "ordering") {
+    return choices.length > 1 ? "sorting" : "text";
+  }
+  if (choices.length > 0) {
+    return "single_choice";
+  }
+  return "text";
+}
+
+function detectBlankCount(promptText: string | undefined): number {
+  const text = (promptText ?? "").trim();
+  if (!text) return 1;
+  const matches = text.match(/_{3,}|\{\d+\}|\[blank\]|（\s*）|\(\s*\)/gi);
+  if (!matches || matches.length === 0) return 1;
+  return Math.min(6, matches.length);
+}
+
+export function InteractiveFlashcardPanel({
+  language,
+  cardId,
+  promptText,
+  selectedCardStatus,
+  busy = false,
+  response,
+  cardOverride,
+  onSubmitAnswer,
+  onRetryCard,
+}: InteractiveFlashcardPanelProps) {
+  const copy = interactiveFlashcardCopy(language);
+  const storeCard = useWorkbenchState((state) => {
+    const training = state.data.workspaceTrainingState;
+    if (!training || !cardId) return undefined;
+    const candidate = training.trainingCardCandidates?.find((item) => item.cardId === cardId);
+    if (candidate) return candidate;
+    const routeCard = training.activeTrainingCardRouting?.selectedCard;
+    return routeCard?.cardId === cardId ? routeCard : undefined;
+  });
+
+  const activeCard = cardOverride ?? storeCard;
+  const resolvedCardId = cardId ?? activeCard?.cardId ?? "";
+  const choices = useMemo(
+    () => (activeCard?.choices ?? []).map((item) => item.trim()).filter(Boolean),
+    [activeCard?.choices],
+  );
+  const mode = normalizeFlashAnswerMode(activeCard?.answerMode, choices);
+  const blankCount = useMemo(
+    () => (mode === "fill_blank" ? detectBlankCount(promptText ?? activeCard?.question) : 0),
+    [activeCard?.question, mode, promptText],
+  );
+
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
+  const [blankValues, setBlankValues] = useState<string[]>([]);
+  const [sortOrder, setSortOrder] = useState<number[]>([]);
+  const [lastSubmission, setLastSubmission] = useState<FlashcardAnswerSubmission | null>(null);
+  const [recordedRating, setRecordedRating] = useState<FlashRecallRating | null>(null);
+
+  useEffect(() => {
+    setSelectedIndex(null);
+    setSelectedIndices([]);
+    setBlankValues(Array.from({ length: Math.max(1, blankCount) }, () => ""));
+    setSortOrder(choices.map((_, index) => index));
+    setLastSubmission(null);
+    setRecordedRating(null);
+  }, [resolvedCardId, blankCount, choices.length]);
+
+  const cardStatus = activeCard && "status" in activeCard ? activeCard.status : undefined;
+  const effectiveStatus = (selectedCardStatus ?? cardStatus ?? "").trim().toLowerCase();
+  const isOpenAttempt = !effectiveStatus || effectiveStatus === "active" || effectiveStatus === "candidate";
+  const isRetryRequired = effectiveStatus === "needs_primer";
+  const hasSubmitted =
+    !isOpenAttempt &&
+    (effectiveStatus === "answered" || effectiveStatus === "reviewed" || isRetryRequired);
+
+  const dispatchSubmission = (payload: FlashcardAnswerSubmission) => {
+    if (!payload.cardId) return;
+    setLastSubmission(payload);
+    if (onSubmitAnswer) {
+      onSubmitAnswer(payload);
+      return;
+    }
+    postMessage({
+      type: "command/execute",
+      payload: {
+        commandId: trainerCommands.trainingFlashcardAnswer,
+        payload,
+      },
+    });
+  };
+
+  const handleSubmitStructured = () => {
+    if (!resolvedCardId || busy) return;
+    if (mode === "single_choice" || mode === "true_false") {
+      if (selectedIndex === null || selectedIndex < 0 || selectedIndex >= choices.length) return;
+      dispatchSubmission({
+        cardId: resolvedCardId,
+        selectedOptionIndex: selectedIndex,
+        learnerAnswer: choices[selectedIndex] ?? "",
+      });
+      return;
+    }
+    if (mode === "multiple_choice") {
+      const sorted = [...selectedIndices].sort((left, right) => left - right);
+      if (sorted.length === 0) return;
+      dispatchSubmission({
+        cardId: resolvedCardId,
+        selectedOptionIndices: sorted,
+        learnerAnswer: sorted.map((index) => choices[index] ?? "").filter(Boolean).join("; "),
+      });
+      return;
+    }
+    if (mode === "fill_blank") {
+      const fillBlankAnswers: Record<number, string> = {};
+      const cleaned: string[] = [];
+      for (let index = 0; index < blankCount; index += 1) {
+        const value = (blankValues[index] ?? "").trim();
+        fillBlankAnswers[index] = value;
+        if (value) cleaned.push(value);
+      }
+      if (cleaned.length === 0) return;
+      dispatchSubmission({
+        cardId: resolvedCardId,
+        fillBlankAnswers,
+        learnerAnswer: cleaned.join(" | "),
+      });
+      return;
+    }
+    if (mode === "sorting") {
+      const order = sortOrder.length === choices.length ? sortOrder : choices.map((_, index) => index);
+      if (order.length === 0) return;
+      dispatchSubmission({
+        cardId: resolvedCardId,
+        sortOrder: order,
+        learnerAnswer: order.map((index) => choices[index] ?? "").filter(Boolean).join(" -> "),
+      });
+    }
+  };
+
+  const handleRateRecall = (rating: FlashRecallRating) => {
+    if (!resolvedCardId || busy || isRetryRequired) return;
+    setRecordedRating(rating);
+    const learnerAnswer = activeCard?.learnerAnswer?.trim() || lastSubmission?.learnerAnswer?.trim() || "";
+    dispatchSubmission({
+      cardId: resolvedCardId,
+      learnerAnswer,
+      rating,
+    });
+  };
+
+  const handleRetry = () => {
+    if (!resolvedCardId || busy) return;
+    setSelectedIndex(null);
+    setSelectedIndices([]);
+    setBlankValues(Array.from({ length: Math.max(1, blankCount) }, () => ""));
+    setSortOrder(choices.map((_, index) => index));
+    setRecordedRating(null);
+    if (onRetryCard) {
+      onRetryCard(resolvedCardId);
+      return;
+    }
+    postMessage({
+      type: "command/execute",
+      payload: {
+        commandId: trainerCommands.trainingCardStatusTransition,
+        payload: {
+          cardId: resolvedCardId,
+          newStatus: "active",
+          reason: "retry_flashcard",
+        },
+      },
+    });
+  };
+
+  const moveSortItem = (position: number, delta: -1 | 1) => {
+    const target = position + delta;
+    const base = sortOrder.length === choices.length ? [...sortOrder] : choices.map((_, index) => index);
+    if (target < 0 || target >= base.length) return;
+    const [moved] = base.splice(position, 1);
+    base.splice(target, 0, moved);
+    setSortOrder(base);
+  };
+
+  const toggleMultiChoice = (index: number) => {
+    setSelectedIndices((current) =>
+      current.includes(index) ? current.filter((item) => item !== index) : [...current, index],
+    );
+  };
+
+  const handleChangeBlank = (index: number, nextValue: string) => {
+    setBlankValues((current) => {
+      const next = Array.from({ length: blankCount }, (_, idx) => current[idx] ?? "");
+      next[index] = nextValue;
+      return next;
+    });
+  };
+
+  const canSubmitStructured =
+    mode === "single_choice" || mode === "true_false"
+      ? selectedIndex !== null
+      : mode === "multiple_choice"
+        ? selectedIndices.length > 0
+        : mode === "fill_blank"
+          ? blankValues.some((value) => value.trim().length > 0)
+          : mode === "sorting"
+            ? choices.length > 1
+            : false;
+
+  const showInteractiveControls = isOpenAttempt || isRetryRequired;
+  const displayedLearnerAnswer = hasSubmitted
+    ? activeCard?.learnerAnswer?.trim() || lastSubmission?.learnerAnswer?.trim()
+    : undefined;
+  const displayedExpectedAnswer = hasSubmitted ? activeCard?.expectedAnswer?.trim() : undefined;
+
+  return (
+    <div
+      className="training-flash-panel"
+      data-interactive-flashcard="true"
+      data-flash-mode={mode}
+      data-flash-status={effectiveStatus || "active"}
+    >
+      <p className="template-metadata" data-flash-badge="true">
+        {`${copy.reviewCardBadge} · ${copy.modeLabels[mode]}`}
+      </p>
+
+      {showInteractiveControls && mode !== "text" ? (
+        <FlashcardStructuredControls
+          mode={mode}
+          choices={choices}
+          blankCount={blankCount}
+          selectedIndex={selectedIndex}
+          selectedIndices={selectedIndices}
+          blankValues={blankValues}
+          sortOrder={sortOrder}
+          busy={busy}
+          canSubmit={canSubmitStructured}
+          copy={copy}
+          onSelectSingle={setSelectedIndex}
+          onToggleMulti={toggleMultiChoice}
+          onChangeBlank={handleChangeBlank}
+          onMoveSort={moveSortItem}
+          onSubmit={handleSubmitStructured}
+        />
+      ) : null}
+
+      {showInteractiveControls && mode === "text" ? response : null}
+
+      {hasSubmitted ? (
+        <FlashcardFeedbackSection
+          copy={copy}
+          displayedLearnerAnswer={displayedLearnerAnswer}
+          displayedExpectedAnswer={displayedExpectedAnswer}
+          isRetryRequired={isRetryRequired}
+          recordedRating={recordedRating}
+          busy={busy}
+          onRetry={handleRetry}
+          onRateRecall={handleRateRecall}
+        />
+      ) : null}
+    </div>
+  );
+}

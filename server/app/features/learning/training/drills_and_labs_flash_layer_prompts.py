@@ -72,13 +72,31 @@ _FLASH_LAYER_PROMPTS: dict[str, tuple[str, str, str, str]] = {
 }
 
 _ANSWER_MODE_ALIASES = {
+    "mcq": "single_choice",
     "choice": "single_choice",
     "single": "single_choice",
+    "single-choice": "single_choice",
     "multiple": "multiple_choice",
     "multi": "multiple_choice",
+    "multi_choice": "multiple_choice",
+    "multi-choice": "multiple_choice",
+    "multiple-choice": "multiple_choice",
     "fill": "fill_blank",
+    "fill-blank": "fill_blank",
+    "cloze": "fill_blank",
+    "sort": "sorting",
+    "order": "sorting",
+    "ordering": "sorting",
     "truefalse": "true_false",
+    "true-false": "true_false",
     "boolean": "true_false",
+    "open": "text",
+    "open_recall": "text",
+    "open-recall": "text",
+    "short": "text",
+    "short_answer": "text",
+    "short-answer": "text",
+    "recall": "text",
 }
 
 

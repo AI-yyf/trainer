@@ -17,6 +17,7 @@ from .card_generator_card_fields import (
     derive_acceptance_criteria,
 )
 from .card_generator_parse_llm_json import (
+    _has_flash_answer_key,
     _indexed_file_practice_target,
     _model_card_from_fields,
     _validate_fields,
@@ -227,6 +228,8 @@ class CardGenerationServiceCore:
             return None, "invalid_json"
         required = _PRACTICE_REQUIRED_FIELDS if card_type == "practice" else _FLASH_REQUIRED_FIELDS
         if not _validate_fields(data, required):
+            return None, "missing_required_fields"
+        if card_type == "flash" and not _has_flash_answer_key(data):
             return None, "missing_required_fields"
         if not _has_expected_card_language(
             data, context.response_language, project_checks=bool(context.project_verification_steps),

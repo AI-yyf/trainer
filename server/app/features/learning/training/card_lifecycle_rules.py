@@ -51,7 +51,7 @@ _ALLOWED_STATUS_TRANSITIONS = {
     "candidate": {"active", "needs_primer", "skipped", "blocked"},
     "active": {"needs_primer", "answered", "implemented", "completed", "skipped", "blocked"},
     "needs_primer": {"active", "skipped", "blocked"},
-    "answered": {"implemented", "completed", "reviewed"},
+    "answered": {"active", "implemented", "completed", "reviewed"},
     "implemented": {"reviewed", "completed"},
     "completed": {"reviewed"},
     "reviewed": {"fed_back", "archived"},

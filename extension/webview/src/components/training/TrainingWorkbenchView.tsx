@@ -28,6 +28,7 @@ import {
 import type { ComposerLanguage,TrainingCardCandidate,TrainingCardType,TrainingReliability } from "../../lib/types";
 import { MessageRichContent } from "../coach/MessageRichContent";
 import { ArrowRightIcon, ChevronLeftIcon } from "../icons";
+import { InteractiveFlashcardPanel } from "./InteractiveFlashcardPanel";
 import { RemoteVerificationPanel } from "./RemoteVerificationPanel";
 import { remoteVerifyCopy } from "./remoteVerificationCopy";
 
@@ -1066,10 +1067,17 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                       {nextCardButton}
                     </div>
                   </section>
-                ) : trainingExecutionState.composerPhase === "learn" ? <>
-                  <MessageRichContent body={learnFirstDetail ?? cardOnlyTask ?? ""} language={language} />
-                  <NextAction label={templateCopy[language].nextAction} title={cardOnlyTask || displayTitle} action={{ label: trainingSurfaceLabel(language, "startStep"), disabled: !onCardStatusTransition || !cardId || reliabilityInFlight, onClick: () => { if (cardId) onCardStatusTransition?.(cardId, "active", "start_step"); } }} />
-                </> : trainingExecutionState.composerPhase === "try" || trainingExecutionState.composerPhase === "answer" ? <>
+                ) : trainingExecutionState.composerPhase === "learn" ? (
+                  isFlashCard && needsPrimerState ? <>
+                    <MessageRichContent body={flashPrompt || cardOnlyTask} language={language} />
+                    {cardOnlyBlockerDistinct ? <VerificationResult language={language} verdict="failed" summary={cardOnlyBlockerDistinct} /> : null}
+                    <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} />
+                    {hintLadder.length > 0 ? <HintLadderReveal hints={hintLadder} revealed={revealedHints} onReveal={onHintReveal} language={language} /> : null}
+                  </> : <>
+                    <MessageRichContent body={learnFirstDetail ?? cardOnlyTask ?? ""} language={language} />
+                    <NextAction label={templateCopy[language].nextAction} title={cardOnlyTask || displayTitle} action={{ label: trainingSurfaceLabel(language, "startStep"), disabled: !onCardStatusTransition || !cardId || reliabilityInFlight, onClick: () => { if (cardId) onCardStatusTransition?.(cardId, "active", "start_step"); } }} />
+                  </>
+                ) : trainingExecutionState.composerPhase === "try" || trainingExecutionState.composerPhase === "answer" ? <>
                   {(isFlashCard || !cardOnlyTask || normalizeCardText(cardOnlyTask) !== normalizeCardText(displayTitle)) ? (
                     <MessageRichContent body={isFlashCard ? flashPrompt || cardOnlyTask : cardOnlyTask} language={language} />
                   ) : null}
@@ -1102,15 +1110,15 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                         }
                       />
                       ) : null}
-                      {response}
+                      {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : response}
                     </>
                   )}
-                  {hintLadder.length && cardType === "practice" ? <HintLadderReveal hints={hintLadder} revealed={revealedHints} onReveal={onHintReveal} language={language} /> : null}
+                  {hintLadder.length > 0 ? <HintLadderReveal hints={hintLadder} revealed={revealedHints} onReveal={onHintReveal} language={language} /> : null}
                 </> : trainingExecutionState.composerPhase === "verify" ? <>
                   {trainingExecutionState.verified || trainingExecutionState.blocked ? (
                     <VerificationResult language={language} verdict={trainingExecutionState.verified ? "passed" : "failed"} summary={latestVerifiedResult || latestLearningBlocker} />
                   ) : <MessageRichContent body={cardOnlyVerification || practiceSectionNote} language={language} />}
-                  {onVerifyCurrentFile ? (
+                  {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : onVerifyCurrentFile ? (
                     continueInVsCode ? (
                       // One honest entry instead of a control that cannot run here.
                       <NextAction
@@ -1122,11 +1130,14 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                       <NextAction label={templateCopy[language].nextAction} title={trainingSurfaceLabel(language, "verifyStepTitle")} action={{ label: trainingSurfaceLabel(language, "verifyCurrentFile"), disabled: Boolean(remoteVerification?.running) || reliabilityInFlight, onClick: onVerifyCurrentFile }} />
                     )
                   ) : response}
+                  {isFlashCard ? nextCardButton : null}
                 </> : trainingExecutionState.composerPhase === "reflect" ? <>
                   {trainingExecutionState.verified ? (
                     <VerificationResult language={language} verdict="passed" summary={latestVerifiedResult} />
                   ) : null}
+                  {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : null}
                   {response}
+                  {isFlashCard ? nextCardButton : null}
                 </> : <>
                   <MessageRichContent body={latestVerifiedResult || latestLearningBlocker || resolvedReturnWith || defaultReturnPath} language={language} />
                   {actions}
@@ -1219,59 +1230,37 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                               {trainingWorkbenchText(language, "noRecallEvidence")}
                             </p>
                           ) : null}
-                          <details className="training-review-row__actions-details">
-                            <summary>{trainingWorkbenchText(language, "reviewActions")}</summary>
-                            <div
-                              className="training-review-row__actions"
-                              aria-label={trainingWorkbenchText(language, "reviewActions")}
-                            >
-                              {(["accept", "snooze"] as const).map((action) => (
-                                <button
-                                  className="button button--ghost"
-                                  key={action}
-                                  type="button"
-                                  onClick={() => onReviewQueueAction?.({
-                                    concept: item.concept,
-                                    action,
-                                    focusArea: item.focusArea,
-                                    taskHint: item.taskHint,
-                                  })}
-                                >
-                                  {trainingWorkbenchText(
-                                    language,
-                                    action === "accept" ? "reviewAccept" : "reviewSnooze",
-                                  )}
-                                </button>
-                              ))}
-                              <details className="training-review-row__more">
-                                <summary>{trainingWorkbenchText(language, "moreLabel")}</summary>
-                                <div className="training-review-row__more-actions">
-                                  {(["reset", "skip", "done"] as const).map((action) => (
-                                    <button
-                                      className="button button--ghost"
-                                      key={action}
-                                      type="button"
-                                      onClick={() => onReviewQueueAction?.({
-                                        concept: item.concept,
-                                        action,
-                                        focusArea: item.focusArea,
-                                        taskHint: item.taskHint,
-                                      })}
-                                    >
-                                      {trainingWorkbenchText(
-                                        language,
-                                        action === "reset"
-                                          ? "reviewReset"
-                                          : action === "skip"
-                                            ? "reviewSkip"
-                                            : "reviewDone",
-                                      )}
-                                    </button>
-                                  ))}
-                                </div>
-                              </details>
-                            </div>
-                          </details>
+                          <div className="training-review-row__actions" aria-label={trainingWorkbenchText(language, "reviewActions")}>
+                            {(["accept", "snooze"] as const).map((action) => (
+                              <button
+                                className={action === "accept" ? "button button--primary button--compact" : "button button--ghost button--compact"}
+                                key={action}
+                                type="button"
+                                data-review-action={action}
+                                data-review-concept={item.concept}
+                                onClick={() => onReviewQueueAction?.({ concept: item.concept, action, focusArea: item.focusArea, taskHint: item.taskHint })}
+                              >
+                                {trainingWorkbenchText(language, action === "accept" ? "reviewAccept" : "reviewSnooze")}
+                              </button>
+                            ))}
+                            <details className="training-review-row__more">
+                              <summary>{trainingWorkbenchText(language, "moreLabel")}</summary>
+                              <div className="training-review-row__more-actions">
+                                {(["reset", "skip", "done"] as const).map((action) => (
+                                  <button
+                                    className="button button--ghost button--compact"
+                                    key={action}
+                                    type="button"
+                                    data-review-action={action}
+                                    data-review-concept={item.concept}
+                                    onClick={() => onReviewQueueAction?.({ concept: item.concept, action, focusArea: item.focusArea, taskHint: item.taskHint })}
+                                  >
+                                    {trainingWorkbenchText(language, action === "reset" ? "reviewReset" : action === "skip" ? "reviewSkip" : "reviewDone")}
+                                  </button>
+                                ))}
+                              </div>
+                            </details>
+                          </div>
                         </article>
                       ))}
                     </section>

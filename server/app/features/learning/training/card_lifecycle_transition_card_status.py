@@ -87,16 +87,24 @@ class CardLifecycleCoordinatorTransitionCardStatus(CardLifecycleCoordinatorCore)
                 raise ValueError(
                     "A practice card needs server-side evidence before it can be reviewed, fed back, or archived."
                 )
-        updated = card.model_copy(
-            update={
-                "status": new_status,
-                "learning_phase": self._learning_phase_for_card_status(
-                    new_status,
-                    getattr(card, "learning_phase", None),
-                ),
-                "updated_at": now_iso,
-            }
-        )
+        update_fields: dict[str, Any] = {
+            "status": new_status,
+            "learning_phase": self._learning_phase_for_card_status(
+                new_status,
+                getattr(card, "learning_phase", None),
+            ),
+            "updated_at": now_iso,
+        }
+        if card.card_type == "flash" and new_status == "active" and card.status in {"answered", "needs_primer"}:
+            update_fields.update(
+                {
+                    "learner_answer": None,
+                    "learner_selected_option_indices": [],
+                    "learner_fill_blank_answers": {},
+                    "learner_sort_order": [],
+                }
+            )
+        updated = card.model_copy(update=update_fields)
         structured._training_cards[card_id] = updated
         routing = structured._active_training_card_routing
         if routing is not None and routing.selected_card_id == card_id:
@@ -142,6 +150,11 @@ class CardLifecycleCoordinatorTransitionCardStatus(CardLifecycleCoordinatorCore)
                     scoped = stamp_workspace_scope(runtime_record, workspace_id)
                     if scoped is not None:
                         structured.update_workspace(**{PLAN_RUNTIME_KEY: scoped})
+        elif str(structured._workspace.get("selected_card_id") or "").strip() == card_id:
+            structured.update_workspace(
+                selected_card_status=new_status,
+                selected_card_type=updated.card_type,
+            )
         event = _record_training_event(
             structured,
             event_type="training_card_status_changed",
@@ -245,6 +258,7 @@ class CardLifecycleCoordinatorTransitionCardStatus(CardLifecycleCoordinatorCore)
         }
         if selection.selected_card is not None:
             workspace_patch["latest_training_submode"] = selection.selected_card.card_type
+            workspace_patch["selected_card_type"] = selection.selected_card.card_type
         existing_runtime = structured._workspace.get(PLAN_RUNTIME_KEY)
         if not isinstance(existing_runtime, dict):
             existing_runtime = structured._workspace.get("latestPlanRuntime")
