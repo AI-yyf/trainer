@@ -135,6 +135,33 @@ class CodeToolchainNativePlansMixin:
             ),
         )
 
+    def _plan_cmake_build(
+        self,
+        target_path: Path,
+        cwd: str,
+        sandbox_root: Path,
+        project_root_str: str | None,
+    ) -> tuple[CheckCommand, ...] | None:
+        cmake_lists = _find_upward_in_sandbox(target_path, sandbox_root, "CMakeLists.txt")
+        cmake_bin = shutil.which("cmake")
+        if cmake_lists is None or not cmake_bin:
+            return None
+        build_dir = sandbox_root / ".cmake-build"
+        return (
+            CheckCommand(
+                name="cmake-configure",
+                argv=[cmake_bin, "-S", str(cmake_lists.parent), "-B", str(build_dir)],
+                cwd=cwd,
+                project_root=project_root_str,
+            ),
+            CheckCommand(
+                name="cmake-build",
+                argv=[cmake_bin, "--build", str(build_dir)],
+                cwd=cwd,
+                project_root=project_root_str,
+            ),
+        )
+
     def _plan_c(
         self,
         target_path: Path,
@@ -144,6 +171,9 @@ class CodeToolchainNativePlansMixin:
         code: str,
         project_root_str: str | None = None,
     ) -> tuple[CheckCommand, ...]:
+        cmake_plan = self._plan_cmake_build(target_path, cwd, sandbox_root, project_root_str)
+        if cmake_plan is not None:
+            return cmake_plan
         compiler = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc") or "cc"
         includes, std_flag = _discover_c_cpp_flags(target_path, sandbox_root, is_cpp=False)
         base_flags = [std_flag] if std_flag else []
@@ -187,6 +217,9 @@ class CodeToolchainNativePlansMixin:
         code: str,
         project_root_str: str | None = None,
     ) -> tuple[CheckCommand, ...]:
+        cmake_plan = self._plan_cmake_build(target_path, cwd, sandbox_root, project_root_str)
+        if cmake_plan is not None:
+            return cmake_plan
         compiler = shutil.which("clang++") or shutil.which("g++") or shutil.which("c++") or "c++"
         includes, std_flag = _discover_c_cpp_flags(target_path, sandbox_root, is_cpp=True)
         effective_std = std_flag or "-std=c++17"

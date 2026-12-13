@@ -25,6 +25,7 @@ from ...platform.process import (
     prepare_windows_command_argv,
     terminate_process_tree,
 )
+from ...platform.win_job_object import WindowsProcessJobObject
 
 DEFAULT_EVALUATOR_STREAM_CAP_BYTES = 2 * 1024 * 1024
 _READ_CHUNK_BYTES = 64 * 1024
@@ -219,72 +220,74 @@ def run_bounded_sandboxed_command(
         project_root=project_root,
     )
     launch_argv = _prepare_windows_launch_argv(launch_argv)
-    if os.name == "nt":  # pragma: no cover - Windows only
-        proc = subprocess.Popen(
-            launch_argv,
-            cwd=cwd,
-            env=dict(env),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+    with WindowsProcessJobObject() as win_job:
+        if os.name == "nt":  # pragma: no cover - Windows only
+            proc = subprocess.Popen(
+                launch_argv,
+                cwd=cwd,
+                env=dict(env),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            )
+            win_job.assign_process(proc)
+        else:
+            proc = subprocess.Popen(
+                launch_argv,
+                cwd=cwd,
+                env=dict(env),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+        stdout_chunks: list[bytes] = []
+        stderr_chunks: list[bytes] = []
+        stdout_overflow = [False]
+        stderr_overflow = [False]
+        overflow_event = threading.Event()
+
+        t_out = threading.Thread(
+            target=_drain_stream,
+            kwargs={
+                "pipe": proc.stdout,
+                "cap_bytes": max_stream_bytes,
+                "overflow_flag": stdout_overflow,
+                "on_overflow": overflow_event,
+                "proc": proc,
+                "chunks": stdout_chunks,
+            },
+            daemon=True,
         )
-    else:
-        proc = subprocess.Popen(
-            launch_argv,
-            cwd=cwd,
-            env=dict(env),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
+        t_err = threading.Thread(
+            target=_drain_stream,
+            kwargs={
+                "pipe": proc.stderr,
+                "cap_bytes": max_stream_bytes,
+                "overflow_flag": stderr_overflow,
+                "on_overflow": overflow_event,
+                "proc": proc,
+                "chunks": stderr_chunks,
+            },
+            daemon=True,
         )
-    stdout_chunks: list[bytes] = []
-    stderr_chunks: list[bytes] = []
-    stdout_overflow = [False]
-    stderr_overflow = [False]
-    overflow_event = threading.Event()
+        t_out.start()
+        t_err.start()
 
-    t_out = threading.Thread(
-        target=_drain_stream,
-        kwargs={
-            "pipe": proc.stdout,
-            "cap_bytes": max_stream_bytes,
-            "overflow_flag": stdout_overflow,
-            "on_overflow": overflow_event,
-            "proc": proc,
-            "chunks": stdout_chunks,
-        },
-        daemon=True,
-    )
-    t_err = threading.Thread(
-        target=_drain_stream,
-        kwargs={
-            "pipe": proc.stderr,
-            "cap_bytes": max_stream_bytes,
-            "overflow_flag": stderr_overflow,
-            "on_overflow": overflow_event,
-            "proc": proc,
-            "chunks": stderr_chunks,
-        },
-        daemon=True,
-    )
-    t_out.start()
-    t_err.start()
+        timed_out = False
+        try:
+            proc.wait(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _terminate_process_group(proc)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=_DRAIN_WAIT_SECONDS)
 
-    timed_out = False
-    try:
-        proc.wait(timeout=timeout_seconds)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        _terminate_process_group(proc)
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=_DRAIN_WAIT_SECONDS)
-
-    t_out.join(timeout=_DRAIN_WAIT_SECONDS)
-    t_err.join(timeout=_DRAIN_WAIT_SECONDS)
-    if timed_out or overflow_event.is_set() or proc.poll() is None:
-        _terminate_process_group(proc)
+        t_out.join(timeout=_DRAIN_WAIT_SECONDS)
+        t_err.join(timeout=_DRAIN_WAIT_SECONDS)
+        if timed_out or overflow_event.is_set() or proc.poll() is None:
+            _terminate_process_group(proc)
 
     stdout_text = b"".join(stdout_chunks).decode("utf-8", errors="replace")
     stderr_text = b"".join(stderr_chunks).decode("utf-8", errors="replace")

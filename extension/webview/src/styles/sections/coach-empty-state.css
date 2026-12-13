@@ -520,24 +520,13 @@
   background: color-mix(in srgb, var(--bg-0) 76%, var(--bg-1));
   animation: onboarding-panel-enter 180ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1));
 }
-
+.onboarding-setup__presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.onboarding-setup__preset.is-selected { border-color: var(--accent, currentColor); background: color-mix(in srgb, var(--accent, currentColor) 14%, transparent); }
 @keyframes onboarding-panel-enter {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
-
 @media (prefers-reduced-motion: reduce) {
-  .onboarding-setup__row {
-    transition: none;
-  }
-
-  .onboarding-setup__panel {
-    animation: none;
-  }
+  .onboarding-setup__row { transition: none; }
+  .onboarding-setup__panel { animation: none; }
 }

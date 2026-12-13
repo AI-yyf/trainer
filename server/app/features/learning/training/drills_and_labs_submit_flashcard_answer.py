@@ -125,7 +125,17 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
             expected = re.sub(r"\s+", " ", card.expected_answer.strip().lower())
             answer = re.sub(r"\s+", " ", answer_text.lower())
             exact = bool(answer and answer == expected)
-            containment = bool(answer and (answer in expected or expected in answer))
+            answer_in_expected = False
+            if answer and answer in expected:
+                if _contains_cjk_answer_text(expected):
+                    ans_cjk = sum(1 for ch in answer if "\u4e00" <= ch <= "\u9fff")
+                    exp_cjk = sum(1 for ch in expected if "\u4e00" <= ch <= "\u9fff")
+                    answer_in_expected = ans_cjk >= max(2, int(exp_cjk * 0.45))
+                else:
+                    min_sub_len = min(len(expected), max(4, int(len(expected) * 0.45)))
+                    answer_in_expected = len(answer) >= min_sub_len
+            expected_in_answer = bool(expected and len(expected) >= 2 and expected in answer)
+            containment = bool(answer_in_expected or expected_in_answer)
             stop_words = {"a", "an", "and", "are", "for", "in", "is", "of", "on", "or", "the", "to", "use", "with"}
             expected_tokens = {
                 token for token in re.split(r"[^a-z0-9]+", expected) if len(token) > 2 and token not in stop_words
@@ -205,20 +215,21 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
         structured._training_cards[card.card_id] = updated_card
         card = updated_card
 
-        if card.focus_area:
+        credited_correct = correct and not keyword_fallback
+        if card.focus_area and not keyword_fallback:
             structured.update_mastery(
                 card.focus_area,
-                delta=0.08 if correct else -0.02,
-                confidence=0.72 if correct else 0.55,
-                review_after_days=2 if correct else 1,
+                delta=0.08 if credited_correct else -0.02,
+                confidence=0.72 if credited_correct else 0.55,
+                review_after_days=2 if credited_correct else 1,
             )
 
         if card.dependency_key:
             dependency_key = _normalize_dependency_key(card.dependency_key)
             current = structured._dependency_mastery.get(dependency_key) or {}
             current_stage = str(current.get("mastery_stage") or "understood")
-            next_stage = "recalled" if correct else current_stage
-            if correct:
+            next_stage = "recalled" if credited_correct else current_stage
+            if credited_correct:
                 structured.upsert_dependency_mastery(
                     dependency_key,
                     dependency_name=str(current.get("dependency_name") or dependency_key),

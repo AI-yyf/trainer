@@ -113,7 +113,7 @@ def _attach_runtime_skill_guidance(
             selected_skills = select_active_skills(
                 skill_registry, str(message), workspace_id=workspace_id, custom_skills=custom_skills_ctx,
             )
-            skill_guidance = build_skill_guidance_block(selected_skills, workspace_id=workspace_id)
+            skill_guidance = build_skill_guidance_block(selected_skills, workspace_id=workspace_id, response_language=str((coach_context or {}).get("response_language") or ""))
     except Exception:
         logger.warning("skill_guidance_selection_failed", exc_info=True)
         selected_skills = []

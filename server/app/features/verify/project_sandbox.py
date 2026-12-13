@@ -30,9 +30,9 @@ _PROJECT_COPY_IGNORED_DIRS = {
     ".tmp-test",
 }
 
-_PROJECT_COPY_MAX_FILES = 2000
+_PROJECT_COPY_MAX_FILES = 6000
 
-_PROJECT_COPY_MAX_BYTES = 50 * 1024 * 1024
+_PROJECT_COPY_MAX_BYTES = 150 * 1024 * 1024
 
 def _path_is_within(path: Path, root: Path) -> bool:
     try:
@@ -110,6 +110,15 @@ def _copy_project_to_sandbox_with_reason(project_root: Path, sandbox: Path) -> t
                 shutil.copy2(source, destination)
             except OSError:
                 return False, "copy_io_error"
+    # Expose project node_modules via a read-only symlink (kernel sandbox keeps
+    # <ProjectRoot> read-only) so TypeScript/JS checks resolve real @types and runners.
+    src_node_modules = project_root / "node_modules"
+    dst_node_modules = sandbox / "node_modules"
+    if src_node_modules.is_dir() and not dst_node_modules.exists():
+        try:
+            dst_node_modules.symlink_to(src_node_modules, target_is_directory=True)
+        except OSError:
+            pass
     return True, None
 
 def _copy_project_to_sandbox(project_root: Path, sandbox: Path) -> bool:

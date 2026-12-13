@@ -30,6 +30,7 @@ from pydantic import ValidationError
 from .core.config import Settings
 from .core.models import ProviderConfig
 from .main import create_app
+from .platform.keychain import load_standalone_api_key
 
 # How long the printed pairing code can be redeemed. The credential it buys is
 # long-lived and remembers the browser, so this only matters the first time.
@@ -217,6 +218,11 @@ def parse_args(argv: list[str] | None = None) -> StandaloneOptions:
     extension_dir = Path.home() / ".trainer" / "browser-capture" if personal else None
     if args.extension_dir:
         extension_dir = Path(args.extension_dir).expanduser().resolve()
+    resolved_api_key = (
+        os.getenv("TRAINER_PROVIDER_API_KEY", "").strip()
+        or private_config.get("apiKey", "").strip()
+        or (load_standalone_api_key(account=str(private_config.get("apiKeyAccount") or "default"), home=home) if private_config.get("apiKeyStorage") == "keychain" else "")
+    )
     return StandaloneOptions(
         root=root,
         name=(args.name or "").strip() or ("Trainer" if personal else root.name),
@@ -228,24 +234,14 @@ def parse_args(argv: list[str] | None = None) -> StandaloneOptions:
         provider_base_url=args.provider_base_url.strip() or private_config.get("baseUrl", "").strip(),
         provider_model=args.provider_model.strip() or private_config.get("model", "").strip(),
         provider_protocol=args.provider_protocol.strip() or private_config.get("protocol", "").strip(),
-        api_key=os.getenv("TRAINER_PROVIDER_API_KEY", "").strip() or private_config.get("apiKey", "").strip(),
+        api_key=resolved_api_key,
         provider_extra_headers=_extra_headers(args.provider_extra_headers),
         extension_dir=extension_dir,
     )
 
 
 def standalone_network_fetch_enabled() -> bool:
-    """Whether this lane may download the sources the browser captures.
-
-    The browser extension forwards only the URL, title and selection the
-    learner captured — the sidecar performs every fetch — so a standalone
-    sidecar with fetching off can never add anything to the library, and the
-    learner is told only that "Trainer has network fetching disabled". The
-    editor host enables fetching by default (``trainer.research.networkEnabled``);
-    this lane does the same, and an explicit ``TRAINER_ENABLE_NETWORK_FETCH=0``
-    still turns it off. Controlled fetch keeps blocking private and local
-    network targets either way.
-    """
+    """Whether standalone mode downloads captured web sources (enabled unless TRAINER_ENABLE_NETWORK_FETCH=0)."""
     raw = os.getenv("TRAINER_ENABLE_NETWORK_FETCH", "").strip().lower()
     if raw in {"1", "true", "yes", "on"}:
         return True

@@ -6,6 +6,7 @@ import type { CopyKey } from "../../lib/i18n/copy";
 import { useTranslation } from "../../lib/i18n/context";
 import { CheckMarkIcon } from "../icons/CoachIcons";
 import { BrowserExtensionWizardCard, browserWizardPromoCopy } from "../settings/BrowserExtensionWizardCard";
+import { ONBOARDING_QUICK_PROVIDERS, onboardingQuickCopy } from "./onboardingQuickCopy";
 
 /**
  * §十六 conversation-first cold start (§四十八: extracted component).
@@ -66,16 +67,27 @@ export function OnboardingWizard({
 }: OnboardingWizardProps) {
   const { language, t } = useTranslation();
   const [pasteHint, setPasteHint] = useState<string | null>(null);
-  const [expandedPanel, setExpandedPanel] = useState<"model" | "workspace" | "browser" | null>(null);
-  const [modelOptions, setModelOptions] = useState<string[]>([]);
-  const [modelAutoState, setModelAutoState] = useState<"idle" | "loading" | "auto" | "failed">(
-    "idle",
+  const stepToPanel = (id?: OnboardingWizardStepId): "model" | "workspace" | null =>
+    id === "workspace_root" || id === "trust_window" ? "workspace" : id === "connect_model" ? "model" : null;
+  const [expandedPanel, setExpandedPanel] = useState<"model" | "workspace" | "browser" | null>(
+    () => stepToPanel(activeStepId),
   );
+  const userToggledRef = useRef(false);
+  const fetchSeqRef = useRef(0);
+  const [modelOptions, setModelOptions] = useState<string[]>([]);
+  const [modelAutoState, setModelAutoState] = useState<"idle" | "loading" | "auto" | "failed">("idle");
   const fetchedModelsKeyRef = useRef("");
   const modelPanelId = useId();
   const workspacePanelId = useId();
   const browserPanelId = useId();
   const browserPromo = browserWizardPromoCopy(language);
+  const quickCopy = onboardingQuickCopy(language);
+
+  useEffect(() => {
+    if (userToggledRef.current || !activeStepId) return;
+    const next = stepToPanel(activeStepId);
+    if (next) setExpandedPanel(next);
+  }, [activeStepId]);
 
   const stepById = useMemo(
     () => new Map(steps.map((step) => [step.id, step] as const)),
@@ -98,7 +110,7 @@ export function OnboardingWizard({
   // A relay paste carries only address + key. The save path demands a model,
   // so fetch the catalog once address and key exist and prefill the first
   // entry — without this the wizard's Save & connect can never succeed.
-  const modelFetchKey = `${expandedPanel === "model"}\u0000${draftBaseUrl}\u0000${draftApiKey}`;
+  const modelFetchKey = `${expandedPanel === "model"}\u0000${draftBaseUrl.trim()}\u0000${draftApiKey.trim()}`;
   const draftModelTrimmed = draftModel.trim();
   const listModels = onListModels;
   useEffect(() => {
@@ -106,25 +118,37 @@ export function OnboardingWizard({
     if (expanded !== "true" || !listModels) {
       return;
     }
-    if (!base.trim() || !(key.trim() || hasStoredApiKey || providerBaseUrlIsLocalService(base))) {
+    if (!base || !(key || hasStoredApiKey || providerBaseUrlIsLocalService(base))) {
       return;
     }
     if (fetchedModelsKeyRef.current === modelFetchKey) {
       return;
     }
-    fetchedModelsKeyRef.current = modelFetchKey;
-    setModelAutoState("loading");
-    listModels(base, key)
-      .then((models) => {
-        setModelOptions(models);
-        setModelAutoState(models.length > 0 ? "auto" : "failed");
-        if (models.length > 0 && !draftModelTrimmed) {
-          onDraftChange({ model: models[0] });
-        }
-      })
-      .catch(() => {
-        setModelAutoState("failed");
-      });
+    const seq = ++fetchSeqRef.current;
+    const timer = window.setTimeout(() => {
+      fetchedModelsKeyRef.current = modelFetchKey;
+      setModelAutoState("loading");
+      listModels(base, key)
+        .then((models) => {
+          if (fetchSeqRef.current !== seq) {
+            return;
+          }
+          setModelOptions(models);
+          setModelAutoState(models.length > 0 ? "auto" : "failed");
+          if (models.length > 0 && !draftModelTrimmed) {
+            onDraftChange({ model: models[0] });
+          }
+        })
+        .catch(() => {
+          if (fetchSeqRef.current !== seq) {
+            return;
+          }
+          setModelAutoState("failed");
+        });
+    }, 500);
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [modelFetchKey, listModels, hasStoredApiKey, draftModelTrimmed, onDraftChange]);
 
   if (complete) {
@@ -143,6 +167,7 @@ export function OnboardingWizard({
   };
 
   const togglePanel = (panel: "model" | "workspace") => {
+    userToggledRef.current = true;
     setExpandedPanel((current) => (current === panel ? null : panel));
   };
 
@@ -183,6 +208,25 @@ export function OnboardingWizard({
         {expandedPanel === "model" ? (
           <div className="onboarding-setup__panel" id={modelPanelId}>
             <p className="onboarding-setup__detail">{t("onboardingModelDetail")}</p>
+            <div className="onboarding-setup__presets" role="group" aria-label={quickCopy.quickProvidersLabel}>
+              {ONBOARDING_QUICK_PROVIDERS.map((preset) => {
+                const selected = draftBaseUrl.trim() === preset.baseUrl;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`button button--ghost button--compact onboarding-setup__preset${selected ? " is-selected" : ""}`}
+                    aria-pressed={selected}
+                    onClick={() => {
+                      setPasteHint(null);
+                      onDraftChange({ baseUrl: preset.baseUrl, model: preset.model });
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
             <label className="onboarding-setup__field">
               <span>{t("onboardingModelPasteLabel")}</span>
               <input
@@ -221,8 +265,12 @@ export function OnboardingWizard({
                 ))}
               </datalist>
             </label>
-            {modelAutoState === "auto" && modelOptions.length > 0 ? (
+            {modelAutoState === "loading" ? (
+              <p className="onboarding-setup__hint" role="status">{quickCopy.modelsLoading}</p>
+            ) : modelAutoState === "auto" && modelOptions.length > 0 ? (
               <p className="onboarding-setup__hint">{t("onboardingModelNameAuto")}</p>
+            ) : modelAutoState === "failed" ? (
+              <p className="onboarding-setup__hint">{quickCopy.modelsFetchFailed}</p>
             ) : null}
             <button
               type="button"

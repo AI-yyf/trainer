@@ -7,6 +7,7 @@ import { normalizeResourceSearchMode } from "../../../../shared/src/resourceSear
 import { shouldAttachCurrentFile } from "../../../../shared/src/sendIntelligence";
 import { isComposerLanguage } from "../../../../shared/src/types";
 import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalog";
+import { hostLanguageFeatures } from "../../host/languageFeatures";
 import { asNonEmptyString, asRecord as asTrainingRecord } from "../trainingRestoreGovernance";
 
 type ResourceComposerIntentPayload = {
@@ -460,16 +461,12 @@ export async function getCurrentFilePayload(
       recent_files?: string[];
       recent_edited_files?: string[];
       related_files?: Array<{ path: string; reason: string; excerpt?: string; line_span?: string }>;
+      document_symbols?: string[];
+      symbol_definitions?: string[];
     }
   | undefined> {
-  // A webview view takes focus and VS Code can clear activeTextEditor even
-  // though the user's editor and selection are still the intended context.
-  // Older test doubles and host shims may not expose the tracker yet.
-  const lastActiveEditor = context.trustGuard?.getLastActiveEditor?.();
-  const editor = vscode.window?.activeTextEditor ?? lastActiveEditor;
-  if (!editor) {
-    return undefined;
-  }
+  const editor = vscode.window?.activeTextEditor ?? context.trustGuard?.getLastActiveEditor?.();
+  if (!editor) return undefined;
 
   const selection = editor.selection;
   const includeCurrentFile =
@@ -495,12 +492,15 @@ export async function getCurrentFilePayload(
           `[${diagnosticSeverityLabel(item.severity)}] line ${item.range.start.line + 1}: ${item.message}`,
       )
     : undefined;
-  const relatedFiles =
+  const [relatedFiles, languageContext] = await Promise.all([
     !selectionOnly && includeRelatedFiles
-      ? await resolveRelatedFiles(context, editor.document, contextDetail, workingSetMode)
-      : undefined;
+      ? resolveRelatedFiles(context, editor.document, contextDetail, workingSetMode)
+      : Promise.resolve(undefined),
+    !selectionOnly
+      ? hostLanguageFeatures.collectEditorLanguageContext(editor.document.uri, selection)
+      : Promise.resolve({}),
+  ]);
   const workspace = !selectionOnly ? context.getHostState().workspace : undefined;
-
   return {
     path: editor.document.uri.fsPath,
     language_id: editor.document.languageId,
@@ -508,18 +508,15 @@ export async function getCurrentFilePayload(
     content_excerpt: primaryExcerpt.excerpt,
     content_line_span: primaryExcerpt.lineSpan,
     content_strategy: primaryExcerpt.strategy,
-    selection_text:
-      hasSelection
-        ? editor.document.getText(selection)
-        : undefined,
-    selection_range:
-      hasSelection
-        ? `${selection.start.line + 1}:${selection.start.character + 1}-${selection.end.line + 1}:${selection.end.character + 1}`
-        : undefined,
+    selection_text: hasSelection ? editor.document.getText(selection) : undefined,
+    selection_range: hasSelection
+      ? `${selection.start.line + 1}:${selection.start.character + 1}-${selection.end.line + 1}:${selection.end.character + 1}`
+      : undefined,
     diagnostics: diagnostics && diagnostics.length > 0 ? diagnostics.slice(0, 20) : undefined,
     recent_files: workspace?.recentFiles?.slice(0, 5),
     recent_edited_files: workspace?.recentEditedFiles?.slice(0, 5),
     related_files: relatedFiles,
+    ...languageContext,
   };
 }
 

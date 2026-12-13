@@ -177,9 +177,41 @@ def _tool_calls_signature(tool_calls: list[dict[str, Any]]) -> tuple[tuple[str, 
     )
 
 
+_REFINABLE_SEARCH_TOOLS = frozenset({"library_read", "project_read", "web_fetch"})
+
+
+def _is_empty_search_result_batch(tool_results: list[dict[str, Any]]) -> bool:
+    if not tool_results:
+        return False
+    for entry in tool_results:
+        if str(entry.get("name") or "").strip() not in _REFINABLE_SEARCH_TOOLS:
+            return False
+        res = entry.get("result")
+        if not isinstance(res, dict):
+            return False
+        has_empty_list = any(
+            isinstance(res.get(k), list) and len(res[k]) == 0
+            for k in ("items", "matches", "hits", "results", "files", "resources")
+        )
+        if not (has_empty_list or res.get("count") == 0):
+            return False
+    return True
+
+
 def _tool_results_signature(
     tool_results: list[dict[str, Any]],
+    tool_calls: list[dict[str, Any]] | None = None,
 ) -> tuple[tuple[str, str], ...]:
+    # Allow one query refinement when a search/read tool returns empty hits with
+    # different arguments; still collapse identical non-search results immediately.
+    if tool_calls and _is_empty_search_result_batch(tool_results):
+        return tuple(
+            (
+                f"{result.get('name') or ''}:{_ensure_string_args(tool_calls[idx].get('arguments')) if idx < len(tool_calls) else ''}",
+                _ensure_string_args(result.get("result")),
+            )
+            for idx, result in enumerate(tool_results)
+        )
     return tuple(
         (
             str(result.get("name") or ""),

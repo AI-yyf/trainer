@@ -74,9 +74,8 @@ import {
   requireBrowserPreviewAdapter,
 } from "./appHelpers";
 
-import {
-  RESOURCE_VERSION_CHECK_TIMEOUT_MS,
-} from "./hooks/useAppFoundation";
+import { RESOURCE_VERSION_CHECK_TIMEOUT_MS } from "./hooks/useAppFoundation";
+import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
 import {
   useWorkbenchAppRuntime,
   type WorkbenchCtxAfterE1,
@@ -590,6 +589,17 @@ export function App() {
     [data.conversation, isBrowserPreview, layout.composerLanguage, setOperationMessage],
   );
 
+  useGlobalShortcuts({
+    onFocusComposer: focusComposerInput,
+    onToggleLearningDrawer: () => {
+      setOpenMenu(undefined);
+      if (layout.learningDrawerOpen) closeLearningDrawer();
+      else openLearningDrawer(layout.learningSection ?? "goal");
+    },
+    onToggleHistoryDrawer: () => { closeLearningDrawer(); toggleComposerHistoryMenu(); },
+    onToggleContextMenu: () => setOpenMenu(openMenu === "context" ? undefined : "context"),
+  });
+
   const historyDrawerProps = {
     zh: layout.composerLanguage === "zh-CN",
     language: layout.composerLanguage,
@@ -1078,18 +1088,6 @@ export function App() {
               secondaryActions={composerSecondaryActions}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) {
-                  return;
-                }
-
-                if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-                  event.preventDefault();
-                  focusComposerInput();
-                  return;
-                }
-
-                if ((event.metaKey || event.ctrlKey) && event.key === "/") {
-                  event.preventDefault();
-                  setOpenMenu(openMenu === "context" ? undefined : "context");
                   return;
                 }
 

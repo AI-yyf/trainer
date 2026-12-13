@@ -923,7 +923,11 @@ def build_turn_dynamic_tail(
     """Tier 3: per-turn dynamic tail appended ONLY to the latest user message."""
     ctx = coach_context if isinstance(coach_context, dict) else {}
     hydrated = _hydrated_context if isinstance(_hydrated_context, dict) else {}
-    global_profile = hydrated.get("global_profile") or hydrated.get("globalProfile")
+    global_profile = (
+        hydrated.get("global_user_profile") or hydrated.get("global_profile")
+        or hydrated.get("globalUserProfile") or hydrated.get("globalProfile")
+        or ctx.get("global_user_profile") or ctx.get("globalUserProfile")
+    )
     baseline_answer_policy = str(
         _read_attr_or_key(global_profile, "answer_policy", "answerPolicy")
         or getattr(profile, "answer_policy", "guided")
@@ -1004,19 +1008,19 @@ def build_turn_dynamic_tail(
         include_resources = bool(workspace_memory_toggles.get("resources", False))
         diagnostics = current_file.get("diagnostics")
         if include_patterns and isinstance(diagnostics, list) and diagnostics:
-            file_context_parts.append(
-                "\nRecent diagnostics:\n" + "\n".join(f"- {item}" for item in diagnostics)
-            )
+            file_context_parts.append("\nRecent diagnostics:\n" + "\n".join(f"- {item}" for item in diagnostics))
+        doc_symbols = current_file.get("document_symbols")
+        if isinstance(doc_symbols, list) and doc_symbols:
+            file_context_parts.append("\nDocument symbols (LSP):\n" + "\n".join(f"- {s}" for s in doc_symbols[:15]))
+        sym_defs = current_file.get("symbol_definitions")
+        if isinstance(sym_defs, list) and sym_defs:
+            file_context_parts.append("\nCursor symbol definitions (LSP): " + ", ".join(str(d) for d in sym_defs[:5]))
         recent_edited = current_file.get("recent_edited_files")
         if include_patterns and isinstance(recent_edited, list) and recent_edited:
-            file_context_parts.append(
-                "\nRecently edited files:\n" + "\n".join(f"- {item}" for item in recent_edited[:5])
-            )
+            file_context_parts.append("\nRecently edited files:\n" + "\n".join(f"- {item}" for item in recent_edited[:5]))
         recent_files = current_file.get("recent_files")
         if include_patterns and isinstance(recent_files, list) and recent_files:
-            file_context_parts.append(
-                "\nRecently opened files:\n" + "\n".join(f"- {item}" for item in recent_files[:5])
-            )
+            file_context_parts.append("\nRecently opened files:\n" + "\n".join(f"- {item}" for item in recent_files[:5]))
         related_files = current_file.get("related_files")
         if include_resources and isinstance(related_files, list) and related_files:
             related_lines = [
@@ -1033,22 +1037,13 @@ def build_turn_dynamic_tail(
     if project_files_block:
         runtime_context_blocks.append(project_files_block)
 
-    # Cognitive state and turn reasoning: computed every turn, previously never rendered.
-    # Placed before the hard gates below so those stay the last word on this turn.
-    # On pure conceptual RethinkFun lecture turns with no active code/assessment/plan/goal gate,
-    # skip generic teaching-decision meta-chatter so SOUL.md and rethinkfun-lecture stay dominant.
+    # Pure conceptual RethinkFun lecture turns skip generic teaching-decision chatter.
     pure_concept_lecture = (
-        _is_rethinkfun_lecture_request(message)
-        and not current_file
-        and ctx.get("closed_book_assessment") is not True
-        and ctx.get("formal_plan_mutation") is not True
-        and ctx.get("completed_training_return_feedback") is not True
-        and not ctx.get("active_goal")
+        _is_rethinkfun_lecture_request(message) and not current_file
+        and ctx.get("closed_book_assessment") is not True and ctx.get("formal_plan_mutation") is not True
+        and ctx.get("completed_training_return_feedback") is not True and not ctx.get("active_goal")
     )
-    learner_state_block = _build_learner_state_block(
-        coaching_context,
-        include_teaching_decision=not pure_concept_lecture,
-    )
+    learner_state_block = _build_learner_state_block(coaching_context, include_teaching_decision=not pure_concept_lecture)
     if learner_state_block:
         runtime_context_blocks.append(learner_state_block)
 
@@ -1511,9 +1506,7 @@ def build_coaching_messages(
         _coaching_context=coaching_context,
         _hydrated_context=resolved_runtime[2],
     )
-    # Tier 3 is appended ONLY onto the latest user message (never into messages[0]),
-    # even on single-turn conversations where len(messages) == 1.
-    attached_material = _attached_material_grounding(coaching_context, current_file, message)
+    attached_material = _attached_material_grounding(coaching_context, current_file, message, current_file_already_in_context=bool(current_file and runtime_context_section))
     browser_page_context = str((coach_context or {}).get("browser_page_context") or "").strip()
     user_message = message
     if browser_page_context:
@@ -1526,5 +1519,7 @@ def build_coaching_messages(
             "This is the source of truth for the answer; quote or use it before general recall.\n\n"
             f"{attached_material}"
         )
+    if (len(runtime_context_section) + len(attached_material)) > 2400 and message.strip():
+        user_message = f"{user_message}\n\n## Learner Request (Answer This Directly)\n{message.strip()[:800]}"
     messages.append({"role": "user", "content": user_message})
     return messages

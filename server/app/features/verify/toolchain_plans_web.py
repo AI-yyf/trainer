@@ -192,7 +192,7 @@ class CodeToolchainWebPlansMixin:
                 target_path, project_root, "tsconfig.json", relative_to_root=sandbox_root
             )
         if tsconfig is not None:
-            argv = [tsc, "--noEmit", "--incremental", "false", "--pretty", "false", "-p", str(tsconfig)]
+            argv = [tsc, "--noEmit", "--incremental", "false", "--pretty", "false", "--skipLibCheck", "-p", str(tsconfig)]
         else:
             argv = [
                 tsc,

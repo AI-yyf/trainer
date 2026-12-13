@@ -377,6 +377,7 @@ export async function activate(
     outputChannel,
     () => workbench.show(),
     () => ensureSidecarOnSurfaceOpen('editorPanel'),
+    () => workbench.syncState(),
   );
   // One host facade for commands: sidebar operations stay exactly as before,
   // and the panel-aware operations drive the editor surface. `syncState` and
@@ -689,7 +690,7 @@ export async function activate(
             liveContext: toLiveContext(nextWorkspace),
           },
         };
-      }, workbench);
+      }, workbench, editorPanel);
     }),
     vscode.window.onDidChangeTextEditorSelection(() => {
       scheduleSyncLiveContext(() => {
@@ -702,7 +703,7 @@ export async function activate(
             liveContext: toLiveContext(nextWorkspace),
           },
         };
-      }, workbench);
+      }, workbench, editorPanel);
     }),
     vscode.workspace.onDidChangeTextDocument((event) => {
       if (event.contentChanges.length > 0) {
@@ -719,7 +720,7 @@ export async function activate(
             liveContext: toLiveContext(nextWorkspace),
           },
         };
-      }, workbench);
+      }, workbench, editorPanel);
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       const previousWorkspaceFolder = hostState.workspace.workspaceFolder;
@@ -764,26 +765,19 @@ export async function activate(
       syncProviderLastTestScope();
       browserCapture.events.wake();
 
-      void (async () => {
-        await persistWorkspaceSessionId(
-          extensionContext,
-          previousWorkspaceFolder,
-          previousSessionId,
-        );
+      void trustAndRoots.enqueueRootSwitch(async ({ isStale }) => {
+        await persistWorkspaceSessionId(extensionContext, previousWorkspaceFolder, previousSessionId);
+        if (isStale()) return;
         await updateDerivedHostState();
-
         const restoredSessionId = getPersistedWorkspaceSessionId(
           extensionContext,
           trustGuard.getSnapshot().workspaceFolder,
         );
-        if (restoredSessionId) {
-          hostState = {
-            ...hostState,
-            sessionId: restoredSessionId,
-          };
+        if (restoredSessionId && !isStale()) {
+          hostState = { ...hostState, sessionId: restoredSessionId };
           await updateDerivedHostState();
         }
-
+        if (isStale()) return;
         const activeSidecarLifecycle = sidecarManager.getStatus().lifecycle;
         const shouldEnsureSidecarOnWorkspaceChange =
           Boolean(workbenchHost.isVisible?.()) ||
@@ -793,12 +787,13 @@ export async function activate(
           ensureSidecar: shouldEnsureSidecarOnWorkspaceChange,
           syncWorkbench: true,
         });
-        await workbench.syncLiveContext();
-      })().catch((error) => {
+        if (!isStale()) {
+          await workbench.syncLiveContext();
+          if (editorPanel.isVisible()) await editorPanel.syncState();
+        }
+      }).catch((error) => {
         outputChannel.appendLine(
-          `[workspace] session rehydration failed: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+          `[workspace] session rehydration failed: ${error instanceof Error ? error.message : String(error)}`,
         );
         void syncExtensionState(commandContext);
       });
@@ -816,14 +811,15 @@ export async function activate(
       outputChannel.appendLine(`[browser-capture] startup auto-sync failed: ${String(error)}`);
     }
   }, 1_500);
-  // First-run browser-capture onboarding (owner direction, T-0050): deferred
-  // so first paint never waits on it, exactly-once via the global-state flag
-  // written inside maybePromptCaptureOnboarding before the prompt renders.
+  // Defer browser-capture prompt so fresh learners finish model setup first.
   const captureOnboardingTimer = setTimeout(() => {
+    const readyForCapturePrompt =
+      hostState.providerApiKeyConfigured || Boolean(hostState.provider?.baseUrl && hostState.provider?.model);
+    if (!readyForCapturePrompt) return;
     void maybePromptCaptureOnboarding(commandContext).catch((error: unknown) => {
       outputChannel.appendLine(`[browser-capture] onboarding failed: ${String(error)}`);
     });
-  }, 4_000);
+  }, 15_000);
   extensionContext.subscriptions.push({
     dispose: () => {
       clearTimeout(captureAutoSyncTimer);
@@ -1012,14 +1008,14 @@ let liveContextSyncTimer: NodeJS.Timeout | undefined;
 function scheduleSyncLiveContext(
   refreshLiveContext: () => void,
   workbench: WorkbenchSidebarController,
+  editorPanel?: WorkbenchEditorPanel,
 ): void {
-  if (liveContextSyncTimer) {
-    clearTimeout(liveContextSyncTimer);
-  }
+  if (liveContextSyncTimer) clearTimeout(liveContextSyncTimer);
   liveContextSyncTimer = setTimeout(() => {
     liveContextSyncTimer = undefined;
     refreshLiveContext();
     void workbench.syncLiveContext();
+    if (editorPanel?.isVisible()) void editorPanel.syncState();
   }, 250);
 }
 

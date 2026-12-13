@@ -379,7 +379,6 @@ class ProviderModelTokenLimit(BaseModel):
 
 class ProviderConfig(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
     name: str
     base_url: str = Field(alias="baseUrl")
     api_key_ref: str = Field(alias="apiKeyRef")
@@ -406,6 +405,7 @@ class ProviderConfig(BaseModel):
     context_window_tokens: int | None = Field(default=None, alias="contextWindowTokens")
     max_output_tokens: int | None = Field(default=None, alias="maxOutputTokens")
     embedding_model: str | None = Field(default=None, alias="embeddingModel")
+    judge_model: str | None = Field(default=None, alias="judgeModel")
     catalog_source: str | None = Field(default=None, alias="catalogSource")
     cache_ttl_seconds: int | None = Field(default=None, alias="cacheTtlSeconds")
     profile_id: str | None = Field(default=None, alias="profileId")

@@ -1257,7 +1257,7 @@ class CoachAgentLoop:
                 self._schedule_memory_hook(history, reason="milestone")
                 return
 
-            current_tool_results_signature = _tool_results_signature(step.tool_results)
+            current_tool_results_signature = _tool_results_signature(step.tool_results, tool_calls)
             if (
                 current_tool_results_signature
                 and last_tool_results_signature == current_tool_results_signature

@@ -114,6 +114,7 @@ export class WorkspaceTrustGuard {
    * and auto-send stay bound to the folder the learner picked.
    */
   private preferredWorkspaceProject: string | undefined;
+  private readonly relatedFilesCache = new Map<string, string[]>();
 
   setPreferredWorkspaceProject(projectPathOrUri: string | undefined): void {
     const cleaned = projectPathOrUri?.trim() || undefined;
@@ -354,67 +355,51 @@ export class WorkspaceTrustGuard {
   }
 
   private resolveRelatedFiles(document: vscode.TextDocument): string[] {
+    const cacheKey = `${document.uri.fsPath}\0${document.version}`;
+    const cached = this.relatedFilesCache.get(cacheKey);
+    if (cached) return cached;
     const baseDir = path.dirname(document.uri.fsPath);
     const matches = new Set<string>();
-
     for (const specifier of this.extractImportReferences(document.getText(), document.languageId)) {
       const resolved = this.resolveImportReference(baseDir, document.languageId, specifier);
-      if (resolved && resolved !== document.uri.fsPath) {
-        matches.add(resolved);
-      }
+      if (resolved && resolved !== document.uri.fsPath) matches.add(resolved);
     }
-
-    return Array.from(matches).slice(0, 4);
+    const result = Array.from(matches).slice(0, 4);
+    if (this.relatedFilesCache.size >= 32) {
+      const oldest = this.relatedFilesCache.keys().next().value;
+      if (oldest !== undefined) this.relatedFilesCache.delete(oldest);
+    }
+    this.relatedFilesCache.set(cacheKey, result);
+    return result;
   }
 
   private extractImportReferences(content: string, languageId: string): string[] {
     const results: string[] = [];
-    const push = (specifier: string) => {
-      if (specifier.startsWith('.')) {
-        results.push(specifier);
-      }
-    };
-
+    const push = (specifier: string) => { if (specifier.startsWith('.')) results.push(specifier); };
     if (languageId === 'python') {
-      for (const match of content.matchAll(/^\s*from\s+([.\w]+)\s+import\s+/gm)) {
-        push(match[1]);
-      }
+      for (const match of content.matchAll(/^\s*from\s+([.\w]+)\s+import\s+/gm)) push(match[1]);
       return results;
     }
-
-    for (const match of content.matchAll(/from\s+["']([^"']+)["']/g)) {
-      push(match[1]);
-    }
-    for (const match of content.matchAll(/import\s*\(\s*["']([^"']+)["']\s*\)/g)) {
-      push(match[1]);
-    }
+    for (const match of content.matchAll(/from\s+["']([^"']+)["']/g)) push(match[1]);
+    for (const match of content.matchAll(/import\s*\(\s*["']([^"']+)["']\s*\)/g)) push(match[1]);
     return results;
   }
 
-  private resolveImportReference(
-    baseDir: string,
-    languageId: string,
-    specifier: string,
-  ): string | undefined {
+  private resolveImportReference(baseDir: string, languageId: string, specifier: string): string | undefined {
     const candidateBases =
       languageId === 'python'
         ? this.resolvePythonSpecifier(baseDir, specifier)
         : [path.resolve(baseDir, specifier)];
-
     const extensions =
       languageId === 'python'
         ? ['.py', path.sep + '__init__.py']
         : ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', path.sep + 'index.ts', path.sep + 'index.tsx', path.sep + 'index.js'];
-
     for (const candidateBase of candidateBases) {
       for (const extension of extensions) {
         const candidatePath = `${candidateBase}${extension}`;
-        if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isFile()) {
-          return candidatePath;
-        }
+        if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isFile()) return candidatePath;
       }
     }
-
     return undefined;
   }
 

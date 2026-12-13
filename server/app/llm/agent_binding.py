@@ -757,8 +757,9 @@ class ProviderAgentBinding:
                                         if call_id else None
                                     )
                                     if matched is None:
+                                        base_id = call_id or name
                                         tool_call_entries.append({
-                                            "id": call_id or name, "name": name,
+                                            "id": f"{base_id}:{len(tool_call_entries)}" if any(e.get("id") == base_id for e in tool_call_entries) else base_id, "name": name,
                                             "arguments": dict(args) if isinstance(args, dict) else (str(args) if args is not None else {}),
                                         })
                                         thought_signatures.append(resolved_sig)
@@ -1046,7 +1047,12 @@ class ProviderAgentBinding:
                     if self._emit_activity:
                         yield {"type": "provider_activity", "phase": "model_reasoning"}
             for delta_call in getattr(delta, "tool_calls", []) or []:
-                index = int(getattr(delta_call, "index", 0) or 0)
+                raw_index, delta_id = getattr(delta_call, "index", None), str(getattr(delta_call, "id", None) or "")
+                if raw_index is not None:
+                    index = int(raw_index)
+                else:
+                    last_idx = max(tool_call_state) if tool_call_state else 0
+                    index = last_idx + 1 if (delta_id and tool_call_state and tool_call_state[last_idx].get("id") not in {"", delta_id}) else last_idx
                 slot = tool_call_state.setdefault(index, {"id": "", "name": "", "arguments": ""})
                 if getattr(delta_call, "id", None):
                     slot["id"] = str(delta_call.id)

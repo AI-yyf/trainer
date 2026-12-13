@@ -98,14 +98,25 @@ class PedagogyService(PedagogyAssets):
             evidence.append(
                 f"due_reviews:{max(memory_snapshot.due_review_count, len(memory_snapshot.due_reviews))}"
             )
+        diag_count = len(request.current_file.diagnostics) if request.current_file is not None else 0
+        weakness_count = len(memory_snapshot.weaknesses) if memory_snapshot else 0
+        frustration_level = min(1.0, round(0.15 * diag_count + 0.12 * max(0, attempt_count_recent - 1), 2))
+        needs_rescue = diag_count >= 3 or attempt_count_recent >= 4 or frustration_level >= 0.7
+        current_confidence = max(0.2, min(0.9, round(0.65 - 0.1 * diag_count - 0.05 * min(weakness_count, 3), 2)))
+        learner_signal = "blocked" if needs_rescue else ("uncertain" if diag_count > 0 or attempt_count_recent >= 2 else "steady")
+        preferred_hint_depth = "high" if needs_rescue else ("medium" if learner_signal == "uncertain" else "light")
+        if diag_count > 0:
+            evidence.append(f"ide_diagnostics:{diag_count}")
+        if attempt_count_recent > 0:
+            evidence.append(f"recent_attempts:{attempt_count_recent}")
         return LearnerState(
-            current_confidence=0.6,
-            frustration_level=0.0,
+            current_confidence=current_confidence,
+            frustration_level=frustration_level,
             attempt_count_recent=attempt_count_recent,
-            needs_rescue=False,
+            needs_rescue=needs_rescue,
             needs_review=needs_review,
-            preferred_hint_depth="medium",
-            learner_signal="steady",
+            preferred_hint_depth=preferred_hint_depth,
+            learner_signal=learner_signal,
             active_focus=active_focus,
             evidence=evidence,
         )
@@ -126,7 +137,13 @@ class PedagogyService(PedagogyAssets):
         active_closed_book: bool = False,
     ) -> TeachingDecision:
         """Produce factual turn boundaries without scenario or tone micromanagement."""
-        _ = affect_state
+        affect_urgency: str | None = None
+        if isinstance(affect_state, dict):
+            raw_urg = affect_state.get("urgency") or affect_state.get("affect_urgency")
+            affect_urgency = str(raw_urg).strip().lower() if raw_urg else None
+        elif affect_state is not None:
+            raw_urg = getattr(affect_state, "urgency", None) or getattr(affect_state, "affect_urgency", None)
+            affect_urgency = str(raw_urg).strip().lower() if raw_urg else None
         focus_area = self._pick_focus(request=request, profile=profile, memory_snapshot=memory_snapshot)
         if not focus_area:
             focus_area = learner_state.active_focus
@@ -143,12 +160,13 @@ class PedagogyService(PedagogyAssets):
         effective_answer_mode = getattr(request, "answer_mode", None) or (
             profile.answer_policy if profile else None
         )
+        effective_needs_rescue = bool(learner_state.needs_rescue or affect_urgency in {"high", "urgent", "rescue"})
         depth = resolve_teaching_depth(
             message=request.message,
             skill_state=effective_skill_state,
-            affect_urgency=None,
+            affect_urgency=affect_urgency,
             answer_mode=effective_answer_mode,
-            needs_rescue=False,
+            needs_rescue=effective_needs_rescue,
         )
         effective_intervention_allowed = intervention_allowed is not False
         onboarding_needed = self._needs_onboarding_turn(
@@ -164,7 +182,7 @@ class PedagogyService(PedagogyAssets):
                 requested_intent=getattr(request, "intent", "coach"),
                 intent_source=getattr(request, "intent_source", "explicit"),
                 answer_mode=effective_answer_mode,
-                needs_rescue=False,
+                needs_rescue=effective_needs_rescue,
                 needs_review=learner_state.needs_review,
                 due_review_count=memory_snapshot.due_review_count if memory_snapshot else 0,
                 has_active_goal=(

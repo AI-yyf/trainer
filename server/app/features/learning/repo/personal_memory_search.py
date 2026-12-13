@@ -193,6 +193,10 @@ class LearningPersonalMemorySearchRepository:
                     coverage = 0.5
                 bm25_score = float(cand_meta["rank"])
                 raw_strength = float(cand_meta["strength"])
+                # Drop noisy single-term OR hits on longer natural-language queries
+                # unless either term coverage or BM25 signal clears the floor.
+                if len(all_query_terms) >= 3 and coverage < 0.25 and raw_strength < 0.8:
+                    continue
                 via_set: set[str] = cand_meta["via"]
                 if "fts_latin" in via_set and "fts_cjk" in via_set:
                     matched_via = "both"

@@ -201,6 +201,20 @@ def apply_schema(connection: sqlite3.Connection, *schema_chunks: Sequence[str]) 
     )
 _CJK_RUN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
 _ASCII_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_+-]*")
+_EN_FTS_STOPWORDS = frozenset({
+    "am", "an", "and", "are", "as", "at", "be", "but", "by", "can", "do", "does",
+    "for", "from", "had", "has", "have", "how", "if", "in", "into", "is", "it",
+    "its", "me", "my", "no", "not", "of", "on", "or", "our", "so", "that", "the",
+    "their", "them", "then", "there", "these", "they", "this", "to", "us", "was",
+    "we", "were", "what", "when", "where", "which", "who", "why", "will", "with",
+    "would", "you", "your",
+})
+_ZH_FTS_STOPWORDS = frozenset({
+    "一下", "一个", "一些", "什么", "怎么", "怎样", "如何", "为什么", "可以", "能够",
+    "这个", "那个", "这些", "那些", "我们", "你们", "他们", "自己", "因为", "所以",
+    "如果", "但是", "还是", "或者", "已经", "正在", "就是", "不是", "没有", "需要",
+    "帮我", "请问", "告诉", "的", "了", "吗", "呢", "啊", "吧", "是", "在",
+})
 def _quote_fts_term(term: str) -> str:
     escaped = term.replace('"', '""')
     return f'"{escaped}"'
@@ -221,22 +235,26 @@ def cjk_index_terms(text: str) -> str:
     return " ".join(tokens)
 def extract_bilingual_query_terms(query: str) -> tuple[list[str], list[str]]:
     """Split a natural-language query into deduplicated Latin terms and CJK bigram terms."""
-    latin_terms: list[str] = []
+    raw_latin: list[str] = []
     seen_latin: set[str] = set()
     for token in _ASCII_TOKEN_RE.findall(query):
         lowered = token.lower()
         if len(lowered) >= 2 and lowered not in seen_latin:
             seen_latin.add(lowered)
-            latin_terms.append(lowered)
+            raw_latin.append(lowered)
+    latin_terms = [t for t in raw_latin if t not in _EN_FTS_STOPWORDS]
 
-    cjk_terms: list[str] = []
+    raw_cjk: list[str] = []
     seen_cjk: set[str] = set()
     for run in _CJK_RUN_RE.findall(query):
         grams = [run] if len(run) == 1 else [run[idx : idx + 2] for idx in range(len(run) - 1)]
         for gram in grams:
             if gram not in seen_cjk:
                 seen_cjk.add(gram)
-                cjk_terms.append(gram)
+                raw_cjk.append(gram)
+    cjk_terms = [g for g in raw_cjk if g not in _ZH_FTS_STOPWORDS]
+    if not latin_terms and not cjk_terms:
+        return raw_latin, raw_cjk
     return latin_terms, cjk_terms
 def build_bilingual_fts5_queries(query: str, *, require_all: bool = False) -> tuple[str | None, str | None]:
     """Build safe FTS5 MATCH clauses for `(porter_latin, cjk_unicode61)` paths."""

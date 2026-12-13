@@ -191,20 +191,20 @@ class ToolRegistry:
             if allowed.issubset(ORTHOGONAL_PRIMITIVE_SET) and all(
                 self._tools.get(prim) is not None for prim in ORTHOGONAL_PRIMITIVE_NAMES
             ):
-                # Emit the fixed canonical schema array in deterministic order across
-                # turns & steps so Prefix KV Cache stays byte-invariant, while
-                # ToolRegistry.invoke enforces per-turn allowed/denied gates fail-closed.
-                stable_schemas = [
-                    self._tools[prim].schema_for(protocol)
-                    for prim in ORTHOGONAL_PRIMITIVE_NAMES
-                ]
-                if not closed_book_assessment:
+                # Use two stable canonical profiles so read-only / closed-book turns
+                # don't dump all 15 write/exec schemas onto smaller models, while
+                # full turns keep the byte-invariant 15-tool array for KV-cache hits.
+                read_only_profile = frozenset({"project_read", "library_read", "learning_inspect"})
+                use_lean_profile = closed_book_assessment or allowed.issubset(read_only_profile)
+                selected_prims = (
+                    [p for p in ORTHOGONAL_PRIMITIVE_NAMES if p in allowed]
+                    if use_lean_profile
+                    else list(ORTHOGONAL_PRIMITIVE_NAMES)
+                )
+                stable_schemas = [self._tools[p].schema_for(protocol) for p in selected_prims]
+                if not closed_book_assessment and not use_lean_profile:
                     for tool in self._tools.values():
-                        if (
-                            tool.name.startswith("mcp_")
-                            and (allow_coach_only or not tool.coach_only)
-                            and tool.name not in denied
-                        ):
+                        if tool.name.startswith("mcp_") and (allow_coach_only or not tool.coach_only) and tool.name not in denied:
                             stable_schemas.append(tool.schema_for(protocol))
                 return stable_schemas
 

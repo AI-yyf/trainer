@@ -245,6 +245,17 @@ def _discover_matching_js_ts_test(target_path: Path, sandbox_root: Path) -> Path
             candidate = directory / f"{stem}{ext}"
             if candidate.is_file():
                 return candidate
+    # Broaden discovery: if a sibling or module test directory holds test files,
+    # pick a stem-prefix match or the sole test file in the same folder.
+    for directory in dirs:
+        if not directory.is_dir():
+            continue
+        found = sorted(p for p in directory.iterdir() if p.is_file() and _is_js_ts_test_file(p))
+        for p in found:
+            if stem and p.stem.lower().startswith(stem.lower()):
+                return p
+        if len(found) == 1:
+            return found[0]
     return None
 
 

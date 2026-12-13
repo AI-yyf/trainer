@@ -860,10 +860,10 @@ def _attached_material_grounding(
     context: dict[str, Any],
     current_file: dict[str, object] | None,
     message: str,
+    *,
+    current_file_already_in_context: bool = False,
 ) -> str:
     parts: list[str] = []
-    # Auto-grounded library hits already live in the system prompt; only an
-    # explicit resource/current-file attachment belongs next to the request.
     if context.get("auto_resource_lookup") is True:
         return ""
     raw_resources = context.get("requested_resources")
@@ -885,12 +885,10 @@ def _attached_material_grounding(
             re.IGNORECASE,
         )
     )
-    if current_file and (parts or explicit_file_request):
+    if current_file and not current_file_already_in_context and (parts or explicit_file_request):
         path = str(current_file.get("path") or "current file").strip()
         language = str(current_file.get("language_id") or "").strip()
-        content = str(
-            current_file.get("content_excerpt") or current_file.get("content") or ""
-        ).strip()
+        content = str(current_file.get("content_excerpt") or current_file.get("content") or "").strip()
         if content:
             fence = f"```{language}\n" if language else "```\n"
             parts.append(f"- {path}\n{fence}{content[:6000]}\n```")

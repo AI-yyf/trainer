@@ -391,28 +391,19 @@ def apply_thinking_policy(
             out.pop("thinking", None)
         if extra_body is not None:
             extra_body.pop("thinking", None)
-    elif has_top_level:
-        existing = out.get("thinking")
-        thinking = dict(existing) if isinstance(existing, dict) else {}
-        if policy == "disabled":
-            thinking.pop("budget_tokens", None)
-            thinking.pop("budgetTokens", None)
-            out.pop("reasoning_effort", None)
-            out.pop("reasoningEffort", None)
-        thinking["type"] = policy
-        out["thinking"] = thinking
     else:
-        if extra_body is None:
-            extra_body = {}
-        existing = extra_body.get("thinking")
+        out.pop("reasoning_effort", None)
+        out.pop("reasoningEffort", None)
+        container = out if has_top_level else (extra_body if extra_body is not None else {})
+        if not has_top_level:
+            extra_body = container
+        existing = container.get("thinking")
         thinking = dict(existing) if isinstance(existing, dict) else {}
         if policy == "disabled":
             thinking.pop("budget_tokens", None)
             thinking.pop("budgetTokens", None)
-            out.pop("reasoning_effort", None)
-            out.pop("reasoningEffort", None)
         thinking["type"] = policy
-        extra_body["thinking"] = thinking
+        container["thinking"] = thinking
 
     if extra_body is not None:
         if extra_body:

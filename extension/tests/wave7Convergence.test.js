@@ -1035,10 +1035,9 @@ test('Wave 7 post-audit fixes: 1-line fenced code, c++ language tags, PDF citati
   );
   assert.match(bubbleCss, /\.resource-citation-chip\[data-popover-align="end"\]\s+\.resource-citation-chip__popover/);
 
-  const pdfProviderSrc = fs.readFileSync(
-    path.join(repoRoot, 'extension', 'src', 'features', 'pdf', 'pdfjsViewer.ts'),
-    'utf8',
-  );
+  const pdfProviderSrc =
+    fs.readFileSync(path.join(repoRoot, 'extension', 'src', 'features', 'pdf', 'pdfjsViewer.ts'), 'utf8') +
+    fs.readFileSync(path.join(repoRoot, 'extension', 'src', 'features', 'pdf', 'pdfjsViewerHtml.ts'), 'utf8');
   assert.match(pdfProviderSrc, /static requestOpenAtPage\(/);
   assert.match(pdfProviderSrc, /msg\.type === 'pdf\/gotoPage'/);
   assert.match(pdfProviderSrc, /pdfjs-dist/);

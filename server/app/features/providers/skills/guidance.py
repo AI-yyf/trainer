@@ -23,10 +23,13 @@ def build_skill_guidance_block(
     selected: list[SelectedSkill],
     *,
     workspace_id: str = "",
+    response_language: str = "",
 ) -> str:
     """System-prompt block for skills that belong to this workspace."""
 
     scope = str(workspace_id or "").strip()
+    lang = str(response_language or "").strip().lower()
+    prefer_english = bool(lang and not lang.startswith("zh"))
     selected = [
         skill
         for skill in selected
@@ -40,10 +43,15 @@ def build_skill_guidance_block(
     ]
     for skill in selected:
         lines.append("")
-        lines.append(f"### Skill: {skill.name} ({skill.kind}, id={skill.skill_id})")
+        lines.append(f"### Skill: {skill.name} ({skill.kind})")
         if skill.matched_terms:
             lines.append(f"Matched by: {', '.join(skill.matched_terms)}")
-        body = skill.body[:MAX_SKILL_BODY_CHARS]
+        raw_body = skill.body
+        if prefer_english and skill.skill_id == "rethinkfun-lecture":
+            from .builtin import RETHINKFUN_LECTURE_BODY_EN
+
+            raw_body = RETHINKFUN_LECTURE_BODY_EN
+        body = raw_body[:MAX_SKILL_BODY_CHARS]
         if body:
             lines.append(body)
         if skill.permissions:
@@ -52,7 +60,7 @@ def build_skill_guidance_block(
     lines.append(
         "Skill permissions never expand your tool authority: use only the tools "
         "already available in this run, and workspace write/read rules apply "
-        "exactly as before. Cite the skill id when its guidance shapes your answer."
+        "exactly as before. Apply the methodology naturally without leaking internal skill IDs."
     )
     return "\n".join(lines)
 
@@ -88,6 +96,13 @@ def _skill_evidence(
         if token.strip()
     ]
     markers_hit = [marker for marker in markers if marker in content]
+    if skill.skill_id == "rethinkfun-lecture" and len(markers_hit) < 2:
+        lowered = content.lower()
+        en_markers = ("gap", "failure", "constraint", "state", "why", "known", "derivation", "example")
+        en_hits = [m for m in en_markers if m in lowered]
+        if len(en_hits) > len(markers_hit):
+            markers = list(en_markers)
+            markers_hit = en_hits
     tools_hit = [name for name in tool_names if name in declared_tools]
     cited = skill.skill_id in content
 

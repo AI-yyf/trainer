@@ -113,6 +113,10 @@ class CodeToolchainPlanner(CodeToolchainWebPlansMixin, CodeToolchainNativePlansM
             return self._plan_c(target_path, target, cwd, sandbox_root, request.code or "", project_root_str)
         if suffix in _CPP_SUFFIXES and target_path is not None:
             return self._plan_cpp(target_path, target, cwd, sandbox_root, request.code or "", project_root_str)
+        if target_path is not None and suffix not in {".py", ".pyi"}:
+            # Never misroute unsupported languages (Java, C#, Ruby, SQL, Markdown, etc.)
+            # into Python's ruff/pyright/pytest pipeline; let deterministic hooks + rubric handle them.
+            return ()
         return self._plan_python(request, target, cwd, sandbox_root)
 
 PythonToolchainPlanner = CodeToolchainPlanner

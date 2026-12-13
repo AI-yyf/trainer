@@ -212,9 +212,10 @@ def model_response_to_parsed(response: ModelResponse, *, allow_tool_calls: bool)
                     "arguments": _ensure_json_arguments(part.args_as_dict()),
                 }
             )
-    content = _visible_model_text("".join(text_parts))
+    raw_text = "".join(text_parts)
     if not tool_calls:
-        tool_calls = extract_dsml_tool_calls(content)
+        tool_calls = extract_dsml_tool_calls(raw_text)
+    content = _visible_model_text(raw_text)
     if not allow_tool_calls:
         tool_calls = []
     raw_reasoning = "".join(reasoning_parts)

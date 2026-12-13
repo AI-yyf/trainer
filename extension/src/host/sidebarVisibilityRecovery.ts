@@ -112,6 +112,9 @@ export class SidebarVisibilityRecovery {
     if (this.host.currentView() !== view || !view.visible) {
       return;
     }
+    if (!this.host.isHostStateDirty() && !this.host.render.awaitingLifecycleAck) {
+      return;
+    }
 
     try {
       await this.host.refreshHostAndSync(`${reason}:sync`);

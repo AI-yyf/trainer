@@ -25,12 +25,13 @@ export interface HostLocationEntry {
   character: number;
 }
 
-const SEVERITY_MAP: Record<number, HostDiagnosticEntry['severity']> = {
-  [vscode.DiagnosticSeverity.Error]: 'error',
-  [vscode.DiagnosticSeverity.Warning]: 'warning',
-  [vscode.DiagnosticSeverity.Information]: 'information',
-  [vscode.DiagnosticSeverity.Hint]: 'hint',
-};
+function diagnosticSeverityLabel(severity: number): HostDiagnosticEntry['severity'] {
+  const ds = vscode.DiagnosticSeverity;
+  if (severity === (ds?.Error ?? 0)) return 'error';
+  if (severity === (ds?.Warning ?? 1)) return 'warning';
+  if (severity === (ds?.Hint ?? 3)) return 'hint';
+  return 'information';
+}
 
 function formatDiagnosticCode(code: vscode.Diagnostic['code']): string | undefined {
   if (typeof code === 'string' || typeof code === 'number') {
@@ -123,7 +124,7 @@ export class HostLanguageFeatures {
         }
         out.push({
           uri: docUri.toString(),
-          severity: SEVERITY_MAP[item.severity] ?? 'information',
+          severity: diagnosticSeverityLabel(item.severity),
           message: item.message,
           ...(item.source ? { source: item.source } : {}),
           ...(formatDiagnosticCode(item.code) ? { code: formatDiagnosticCode(item.code) } : {}),
@@ -169,6 +170,71 @@ export class HostLanguageFeatures {
       Array<vscode.Location | vscode.LocationLink> | undefined
     >('vscode.executeDefinitionProvider', uri, position);
     return normalizeLocations(raw, maxEntries);
+  }
+
+  /**
+   * Bounded, fault-tolerant LSP outline + cursor-definition summary for
+   * coaching turns. Never throws or blocks longer than `timeoutMs`.
+   */
+  async collectEditorLanguageContext(
+    uri: vscode.Uri,
+    selection?: vscode.Selection,
+    timeoutMs = 500,
+  ): Promise<{ document_symbols?: string[]; symbol_definitions?: string[] }> {
+    if (typeof vscode.commands?.executeCommand !== 'function') {
+      return {};
+    }
+    const bounded = <T>(promise: Promise<T>, fallback: T): Promise<T> =>
+      new Promise<T>((resolve) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve(fallback);
+          }
+        }, timeoutMs);
+        timer.unref?.();
+        Promise.resolve(promise).then(
+          (val) => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(val);
+            }
+          },
+          () => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(fallback);
+            }
+          },
+        );
+      });
+
+    const symbolsPromise = bounded(this.getDocumentSymbols(uri, 24), []);
+    const definitionsPromise = selection?.active
+      ? bounded(this.getDefinitions(uri, selection.active, 6), [])
+      : Promise.resolve<HostLocationEntry[]>([]);
+    const [symbols, definitions] = await Promise.all([symbolsPromise, definitionsPromise]);
+
+    const formattedSymbols = symbols.slice(0, 20).map((s) =>
+      `${s.kind} ${s.name}${s.detail ? ` (${s.detail})` : ''} [L${s.line}${s.endLine > s.line ? `-${s.endLine}` : ''}]`,
+    );
+    const formattedDefs = definitions.slice(0, 5).map((loc) => {
+      let label = loc.uri;
+      try {
+        label = vscode.workspace?.asRelativePath?.(vscode.Uri.parse(loc.uri), false) || loc.uri;
+      } catch {
+        // Keep raw URI if parsing fails in unit-test shims.
+      }
+      return `${label.replace(/\\/g, '/')}:${loc.line}:${loc.character}`;
+    });
+
+    return {
+      ...(formattedSymbols.length > 0 ? { document_symbols: formattedSymbols } : {}),
+      ...(formattedDefs.length > 0 ? { symbol_definitions: formattedDefs } : {}),
+    };
   }
 }
 

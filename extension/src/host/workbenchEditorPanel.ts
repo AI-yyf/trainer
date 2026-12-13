@@ -76,6 +76,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
     private readonly outputChannel: vscode.OutputChannel,
     private readonly revealSidebar: () => Promise<void>,
     private readonly onFirstSurfaceOpen?: () => void,
+    private readonly onCommandComplete?: () => Promise<void>,
   ) {
     this.stateTransport = new WebviewStateTransport({
       send: async (message) => this.deliverStateMessage(message as HostMessage),
@@ -293,6 +294,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
       }
       const result = await this.commandRegistry.execute(command.commandId, command.payload);
       await this.syncState();
+      await this.onCommandComplete?.();
       if (command.commandId === COMMAND_IDS.remoteCompanionState) {
         const data = (result.data ?? {}) as { state?: CompanionInstallState; remoteName?: string };
         await this.postMessage({
@@ -344,9 +346,9 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
         );
       }
     } catch (error) {
-      this.outputChannel.appendLine(
-        `[workbench-panel] message handling failed: ${sanitizeErrorSurfaceText(error)}`,
-      );
+      const safeMessage = sanitizeErrorSurfaceText(error);
+      this.outputChannel.appendLine(`[workbench-panel] message handling failed: ${safeMessage}`);
+      await this.postMessage({ type: 'operation/status', payload: { tone: 'error', message: safeMessage } });
     }
   }
 

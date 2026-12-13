@@ -440,7 +440,7 @@ def _format_openai_messages(
     for index, msg in enumerate(messages):
         role = str(msg.get("role") or "")
         if role == "control":
-            formatted.append({"role": "system", "content": str(msg.get("content") or "")})
+            formatted.append({"role": "user", "content": str(msg.get("content") or "")})
         elif role == "tool":
             formatted.append({"role": "tool", "tool_call_id": str(msg.get("tool_call_id") or ""), "content": str(msg.get("content") or "")})
         elif role == "assistant" and msg.get("tool_calls"):
@@ -730,7 +730,8 @@ def _parse_gemini_response(
             if isinstance(fc, dict) and (name := str(fc.get("name") or "")):
                 sig = part.get("thoughtSignature") or part.get("thought_signature")
                 thought_signatures.append(str(sig) if isinstance(sig, str) and sig else None)
-                tool_calls.append({"id": name, "name": name, "arguments": fc.get("args") or {}})
+                base_id = str(fc.get("id") or "").strip() or name
+                tool_calls.append({"id": f"{base_id}:{len(tool_calls)}" if any(i["id"] == base_id for i in tool_calls) else base_id, "name": name, "arguments": fc.get("args") or {}})
     raw_joined = "".join(text_parts)
     reasoning_text = "".join(thought_parts).strip()
     if not reasoning_text and extract_inline_think:
@@ -745,7 +746,6 @@ def _parse_gemini_response(
 
 def _anthropic_image_blocks(attachments: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     return [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}} for mime, data in _iter_image_attachments(attachments)]
-
 
 def _apply_anthropic_history_cache_breakpoint(anthropic_messages: list[dict[str, Any]]) -> None:
     """Mark the last stable history message before the latest user turn for prompt caching."""

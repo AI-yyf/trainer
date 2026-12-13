@@ -237,6 +237,7 @@ export interface ProviderConfig {
   contextWindowTokens?: number;
   maxOutputTokens?: number;
   embeddingModel?: string;
+  judgeModel?: string;
   catalogSource?: "provider_live" | "cached" | "manual";
   cacheTtlSeconds?: number;
   profileId?: string;
@@ -247,7 +248,6 @@ export interface ProviderConfig {
   providerProfiles?: Array<Record<string, unknown>>;
   providerDashboard?: Record<string, unknown>;
 }
-
 export interface ProviderConfigView {
   configured: boolean;
   name: string;
@@ -267,7 +267,6 @@ export interface ProviderConfigView {
   profileId?: string;
   profileLabel?: string;
   profileMode?: string;
-  /** Saved connections, carried so the webview can list and switch between them. */
   profileCount?: number;
   availableModels: string[];
   catalogModels?: string[];
@@ -279,6 +278,7 @@ export interface ProviderConfigView {
   modelTokenLimits?: Record<string, ProviderModelTokenLimit>;
   taskBindings?: Record<string, unknown>;
   embeddingModel?: string;
+  judgeModel?: string;
   catalogSource?: "provider_live" | "cached" | "manual";
   cacheTtlSeconds?: number;
   modelListStatus: "idle" | "loading" | "ready" | "error";
