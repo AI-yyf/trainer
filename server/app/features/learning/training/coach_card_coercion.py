@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any
 
@@ -17,6 +18,8 @@ from .fsrs_scheduler import (
     card_state_to_payload,
     create_training_scheduler,
 )
+
+logger = logging.getLogger(__name__)
 
 _ANSWER_MODE_NORMALIZATION: dict[str, str] = {
     "mcq": "single_choice",
@@ -206,8 +209,8 @@ def resolve_workspace_card_language(
         saved = str(structured._workspace.get("response_language") or "").strip()
         if saved:
             return saved
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Falling back to default card language for %s: %s", workspace_id, exc)
     return "zh-CN"
 
 

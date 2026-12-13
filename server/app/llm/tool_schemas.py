@@ -304,7 +304,7 @@ def build_focused_tool_definitions(
                     "focus_area": _string("Focus topic."),
                     "title": {"type": "string"},
                     "question": _string("Card question or prompt."),
-                    "answer_mode": _enum("Quiz mode.", ["choice", "multi_choice", "true_false", "fill_blank", "sort", "text"]),
+                    "answer_mode": _enum("Quiz mode.", ["single_choice", "multiple_choice", "true_false", "fill_blank", "sorting", "text"]),
                     "options": {"type": "array", "items": {"type": "string"}},
                     "correct_option_index": {"type": "integer"},
                     "correct_option_indices": {"type": "array", "items": {"type": "integer"}},

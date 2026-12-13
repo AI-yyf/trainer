@@ -359,7 +359,7 @@ async def test_coach_review_and_practice_cards_and_fsrs_scheduling(tmp_path: Pat
         "correct_option_index": "B", "hint_ladder": ["Think about LEGB"],
     })
     assert review_res["ok"] is True and review_res["card_created"] is True
-    assert review_res["card_type"] == "flash" and review_res["quiz_type"] == "choice"
+    assert review_res["card_type"] == "flash" and review_res["quiz_type"] == "single_choice"
     assert review_res["card"]["correct_option_index"] == 1 and review_res["sessions_refreshed"] is True
     llm_text, ui_details = split_tool_result_channels("manage_learning_task", review_res)
     assert "card_type=flash" in llm_text and "_llm_content" not in ui_details and refreshed == ["ws-cards"]
@@ -382,7 +382,7 @@ async def test_coach_review_and_practice_cards_and_fsrs_scheduling(tmp_path: Pat
     assert refused["ok"] is False and refused["error"] == "live_formal_plan_required"
 
     multi_res = await registry.invoke(ctx, "manage_learning_task", {"action": "create_review_card", "title": "Multi", "question": "Pick all", "answer_mode": "multiple_choice", "options": ["A", "B", "C"], "correct_option_indices": [0, 2]})
-    assert multi_res["ok"] is True and multi_res["quiz_type"] == "multi_choice" and multi_res["card"]["correct_option_indices"] == [0, 2]
+    assert multi_res["ok"] is True and multi_res["quiz_type"] == "multiple_choice" and multi_res["card"]["correct_option_indices"] == [0, 2]
     tf_res = await registry.invoke(ctx, "manage_learning_task", {"action": "create_review_card", "title": "TF", "question": "GIL?", "answer_mode": "true_false", "options": ["True", "False"], "correct_option_index": 0})
     assert tf_res["ok"] is True and tf_res["quiz_type"] == "true_false"
     fill_res = await registry.invoke(ctx, "manage_learning_task", {"action": "create_review_card", "title": "Fill", "question": "SQL __1__ ... __2__", "answer_mode": "fill_blank", "fill_blank_answers": {"1": "WHERE", "2": "GROUP BY"}})
@@ -395,4 +395,4 @@ async def test_coach_review_and_practice_cards_and_fsrs_scheduling(tmp_path: Pat
         return {"card": {"card_id": "del-card-1", "card_type": "flash", "title": kw["title"], "question": kw["question"], "answer_mode": kw["answer_mode"], "correct_sort_order": kw["correct_sort_order"]}, "due_at": "2026-12-15T00:00:00Z"}
     delegated_rt = SimpleNamespace(memory_service=SimpleNamespace(create_and_activate_review_card=_fake_delegate), refresh_workspace_sessions=lambda _ws: None)
     del_res = await registry.invoke(ToolContext(runtime=delegated_rt, workspace_id="ws-del"), "manage_learning_task", {"action": "create_review_card", "title": "Order Steps", "question": "Sort", "answer_mode": "sort", "options": ["s2", "s1"], "correct_sort_order": [1, 0]})
-    assert del_res["ok"] is True and del_res["card_id"] == "del-card-1" and seen_del["correct_sort_order"] == [1, 0] and seen_del["fill_blank_answers"] == {}
+    assert del_res["ok"] is True and del_res["card_id"] == "del-card-1" and seen_del["answer_mode"] == "sorting" and seen_del["correct_sort_order"] == [1, 0] and seen_del["fill_blank_answers"] == {}

@@ -29,12 +29,12 @@ SCHEDULE_REVIEW_ACTION_ALIASES = frozenset({
 })
 
 _ANSWER_MODE_ALIASES: dict[str, str] = {
-    "choice": "choice", "mcq": "choice", "single_choice": "choice",
-    "multiple_choice": "multi_choice", "multi_choice": "multi_choice",
-    "multi_select": "multi_choice", "multiple_select": "multi_choice", "checkbox": "multi_choice",
+    "choice": "single_choice", "mcq": "single_choice", "single_choice": "single_choice", "single": "single_choice",
+    "multiple_choice": "multiple_choice", "multi_choice": "multiple_choice",
+    "multi_select": "multiple_choice", "multiple_select": "multiple_choice", "checkbox": "multiple_choice",
     "true_false": "true_false", "boolean": "true_false", "tf": "true_false", "judge": "true_false",
     "fill_blank": "fill_blank", "fill": "fill_blank", "cloze": "fill_blank", "blank": "fill_blank",
-    "sort": "sort", "order": "sort", "ordering": "sort", "sequence": "sort",
+    "sort": "sorting", "sorting": "sorting", "order": "sorting", "ordering": "sorting", "sequence": "sorting",
     "text": "text", "open": "text", "open_recall": "text", "short_answer": "text", "free_text": "text", "flashcard": "text",
 }
 _REVIEW_ACTION_ALIASES: dict[str, str] = {
@@ -120,10 +120,10 @@ def _normalize_answer_mode(
 ) -> str:
     mapped = _ANSWER_MODE_ALIASES.get(str(raw or "").strip().lower().replace("-", "_").replace(" ", "_"))
     if mapped is not None:
-        return "multi_choice" if mapped == "choice" and has_multi_correct else mapped
+        return "multiple_choice" if mapped == "single_choice" and has_multi_correct else mapped
     if has_fill_blanks:
         return "fill_blank"
-    return "sort" if has_sort_order else ("multi_choice" if has_multi_correct else ("choice" if has_options else "text"))
+    return "sorting" if has_sort_order else ("multiple_choice" if has_multi_correct else ("single_choice" if has_options else "text"))
 
 
 def _normalize_difficulty(raw: Any) -> str:
