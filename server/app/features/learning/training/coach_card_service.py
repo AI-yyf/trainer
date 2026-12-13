@@ -317,8 +317,16 @@ def materialize_review_card_for_concept(
             }
             if target_key in candidate_keys:
                 reusable = (
-                    existing.model_copy(update={"status": "candidate"})
-                    if existing.status in {"answered", "skipped", "blocked"}
+                    existing.model_copy(
+                        update={
+                            "status": "candidate",
+                            "learner_answer": None,
+                            "learner_selected_option_indices": [],
+                            "learner_fill_blank_answers": {},
+                            "learner_sort_order": [],
+                        }
+                    )
+                    if existing.status in {"answered", "needs_primer", "skipped", "blocked"}
                     else existing
                 )
                 return activate_saved_card(memory_service, workspace_id, reusable, activate=True)

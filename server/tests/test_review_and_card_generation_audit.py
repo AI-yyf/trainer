@@ -29,20 +29,11 @@ from tests.client_fixtures import runtime_of
 
 
 def _build_client(tmp_path: Path) -> TestClient:
-    return TestClient(
-        create_app(
-            AppSettings(
-                app_name="Trainer Review Audit",
-                host="127.0.0.1",
-                port=8765,
-                data_dir=tmp_path / "data",
-                database_name="trainer-review-audit.db",
-                default_session_stage="intake",
-                summary_message_limit=6,
-                enable_network_fetch=False,
-            )
-        )
-    )
+    return TestClient(create_app(AppSettings(
+        app_name="Trainer Review Audit", host="127.0.0.1", port=8765,
+        data_dir=tmp_path / "data", database_name="trainer-review-audit.db",
+        default_session_stage="intake", summary_message_limit=6, enable_network_fetch=False,
+    )))
 
 
 def _start_session(client: TestClient, workspace_id: str) -> None:
@@ -354,7 +345,7 @@ def test_flashcard_answer_grading_retry_rating_clamping_and_card_status_activati
         backtick = client.post("/training/flashcard/answer", json={"workspace_id": workspace_id, "card_id": text_card["card_id"], "learner_answer": "`git status`"})
         assert backtick.status_code == 200 and backtick.json()["correct"] is True
 
-        # Fill-blank partial grading
+        # Fill-blank partial grading, passing answer, then post-answer FSRS rating-only adjustment
         blank_card = runtime.memory_service.create_and_activate_review_card(
             workspace_id, title="SQL 查询关键字", question="使用 ____ 过滤行，使用 ____ 分组。",
             focus_area="SQL", answer_mode="fill_blank", fill_blank_answers={0: "WHERE", 1: "GROUP BY"},
@@ -363,28 +354,40 @@ def test_flashcard_answer_grading_retry_rating_clamping_and_card_status_activati
             "/training/flashcard/answer",
             json={"workspace_id": workspace_id, "card_id": blank_card["card_id"], "fill_blank_answers": {0: "where", 1: "HAVING"}},
         )
-        assert partial.status_code == 200 and partial.json()["correct"] is False
-        assert 0.4 <= partial.json()["score"] <= 0.6
+        assert partial.status_code == 200 and partial.json()["correct"] is False and 0.4 <= partial.json()["score"] <= 0.6
+        passed_blank = client.post(
+            "/training/flashcard/answer",
+            json={"workspace_id": workspace_id, "card_id": blank_card["card_id"], "fill_blank_answers": {0: "WHERE", 1: "GROUP BY"}, "learner_answer": "WHERE | GROUP BY"},
+        )
+        assert passed_blank.status_code == 200 and passed_blank.json()["correct"] is True
+        attempts_before = len(runtime.memory_service.structured_for_workspace(workspace_id)._recent_flash_attempts)
+        reps_before = _ws_dict(runtime, workspace_id)["latest_training_fsrs_states"][blank_card["card_id"]]["reps"]
+        rated = client.post(
+            "/training/flashcard/answer",
+            json={"workspace_id": workspace_id, "card_id": blank_card["card_id"], "learner_answer": "WHERE | GROUP BY", "rating": "hard"},
+        )
+        assert rated.status_code == 200 and rated.json()["correct"] is True and rated.json()["recall_evidence"]["adjusted"] is True
+        assert rated.json()["recall_evidence"]["rating"] == "hard"
+        assert len(runtime.memory_service.structured_for_workspace(workspace_id)._recent_flash_attempts) == attempts_before
+        assert _ws_dict(runtime, workspace_id)["latest_training_fsrs_states"][blank_card["card_id"]]["reps"] == reps_before
 
-        # Coach-feed handoff activation reopens an answered saved review card cleanly without 409
+        # Coach-feed handoff reopens answered saved card cleanly and clears stale learner_answer
         reopen = client.post(
             "/training/card-status",
             json={"workspace_id": workspace_id, "card_id": mcq_id, "new_status": "active", "reason": "continue_in_vs_code"},
         )
         assert reopen.status_code == 200, reopen.text
         ws_reopened = _ws_dict(runtime, workspace_id)
+        reopened_card = runtime.memory_service.get_card(workspace_id, mcq_id)
         assert ws_reopened["selected_card_id"] == mcq_id and ws_reopened["selected_card_status"] == "active"
+        assert reopened_card is not None and reopened_card.learner_answer is None and not reopened_card.learner_selected_option_indices
 
         # Pending unsaved card must still be blocked on non-handoff status transitions
         runtime.memory_service.upsert_card(
             workspace_id,
-            TrainingCardCandidateSnapshot(
-                card_id="pending-leftover-1", card_type="practice",
-                title="Unsaved leftover", status="candidate", review_state="pending",
-            ),
+            TrainingCardCandidateSnapshot(card_id="pending-leftover-1", card_type="practice", title="Unsaved leftover", status="candidate", review_state="pending"),
         )
-        blocked = client.post(
+        assert client.post(
             "/training/card-status",
             json={"workspace_id": workspace_id, "card_id": "pending-leftover-1", "new_status": "skipped", "reason": "skip_check"},
-        )
-        assert blocked.status_code == 409
+        ).status_code == 409

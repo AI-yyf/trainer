@@ -191,7 +191,7 @@ test('InteractiveFlashcardPanel renders MCQ, multi-select, fill-blank, sorting, 
     assert.match(mcqAnsweredHtml, /data-flash-rating="good"/);
     assert.match(mcqAnsweredHtml, /data-flash-rating="easy"/);
 
-    // 3. Needs-primer card: shows retry control alongside feedback
+    // 3. Needs-primer card: shows retry control + interactive choices, NEVER misleading FSRS ratings
     const retryHtml = renderWebviewComponent(
       'components/training/InteractiveFlashcardPanel.tsx',
       'InteractiveFlashcardPanel',
@@ -200,18 +200,33 @@ test('InteractiveFlashcardPanel renders MCQ, multi-select, fill-blank, sorting, 
         cardId: 'flash-mcq-1',
         selectedCardStatus: 'needs_primer',
         cardOverride: {
-          cardId: 'flash-mcq-1',
-          type: 'flash',
-          answerMode: 'single_choice',
-          choices: ['POST', 'PUT'],
-          expectedAnswer: 'PUT',
-          learnerAnswer: 'POST',
-          status: 'needs_primer',
+          cardId: 'flash-mcq-1', type: 'flash', answerMode: 'single_choice',
+          choices: ['POST', 'PUT'], expectedAnswer: 'PUT', learnerAnswer: 'POST', status: 'needs_primer',
         },
       },
     );
     assert.match(retryHtml, /data-flash-retry="true"/);
     assert.match(retryHtml, /data-flash-choice-index="0"/);
+    assert.doesNotMatch(retryHtml, /data-flash-rating=/);
+
+    // 3b. Reopened/retried active card carrying stale learnerAnswer restores controls & never spoils expectedAnswer
+    const reopenedHtml = renderWebviewComponent(
+      'components/training/InteractiveFlashcardPanel.tsx',
+      'InteractiveFlashcardPanel',
+      {
+        language: 'en-US',
+        cardId: 'flash-mcq-1',
+        selectedCardStatus: 'active',
+        cardOverride: {
+          cardId: 'flash-mcq-1', type: 'flash', answerMode: 'single_choice',
+          choices: ['POST', 'PUT'], expectedAnswer: 'PUT', learnerAnswer: 'POST', status: 'active',
+        },
+      },
+    );
+    assert.match(reopenedHtml, /data-flash-choice-index="0"/);
+    assert.match(reopenedHtml, /data-flash-submit="true"/);
+    assert.doesNotMatch(reopenedHtml, /data-flash-expected-answer="true"/);
+    assert.doesNotMatch(reopenedHtml, /data-flash-feedback="true"/);
 
     // 4. Fill-blank card: renders compact text inputs (never a competing textarea)
     const fillHtml = renderWebviewComponent(
@@ -358,22 +373,8 @@ test('useLearningDrawerSections dispatches action=accept with canonical concept 
     planDetail: null,
     operationMessageSurface: 'none',
     goal: { active: false, paused: false, onPause() {}, onResume() {}, onClear() {} },
-    reviewItems: [
-      {
-        concept: 'python/decorators',
-        title: '装饰器',
-        focusArea: 'Python',
-        taskHint: '回忆 wraps',
-      },
-    ],
-    dueReviews: [
-      {
-        concept: 'python/decorators',
-        reason: 'due',
-        focusArea: 'Python',
-        taskHint: '回忆 wraps',
-      },
-    ],
+    reviewItems: [{ concept: 'python/decorators', title: '装饰器', focusArea: 'Python', taskHint: '回忆 wraps' }],
+    dueReviews: [{ concept: 'python/decorators', reason: 'due', focusArea: 'Python', taskHint: '回忆 wraps' }],
     onReviewQueueStart: (payload) => started.push(payload),
     onOpenReviewQueue: () => { openedQueue += 1; },
   });
@@ -381,12 +382,5 @@ test('useLearningDrawerSections dispatches action=accept with canonical concept 
   assert.equal(typeof sections.practice.onAction, 'function');
   sections.practice.onAction();
   assert.equal(openedQueue, 1);
-  assert.deepEqual(started, [
-    {
-      concept: 'python/decorators',
-      action: 'accept',
-      focusArea: 'Python',
-      taskHint: '回忆 wraps',
-    },
-  ]);
+  assert.deepEqual(started, [{ concept: 'python/decorators', action: 'accept', focusArea: 'Python', taskHint: '回忆 wraps' }]);
 });

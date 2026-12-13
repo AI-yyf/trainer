@@ -244,28 +244,29 @@ export function FlashcardFeedbackSection({
             {copy.retryCard}
           </button>
         </div>
-      ) : null}
-      <div className="training-flash-panel__ratings" role="group" aria-label={copy.rateRecallPrompt}>
-        <p className="template-metadata">{recordedRating ? copy.ratingRecorded : copy.rateRecallPrompt}</p>
-        <div className="training-review-row__actions">
-          {FSRS_RATINGS.map((rating) => (
-            <button
-              key={rating}
-              type="button"
-              className={
-                recordedRating === rating
-                  ? "button button--primary button--compact"
-                  : "button button--ghost button--compact"
-              }
-              data-flash-rating={rating}
-              disabled={busy}
-              onClick={() => onRateRecall(rating)}
-            >
-              {copy.ratings[rating]}
-            </button>
-          ))}
+      ) : (
+        <div className="training-flash-panel__ratings" role="group" aria-label={copy.rateRecallPrompt}>
+          <p className="template-metadata">{recordedRating ? copy.ratingRecorded : copy.rateRecallPrompt}</p>
+          <div className="training-review-row__actions">
+            {FSRS_RATINGS.map((rating) => (
+              <button
+                key={rating}
+                type="button"
+                className={
+                  recordedRating === rating
+                    ? "button button--primary button--compact"
+                    : "button button--ghost button--compact"
+                }
+                data-flash-rating={rating}
+                disabled={busy}
+                onClick={() => onRateRecall(rating)}
+              >
+                {copy.ratings[rating]}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }

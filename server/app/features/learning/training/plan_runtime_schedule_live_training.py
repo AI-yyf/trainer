@@ -40,6 +40,7 @@ class PlanRuntimeCoordinatorScheduleLiveTraining(PlanRuntimeCoordinatorEnqueueWa
         require_live: bool = True,
         rating: str | None = None,
         assistance_level: str = "independent",
+        replace_last_review: bool = False,
     ) -> dict[str, Any] | None:
         """FSRS schedule for the live selected card only. Never mint. No global promote."""
         cleaned_card_id = str(training_card_id or "").strip()
@@ -69,8 +70,16 @@ class PlanRuntimeCoordinatorScheduleLiveTraining(PlanRuntimeCoordinatorEnqueueWa
 
         scheduler = create_training_scheduler(deck_id=f"ws:{workspace_id}")
         existing_payload = state_map.get(cleaned_card_id)
-        if isinstance(existing_payload, dict):
-            existing_state = card_state_from_payload(existing_payload)
+        base_payload: dict[str, Any] | None = existing_payload if isinstance(existing_payload, dict) else None
+        replaced_without_snapshot = False
+        if replace_last_review and isinstance(base_payload, dict):
+            pre_snapshot = base_payload.get("pre_review_snapshot")
+            if isinstance(pre_snapshot, dict):
+                base_payload = pre_snapshot
+            else:
+                replaced_without_snapshot = True
+        if isinstance(base_payload, dict):
+            existing_state = card_state_from_payload(base_payload)
             if existing_state is not None:
                 scheduler.load_card_states([existing_state])
         concept = str(
@@ -84,6 +93,12 @@ class PlanRuntimeCoordinatorScheduleLiveTraining(PlanRuntimeCoordinatorEnqueueWa
                 focus_area=str(getattr(card, "focus_area", "") or "").strip() or None,
             )
             created.project_scope = "current_project"
+        pre_review_state = scheduler.get_card_state(cleaned_card_id)
+        pre_review_snapshot = (
+            {k: v for k, v in base_payload.items() if k != "pre_review_snapshot"}
+            if isinstance(base_payload, dict)
+            else (card_state_to_payload(pre_review_state) if pre_review_state is not None else None)
+        )
 
         rating_map = {
             "again": TrainingRating.AGAIN,
@@ -103,8 +118,16 @@ class PlanRuntimeCoordinatorScheduleLiveTraining(PlanRuntimeCoordinatorEnqueueWa
         updated_state = scheduler.get_card_state(cleaned_card_id)
         if updated_state is None:
             return None
+        if replaced_without_snapshot and isinstance(existing_payload, dict):
+            try:
+                updated_state.reps = max(1, int(existing_payload.get("reps") or 1))
+                result.reps = updated_state.reps
+            except (TypeError, ValueError):
+                pass
         payload = card_state_to_payload(updated_state)
-        previous = existing_payload if isinstance(existing_payload, dict) else {}
+        if isinstance(pre_review_snapshot, dict):
+            payload["pre_review_snapshot"] = pre_review_snapshot
+        previous = base_payload if isinstance(base_payload, dict) else {}
         try:
             success_streak = int(previous.get("success_streak") or 0)
         except (TypeError, ValueError):
@@ -113,12 +136,13 @@ class PlanRuntimeCoordinatorScheduleLiveTraining(PlanRuntimeCoordinatorEnqueueWa
             fail_streak = int(previous.get("fail_streak") or 0)
         except (TypeError, ValueError):
             fail_streak = 0
-        if independent_pass:
-            success_streak += 1
-            fail_streak = 0
-        elif not passed:
-            fail_streak += 1
-            success_streak = 0
+        if not replaced_without_snapshot:
+            if independent_pass:
+                success_streak += 1
+                fail_streak = 0
+            elif not passed:
+                fail_streak += 1
+                success_streak = 0
         payload["success_streak"] = success_streak
         payload["fail_streak"] = fail_streak
         ladder = ("easy", "medium", "hard")
@@ -224,6 +248,7 @@ class PlanRuntimeCoordinatorScheduleLiveTraining(PlanRuntimeCoordinatorEnqueueWa
         training_card_id: str,
         passed: bool,
         rating: str | None = None,
+        replace_last_review: bool = False,
     ) -> dict[str, Any] | None:
         return self.schedule_live_training_card_fsrs_after_verify(
             workspace_id,
@@ -231,6 +256,7 @@ class PlanRuntimeCoordinatorScheduleLiveTraining(PlanRuntimeCoordinatorEnqueueWa
             passed=passed,
             require_live=False,
             rating=rating,
+            replace_last_review=replace_last_review,
         )
 
     def _refresh_training_next_challenge_after_runtime_advance(

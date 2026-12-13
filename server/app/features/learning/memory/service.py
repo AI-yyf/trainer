@@ -127,9 +127,14 @@ class MemoryService(MemoryServiceTraining):
         training_card_id: str,
         passed: bool,
         rating: str | None = None,
+        replace_last_review: bool = False,
     ) -> dict[str, Any] | None:
         return self._plan_runtime.schedule_training_card_recall(
-            workspace_id, training_card_id=training_card_id, passed=passed, rating=rating,
+            workspace_id,
+            training_card_id=training_card_id,
+            passed=passed,
+            rating=rating,
+            replace_last_review=replace_last_review,
         )
 
     def record_chat_demonstrated_concepts(

@@ -139,13 +139,11 @@ export function InteractiveFlashcardPanel({
 
   const cardStatus = activeCard && "status" in activeCard ? activeCard.status : undefined;
   const effectiveStatus = (selectedCardStatus ?? cardStatus ?? "").trim().toLowerCase();
-  const hasPersistedAnswer = Boolean(activeCard?.learnerAnswer?.trim());
+  const isOpenAttempt = !effectiveStatus || effectiveStatus === "active" || effectiveStatus === "candidate";
   const isRetryRequired = effectiveStatus === "needs_primer";
   const hasSubmitted =
-    effectiveStatus === "answered" ||
-    effectiveStatus === "reviewed" ||
-    isRetryRequired ||
-    hasPersistedAnswer;
+    !isOpenAttempt &&
+    (effectiveStatus === "answered" || effectiveStatus === "reviewed" || isRetryRequired);
 
   const dispatchSubmission = (payload: FlashcardAnswerSubmission) => {
     if (!payload.cardId) return;
@@ -212,14 +210,10 @@ export function InteractiveFlashcardPanel({
   };
 
   const handleRateRecall = (rating: FlashRecallRating) => {
-    if (!resolvedCardId || busy) return;
+    if (!resolvedCardId || busy || isRetryRequired) return;
     setRecordedRating(rating);
-    const learnerAnswer =
-      lastSubmission?.learnerAnswer ||
-      activeCard?.learnerAnswer?.trim() ||
-      (selectedIndex !== null ? choices[selectedIndex] ?? "" : "");
+    const learnerAnswer = activeCard?.learnerAnswer?.trim() || lastSubmission?.learnerAnswer?.trim() || "";
     dispatchSubmission({
-      ...(lastSubmission ?? { cardId: resolvedCardId, learnerAnswer }),
       cardId: resolvedCardId,
       learnerAnswer,
       rating,
@@ -284,8 +278,10 @@ export function InteractiveFlashcardPanel({
             ? choices.length > 1
             : false;
 
-  const showInteractiveControls = !hasSubmitted || isRetryRequired;
-  const displayedLearnerAnswer = activeCard?.learnerAnswer?.trim() || lastSubmission?.learnerAnswer?.trim();
+  const showInteractiveControls = isOpenAttempt || isRetryRequired;
+  const displayedLearnerAnswer = hasSubmitted
+    ? activeCard?.learnerAnswer?.trim() || lastSubmission?.learnerAnswer?.trim()
+    : undefined;
   const displayedExpectedAnswer = hasSubmitted ? activeCard?.expectedAnswer?.trim() : undefined;
 
   return (
