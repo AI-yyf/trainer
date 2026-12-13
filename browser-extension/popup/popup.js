@@ -147,16 +147,19 @@ function renderState(state) {
   elements.downloadTarget.textContent = target;
   elements.captureDownload.title = target ? t('downloadAction') + ' · ' + target : t('downloadAction');
 
-  // Which project a capture lands in. A locked browser says so, because it
-  // will not follow the VS Code window the learner is in right now.
+  // Which project a capture lands in + calm connection status indicator.
   const pinned = Boolean(state && state.pinnedWorkspaceId);
+  const connected = Boolean(state && state.connected);
+  const offline = Boolean(state && state.offline && !needsPairing);
   const project = String(
     (state && (pinned ? state.pinnedWorkspaceName : state.workspaceName)) || ''
   ).trim();
-  elements.destination.hidden = !project;
-  elements.destination.textContent = project
-    ? t(pinned ? 'captureDestinationLocked' : 'captureDestination', { name: project })
-    : '';
+  const statusText = offline
+    ? (pinned && project ? `${t('captureDestinationLocked', { name: project })} · ${t('statusOffline')}` : t('statusOffline'))
+    : (project ? t(pinned ? 'captureDestinationLocked' : 'captureDestination', { name: project }) : '');
+  elements.destination.hidden = !statusText;
+  elements.destination.textContent = statusText;
+  elements.destination.setAttribute('data-connection', connected ? 'ok' : offline ? 'offline' : 'idle');
 
   const queueCount = Number((state && state.queueCount) || 0);
   const unscopedCount = Number((state && state.unscopedCount) || 0);
@@ -390,40 +393,44 @@ async function pairWithCode(event) {
 
 // ------------------------------------------------------------------ wiring --
 
+function connectPopupPort() {
+  if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.connect !== 'function') {
+    return;
+  }
+  try {
+    const port = chrome.runtime.connect({ name: 'trainer-popup' });
+    port.onMessage?.addListener((msg) => {
+      if (msg && (msg.type === 'trainer:update-ready' || msg.type === 'trainer:update-cleared')) {
+        void send({ type: 'trainer:state' }).then((next) => {
+          if (next && typeof next.paired === 'boolean') renderState(next);
+        });
+      }
+    });
+  } catch (_error) {
+    // Ignore when popup opens during an extension reload boundary.
+  }
+}
+
 async function init() {
   applyCopy();
-  // Do not wait for the auto-pair probe: the card is usable (and queues)
-  // immediately, even when Trainer is not running yet.
+  connectPopupPort();
   elements.capturePanel.hidden = false;
   const [state] = await Promise.all([send({ type: 'trainer:state' }), renderTabLine()]);
   renderState(state);
-
   if (state && state.paired) {
     const refreshed = await send({ type: 'trainer:refresh' });
     renderState((refreshed && refreshed.state) || state);
   }
-
   window.setInterval(async () => {
     const next = await send({ type: 'trainer:state' });
-    if (next && next.state) {
-      renderState(next.state);
-    } else if (next && typeof next.paired === 'boolean') {
-      renderState(next);
-    }
+    if (next && next.state) renderState(next.state);
+    else if (next && typeof next.paired === 'boolean') renderState(next);
   }, 4000);
 }
 
-elements.capturePage.addEventListener('click', () => {
-  void capturePage();
-});
-
-elements.captureDownload.addEventListener('click', () => {
-  void downloadToProject();
-});
-
-elements.revoke.addEventListener('click', () => {
-  void disconnectAndRepair();
-});
+elements.capturePage.addEventListener('click', () => void capturePage());
+elements.captureDownload.addEventListener('click', () => void downloadToProject());
+elements.revoke.addEventListener('click', () => void disconnectAndRepair());
 
 if (elements.pairAuto) {
   elements.pairAuto.addEventListener('click', () => {
@@ -442,16 +449,10 @@ if (elements.pairAuto) {
   });
 }
 
-elements.pairForm.addEventListener('submit', (event) => {
-  void pairWithCode(event);
-});
-
-// Six digits only, however the code was typed or pasted.
+elements.pairForm.addEventListener('submit', (event) => void pairWithCode(event));
 elements.pairCode.addEventListener('input', () => {
   const digits = elements.pairCode.value.replace(/[^0-9]/g, '').slice(0, 6);
-  if (elements.pairCode.value !== digits) {
-    elements.pairCode.value = digits;
-  }
+  if (elements.pairCode.value !== digits) elements.pairCode.value = digits;
 });
 
 function setMoreOpen(open) {
@@ -459,15 +460,11 @@ function setMoreOpen(open) {
   elements.moreToggle.setAttribute('aria-expanded', String(open));
   if (!open && pendingRevokeConfirm) {
     disarmRevokeConfirm();
-    if (elements.captureResult.textContent === t('pairRevokeHint')) {
-      setFeedback(elements.captureResult, '', '');
-    }
+    if (elements.captureResult.textContent === t('pairRevokeHint')) setFeedback(elements.captureResult, '', '');
   }
 }
 
-elements.moreToggle.addEventListener('click', () => {
-  setMoreOpen(elements.moreOptions.hidden);
-});
+elements.moreToggle.addEventListener('click', () => setMoreOpen(elements.moreOptions.hidden));
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !elements.moreOptions.hidden) {

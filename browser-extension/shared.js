@@ -19,7 +19,8 @@
     capture: '/resources/capture',
     autoPair: '/browser/auto-pair',
     autoPairCandidates: '/browser/auto-pair/candidates',
-    coachDraft: '/browser/coach-draft'
+    coachDraft: '/browser/coach-draft',
+    chatEventsStream: '/browser/chat/events/stream'
   };
 
   // Deep links open the Trainer host (VS Code) on the resource library.
@@ -71,7 +72,8 @@
     notice: 'trainerCapture.notice',
     consumedBootstrapCode: 'trainerCapture.consumedBootstrapCode',
     openPanelOnActionClick: 'trainerCapture.openPanelOnActionClick',
-    autoReloadAttempt: 'trainerCapture.autoReloadAttempt'
+    autoReloadAttempt: 'trainerCapture.autoReloadAttempt',
+    loadedBundleMarker: 'trainerCapture.loadedBundleMarker'
   };
 
   /**
@@ -169,7 +171,7 @@
       pairTransport: '无法连接 Trainer，请确认 VS Code 中的 Trainer 正在运行。',
       pairSuccess: '配对成功',
       pairRevoke: '撤销配对',
-      pairRevokeHint: '撤销配对会清空本机凭证、待投递队列与本地采集记录，确定吗？',
+      pairRevokeHint: '断开此浏览器与 Trainer 的连接？待投递记录会保留在本地，重新配对后可继续。',
       pairRevokeDone: '已撤销配对',
       pairRevokeLocalOnly: '已在本地撤销；未能通知 Trainer（可能已离线）。',
       openTrainer: '打开 Trainer',
@@ -249,8 +251,9 @@
       openPanelFailed: '未能打开侧边栏，请再次点击「打开 Trainer」。',
       openPanelOnClickLabel: '点击工具栏图标直接打开侧边栏',
       sidecarVersionMismatch: '已连接的本地 Trainer 版本（{sidecar}）与扩展（{extension}）不一致。请打开 VS Code 中的 Trainer 或更新独立服务。',
-      updateReadySummary: '新版本 {version} 已就绪，可立即热更新。',
-      reloadExtensionNow: '立即热重载更新',
+      updateReadySummary: 'Trainer {version} 已就绪，重新加载即可应用。',
+      reloadExtensionNow: '立即重新加载',
+      statusOffline: 'Trainer 未运行 · 采集将自动排队',
       sidecarVersionUnknown: '当前连接的本地 Trainer 版本过旧，缺少版本握手（扩展版本 {extension}）。请打开 VS Code 中的 Trainer 或更新独立服务。'
     },
     en: {
@@ -267,7 +270,7 @@
       pairTransport: 'Trainer is unreachable. Make sure Trainer is running in VS Code.',
       pairSuccess: 'Paired',
       pairRevoke: 'Revoke pairing',
-      pairRevokeHint: 'Revoking clears the local credential, the pending queue and the local capture records. Continue?',
+      pairRevokeHint: 'Disconnect this browser from Trainer? Pending captures stay safely queued locally.',
       pairRevokeDone: 'Pairing revoked',
       pairRevokeLocalOnly: 'Revoked locally; Trainer could not be notified (probably offline).',
       openTrainer: 'Open Trainer',
@@ -349,6 +352,7 @@
       sidecarVersionMismatch: 'Connected Trainer service ({sidecar}) does not match this extension ({extension}). Open Trainer in VS Code or update the standalone service.',
       updateReadySummary: 'Update {version} is ready — reload to apply.',
       reloadExtensionNow: 'Reload now',
+      statusOffline: 'Trainer offline · captures queue automatically',
       sidecarVersionUnknown: 'The connected local Trainer service is outdated and does not report its version (extension {extension}). Open Trainer in VS Code or update the standalone service.'
     },
     es: {
@@ -365,7 +369,7 @@
       pairTransport: 'No se puede conectar con Trainer. Comprueba que Trainer esté en ejecución en VS Code.',
       pairSuccess: 'Emparejado',
       pairRevoke: 'Anular emparejamiento',
-      pairRevokeHint: 'Anular el emparejamiento borra la credencial local, la cola de entrega y los registros de captura locales. ¿Continuar?',
+      pairRevokeHint: '¿Desconectar este navegador de Trainer? Las capturas pendientes permanecen guardadas localmente.',
       pairRevokeDone: 'Emparejamiento anulado',
       pairRevokeLocalOnly: 'Anulado localmente; no se pudo avisar a Trainer (probablemente sin conexión).',
       openTrainer: 'Abrir Trainer',
@@ -447,6 +451,7 @@
       sidecarVersionMismatch: 'El servicio local de Trainer ({sidecar}) no coincide con esta extensión ({extension}). Abre Trainer en VS Code o actualiza el servicio independiente.',
       updateReadySummary: 'Actualización {version} lista — recarga para aplicar.',
       reloadExtensionNow: 'Recargar ahora',
+      statusOffline: 'Trainer sin conexión · las capturas quedan en cola',
       sidecarVersionUnknown: 'El servicio local de Trainer está desactualizado y no informa su versión (extensión {extension}). Abre Trainer en VS Code o actualiza el servicio independiente.'
     },
     fr: {
@@ -463,7 +468,7 @@
       pairTransport: 'Trainer est injoignable. Vérifiez que Trainer est bien démarré dans VS Code.',
       pairSuccess: 'Associé',
       pairRevoke: 'Dissocier',
-      pairRevokeHint: 'La dissociation efface l’identifiant local, la file d’attente et les captures locales. Continuer ?',
+      pairRevokeHint: 'Déconnecter ce navigateur de Trainer ? Les captures en attente restent enregistrées localement.',
       pairRevokeDone: 'Association supprimée',
       pairRevokeLocalOnly: 'Révoqué localement ; Trainer n’a pas pu être prévenu (probablement hors ligne).',
       openTrainer: 'Ouvrir Trainer',
@@ -545,6 +550,7 @@
       sidecarVersionMismatch: 'Le service local Trainer ({sidecar}) ne correspond pas à cette extension ({extension}). Ouvrez Trainer dans VS Code ou mettez à jour le service autonome.',
       updateReadySummary: 'Mise à jour {version} prête — rechargez pour appliquer.',
       reloadExtensionNow: 'Recharger maintenant',
+      statusOffline: 'Trainer hors ligne · captures mises en file automatiquement',
       sidecarVersionUnknown: 'Le service local Trainer est obsolète et n’indique pas sa version (extension {extension}). Ouvrez Trainer dans VS Code ou mettez à jour le service autonome.'
     },
     de: {
@@ -561,7 +567,7 @@
       pairTransport: 'Trainer ist nicht erreichbar. Stelle sicher, dass Trainer in VS Code läuft.',
       pairSuccess: 'Gekoppelt',
       pairRevoke: 'Kopplung aufheben',
-      pairRevokeHint: 'Beim Aufheben werden die lokale Anmeldeinformation, die Warteschlange und die lokalen Erfassungen gelöscht. Fortfahren?',
+      pairRevokeHint: 'Diesen Browser von Trainer trennen? Ausstehende Erfassungen bleiben lokal in der Warteschlange.',
       pairRevokeDone: 'Kopplung aufgehoben',
       pairRevokeLocalOnly: 'Lokal aufgehoben; Trainer konnte nicht benachrichtigt werden (wahrscheinlich offline).',
       openTrainer: 'Trainer öffnen',
@@ -643,6 +649,7 @@
       sidecarVersionMismatch: 'Der lokale Trainer-Dienst ({sidecar}) stimmt nicht mit dieser Erweiterung ({extension}) überein. Öffne Trainer in VS Code oder aktualisiere den eigenständigen Dienst.',
       updateReadySummary: 'Update {version} ist bereit — jetzt neu laden.',
       reloadExtensionNow: 'Jetzt neu laden',
+      statusOffline: 'Trainer offline · Erfassungen werden automatisch eingereiht',
       sidecarVersionUnknown: 'Der verbundene lokale Trainer-Dienst ist veraltet und meldet seine Version nicht (Erweiterung {extension}). Öffne Trainer in VS Code oder aktualisiere den eigenständigen Dienst.'
     },
     ja: {
@@ -659,7 +666,7 @@
       pairTransport: 'Trainer に接続できません。VS Code で Trainer が実行中か確認してください。',
       pairSuccess: 'ペアリング完了',
       pairRevoke: 'ペアリングを解除',
-      pairRevokeHint: 'ペアリングを解除すると、ローカル資格情報・配信待ちキュー・ローカルのキャプチャ記録が消去されます。続行しますか？',
+      pairRevokeHint: 'このブラウザーと Trainer の接続を解除しますか？配信待ちのキャプチャはローカルに安全に残ります。',
       pairRevokeDone: 'ペアリングを解除しました',
       pairRevokeLocalOnly: 'ローカルでは解除しましたが、Trainer に通知できませんでした（オフラインの可能性があります）。',
       openTrainer: 'Trainer を開く',
@@ -741,6 +748,7 @@
       sidecarVersionMismatch: '接続中の Trainer サービス（{sidecar}）がこの拡張機能（{extension}）と一致しません。VS Code で Trainer を開くか、スタンドアロンサービスを更新してください。',
       updateReadySummary: '新しいバージョン {version} の準備ができました。',
       reloadExtensionNow: '今すぐ再読み込み',
+      statusOffline: 'Trainer 未起動 · キャプチャは自動で待機',
       sidecarVersionUnknown: '接続中のローカル Trainer サービスが古く、バージョンを報告していません（拡張機能 {extension}）。VS Code で Trainer を開くか、スタンドアロンサービスを更新してください。'
     },
     ko: {
@@ -757,7 +765,7 @@
       pairTransport: 'Trainer에 연결할 수 없습니다. VS Code에서 Trainer가 실행 중인지 확인하세요.',
       pairSuccess: '페어링됨',
       pairRevoke: '페어링 해제',
-      pairRevokeHint: '페어링을 해제하면 로컬 자격 증명, 전송 대기 큐, 로컬 캡처 기록이 모두 지워집니다. 계속할까요?',
+      pairRevokeHint: '이 브라우저와 Trainer의 연결을 해제할까요? 대기 중인 캡처는 로컬에 안전하게 보관됩니다.',
       pairRevokeDone: '페어링을 해제했습니다',
       pairRevokeLocalOnly: '로컬에서 해제했지만 Trainer에 알리지 못했습니다(오프라인 상태일 수 있습니다).',
       openTrainer: 'Trainer 열기',
@@ -839,6 +847,7 @@
       sidecarVersionMismatch: '연결된 Trainer 서비스({sidecar})가 이 확장 프로그램({extension})과 일치하지 않습니다. VS Code에서 Trainer를 열거나 독립 서비스를 업데이트하세요.',
       updateReadySummary: '새 버전 {version}이 준비되었습니다.',
       reloadExtensionNow: '지금 다시 로드',
+      statusOffline: 'Trainer 오프라인 · 캡처가 자동으로 대기열에 저장됨',
       sidecarVersionUnknown: '연결된 로컬 Trainer 서비스가 오래되어 버전을 보고하지 않습니다(확장 프로그램 {extension}). VS Code에서 Trainer를 열거나 독립 서비스를 업데이트하세요.'
     },
     pt: {
@@ -855,7 +864,7 @@
       pairTransport: 'O Trainer está inacessível. Verifique se o Trainer está em execução no VS Code.',
       pairSuccess: 'Emparelhado',
       pairRevoke: 'Revogar emparelhamento',
-      pairRevokeHint: 'Revogar o emparelhamento apaga a credencial local, a fila de entrega e os registros de captura locais. Continuar?',
+      pairRevokeHint: 'Desconectar este navegador do Trainer? As capturas pendentes continuam salvas localmente na fila.',
       pairRevokeDone: 'Emparelhamento revogado',
       pairRevokeLocalOnly: 'Revogado localmente; não foi possível avisar o Trainer (provavelmente offline).',
       openTrainer: 'Abrir Trainer',
@@ -937,6 +946,7 @@
       sidecarVersionMismatch: 'O serviço local do Trainer ({sidecar}) não corresponde a esta extensão ({extension}). Abra o Trainer no VS Code ou atualize o serviço independente.',
       updateReadySummary: 'Atualização {version} pronta — recarregue para aplicar.',
       reloadExtensionNow: 'Recarregar agora',
+      statusOffline: 'Trainer offline · capturas entram na fila automaticamente',
       sidecarVersionUnknown: 'O serviço local do Trainer está desatualizado e não informa a versão (extensão {extension}). Abra o Trainer no VS Code ou atualize o serviço independente.'
     }
   };
@@ -1630,35 +1640,21 @@
     const stagedHash = String(source.stagedHash || '').trim();
     const lastAttempt =
       source.lastAttempt && typeof source.lastAttempt === 'object' ? source.lastAttempt : null;
-    if (installType !== 'development') {
-      return {
-        shouldReload: false,
-        reason: 'not_unpacked',
-        targetVersion: stagedVersion,
-        targetHash: stagedHash
-      };
-    }
-    if (!currentVersion || !stagedVersion) {
-      return {
-        shouldReload: false,
-        reason: 'missing_version',
-        targetVersion: stagedVersion,
-        targetHash: stagedHash
-      };
-    }
+    const nowMs = Number.isFinite(source.nowMs) ? Number(source.nowMs) : Date.now();
+    const decide = (shouldReload, reason) => ({
+      shouldReload,
+      reason,
+      targetVersion: stagedVersion,
+      targetHash: stagedHash
+    });
+    if (installType !== 'development') return decide(false, 'not_unpacked');
+    if (!currentVersion || !stagedVersion) return decide(false, 'missing_version');
     const comparison = compareSidecarVersion(stagedVersion, currentVersion);
     const versionNewer = comparison.state === 'newer';
     const hashUpdated =
       comparison.state === 'match' &&
       Boolean(currentHash && stagedHash && currentHash !== stagedHash);
-    if (!versionNewer && !hashUpdated) {
-      return {
-        shouldReload: false,
-        reason: 'up_to_date',
-        targetVersion: stagedVersion,
-        targetHash: stagedHash
-      };
-    }
+    if (!versionNewer && !hashUpdated) return decide(false, 'up_to_date');
     if (
       lastAttempt &&
       String(lastAttempt.fromVersion || '').trim() === currentVersion &&
@@ -1666,19 +1662,16 @@
       String(lastAttempt.fromHash || '').trim() === currentHash &&
       String(lastAttempt.targetHash || '').trim() === stagedHash
     ) {
-      return {
-        shouldReload: false,
-        reason: 'already_attempted',
-        targetVersion: stagedVersion,
-        targetHash: stagedHash
-      };
+      return decide(false, 'already_attempted');
     }
-    return {
-      shouldReload: true,
-      reason: versionNewer ? 'newer_version' : 'updated_bundle_hash',
-      targetVersion: stagedVersion,
-      targetHash: stagedHash
-    };
+    if (lastAttempt) {
+      const attemptCount = Number(lastAttempt.attemptCount || 1);
+      const attemptedAt = Number(lastAttempt.attemptedAt || 0);
+      if (attemptCount >= 3 && attemptedAt > 0 && nowMs - attemptedAt < 60000) {
+        return decide(false, 'cooldown');
+      }
+    }
+    return decide(true, versionNewer ? 'newer_version' : 'updated_bundle_hash');
   }
 
   // ----------------------------------------------------------------- probes --
@@ -2871,8 +2864,8 @@
 
   let ownBundleMarkerCache = null;
 
-  async function readOwnBundleMarker() {
-    if (ownBundleMarkerCache) {
+  async function readOwnBundleMarker(options) {
+    if (ownBundleMarkerCache && !(options && options.bypassCache)) {
       return ownBundleMarkerCache;
     }
     const fallback = { version: extensionVersion(), contentHash: '' };

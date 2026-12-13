@@ -6,6 +6,20 @@ import { deflateRawSync } from 'node:zlib';
 
 import type { ComposerLanguage } from '../../../shared/src/types';
 import { BROWSER_CAPTURE } from '../core/constants';
+import {
+  collectCaptureBundleFiles,
+  copyFileAtomicWithRetry,
+  filesHaveIdenticalBytes,
+  isBundleJunk,
+  isHashedSidepanelAsset,
+  PREVIOUS_SIDEPANEL_ASSETS_FILE,
+  pruneEmptyParentDirs,
+  readDeferredStaleAssets,
+  removeFileWithRetry,
+  writeDeferredStaleAssets,
+  writeFileAtomicWithRetry,
+  type AtomicFsOps,
+} from './atomicFs';
 import { browserCaptureHostCopy } from './hostCopy';
 
 /**
@@ -33,8 +47,6 @@ export interface BootstrapPairSeed {
   issuedAt: number;
   expiresAt: number;
 }
-
-const BUNDLE_JUNK_PATTERNS = [/^\.DS_Store$/, /^\._/, /\.map$/, /\.zip$/, /\.tmp$/, /~$/];
 
 export function resolveInstalledCaptureDir(homeDir: string): string {
   return path.join(homeDir, BROWSER_CAPTURE.installedRelativeDir);
@@ -142,32 +154,6 @@ export function resolveCaptureInstallDir({
   return path.resolve(configured);
 }
 
-function isBundleJunk(name: string): boolean {
-  return BUNDLE_JUNK_PATTERNS.some((pattern) => pattern.test(name));
-}
-
-/** Relative file paths of one capture bundle tree, junk and stray archives excluded. */
-function collectCaptureBundleFiles(rootDir: string, prefix = ''): string[] {
-  if (!fs.existsSync(rootDir)) {
-    return [];
-  }
-  const files: string[] = [];
-  for (const name of fs.readdirSync(rootDir).sort()) {
-    if (isBundleJunk(name)) {
-      continue;
-    }
-    const absolute = path.join(rootDir, name);
-    const relative = prefix ? `${prefix}/${name}` : name;
-    const stats = fs.statSync(absolute);
-    if (stats.isDirectory()) {
-      files.push(...collectCaptureBundleFiles(absolute, relative));
-    } else if (stats.isFile()) {
-      files.push(relative);
-    }
-  }
-  return files;
-}
-
 export function readCaptureBundleMarker(bundleDir: string): CaptureBundleMarker | undefined {
   const markerPath = path.join(bundleDir, BROWSER_CAPTURE.versionFileName);
   try {
@@ -192,19 +178,6 @@ export class CaptureBundleSourceError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'CaptureBundleSourceError';
-  }
-}
-
-function filesHaveIdenticalBytes(sourcePath: string, targetPath: string): boolean {
-  try {
-    const srcStat = fs.statSync(sourcePath);
-    const dstStat = fs.statSync(targetPath);
-    if (srcStat.size !== dstStat.size) {
-      return false;
-    }
-    return Buffer.compare(fs.readFileSync(sourcePath), fs.readFileSync(targetPath)) === 0;
-  } catch {
-    return false;
   }
 }
 
@@ -263,10 +236,14 @@ export function installCaptureBundle({
   sourceDir,
   targetDir,
   sidepanelDistDir,
+  fsOps,
+  nowMs = Date.now(),
 }: {
   sourceDir: string;
   targetDir: string;
   sidepanelDistDir?: string;
+  fsOps?: AtomicFsOps;
+  nowMs?: number;
 }): { targetDir: string; fileCount: number; version?: string; contentHash?: string; updated: boolean } {
   const manifestRelative = 'manifest.json';
   if (!fs.existsSync(path.join(sourceDir, manifestRelative))) {
@@ -286,11 +263,15 @@ export function installCaptureBundle({
     }
   }
 
-  fs.mkdirSync(targetDir, { recursive: true });
+  const hadExistingManifest = fs.existsSync(path.join(targetDir, manifestRelative));
+  const priorDeferredAssets = new Set(readDeferredStaleAssets(targetDir));
+  const activeBootstrapSeed = hadExistingManifest ? readBootstrapPairSeedFile(targetDir) : undefined;
+  const preserveBootstrapSeed = Boolean(activeBootstrapSeed && activeBootstrapSeed.expiresAt > nowMs);
 
-  // Write payload files and prune stale assets BEFORE updating manifest.json
-  // and trainer-browser-capture.json, so any observer watching the marker or
-  // reloading the unpacked extension never sees a half-synced tree.
+  (fsOps?.mkdirSync ?? fs.mkdirSync)(targetDir, { recursive: true });
+
+  // Write payload files atomically BEFORE updating manifest.json and
+  // trainer-browser-capture.json, so observers never see a half-synced tree.
   const deferredOrder = [manifestRelative, BROWSER_CAPTURE.versionFileName];
   const deferredSet = new Set(deferredOrder);
   const payloadEntries = bundleEntries.filter((entry) => !deferredSet.has(entry.relative));
@@ -304,27 +285,43 @@ export function installCaptureBundle({
   for (const entry of payloadEntries) {
     const to = path.join(targetDir, entry.relative);
     if (!filesHaveIdenticalBytes(entry.sourcePath, to)) {
-      fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.copyFileSync(entry.sourcePath, to);
+      copyFileAtomicWithRetry(entry.sourcePath, to, fsOps);
       updated = true;
     }
   }
 
+  const nextDeferredAssets: string[] = [];
   for (const relative of collectCaptureBundleFiles(targetDir)) {
-    if (!copied.has(relative) && relative !== 'browser-home.json') {
-      fs.rmSync(path.join(targetDir, relative), { force: true });
-      updated = true;
+    if (copied.has(relative) || relative === 'browser-home.json' || relative === PREVIOUS_SIDEPANEL_ASSETS_FILE) {
+      continue;
+    }
+    if (relative === BROWSER_CAPTURE.bootstrapPairFileName && preserveBootstrapSeed) {
+      continue;
+    }
+    if (hadExistingManifest && isHashedSidepanelAsset(relative) && !priorDeferredAssets.has(relative)) {
+      // Keep one generation of old hashed sidepanel chunks so an open Side Panel
+      // does not fail dynamic chunk imports while its reload is deferred.
+      nextDeferredAssets.push(relative);
+      continue;
+    }
+    const targetPath = path.join(targetDir, relative);
+    if (removeFileWithRetry(targetPath, fsOps)) {
+      pruneEmptyParentDirs(path.dirname(targetPath), targetDir, fsOps);
+      if (!priorDeferredAssets.has(relative)) {
+        updated = true;
+      }
     }
   }
 
   for (const entry of deferredEntries) {
     const to = path.join(targetDir, entry.relative);
     if (!filesHaveIdenticalBytes(entry.sourcePath, to)) {
-      fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.copyFileSync(entry.sourcePath, to);
+      copyFileAtomicWithRetry(entry.sourcePath, to, fsOps);
       updated = true;
     }
   }
+
+  writeDeferredStaleAssets(targetDir, nextDeferredAssets, fsOps);
 
   const marker = readCaptureBundleMarker(sourceDir);
   return {
@@ -575,8 +572,12 @@ export function packageCaptureBundleZip({
     );
   }
 
+  const deferredStale = new Set(readDeferredStaleAssets(sourceDir));
   const relativeFiles = collectCaptureBundleFiles(sourceDir)
-    .filter((relative) => includeBrowserHome || relative !== 'browser-home.json')
+    .filter(
+      (relative) =>
+        (includeBrowserHome || relative !== 'browser-home.json') && !deferredStale.has(relative),
+    )
     .sort((left, right) => {
       if (left === manifestRelative) return -1;
       if (right === manifestRelative) return 1;
@@ -617,28 +618,7 @@ export function packageCaptureBundleZip({
     existingNames: base.names,
   });
 
-  const parentDir = path.dirname(zipPath);
-  fs.mkdirSync(parentDir, { recursive: true });
-  const tempPath = path.join(
-    parentDir,
-    `.${path.basename(zipPath)}.${process.pid}.${Date.now()}.tmp`,
-  );
-  try {
-    fs.writeFileSync(tempPath, archive, { mode: 0o600 });
-    fs.renameSync(tempPath, zipPath);
-    try {
-      fs.chmodSync(zipPath, 0o600);
-    } catch {
-      // Ignore chmod failures on filesystems that do not support POSIX modes.
-    }
-  } catch (error) {
-    try {
-      fs.rmSync(tempPath, { force: true });
-    } catch {
-      // Best-effort temp cleanup.
-    }
-    throw error;
-  }
+  writeFileAtomicWithRetry(zipPath, archive, { mode: 0o600 });
 
   return {
     zipPath,
@@ -761,10 +741,9 @@ export function captureInstallGuide(steps: {
  * Never called on repository source trees.
  */
 export function writeBootstrapPairSeed(targetDir: string, seed: BootstrapPairSeed): string {
-  fs.mkdirSync(targetDir, { recursive: true });
   const seedPath = path.join(targetDir, BROWSER_CAPTURE.bootstrapPairFileName);
   const serialized = `${JSON.stringify(seed, null, 2)}\n`;
-  fs.writeFileSync(seedPath, serialized, { encoding: 'utf8', mode: 0o600 });
+  writeFileAtomicWithRetry(seedPath, serialized, { encoding: 'utf8', mode: 0o600 });
   return seedPath;
 }
 

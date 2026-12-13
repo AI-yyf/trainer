@@ -33,6 +33,10 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
+from ...features.browser_bridge.extension_sync import (
+    STAGED_EXTENSION_POLL_SECONDS,
+    browser_chat_event_frames,
+)
 from ...features.library.resources.pdf_export import (
     ExportRenderError,
     parse_export_render_payload,
@@ -1064,55 +1068,27 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         request: Request,
         once: bool = False,
         max_events: int | None = None,
+        staged_poll_seconds: float = STAGED_EXTENSION_POLL_SECONDS,
     ) -> StreamingResponse:
-        """Bearer-authenticated workspace SSE push for the paired browser side panel."""
+        """Bearer-authenticated workspace SSE push for the paired browser extension & side panel.
+
+        Emits the initial workspace snapshot (including staged extension metadata),
+        pushes workspace mutations in real time, and broadcasts `staged_extension_updated`
+        as soon as VS Code signals `/browser/extension-staged` or disk metadata changes.
+        """
         credential = _require_browser_credential(runtime, request)
         scope = credential.workspace_id
         bridge = _browser_bridge(runtime)
 
-        async def event_generator():
-            loop = asyncio.get_running_loop()
-            with bridge.subscribe_events(loop) as queue:
-                snapshot_payload = {
-                    "type": "snapshot",
-                    "workspace_id": scope,
-                    "drafts": bridge.pending_drafts(scope),
-                }
-                yield f"event: snapshot\ndata: {json.dumps(snapshot_payload, ensure_ascii=False)}\n\n"
-                if once:
-                    return
-                emitted = 0
-                event_limit = (
-                    max_events if isinstance(max_events, int) and max_events > 0 else None
-                )
-                while event_limit is None or emitted < event_limit:
-                    if await request.is_disconnected():
-                        break
-                    try:
-                        event = await asyncio.wait_for(queue.get(), timeout=20.0)
-                    except TimeoutError:
-                        if await request.is_disconnected():
-                            break
-                        yield ": keepalive\n\n"
-                        continue
-                    event_ws = str(event.get("workspace_id") or "").strip()
-                    if event_ws not in {scope, "*"}:
-                        continue
-                    frame_payload = {
-                        "type": "workspace_event",
-                        "kind": str(event.get("kind") or "updated"),
-                        "seq": event.get("seq") if isinstance(event.get("seq"), int) else 0,
-                        "workspace_id": scope,
-                        "session_id": str(event.get("session_id") or ""),
-                    }
-                    yield (
-                        "event: workspace_event\n"
-                        f"data: {json.dumps(frame_payload, ensure_ascii=False)}\n\n"
-                    )
-                    emitted += 1
-
         return StreamingResponse(
-            event_generator(),
+            browser_chat_event_frames(
+                bridge=bridge,
+                scope=scope,
+                is_disconnected=request.is_disconnected,
+                once=once,
+                max_events=max_events,
+                poll_interval_seconds=staged_poll_seconds,
+            ),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",

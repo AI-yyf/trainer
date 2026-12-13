@@ -50,6 +50,11 @@ from pydantic import BaseModel
 
 from ...core.event_ledger import EVENT_BROWSER_SOURCE_RECEIVED
 from ...features.browser_bridge import BrowserBridgeService, BrowserCredential, BrowserPairingError
+from ...features.browser_bridge.extension_sync import (
+    read_staged_extension_metadata,
+    resolve_staged_extension_notification,
+    staged_extension_dir,
+)
 from ...features.browser_bridge.service import BOOTSTRAP_PAIR_PREFIX, normalize_extension_origin
 from ...features.library.resources.library import LibraryService
 from ..domains.training import effective_response_language
@@ -60,41 +65,12 @@ logger = logging.getLogger(__name__)
 
 
 def _staged_extension_dir() -> Path:
-    override = str(os.environ.get("TRAINER_BROWSER_CAPTURE_INSTALL_DIR") or "").strip()
-    if override:
-        return Path(override).expanduser()
-    return Path.home() / ".trainer" / "browser-capture"
+    return staged_extension_dir()
 
 
 def _staged_extension_metadata() -> dict[str, str]:
     """Read the version & content hash of the staged unpacked extension directory."""
-    capture_dir = _staged_extension_dir()
-    version = ""
-    content_hash = ""
-    marker_path = capture_dir / "trainer-browser-capture.json"
-    if marker_path.is_file():
-        try:
-            parsed = json.loads(marker_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            parsed = None
-        if isinstance(parsed, dict):
-            version = str(parsed.get("version") or "").strip()
-            content_hash = str(parsed.get("contentHash") or "").strip()
-    if not version:
-        manifest_path = capture_dir / "manifest.json"
-        if manifest_path.is_file():
-            try:
-                parsed_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                parsed_manifest = None
-            if isinstance(parsed_manifest, dict):
-                version = str(parsed_manifest.get("version") or "").strip()
-    result: dict[str, str] = {}
-    if version:
-        result["staged_extension_version"] = version
-    if content_hash:
-        result["staged_extension_hash"] = content_hash
-    return result
+    return read_staged_extension_metadata()
 
 
 def sidecar_runtime_metadata(app: Any) -> dict[str, str]:
@@ -562,6 +538,24 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
                 detail={"code": exc.code, "message": exc.detail},
             ) from exc
         return {"ok": True, "focused_at": focused_at}
+
+    @router.post("/browser/extension-staged")
+    async def notify_extension_staged(request: Request) -> dict[str, object]:
+        """Host-facing signal that `~/.trainer/browser-capture` was updated on disk."""
+        if not _loopback_request(request):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "loopback_only",
+                    "message": "Extension sync notifications are only accepted on the local machine.",
+                },
+            )
+        fields = resolve_staged_extension_notification(await request.body())
+        _browser_bridge(runtime).notify_staged_extension_updated(
+            staged_extension_version=fields.get("staged_extension_version", ""),
+            staged_extension_hash=fields.get("staged_extension_hash", ""),
+        )
+        return {"ok": True, **fields}
 
     # One registration per method: a single multi-method route emits the same
     # operation id once per method, which collides in the OpenAPI schema.
