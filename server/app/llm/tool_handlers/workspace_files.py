@@ -155,7 +155,14 @@ def _walk_workspace_files(
 
 async def _handle_list_workspace_files(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     pattern_raw = str(args.get("pattern") or "**/*").strip() or "**/*"
-    directory_raw = str(args.get("directory") or "").strip().replace("\\", "/").strip("/")
+    directory_input = str(args.get("directory") or "").strip().replace("\\", "/")
+    if pattern_raw.startswith("/") or directory_input.startswith("/"):
+        return {
+            "ok": False,
+            "error": "absolute_pattern_rejected",
+            "detail": "Pattern and directory must be relative to the workspace root.",
+        }
+    directory_raw = directory_input.strip("/")
     if directory_raw in {".", ""}:
         directory_raw = ""
     raw_max_depth = args.get("max_depth")
@@ -172,12 +179,6 @@ async def _handle_list_workspace_files(context: ToolContext, args: dict[str, Any
         logger.debug("Suppressed exception in workspace_files: %s", exc)
         limit = 120
     root = _resolve_workspace_root(context)
-    if pattern_raw.startswith("/") or directory_raw.startswith("/"):
-        return {
-            "ok": False,
-            "error": "absolute_pattern_rejected",
-            "detail": "Pattern and directory must be relative to the workspace root.",
-        }
     if root is not None:
         from ..library_exec_process import sidecar_secret_read_deny_reason
 

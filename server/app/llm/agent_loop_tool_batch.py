@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -14,10 +15,26 @@ from .harness import (
     tools_are_read_only,
     truncated_tool_failure,
 )
+from .tool_handlers.argument_parsing import deduplicate_tool_call_ids
 from .tools import ToolContext
 
 if TYPE_CHECKING:
     from .agent_loop import AgentStep
+
+
+def _terminal_abort_tool_result(exc: BaseException) -> tuple[bool, dict[str, Any]]:
+    if isinstance(exc, asyncio.CancelledError):
+        return True, {
+            "ok": False,
+            "cancelled": True,
+            "skipped": True,
+            "detail": "Cancelled before completion.",
+        }
+    return False, {
+        "ok": False,
+        "error": exc.__class__.__name__,
+        "detail": str(exc) or f"Tool execution failed ({exc.__class__.__name__}).",
+    }
 
 
 async def stream_tool_batch(
@@ -31,6 +48,7 @@ async def stream_tool_batch(
     cancel_event: asyncio.Event | None = None,
     outcome: dict[str, Any] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
+    tool_calls = deduplicate_tool_call_ids(tool_calls)
     if tool_calls and not truncated:
         # A boundary in its own right: an interjection typed while the
         # model chose these calls is read before any of them runs — the
@@ -103,6 +121,7 @@ async def stream_tool_batch(
 
     parallel = tools_are_read_only(tool_calls) and len(tool_calls) > 1
     if parallel:
+        batch_started_at = time.perf_counter()
         for call in tool_calls:
             tool_name = str(call.get("name") or "")
             tool_id = str(call.get("id") or tool_name)
@@ -182,11 +201,39 @@ async def stream_tool_batch(
                             0,
                         )
                     break
-        except BaseException:
+        except BaseException as exc:
             for task in tasks:
                 if not task.done():
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            is_cancelled, abort_result = _terminal_abort_tool_result(exc)
+            elapsed_ms = max(0, int((time.perf_counter() - batch_started_at) * 1000))
+            for idx_pos, call_item in enumerate(tool_calls):
+                if idx_pos in yielded_positions:
+                    continue
+                a_name = str(call_item.get("name") or "")
+                a_id = str(call_item.get("id") or a_name)
+                if not isinstance(exc, GeneratorExit):
+                    yield {
+                        "type": "tool_result",
+                        "id": a_id,
+                        "name": a_name,
+                        "ok": False,
+                        **({"cancelled": True} if is_cancelled else {}),
+                        "result": dict(abort_result),
+                        "step": step.index,
+                        "duration_ms": elapsed_ms,
+                    }
+                step.tool_results.append(
+                    {
+                        "id": a_id,
+                        "name": a_name,
+                        "arguments": call_item.get("arguments"),
+                        "result": dict(abort_result),
+                        "duration_ms": elapsed_ms,
+                    }
+                )
+                history.append(_tool_message(a_id, a_name, abort_result))
             raise
         for idx_pos, entry in enumerate(ordered_results):
             if entry is None:
@@ -220,6 +267,7 @@ async def stream_tool_batch(
         tool_name = str(call.get("name") or "")
         tool_id = str(call.get("id") or tool_name)
         arguments = call.get("arguments")
+        call_started_at = time.perf_counter()
         yield {
             "type": "tool_call",
             "id": tool_id,
@@ -227,9 +275,35 @@ async def stream_tool_batch(
             "arguments": arguments,
             "step": step.index,
         }
-        _tool_id, _tool_name, _arguments, tool_result, duration_ms = await invoke_one_tool(
-            call, cancel_event
-        )
+        try:
+            _tool_id, _tool_name, _arguments, tool_result, duration_ms = await invoke_one_tool(
+                call, cancel_event
+            )
+        except BaseException as exc:
+            is_cancelled, abort_result = _terminal_abort_tool_result(exc)
+            elapsed_ms = max(0, int((time.perf_counter() - call_started_at) * 1000))
+            if not isinstance(exc, GeneratorExit):
+                yield {
+                    "type": "tool_result",
+                    "id": tool_id,
+                    "name": tool_name,
+                    "ok": False,
+                    **({"cancelled": True} if is_cancelled else {}),
+                    "result": dict(abort_result),
+                    "step": step.index,
+                    "duration_ms": elapsed_ms,
+                }
+            step.tool_results.append(
+                {
+                    "id": tool_id,
+                    "name": tool_name,
+                    "arguments": arguments,
+                    "result": dict(abort_result),
+                    "duration_ms": elapsed_ms,
+                }
+            )
+            history.append(_tool_message(tool_id, tool_name, abort_result))
+            raise
         llm_content, ui_details = split_tool_result_channels(tool_name, tool_result)
         yield {
             "type": "tool_result",

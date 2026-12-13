@@ -592,20 +592,23 @@ def normalize_tool_call_result(payload: dict[str, Any]) -> dict[str, Any]:
         for item in content:
             if not isinstance(item, dict):
                 continue
-            if str(item.get("type") or "").strip().lower() != "text":
+            block_type = str(item.get("type") or "").strip().lower()
+            if block_type == "text":
+                text = item.get("text")
+            elif block_type == "resource" and isinstance(item.get("resource"), dict):
+                text = item["resource"].get("text")
+            else:
                 continue
-            text = item.get("text")
             if isinstance(text, str) and text:
                 text_parts.append(text)
-    structured = payload.get("structuredContent")
-    result: dict[str, Any] = {
-        "ok": not is_error,
-        "content": "\n".join(text_parts),
-    }
+    joined_text = "\n".join(text_parts)
+    result: dict[str, Any] = {"ok": not is_error, "content": joined_text}
     if is_error:
         result["error"] = "mcp_tool_error"
-    if structured is not None:
-        result["structured_content"] = structured
+        if joined_text:
+            result["detail"] = joined_text
+    if payload.get("structuredContent") is not None:
+        result["structured_content"] = payload.get("structuredContent")
     return result
 
 
@@ -803,24 +806,16 @@ class McpSessionManager:
         try:
             result = await client.call_tool(tool_name, arguments, timeout=timeout)
         except McpTimeoutError as exc:
-            return {
-                "ok": False,
-                "error": "mcp_timeout",
-                "mcp_server": server_name,
-                "mcp_tool": tool_name,
-                "detail": str(exc),
-            }
+            return {"ok": False, "error": "mcp_timeout", "mcp_server": server_name, "mcp_tool": tool_name, "detail": str(exc)}
+        except McpProtocolError as exc:
+            # A JSON-RPC error response (e.g. invalid params) means the server is alive;
+            # return a structured tool error without dropping or killing the healthy session.
+            return {"ok": False, "error": "mcp_protocol_error", "mcp_server": server_name, "mcp_tool": tool_name, "detail": str(exc)}
         except McpTransportError as exc:
             detail = str(exc)
             self._mark_unavailable(server_name, detail)
             await self._drop_session(server_name)
-            return {
-                "ok": False,
-                "error": "mcp_server_unavailable",
-                "mcp_server": server_name,
-                "mcp_tool": tool_name,
-                "detail": detail,
-            }
+            return {"ok": False, "error": "mcp_server_unavailable", "mcp_server": server_name, "mcp_tool": tool_name, "detail": detail}
         if not isinstance(result, dict):  # pragma: no cover - defensive
             result = {"ok": True, "content": str(result)}
         return {"mcp_server": server_name, "mcp_tool": tool_name, **result}

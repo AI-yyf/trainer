@@ -171,6 +171,7 @@ from .harness import (
 )
 from .learner_code_guard import is_closed_book_turn
 from .provider_service import redact_provider_error
+from .tool_handlers.argument_parsing import deduplicate_tool_call_ids
 from .tools import ToolContext, ToolRegistry
 
 logger = logging.getLogger("trainer.llm.agent_loop")
@@ -442,12 +443,13 @@ class CoachAgentLoop:
         stall_continuations = 0
         turn_reasoning_chunks: list[str] = []
         turn_reasoning_chars = 0
-        turn_reasoning_started_at: float | None = None
-        turn_reasoning_ended_at: float | None = None
+        turn_reasoning_wall_ms = 0
         turn_reasoning_duration_ms_accum = 0
         max_turn_reasoning_chars = 96_000
         max_step_reasoning_chars = 32_000
         step_reasoning_chars = 0
+        step_reasoning_started_at: float | None = None
+        step_reasoning_ended_at: float | None = None
 
         def _append_turn_reasoning(piece: str, *, separate: bool = False) -> str:
             nonlocal turn_reasoning_chars, step_reasoning_chars
@@ -473,6 +475,14 @@ class CoachAgentLoop:
                 step_reasoning_chars += len(clipped)
             return clipped
 
+        def _current_reasoning_ms() -> int:
+            step_ms = (
+                max(0, int((step_reasoning_ended_at - step_reasoning_started_at) * 1000))
+                if step_reasoning_started_at is not None and step_reasoning_ended_at is not None
+                else 0
+            )
+            return max(turn_reasoning_wall_ms + step_ms, turn_reasoning_duration_ms_accum)
+
         def _with_turn_telemetry(final_payload: dict[str, Any]) -> dict[str, Any]:
             enriched = dict(final_payload)
             if self._accumulated_usage and "usage" not in enriched:
@@ -482,12 +492,7 @@ class CoachAgentLoop:
             combined_reasoning = "".join(turn_reasoning_chunks).strip()
             if combined_reasoning:
                 enriched["reasoning_text"] = combined_reasoning[:max_turn_reasoning_chars]
-                wall_ms = (
-                    max(0, int((turn_reasoning_ended_at - turn_reasoning_started_at) * 1000))
-                    if turn_reasoning_started_at is not None and turn_reasoning_ended_at is not None
-                    else 0
-                )
-                enriched["reasoning_duration_ms"] = max(wall_ms, turn_reasoning_duration_ms_accum)
+                enriched["reasoning_duration_ms"] = _current_reasoning_ms()
             return enriched
 
         def _has_output() -> bool:
@@ -570,6 +575,8 @@ class CoachAgentLoop:
             step_saw_reasoning_delta = False
             step_emitted_reasoning_activity = False
             step_reasoning_chars = 0
+            step_reasoning_started_at = None
+            step_reasoning_ended_at = None
             provider_final_received = False
             step_timeout = self._step_timeout_for(index)
             if restart_step == index:
@@ -676,30 +683,22 @@ class CoachAgentLoop:
                         if r_delta:
                             turn_observed_reasoning = True
                             now_ts = time.perf_counter()
-                            if turn_reasoning_started_at is None:
-                                turn_reasoning_started_at = now_ts
-                            turn_reasoning_ended_at = now_ts
+                            if step_reasoning_started_at is None:
+                                step_reasoning_started_at = now_ts
+                            step_reasoning_ended_at = now_ts
                             if not step_emitted_reasoning_activity:
                                 step_emitted_reasoning_activity = True
-                                yield {
-                                    "type": "provider_activity",
-                                    "phase": "model_reasoning",
-                                    "step": index,
-                                }
+                                yield {"type": "provider_activity", "phase": "model_reasoning", "step": index}
                             emitted_delta = _append_turn_reasoning(
                                 r_delta,
                                 separate=(not step_saw_reasoning_delta and bool(turn_reasoning_chunks)),
                             )
                             step_saw_reasoning_delta = True
-                            running_ms = max(
-                                0,
-                                int((turn_reasoning_ended_at - turn_reasoning_started_at) * 1000),
-                            )
                             if emitted_delta:
                                 yield {
                                     "type": "reasoning_delta",
                                     "delta": emitted_delta,
-                                    "duration_ms": running_ms,
+                                    "duration_ms": _current_reasoning_ms(),
                                     "step": index,
                                 }
                     elif event_type == "final":
@@ -712,8 +711,8 @@ class CoachAgentLoop:
                             )
                         else:
                             assistant_text = raw_final_content or assistant_text
-                        tool_calls = list(
-                            cast("list[dict[str, Any]]", event.get("tool_calls") or [])
+                        tool_calls = deduplicate_tool_call_ids(
+                            list(cast("list[dict[str, Any]]", event.get("tool_calls") or []))
                         )
                         step_usage = self._record_step_usage(event.get("usage"))
                         raw_stop = event.get("stop_reason") or event.get("finish_reason")
@@ -730,9 +729,9 @@ class CoachAgentLoop:
                             step_r_text = event.get("reasoning_text")
                             if isinstance(step_r_text, str) and step_r_text.strip():
                                 now_ts = time.perf_counter()
-                                if turn_reasoning_started_at is None:
-                                    turn_reasoning_started_at = now_ts
-                                turn_reasoning_ended_at = now_ts
+                                if step_reasoning_started_at is None:
+                                    step_reasoning_started_at = now_ts
+                                step_reasoning_ended_at = now_ts
                                 emitted_delta = _append_turn_reasoning(
                                     step_r_text.strip(),
                                     separate=bool(turn_reasoning_chunks),
@@ -741,21 +740,17 @@ class CoachAgentLoop:
                                 if emitted_delta:
                                     if not step_emitted_reasoning_activity:
                                         step_emitted_reasoning_activity = True
-                                        yield {
-                                            "type": "provider_activity",
-                                            "phase": "model_reasoning",
-                                            "step": index,
-                                        }
-                                    wall_ms = max(
-                                        0,
-                                        int((turn_reasoning_ended_at - turn_reasoning_started_at) * 1000),
-                                    )
+                                        yield {"type": "provider_activity", "phase": "model_reasoning", "step": index}
                                     yield {
                                         "type": "reasoning_delta",
                                         "delta": emitted_delta,
-                                        "duration_ms": max(wall_ms, turn_reasoning_duration_ms_accum),
+                                        "duration_ms": _current_reasoning_ms(),
                                         "step": index,
                                     }
+                        if step_reasoning_started_at is not None and step_reasoning_ended_at is not None:
+                            turn_reasoning_wall_ms += max(0, int((step_reasoning_ended_at - step_reasoning_started_at) * 1000))
+                            step_reasoning_started_at = None
+                            step_reasoning_ended_at = None
                         provider_final_received = True
                     else:
                         yield event
@@ -765,8 +760,9 @@ class CoachAgentLoop:
                 turn_reasoning_chunks.clear()
                 turn_reasoning_chars = 0
                 step_reasoning_chars = 0
-                turn_reasoning_started_at = None
-                turn_reasoning_ended_at = None
+                turn_reasoning_wall_ms = 0
+                step_reasoning_started_at = None
+                step_reasoning_ended_at = None
                 logger.info(
                     "agent_stream_first_output_restart",
                     extra={"step": index, "budget_seconds": exc.budget_seconds},

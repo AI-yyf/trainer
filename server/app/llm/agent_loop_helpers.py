@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-import json
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +21,11 @@ from .harness import (
 from .harness import (
     format_tool_result_for_llm,
     prune_older_tool_results,
+)
+from .tool_handlers.argument_parsing import (
+    canonical_arguments_json,
+    coerce_tool_arguments_dict,
+    ensure_json_arguments_str,
 )
 
 if TYPE_CHECKING:
@@ -86,7 +90,7 @@ def _assistant_message(
                 "type": "function",
                 "function": {
                     "name": str(call.get("name") or ""),
-                    "arguments": _ensure_string_args(call.get("arguments")),
+                    "arguments": ensure_json_arguments_str(call.get("arguments")),
                 },
             }
             for call in tool_calls
@@ -157,14 +161,7 @@ def _visible_text_from_steps(
 
 
 def _ensure_string_args(arguments: Any) -> str:
-    if isinstance(arguments, str):
-        return arguments
-    if arguments is None:
-        return ""
-    try:
-        return json.dumps(arguments, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    except (TypeError, ValueError):
-        return str(arguments)
+    return canonical_arguments_json(arguments)
 
 
 def _tool_calls_signature(tool_calls: list[dict[str, Any]]) -> tuple[tuple[str, str], ...]:
@@ -177,7 +174,34 @@ def _tool_calls_signature(tool_calls: list[dict[str, Any]]) -> tuple[tuple[str, 
     )
 
 
-_REFINABLE_SEARCH_TOOLS = frozenset({"library_read", "project_read", "web_fetch"})
+_REFINABLE_SEARCH_TOOLS = frozenset(
+    {
+        "library_read",
+        "project_read",
+        "web_fetch",
+        "learning_inspect",
+        "search_resources",
+        "list_workspace_files",
+        "list_sandbox",
+        "web_search",
+        "search_academic_papers",
+    }
+)
+_EMPTY_COLLECTION_KEYS = (
+    "items",
+    "matches",
+    "hits",
+    "results",
+    "files",
+    "resources",
+    "entries",
+    "folders",
+    "memories",
+    "personal_memories",
+    "skills",
+    "cards",
+    "review_queue",
+)
 
 
 def _is_empty_search_result_batch(tool_results: list[dict[str, Any]]) -> bool:
@@ -191,9 +215,10 @@ def _is_empty_search_result_batch(tool_results: list[dict[str, Any]]) -> bool:
             return False
         has_empty_list = any(
             isinstance(res.get(k), list) and len(res[k]) == 0
-            for k in ("items", "matches", "hits", "results", "files", "resources")
+            for k in _EMPTY_COLLECTION_KEYS
         )
-        if not (has_empty_list or res.get("count") == 0):
+        has_zero_count = any(res.get(k) == 0 for k in ("count", "total", "total_seen"))
+        if not (has_empty_list or has_zero_count):
             return False
     return True
 
@@ -202,16 +227,21 @@ def _tool_results_signature(
     tool_results: list[dict[str, Any]],
     tool_calls: list[dict[str, Any]] | None = None,
 ) -> tuple[tuple[str, str], ...]:
-    # Allow one query refinement when a search/read tool returns empty hits with
+    # Allow query refinement when a search/read tool returns empty hits with
     # different arguments; still collapse identical non-search results immediately.
     if tool_calls and _is_empty_search_result_batch(tool_results):
-        return tuple(
-            (
-                f"{result.get('name') or ''}:{_ensure_string_args(tool_calls[idx].get('arguments')) if idx < len(tool_calls) else ''}",
-                _ensure_string_args(result.get("result")),
-            )
-            for idx, result in enumerate(tool_results)
-        )
+        calls_by_id = {
+            str(call.get("id") or ""): call
+            for call in tool_calls
+            if isinstance(call, dict) and str(call.get("id") or "")
+        }
+        sig: list[tuple[str, str]] = []
+        for idx, result in enumerate(tool_results):
+            rid = str(result.get("id") or "")
+            matched_call = calls_by_id.get(rid) or (tool_calls[idx] if idx < len(tool_calls) else None)
+            arg_str = _ensure_string_args(matched_call.get("arguments")) if isinstance(matched_call, dict) else ""
+            sig.append((f"{result.get('name') or ''}:{arg_str}", _ensure_string_args(result.get("result"))))
+        return tuple(sig)
     return tuple(
         (
             str(result.get("name") or ""),
@@ -318,22 +348,7 @@ def _merge_coach_finalize_payload(
 def merge_tool_arguments(arguments: Any) -> dict[str, Any]:
     """Public helper for callers that need to parse tool-call arguments the
     same way the registry does."""
-    if arguments is None:
-        return {}
-    if isinstance(arguments, dict):
-        return arguments
-    if isinstance(arguments, str):
-        text = arguments.strip()
-        if not text:
-            return {}
-        try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
-            return {"_raw_arguments": text}
-        if isinstance(parsed, dict):
-            return parsed
-        return {"_raw_arguments": parsed}
-    return {"_raw_arguments": arguments}
+    return coerce_tool_arguments_dict(arguments)
 
 
 

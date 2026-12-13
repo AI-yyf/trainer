@@ -25,14 +25,25 @@ from __future__ import annotations
 
 import fnmatch
 import inspect
-import json
 import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, cast
 
+from .argument_parsing import (
+    coerce_arguments_for_schema,
+    coerce_tool_arguments_dict,
+    normalize_relative_posix_path,
+)
+
 logger = logging.getLogger("trainer.llm.tools")
+
+_CARD_AND_REVIEW_TASK_ACTIONS: frozenset[str] = frozenset({
+    "create_review_card", "generate_review_card", "create_flashcard", "generate_flashcard",
+    "create_quiz", "generate_quiz", "create_practice_card", "generate_practice_card",
+    "schedule_review", "enqueue_review", "record_review", "update_review",
+})
 
 
 
@@ -191,13 +202,12 @@ class ToolRegistry:
             if allowed.issubset(ORTHOGONAL_PRIMITIVE_SET) and all(
                 self._tools.get(prim) is not None for prim in ORTHOGONAL_PRIMITIVE_NAMES
             ):
-                # Use two stable canonical profiles so read-only / closed-book turns
-                # don't dump all 15 write/exec schemas onto smaller models, while
-                # full turns keep the byte-invariant 15-tool array for KV-cache hits.
-                read_only_profile = frozenset({"project_read", "library_read", "learning_inspect"})
-                use_lean_profile = closed_book_assessment or allowed.issubset(read_only_profile)
+                # Keep the byte-invariant 15-tool array on full turns (KV-cache warm),
+                # while narrowed / closed-book turns expose ONLY the allowed subset so
+                # we never advertise tools that invoke() immediately rejects.
+                use_lean_profile = closed_book_assessment or allowed < ORTHOGONAL_PRIMITIVE_SET
                 selected_prims = (
-                    [p for p in ORTHOGONAL_PRIMITIVE_NAMES if p in allowed]
+                    [p for p in ORTHOGONAL_PRIMITIVE_NAMES if p in allowed and p not in denied]
                     if use_lean_profile
                     else list(ORTHOGONAL_PRIMITIVE_NAMES)
                 )
@@ -301,7 +311,11 @@ class ToolRegistry:
                 "generate_training_card is only available when the learner "
                 "explicitly asked to create or generate a training card.",
             )
-        if name in {"specify_task", "next_task", "manage_learning_task"} and not _task_mint_tool_allowed(context):
+        task_action = str(parsed_arguments.get("action") or "").strip().lower()
+        needs_live_plan = name in {"specify_task", "next_task"} or (
+            name == "manage_learning_task" and task_action not in _CARD_AND_REVIEW_TASK_ACTIONS
+        )
+        if needs_live_plan and not _task_mint_tool_allowed(context):
             return _refusal(
                 "live_formal_plan_required",
                 f"{name} requires a live-bound formal plan and must not invent "
@@ -344,6 +358,7 @@ class ToolRegistry:
                 f"Tool {name!r} is not registered.",
                 available=list(self._tools.keys()),
             )
+        parsed_arguments = coerce_arguments_for_schema(parsed_arguments, tool.parameters)
         if tool.coach_only and not _coach_only_tools_allowed(context):
             return _refusal(
                 "coach_only_tool_not_allowed",
@@ -591,22 +606,7 @@ def resource_write_explicitly_requested(extra: dict[str, Any] | None, *, mode: s
 
 
 def _coerce_arguments(arguments: dict[str, Any] | str | None) -> dict[str, Any]:
-    if arguments is None:
-        return {}
-    if isinstance(arguments, dict):
-        return arguments
-    if isinstance(arguments, str):
-        text = arguments.strip()
-        if not text:
-            return {}
-        try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
-            return {"_raw_arguments": text}
-        if isinstance(parsed, dict):
-            return parsed
-        return {"_raw_arguments": parsed}
-    return {"_raw_arguments": arguments}
+    return coerce_tool_arguments_dict(arguments)
 
 
 def _string(prop_description: str, *, default: Any = None) -> JsonSchema:
@@ -681,7 +681,7 @@ def _workspace_file_snapshot(context: ToolContext) -> dict[str, Any]:
 
 
 def _normalize_workspace_relpath(path_raw: str) -> str:
-    return str(path_raw or "").replace("\\", "/").lstrip("./")
+    return normalize_relative_posix_path(path_raw)
 
 
 def _snapshot_file_record(context: ToolContext, path_raw: str) -> dict[str, Any] | None:

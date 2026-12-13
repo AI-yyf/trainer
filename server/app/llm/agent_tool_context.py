@@ -17,12 +17,7 @@ from .provider.redaction import _compact_text
 from .provider_protocols import normalize_provider_protocol
 
 _FORMAL_PLAN_TOOLS = (
-    "learning_inspect",
-    "save_formal_plan",
-    "manage_learning_task",
-    "project_read",
-    "library_read",
-    "web_fetch",
+    "learning_inspect", "save_formal_plan", "manage_learning_task", "project_read", "library_read", "web_fetch",
 )
 
 
@@ -91,16 +86,9 @@ _TOOL_SEEKING_TOKENS: frozenset[str] = frozenset(
 #: Coaching-context flags that open another lane (plan, cards, notes, resources, verification).
 #: Any of them keeps the tools.
 _TOOL_LANE_FLAGS: tuple[str, ...] = (
-    "formal_plan_mutation",
-    "explicit_training_card_request",
-    "explicit_learning_note_request",
-    "explicit_lecture_note_save_request",
-    "explicit_resource_import",
-    "explicit_resource_organize",
-    "auto_resource_lookup",
-    "library_sandbox_work",
-    "rubric_review_allowed",
-    "completed_training_return_feedback",
+    "formal_plan_mutation", "explicit_training_card_request", "explicit_learning_note_request",
+    "explicit_lecture_note_save_request", "explicit_resource_import", "explicit_resource_organize",
+    "auto_resource_lookup", "library_sandbox_work", "rubric_review_allowed", "completed_training_return_feedback",
 )
 
 
@@ -250,6 +238,25 @@ def _stamp_explicit_write_tool_flags(
     extra["denied_tool_names"] = _denied_auto_mint_tool_names(extra)
 
 
+def _provider_disallows_tools(
+    provider_config: ProviderConfig | None,
+    attachment_delivery: dict[str, Any],
+    tools_supported: bool | None,
+) -> bool:
+    if tools_supported is False:
+        return True
+    caps = getattr(provider_config, "capabilities", None) if provider_config is not None else None
+    if getattr(caps, "tools_override", None) is False:
+        return True
+    return bool(
+        tools_supported is None
+        and attachment_delivery.get("attachments_delivered_to_model")
+        and caps is not None
+        and getattr(caps, "tools", False) is False
+        and getattr(caps, "tools_override", None) is not True
+    )
+
+
 def _build_agent_tool_context_extra(
     *,
     coach_context: dict[str, Any] | None,
@@ -259,6 +266,7 @@ def _build_agent_tool_context_extra(
     provider_config: ProviderConfig | None = None,
     learner_message: str | None = None,
     has_prior_turns: bool = False,
+    tools_supported: bool | None = None,
 ) -> dict[str, Any]:
     from ..features.learning.training.card_request import message_requests_explicit_training_card
 
@@ -308,7 +316,9 @@ def _build_agent_tool_context_extra(
         if isinstance(resolved_learner_message, str) and resolved_learner_message.strip():
             extra["learner_message"] = resolved_learner_message
         if "allowed_tool_names" not in extra:
-            if short_follow_up_next_to_live_error(
+            if _provider_disallows_tools(provider_config, attachment_delivery, tools_supported):
+                extra["allowed_tool_names"] = []
+            elif short_follow_up_next_to_live_error(
                 message=resolved_learner_message,
                 current_file=current_file if isinstance(current_file, dict) else None,
                 coach_context=None,
@@ -319,9 +329,7 @@ def _build_agent_tool_context_extra(
             else:
                 from .tool_primitives import select_orthogonal_tools_for_turn
 
-                extra["allowed_tool_names"] = select_orthogonal_tools_for_turn(
-                    extra, resolved_learner_message
-                )
+                extra["allowed_tool_names"] = select_orthogonal_tools_for_turn(extra, resolved_learner_message)
         return extra
 
     if isinstance(current_file, dict):
@@ -382,22 +390,17 @@ def _build_agent_tool_context_extra(
         extra["allow_coach_only_tools"] = True
         extra["allowed_tool_names"] = list(_FORMAL_PLAN_TOOLS)
 
-    if coach_context.get("pressure_blocks_live_object_mint") is True:
-        extra["pressure_blocks_live_object_mint"] = True
-    if coach_context.get("streak_blocks_live_object_mint") is True:
-        extra["streak_blocks_live_object_mint"] = True
-    if coach_context.get("closed_loop_return_blocks_task_mint") is True:
-        extra["closed_loop_return_blocks_task_mint"] = True
-    if coach_context.get("live_formal_plan_for_task_mint") is True:
-        extra["live_formal_plan_for_task_mint"] = True
-
-    # Host/user attestation only — never trust model tool-arg self-attestation.
-    if coach_context.get("resource_organization_confirmed") is True:
-        extra["resource_organization_confirmed"] = True
-    if coach_context.get("closed_book_assessment") is True:
-        extra["closed_book_assessment"] = True
-    if coach_context.get("assessment_revealed_answer") is True:
-        extra["assessment_revealed_answer"] = True
+    for flag in (
+        "pressure_blocks_live_object_mint",
+        "streak_blocks_live_object_mint",
+        "closed_loop_return_blocks_task_mint",
+        "live_formal_plan_for_task_mint",
+        "resource_organization_confirmed",
+        "closed_book_assessment",
+        "assessment_revealed_answer",
+    ):
+        if coach_context.get(flag) is True:
+            extra[flag] = True
 
     if not isinstance(resolved_learner_message, str) or not resolved_learner_message.strip():
         context_message = coach_context.get("learner_message")
@@ -457,26 +460,21 @@ def _build_agent_tool_context_extra(
         for key in ("focus_area", "verified_result", "blocker", "next_step"):
             _add_if_present(f"thread_{key}", active_thread.get(key))
 
-    if _compatibility_intake_is_tool_free(
-        provider_config=provider_config,
-        coach_context=coach_context,
-        attachment_delivery=attachment_delivery,
-        current_file=current_file,
+    if _provider_disallows_tools(provider_config, attachment_delivery, tools_supported):
+        extra["allowed_tool_names"] = []
+    elif _compatibility_intake_is_tool_free(
+        provider_config=provider_config, coach_context=coach_context, attachment_delivery=attachment_delivery, current_file=current_file,
     ):
         extra["allowed_tool_names"] = []
     elif short_follow_up_next_to_live_error(
-        message=resolved_learner_message,
-        current_file=current_file if isinstance(current_file, dict) else None,
-        coach_context=coach_context,
-        attachments_present=bool(attachment_delivery.get("attachments_present")),
+        message=resolved_learner_message, current_file=current_file if isinstance(current_file, dict) else None,
+        coach_context=coach_context, attachments_present=bool(attachment_delivery.get("attachments_present")),
     ):
         extra["allowed_tool_names"] = []
         extra["tool_free_fast_lane"] = True
     elif "allowed_tool_names" not in extra:
         from .tool_primitives import select_orthogonal_tools_for_turn
 
-        extra["allowed_tool_names"] = select_orthogonal_tools_for_turn(
-            extra, resolved_learner_message
-        )
+        extra["allowed_tool_names"] = select_orthogonal_tools_for_turn(extra, resolved_learner_message)
 
     return extra

@@ -30,6 +30,15 @@ from .provider.text import (
 )
 from .provider_protocols import _finish_reason_is_truncated
 from .provider_service import _visible_model_text
+from .tool_handlers.argument_parsing import (
+    coerce_tool_arguments_dict,
+    deduplicate_tool_call_ids,
+    ensure_json_arguments_str,
+    normalize_image_attachment,
+)
+from .tool_handlers.argument_parsing import (
+    extract_message_text_and_images as _extract_message_text_and_images,
+)
 from .vision_challenge import openai_responses_input_image_parts
 
 logger = logging.getLogger("trainer.llm.agent_binding")
@@ -220,18 +229,7 @@ def _iter_image_attachments(
     attachments: list[dict[str, Any]] | None,
 ) -> list[tuple[str, str]]:
     """Extract normalized ``(mime_type, data_base64)`` tuples from image attachments."""
-    items: list[tuple[str, str]] = []
-    for item in attachments or []:
-        if not isinstance(item, dict):
-            continue
-        if str(item.get("kind") or "image").strip().lower() != "image":
-            continue
-        data_base64 = str(item.get("data_base64") or "").strip()
-        if not data_base64:
-            continue
-        mime_type = str(item.get("mime_type") or "image/png").strip() or "image/png"
-        items.append((mime_type, data_base64))
-    return items
+    return [norm for item in (attachments or []) if (norm := normalize_image_attachment(item)) is not None]
 
 
 def _usage_payload(raw: Any) -> dict[str, Any] | None:
@@ -251,31 +249,11 @@ def _usage_payload(raw: Any) -> dict[str, Any] | None:
 
 
 def _ensure_json_arguments(arguments: Any) -> str:
-    if arguments is None:
-        return "{}"
-    if isinstance(arguments, str):
-        return arguments.strip() or "{}"
-    try:
-        return json.dumps(arguments, ensure_ascii=False)
-    except (TypeError, ValueError):
-        return json.dumps({"_raw_arguments": str(arguments)}, ensure_ascii=False)
+    return ensure_json_arguments_str(arguments)
 
 
 def _coerce_to_dict(arguments: Any) -> dict[str, Any]:
-    if arguments is None:
-        return {}
-    if isinstance(arguments, dict):
-        return arguments
-    if isinstance(arguments, str):
-        text = arguments.strip()
-        if not text:
-            return {}
-        try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
-            return {"_raw_arguments": text}
-        return parsed if isinstance(parsed, dict) else {"_raw_arguments": parsed}
-    return {"_raw_arguments": arguments}
+    return coerce_tool_arguments_dict(arguments)
 
 
 def _url_is_anthropic(base_url: str | None) -> bool:
@@ -437,25 +415,38 @@ def _format_openai_messages(
         [{"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}} for mime, data in _iter_image_attachments(attachments)]
         if vision_enabled else []
     )
+    saw_system = False
     for index, msg in enumerate(messages):
         role = str(msg.get("role") or "")
         if role == "control":
             formatted.append({"role": "user" if strict_single_system else "system", "content": str(msg.get("content") or "")})
+        elif role == "system":
+            target_role = "user" if (strict_single_system and (saw_system or bool(formatted))) else "system"
+            if target_role == "system":
+                saw_system = True
+            formatted.append({"role": target_role, "content": str(msg.get("content") or "")})
         elif role == "tool":
             formatted.append({"role": "tool", "tool_call_id": str(msg.get("tool_call_id") or ""), "content": str(msg.get("content") or "")})
         elif role == "assistant" and msg.get("tool_calls"):
-            entry: dict[str, Any] = {"role": "assistant", "content": str(msg.get("content") or ""), "tool_calls": list(msg.get("tool_calls") or [])}
+            raw_calls = [
+                {**c, "type": "function", "function": {"name": str(n or ""), "arguments": _ensure_json_arguments(a)}}
+                for c in (msg.get("tool_calls") or []) if isinstance(c, dict) for n, a in [_call_name_and_args(c)]
+            ]
+            entry: dict[str, Any] = {"role": "assistant", "content": str(msg.get("content") or ""), "tool_calls": raw_calls}
             pr = msg.get("_provider_reasoning")
             rc = pr.get("openai_reasoning_content") if isinstance(pr, dict) else msg.get("reasoning_content")
             if isinstance(rc, str) and rc:
                 entry["reasoning_content"] = rc
             formatted.append(entry)
-        elif role == "user" and image_parts and index == last_user_index:
-            text_value = str(msg.get("content") or "")
-            parts: list[dict[str, Any]] = [{"type": "text", "text": text_value}] if text_value else []
-            formatted.append({"role": "user", "content": [*parts, *image_parts]})
+        elif role == "user":
+            text_value, inline_images = _extract_message_text_and_images(msg.get("content"))
+            user_images = [{"type": "image_url", "image_url": {"url": f"data:{m};base64,{d}"}} for m, d in inline_images] if vision_enabled else []
+            if image_parts and index == last_user_index:
+                user_images.extend(image_parts)
+            formatted.append({"role": "user", "content": ([*([{"type": "text", "text": text_value}] if text_value else []), *user_images] if user_images else text_value)})
         else:
-            formatted.append({"role": role, "content": str(msg.get("content") or "")})
+            text_value, _ = _extract_message_text_and_images(msg.get("content"))
+            formatted.append({"role": role, "content": text_value})
     return formatted
 
 
@@ -493,7 +484,7 @@ def _extract_openai_tool_calls(message: Any) -> list[dict[str, Any]]:
         target = _get_field(call, "function", None) or call
         if name := _get_field(target, "name", None):
             parsed.append({"id": str(_get_field(call, "id", "") or ""), "name": str(name), "arguments": _get_field(target, "arguments", None)})
-    return parsed
+    return deduplicate_tool_call_ids(parsed)
 
 
 def _openai_chat_visible_text(message: Any) -> str:
@@ -597,10 +588,13 @@ def _format_openai_responses_input(
                 name, arguments = _call_name_and_args(call)
                 input_items.append({"type": "function_call", "call_id": str(call.get("id") or name or ""), "name": str(name or ""), "arguments": _ensure_json_arguments(arguments)})
         elif role in {"user", "assistant"}:
-            text_value = str(msg.get("content") or "")
+            text_value, inline_images = _extract_message_text_and_images(msg.get("content"))
+            user_urls = [f"data:{m};base64,{d}" for m, d in inline_images] if (role == "user" and vision_enabled) else []
             if role == "user" and index == last_user_index and image_urls:
-                image_item = openai_responses_input_image_parts(prompt=text_value, image_url=image_urls[0])[0]
-                image_item["content"].extend({"type": "input_image", "image_url": url} for url in image_urls[1:])
+                user_urls.extend(image_urls)
+            if role == "user" and user_urls:
+                image_item = openai_responses_input_image_parts(prompt=text_value, image_url=user_urls[0])[0]
+                image_item["content"].extend({"type": "input_image", "image_url": url} for url in user_urls[1:])
                 input_items.append(image_item)
             else:
                 input_items.append({"role": role, "content": text_value})
@@ -613,7 +607,7 @@ def _parse_openai_responses_response(
     extract_inline_think: bool = False,
 ) -> dict[str, Any]:
     direct_text = _get_field(response, "output_text", None)
-    text_parts: list[str] = [str(direct_text)] if isinstance(direct_text, str) else []
+    message_text_parts: list[str] = []
     tool_calls: list[dict[str, Any]] = []
     reasoning_items: list[dict[str, Any]] = []
     for item in _get_field(response, "output", None) or []:
@@ -624,11 +618,12 @@ def _parse_openai_responses_response(
         elif item_type == "message":
             for ci in _get_field(item, "content", None) or []:
                 if str(_get_field(ci, "type", "") or "") in {"output_text", "text"}:
-                    text_parts.append(str(_get_field(ci, "text", "") or ""))
+                    message_text_parts.append(str(_get_field(ci, "text", "") or ""))
         elif item_type in {"function_call", "tool_call"} and (name := str(_get_field(item, "name", "") or "")):
-            call_id = str(_get_field(item, "call_id", None) or _get_field(item, "id", None) or name)
+            call_id = str(_get_field(item, "call_id", None) or _get_field(item, "id", None) or "")
             tool_calls.append({"id": call_id, "name": name, "arguments": _get_field(item, "arguments", None) or "{}"})
-    raw_joined = "".join(text_parts)
+    tool_calls = deduplicate_tool_call_ids(tool_calls)
+    raw_joined = "".join(message_text_parts) if message_text_parts else (str(direct_text) if isinstance(direct_text, str) else "")
     reasoning_segments = [
         seg for item in reasoning_items if (seg := _extract_responses_reasoning_item_text(item))
     ]
@@ -687,9 +682,12 @@ def _format_gemini_payload(
             if parts:
                 contents.append({"role": "model", "parts": parts})
         elif role == "user":
-            user_parts: list[dict[str, Any]] = [{"text": str(msg.get("content") or "")}]
+            text_value, inline_images = _extract_message_text_and_images(msg.get("content"))
+            user_images = [{"inlineData": {"mimeType": m, "data": d}} for m, d in inline_images] if vision_enabled else []
             if image_parts and index == last_user_index:
-                user_parts.extend(image_parts)
+                user_images.extend(image_parts)
+            user_parts: list[dict[str, Any]] = [{"text": text_value}] if (text_value or not user_images) else []
+            user_parts.extend(user_images)
             contents.append({"role": "user", "parts": user_parts})
     payload: dict[str, Any] = {"contents": contents, "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}}
     if system_parts:
@@ -730,8 +728,8 @@ def _parse_gemini_response(
             if isinstance(fc, dict) and (name := str(fc.get("name") or "")):
                 sig = part.get("thoughtSignature") or part.get("thought_signature")
                 thought_signatures.append(str(sig) if isinstance(sig, str) and sig else None)
-                base_id = str(fc.get("id") or "").strip() or name
-                tool_calls.append({"id": f"{base_id}:{len(tool_calls)}" if any(i["id"] == base_id for i in tool_calls) else base_id, "name": name, "arguments": fc.get("args") or {}})
+                tool_calls.append({"id": str(fc.get("id") or "").strip(), "name": name, "arguments": fc.get("args") or {}})
+    tool_calls = deduplicate_tool_call_ids(tool_calls)
     raw_joined = "".join(text_parts)
     reasoning_text = "".join(thought_parts).strip()
     if not reasoning_text and extract_inline_think:
@@ -760,11 +758,7 @@ def _apply_anthropic_history_cache_breakpoint(anthropic_messages: list[dict[str,
 
 
 def _append_anthropic_user_blocks(converted: list[dict[str, Any]], blocks: list[dict[str, Any]], *, merge_tool_results: bool) -> None:
-    if (
-        merge_tool_results and converted and converted[-1].get("role") == "user"
-        and isinstance(converted[-1].get("content"), list) and converted[-1]["content"]
-        and isinstance(converted[-1]["content"][0], dict) and converted[-1]["content"][0].get("type") == "tool_result"
-    ):
+    if merge_tool_results and converted and converted[-1].get("role") == "user" and isinstance(converted[-1].get("content"), list):
         converted[-1]["content"].extend(blocks)
     else:
         converted.append({"role": "user", "content": blocks})
@@ -781,11 +775,7 @@ def _split_anthropic_messages(
         role = str(msg.get("role") or "")
         if role == "control":
             if ctrl_text := str(msg.get("content") or "").strip():
-                _append_anthropic_user_blocks(
-                    converted,
-                    [{"type": "text", "text": ctrl_text}],
-                    merge_tool_results=True,
-                )
+                _append_anthropic_user_blocks(converted, [{"type": "text", "text": ctrl_text}], merge_tool_results=True)
         elif role == "system":
             system_parts.append(str(msg.get("content") or ""))
         elif role == "tool":
@@ -797,7 +787,14 @@ def _split_anthropic_messages(
             blocks: list[dict[str, Any]] = []
             pr = msg.get("_provider_reasoning")
             if isinstance(pr, dict) and isinstance(pr.get("anthropic_blocks"), list):
-                blocks.extend(dict(tb) for tb in pr["anthropic_blocks"] if isinstance(tb, dict) and tb.get("type") in {"thinking", "redacted_thinking"})
+                for tb in pr["anthropic_blocks"]:
+                    if not isinstance(tb, dict):
+                        continue
+                    bt = tb.get("type")
+                    if bt == "thinking" and isinstance(tb.get("signature"), str) and tb["signature"]:
+                        blocks.append(dict(tb))
+                    elif bt == "redacted_thinking" and isinstance(tb.get("data"), str):
+                        blocks.append(dict(tb))
             if text_value := str(msg.get("content") or "").strip():
                 blocks.append({"type": "text", "text": text_value})
             for call in msg.get("tool_calls") or []:
@@ -809,13 +806,20 @@ def _split_anthropic_messages(
                 else:
                     converted.append({"role": "assistant", "content": blocks})
         elif role == "user":
-            user_blocks: list[dict[str, Any]] = []
-            if text_value := str(msg.get("content") or ""):
-                user_blocks.append({"type": "text", "text": text_value})
+            text_value, inline_images = _extract_message_text_and_images(msg.get("content"))
+            user_blocks: list[dict[str, Any]] = [{"type": "text", "text": text_value}] if text_value else []
+            if vision_enabled and inline_images:
+                user_blocks.extend({"type": "image", "source": {"type": "base64", "media_type": m, "data": d}} for m, d in inline_images)
             if image_blocks and index == last_user_index:
                 user_blocks.extend(image_blocks)
             if user_blocks:
-                _append_anthropic_user_blocks(converted, user_blocks, merge_tool_results=True)
+                prev_has_tool_result = bool(
+                    converted
+                    and converted[-1].get("role") == "user"
+                    and isinstance(converted[-1].get("content"), list)
+                    and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in converted[-1]["content"])
+                )
+                _append_anthropic_user_blocks(converted, user_blocks, merge_tool_results=prev_has_tool_result)
     return "\n\n".join(part for part in system_parts if part), converted
 
 
@@ -833,21 +837,11 @@ def _format_anthropic_payload(
             prefix_part, learner_part = system_text.split(tier_boundary, 1)
             system_blocks: list[dict[str, Any]] = []
             if prefix_part.strip():
-                system_blocks.append(
-                    {"type": "text", "text": prefix_part, "cache_control": {"type": "ephemeral"}}
-                )
-            system_blocks.append(
-                {
-                    "type": "text",
-                    "text": f"{tier_boundary[2:]}{learner_part}",
-                    "cache_control": {"type": "ephemeral"},
-                }
-            )
+                system_blocks.append({"type": "text", "text": prefix_part, "cache_control": {"type": "ephemeral"}})
+            system_blocks.append({"type": "text", "text": f"{tier_boundary[2:]}{learner_part}", "cache_control": {"type": "ephemeral"}})
             payload["system"] = system_blocks
         else:
-            payload["system"] = [
-                {"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}}
-            ]
+            payload["system"] = [{"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}}]
     if tools:
         payload["tools"] = tools
     if stream:
@@ -876,8 +870,9 @@ def _parse_anthropic_response(
             thinking_blocks.append({"type": "redacted_thinking", **({"data": block["data"]} if isinstance(block.get("data"), str) else {})})
         elif bt == "text":
             text_parts.append(str(block.get("text") or ""))
-        elif bt == "tool_use":
-            tool_calls.append({"id": str(block.get("id") or block.get("name") or ""), "name": str(block.get("name") or ""), "arguments": block.get("input") or {}})
+        elif bt == "tool_use" and (tname := str(block.get("name") or "")):
+            tool_calls.append({"id": str(block.get("id") or ""), "name": tname, "arguments": block.get("input") or {}})
+    tool_calls = deduplicate_tool_call_ids(tool_calls)
     sr = payload.get("stop_reason")
     raw_joined = "".join(text_parts)
     thinking_text = "\n\n".join(
@@ -888,7 +883,7 @@ def _parse_anthropic_response(
     if not thinking_text and extract_inline_think:
         thinking_text = extract_think_blocks_text(raw_joined)
     return _finalize_parsed_response(
-        raw_joined, tool_calls, usage_source=payload,
+        _visible_model_text(raw_joined), tool_calls, usage_source=payload,
         provider_reasoning={"anthropic_blocks": thinking_blocks} if thinking_blocks else None,
         stop_reason="length" if isinstance(sr, str) and _finish_reason_is_truncated(sr) else ("tool_calls" if tool_calls else None),
         reasoning_text=thinking_text or None,

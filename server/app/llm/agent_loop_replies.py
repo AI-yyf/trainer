@@ -130,3 +130,26 @@ def suffix_text_events(missing_text: str, *, direct: bool, safe: bool) -> list[d
     if safe:
         event["safe_to_stream"] = True
     return [event]
+
+
+def clip_before_trainer_image_ref(visible: str) -> str:
+    """Hold back complete or partial ``![...](trainer-image://...)`` refs until final resolution."""
+    scheme = "trainer-image://"
+    if scheme in visible:
+        cut_idx = visible.find(scheme)
+        bang_idx = visible.rfind("![", 0, cut_idx)
+        return visible[: bang_idx if bang_idx >= 0 else cut_idx].rstrip()
+    bang_idx = visible.rfind("![")
+    if bang_idx >= 0:
+        tail = visible[bang_idx:]
+        if ")" not in tail:
+            if "](" in tail:
+                url_part = tail.split("](", 1)[1].lstrip()
+                if not url_part or scheme.startswith(url_part):
+                    return visible[:bang_idx].rstrip()
+            elif len(tail) <= 96:
+                return visible[:bang_idx].rstrip()
+    for prefix_len in range(min(len(visible), len(scheme) - 1), 6, -1):
+        if visible.endswith(scheme[:prefix_len]):
+            return visible[:-prefix_len].rstrip()
+    return visible

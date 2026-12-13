@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...core.models import UserProfile
+from ..agent_loop_replies import clip_before_trainer_image_ref as _clip_before_trainer_image_ref
 from ..agent_tool_context import _build_agent_tool_context_extra
 from ..coaching_recovery import (
     _agentic_resume_thread_text,
@@ -188,18 +189,10 @@ def agent_provider_failure_result(
         service.reset_transport_client()
     service._last_reply_failure.set({**failure, "detail": "", "error": summary})
     return {
-        "content": content,
-        "summary": summary,
-        "next_step": next_step,
+        "content": content, "summary": summary, "next_step": next_step,
         "resume_thread": _agentic_resume_thread_text(summary, next_step, response_language=response_language),
-        "stop_reason": category,
-        "steps": steps,
-        "tool_events": tool_events,
-        "evidence": [],
-        "fell_back": True,
-        "retryable": bool(failure.get("retryable")),
-        "recoverable": True,
-        **attachment_delivery,
+        "stop_reason": category, "steps": steps, "tool_events": tool_events, "evidence": [],
+        "fell_back": True, "retryable": bool(failure.get("retryable")), "recoverable": True, **attachment_delivery,
     }
 
 
@@ -246,20 +239,23 @@ async def _prepare_agentic_turn(
     )
     if not service.has_usable_credential():
         return {
-            "content": service._missing_api_key_reply(response_language),
-            "steps": [],
-            "summary": None,
-            "next_step": None,
-            "stop_reason": "missing_api_key",
-            "tool_events": [],
-            "fell_back": True,
-            **attachment_delivery,
+            "content": service._missing_api_key_reply(response_language), "steps": [], "summary": None,
+            "next_step": None, "stop_reason": "missing_api_key", "tool_events": [], "fell_back": True, **attachment_delivery,
         }
     resolved_profile = profile or UserProfile()
     from ..agent_loop import CoachAgentLoop
     from ..mcp_client import build_coach_mcp_tools
     from ..tools import ToolContext, build_default_tool_registry
 
+    supports_tools_fn = getattr(service, "supports_executable_tools", None)
+    cap_truth = getattr(service, "_capability_truth", None)
+    tools_truth = str(cap_truth.get("tools") or "").strip().lower() if isinstance(cap_truth, dict) else ""
+    tools_supported: bool | None = (
+        False
+        if tools_truth in {"unsupported", "disabled"}
+        or (callable(supports_tools_fn) and not supports_tools_fn() and bool(attachment_delivery.get("attachments_delivered_to_model")))
+        else (True if callable(supports_tools_fn) and supports_tools_fn() else None)
+    )
     history_limit, history_token_budget = service._smart_coaching_history_budget()
     tool_context_extra = _build_agent_tool_context_extra(
         coach_context=coach_context,
@@ -269,6 +265,7 @@ async def _prepare_agentic_turn(
         provider_config=service._config,
         learner_message=message,
         has_prior_turns=bool(history),
+        tools_supported=tools_supported,
     )
     msg_builder = provider_service_attr("build_coaching_messages", _real_build_coaching_messages)
     messages = msg_builder(
@@ -406,6 +403,14 @@ def _resolve_generated_images(content: str, runtime_obj: Any, generated_image_id
     return resolve_generated_images_in_text(content, runtime_obj, generated_image_ids)
 
 
+def _downgrade_plain_attachment_delivery(
+    delivery: dict[str, Any], *, reason: str = "agent_loop_disabled"
+) -> dict[str, Any]:
+    if not delivery.get("attachments_delivered_to_model"):
+        return delivery
+    return {**delivery, "attachments_delivered_to_model": False, "attachments_delivery_path": "not_sent", "attachments_delivery_reason": reason}
+
+
 async def run_coaching_reply_agentic(
     service: Any,
     profile: UserProfile | None,
@@ -441,15 +446,10 @@ async def run_coaching_reply_agentic(
             message, current_file=current_file, coach_context=coach_context, response_language=response_language,
         )
         return {
-            "content": fallback,
-            "steps": [],
-            "summary": fb_s,
-            "next_step": fb_n,
+            "content": fallback, "steps": [], "summary": fb_s, "next_step": fb_n,
             "stop_reason": f"agent_error: {exc.__class__.__name__}",
             "resume_thread": _agentic_resume_thread_text(fb_s, fb_n, response_language=response_language),
-            "tool_events": [],
-            "fell_back": True,
-            **delivery,
+            "tool_events": [], "fell_back": True, **_downgrade_plain_attachment_delivery(delivery),
         }
 
     record_selected_skill_usage(
@@ -487,6 +487,7 @@ async def run_coaching_reply_agentic(
             service._note_hidden_reasoning(getattr(service, "_config", None))
         if not tool_events and (plain := await _try_plain_llm_recovery(service, **plain_kwargs, rejected_stops={"empty_response"})):
             final_text, result.stop_reason, result.summary, result.next_step, result.resume_thread = plain, "completed", None, None, None
+            delivery = _downgrade_plain_attachment_delivery(delivery)
         if not final_text.strip():
             final_text = service._visible_empty_reply_guidance(
                 profile=resolved_profile, message=message, current_file=current_file,
@@ -499,7 +500,7 @@ async def run_coaching_reply_agentic(
         service, **plain_kwargs, rejected_stops={"empty_response", "max_steps", "no_progress"}
     )):
         final_text, result.stop_reason, result.summary, result.next_step, result.resume_thread = plain, "completed", None, None, None
-        recovered_stop_reason, fell_back = rec_grounded, True
+        recovered_stop_reason, fell_back, delivery = rec_grounded, True, _downgrade_plain_attachment_delivery(delivery)
     if str(result.stop_reason or "").strip() == "timeout":
         if isinstance(tr := _build_timeout_recovery_override(
             message, current_file=current_file, coach_context=coach_context, response_language=response_language
@@ -521,6 +522,7 @@ async def run_coaching_reply_agentic(
                 final_text, result.stop_reason, result.summary, result.next_step, result.resume_thread, fell_back = (
                     plain, "completed", None, None, None, True
                 )
+                delivery = _downgrade_plain_attachment_delivery(delivery, reason="tools_not_available")
         if str(result.stop_reason or "").strip() == "provider_error":
             pr = _build_provider_error_recovery_override(
                 message, current_file=current_file, coach_context=coach_context,
@@ -539,7 +541,7 @@ async def run_coaching_reply_agentic(
         if plain := await _try_plain_llm_recovery(
             service, **plain_kwargs, rejected_stops={"empty_response"}, swallow_errors=True
         ):
-            final_text, result.stop_reason = plain, "completed"
+            final_text, result.stop_reason, delivery = plain, "completed", _downgrade_plain_attachment_delivery(delivery)
     if not final_text.strip():
         final_text = service._visible_empty_reply_guidance(
             profile=resolved_profile, message=message, current_file=current_file,
@@ -800,11 +802,7 @@ async def run_coaching_reply_agentic_stream(
         def safe_direct_reply_prefix() -> str:
             if not native_stream_available or (isinstance(coach_context, dict) and bool(coach_context.get("exercise_prompt"))):
                 return ""
-            visible = guardable(buffered_text)
-            if "trainer-image://" in visible:
-                cut_idx = visible.find("trainer-image://")
-                bang_idx = visible.rfind("![", 0, cut_idx)
-                visible = visible[: bang_idx if bang_idx >= 0 else cut_idx].rstrip()
+            visible = _clip_before_trainer_image_ref(guardable(buffered_text))
             if not visible or len(visible) <= holdback_chars:
                 return ""
             available = visible if holdback_chars <= 0 else visible[:-holdback_chars]
@@ -845,7 +843,7 @@ async def run_coaching_reply_agentic_stream(
             if event_type == "text":
                 buffered_text += str(event.get("delta") or "")
                 if event.get("safe_to_stream") is True:
-                    visible = guardable(buffered_text)
+                    visible = _clip_before_trainer_image_ref(guardable(buffered_text))
                     if visible and visible.startswith(streamed_visible_text):
                         if safe_delta := visible[len(streamed_visible_text) :]:
                             streamed_visible_text = visible
@@ -889,7 +887,7 @@ async def run_coaching_reply_agentic_stream(
                                 **({"latest_token_usage": plain_usage} if isinstance(plain_usage, dict) else {}),
                                 **({"reasoning_text": plain_reasoning["text"]} if isinstance(plain_reasoning, dict) and plain_reasoning.get("text") else {}),
                                 **({"reasoning_duration_ms": plain_reasoning["duration_ms"]} if isinstance(plain_reasoning, dict) and isinstance(plain_reasoning.get("duration_ms"), int) else {}),
-                                **delivery,
+                                **_downgrade_plain_attachment_delivery(delivery, reason="tools_not_available"),
                             }
                             return
                     if pending_tool_error is not None:
@@ -959,21 +957,17 @@ async def run_coaching_reply_agentic_stream(
                     **({"latest_token_usage": latest_token_usage} if latest_token_usage is not None else {}),
                 }
             elif event_type == "error":
-                event = {
-                    **event,
-                    "recoverable": event.get("recoverable", True),
-                    "terminal": event.get("terminal", False),
-                    "degraded": event.get("degraded", True),
-                }
+                raw_error_detail = event.get("detail")
+                event = {**event, "recoverable": event.get("recoverable", True), "terminal": event.get("terminal", False), "degraded": event.get("degraded", True)}
                 if (tf := agent_provider_failure_result(
                     service, prepared.provider_obj, response_language=response_language,
                     attachment_delivery=delivery, steps=[], tool_events=tool_events,
                 )) is not None:
-                    event = {
-                        "type": "error", "detail": tf["content"], "category": tf["stop_reason"],
-                        "retryable": tf["retryable"], "recoverable": True, "terminal": False, "degraded": True,
-                    }
-                if not tool_events and not streamed_visible_text and _looks_like_tools_unsupported_error(event.get("detail")):
+                    event = {"type": "error", "detail": tf["content"], "category": tf["stop_reason"], "retryable": tf["retryable"], "recoverable": True, "terminal": False, "degraded": True}
+                if not tool_events and not streamed_visible_text and (
+                    _looks_like_tools_unsupported_error(raw_error_detail)
+                    or _looks_like_tools_unsupported_error(event.get("detail"))
+                ):
                     pending_tool_error = dict(event)
                     continue
             yield event
