@@ -8,6 +8,7 @@ import { useProviderConnection } from "../../app/useProviderConnectionController
 import { isBrowserSidePanelSurface, postMessage as postWebviewMessage } from "../../lib/vscode";
 import { useSettingsSectionSwap } from "../../lib/settingsSectionSwap";
 import { BrowserExtensionWizardCard, browserWizardPromoCopy } from "./BrowserExtensionWizardCard";
+import { browserSyncStatusCopy, useBrowserCompanionStatus } from "./useBrowserCompanionStatus";
 import { SettingsDetail, SettingsIndex } from "./SettingsLayout";
 import { SystemState } from "../common/WorkbenchStateBlocks";
 import {
@@ -248,54 +249,43 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
   const [indexBrowserWizardOpen, setIndexBrowserWizardOpen] = useState(false);
   const indexBrowserWizardId = useId();
   const browserPromo = browserWizardPromoCopy(language);
+  const browserCompanionStatus = useBrowserCompanionStatus();
+  const browserSyncCopy = browserSyncStatusCopy(language);
 
   const handleInstallBrowserCapture = () =>
-    postWebviewMessage({
-      type: "command/execute",
-      payload: { commandId: trainerCommands.installBrowserCapture },
-    });
+    postWebviewMessage({ type: "command/execute", payload: { commandId: trainerCommands.installBrowserCapture } });
 
   return (
     <section className={classes} aria-labelledby="coach-settings-view-title" ref={settingsRootRef}>
-      <span id="coach-settings-view-title" hidden>
-        {copy.title}
-      </span>
-
+      <span id="coach-settings-view-title" hidden>{copy.title}</span>
       {settingsIndexOpen && backendRecovery ? availabilityState : null}
       {settingsIndexOpen ? (
         <>
-          <SettingsIndex
-            title={copy.title}
-            items={settingsIndexItems}
-            onSelect={openSettingsCategorySection}
-          />
+          <SettingsIndex title={copy.title} items={settingsIndexItems} onSelect={openSettingsCategorySection} />
           {!isBrowserSidePanelSurface() ? (
             <section className="settings-browser-companion" data-testid="settings-index-browser-companion">
               <div className="settings-browser-companion__head">
                 <div className="settings-browser-companion__meta">
-                  <span className="settings-browser-companion__badge">{browserPromo.badge}</span>
+                  <span className={`settings-browser-companion__badge${browserCompanionStatus.paired ? " is-connected" : ""}`}>
+                    {browserCompanionStatus.paired ? `● ${browserSyncCopy.connectedAutoSync}` : browserPromo.badge}
+                  </span>
                   <strong>{browserPromo.title}</strong>
-                  <span>{browserPromo.subtitle}</span>
+                  <span>{browserCompanionStatus.paired && browserCompanionStatus.version ? `v${browserCompanionStatus.version} · ${browserPromo.subtitle}` : browserPromo.subtitle}</span>
                 </div>
                 <button
                   type="button"
-                  className="button button--accent"
+                  className={browserCompanionStatus.paired ? "button button--ghost button--compact" : "button button--accent"}
                   data-testid="settings-index-browser-wizard-toggle"
                   aria-expanded={indexBrowserWizardOpen}
                   aria-controls={indexBrowserWizardOpen ? indexBrowserWizardId : undefined}
                   onClick={() => setIndexBrowserWizardOpen((prev) => !prev)}
                 >
-                  {indexBrowserWizardOpen ? browserPromo.close : browserPromo.action}
+                  {indexBrowserWizardOpen ? browserPromo.close : browserCompanionStatus.paired ? browserSyncCopy.manage : browserPromo.action}
                 </button>
               </div>
               {indexBrowserWizardOpen ? (
                 <div className="settings-browser-companion__body" id={indexBrowserWizardId}>
-                  <BrowserExtensionWizardCard
-                    language={language}
-                    compact
-                    hideBrowsersLine
-                    onInstallBrowserCapture={handleInstallBrowserCapture}
-                  />
+                  <BrowserExtensionWizardCard language={language} compact hideBrowsersLine onInstallBrowserCapture={handleInstallBrowserCapture} />
                 </div>
               ) : null}
             </section>

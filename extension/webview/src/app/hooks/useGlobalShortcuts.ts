@@ -5,6 +5,22 @@ interface GlobalShortcutsOptions {
   onToggleLearningDrawer: () => void;
   onToggleHistoryDrawer: () => void;
   onToggleContextMenu: () => void;
+  canToggleContextMenu?: boolean;
+}
+
+function isEditingNonComposerField(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  if (target.id === "coach-composer") {
+    return false;
+  }
+  return (
+    target.tagName === "INPUT" ||
+    target.tagName === "TEXTAREA" ||
+    target.tagName === "SELECT" ||
+    target.isContentEditable
+  );
 }
 
 /**
@@ -17,6 +33,7 @@ export function useGlobalShortcuts({
   onToggleLearningDrawer,
   onToggleHistoryDrawer,
   onToggleContextMenu,
+  canToggleContextMenu = true,
 }: GlobalShortcutsOptions): void {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -43,7 +60,7 @@ export function useGlobalShortcuts({
         onToggleHistoryDrawer();
         return;
       }
-      if (!event.shiftKey && event.key === "/") {
+      if (!event.shiftKey && event.key === "/" && canToggleContextMenu && !isEditingNonComposerField(event.target)) {
         event.preventDefault();
         onToggleContextMenu();
       }
@@ -53,6 +70,7 @@ export function useGlobalShortcuts({
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [
+    canToggleContextMenu,
     onFocusComposer,
     onToggleLearningDrawer,
     onToggleHistoryDrawer,

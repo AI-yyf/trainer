@@ -9,9 +9,6 @@ import { useLearningDrawerSections } from "../components/learning/useLearningDra
 import { SystemState, WorkbenchSurfaceButton } from "../components/common/WorkbenchStateBlocks";
 
 import { trainerCommands } from "../../../../shared/src/commands";
-import {
-  sanitizeErrorSurfaceText
-} from "../../../../shared/src/errorSurfaceSanitizer";
 import { isOperationReliabilityInFlight } from "../../../../shared/src/operationReliabilityGovernance";
 import {
   resolveTrainerSkillText,
@@ -37,10 +34,7 @@ import {
 } from "../lib/i18n/appUiCopy";
 import { I18nProvider } from "../lib/i18n/context";
 import { composerAddCopy } from "../lib/i18n/segments/coachInlineText";
-import {
-  operationStatusMessageText,
-  recoverableFailureMessage,
-} from "../lib/operationMessageGovernance";
+import { recoverableFailureMessage } from "../lib/operationMessageGovernance";
 import {
   coachConversationMarkdown,
   runBrowserPreviewChatExport,
@@ -59,6 +53,7 @@ import {
   requestCollapseToSidebar
 } from "../lib/vscode";
 import { AppShell, UtilityOverlay } from "./AppShell";
+import { GlobalOperationBanner } from "./GlobalOperationBanner";
 import { templateCopy } from "../lib/i18n/appUiCopy";
 import { WorkbenchSurfaces } from "./WorkbenchSurfaces";
 import { ProviderConnectionContext } from "./useProviderConnectionController";
@@ -590,7 +585,12 @@ export function App() {
   );
 
   useGlobalShortcuts({
-    onFocusComposer: focusComposerInput,
+    onFocusComposer: () => {
+      closeLearningDrawer();
+      setOpenMenu(undefined);
+      if (!showComposerShell) { setActiveView("coach"); requestCoachComposerFocus(); }
+      else focusComposerInput();
+    },
     onToggleLearningDrawer: () => {
       setOpenMenu(undefined);
       if (layout.learningDrawerOpen) closeLearningDrawer();
@@ -598,6 +598,7 @@ export function App() {
     },
     onToggleHistoryDrawer: () => { closeLearningDrawer(); toggleComposerHistoryMenu(); },
     onToggleContextMenu: () => setOpenMenu(openMenu === "context" ? undefined : "context"),
+    canToggleContextMenu: showComposerShell && !isBrowserSidePanelSurface(),
   });
 
   const historyDrawerProps = {
@@ -742,27 +743,28 @@ export function App() {
         <CoachHistoryDrawer {...historyDrawerProps} />
       </UtilityOverlay>
 
-      {operationMessage && operationMessageVisible
-        && operationMessageSurface !== "training"
-        && operationMessageSurface !== "plan"
-        && !(operationMessageSurface === "global" && operationMessage.tone === "success" && activeView !== "coach" && activeView !== "settings") ? (
-        <div className="template-global-state">
-          <SystemState kind={operationMessage.tone === "error" ? "recoverable-error" : operationMessage.tone === "success" ? "success" : "information"}
-            title={sanitizeErrorSurfaceText(operationStatusMessageText(operationMessage, layout.composerLanguage), layout.composerLanguage)}>
-            {operationMessage.openInVsCode ? (
-              <button
-                type="button"
-                className="button button--ghost button--compact"
-                data-testid="operation-open-in-vscode"
-                onClick={() => postMessage({ type: "ui/openInVsCode", payload: { target: operationMessage.openInVsCode } })}
-              >
-                {appUiCopy(layout.composerLanguage, "在 VS Code 中继续")}
-              </button>
-            ) : null}
-            {operationMessage.tone === "error" ? <button type="button" className="template-back" aria-label={appUiCopy(layout.composerLanguage, "关闭提示")} onClick={dismissOperationMessage}>×</button> : null}
-          </SystemState>
-        </div>
-      ) : null}
+      <GlobalOperationBanner
+        language={layout.composerLanguage}
+        activeView={activeView}
+        isStreaming={streaming.isStreaming}
+        hasDraft={Boolean(draft.trim())}
+        streamError={streaming.streamError}
+        providerConfigured={Boolean(data.providerConfig.configured)}
+        canRetry={Boolean(rt.streamResumeDraftRef.current.trim() || data.conversation.some((m) => m.role === "user" && m.body.trim()))}
+        operationMessage={operationMessage}
+        operationMessageVisible={operationMessageVisible}
+        operationMessageSurface={operationMessageSurface}
+        onDismiss={dismissOperationMessage}
+        onRetryStream={() => {
+          const text = rt.streamResumeDraftRef.current.trim() || [...data.conversation].reverse().find((m) => m.role === "user" && m.body.trim())?.body.trim() || "";
+          if (!text) return;
+          dismissOperationMessage();
+          setActiveView("coach");
+          void handleSubmit(undefined, { text });
+        }}
+        onSwitchModel={() => { dismissOperationMessage(); closeLearningDrawer(); setActiveView("coach"); setOpenMenu("model"); }}
+        onOpenConnectionSettings={() => { dismissOperationMessage(); closeLearningDrawer(); rt.openProviderSetup(); }}
+      />
 
       {/* One positioned body under the header: the conversation and the
           composer share it, so the learning modal can cover both. */}

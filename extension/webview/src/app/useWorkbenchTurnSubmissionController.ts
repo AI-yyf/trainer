@@ -241,14 +241,14 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
       });
     }
     const inSidePanel = isBrowserSidePanelSurface();
-    const selectionRequested = Boolean(data.liveContext.selectionRange) && /选区|选中内容|这段代码|\bselection\b|highlighted/i.test(text);
+    const activeSelectionAttached = !inSidePanel && layout.includeCurrentFile && layout.includeSelection && Boolean(data.liveContext.selectionRange);
     const resolvedIncludeCurrentFile =
       includeCurrentFile ??
       (!inSidePanel &&
         layout.includeCurrentFile &&
         (shouldAttachCurrentFile(text, intent) ||
           /@current-file\b/i.test(text) ||
-          (layout.includeSelection && selectionRequested)));
+          activeSelectionAttached));
     const effectiveStream = stream;
     // In the browser side panel, a staged selection is attached to this one
     // message, and the page rides along only while the learner has it on.
@@ -269,7 +269,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
         ? (includeCurrentFile ?? includePageEnabled)
         : (resolvedIncludeCurrentFile || includePageEnabled),
       includeSelection:
-        (resolvedIncludeCurrentFile && layout.includeSelection && selectionRequested) ||
+        (resolvedIncludeCurrentFile && activeSelectionAttached) ||
         Boolean(stagedSelection),
       includeDiagnostics: includeDiagnostics ?? layout.includeDiagnostics,
       includeRelatedFiles: layout.includeRelatedFiles &&

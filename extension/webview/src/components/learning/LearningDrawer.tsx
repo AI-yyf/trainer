@@ -3,6 +3,7 @@ import { useEffect,useRef } from "react";
 
 import { MAX_CAPABILITY_LEVEL,type LearningProgressAchievement } from "../../lib/learningSummary";
 import type { ComposerLanguage,LearningSection } from "../../lib/types";
+import { LearningDrawerJumpNav, learningDrawerAssistCopy } from "./LearningDrawerNavAndPreview";
 
 const COPY: Record<ComposerLanguage, {
   title: string;
@@ -194,38 +195,16 @@ function format(template: string, value: number): string {
   return template.replace("{n}", String(value));
 }
 
-/**
- * The single learning surface. It is deliberately not a tab set: three
- * compact sections share one scroll, and each section owns at most one action.
- * The requested section only decides where the drawer starts.
- */
-export function LearningDrawer({
-  language,
-  section,
-  onSectionChange,
-  onAdjustInChat,
-  goal,
-  practice,
-  progress,
-}: LearningDrawerProps) {
+/** Three compact sections in one scroll; requested section picks the initial scroll target. */
+export function LearningDrawer({ language, section, onSectionChange, onAdjustInChat, goal, practice, progress }: LearningDrawerProps) {
   const copy = COPY[language];
-  const sectionRefs = useRef<Record<LearningSection, HTMLElement | null>>({
-    goal: null,
-    practice: null,
-    progress: null,
-  });
-
-  useEffect(() => {
-    const target = sectionRefs.current[section];
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    target?.scrollIntoView?.({
-      block: "start",
-      behavior: reducedMotion ? "auto" : "smooth",
-    });
-  }, [section]);
+  const assist = learningDrawerAssistCopy(language);
+  const sectionRefs = useRef<Record<LearningSection, HTMLElement | null>>({ goal: null, practice: null, progress: null });
+  const scrollToSection = (targetKey: LearningSection) => {
+    const reduced = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    sectionRefs.current[targetKey]?.scrollIntoView?.({ block: "start", behavior: reduced ? "auto" : "smooth" });
+  };
+  useEffect(() => { scrollToSection(section); }, [section]);
 
   const sectionProps = (key: LearningSection) => ({
     id: `learning-drawer-${key}`,
@@ -237,11 +216,18 @@ export function LearningDrawer({
     <div className="learning-drawer" data-template="LearningDrawer">
       <header className="learning-drawer__header">
         <h2>{copy.title}</h2>
+        <LearningDrawerJumpNav
+          language={language}
+          activeSection={section}
+          dueCount={practice?.dueCount ?? 0}
+          onJump={(next) => { onSectionChange?.(next); scrollToSection(next); }}
+        />
       </header>
 
       <section className="learning-drawer__card learning-drawer__card--goal" {...sectionProps("goal")}>
         <header className="learning-drawer__card-header">
-          <h3 className="learning-drawer__card-title">{copy.goal}</h3>
+          <h3 className="learning-drawer__card-title" title={assist.goalCaption}>{copy.goal}</h3>
+          <span className="learning-drawer__card-caption">{assist.goalCaption}</span>
         </header>
         <div className="learning-drawer__card-body">
           {goal?.notice}
@@ -267,10 +253,12 @@ export function LearningDrawer({
 
       <section className="learning-drawer__card learning-drawer__card--practice" {...sectionProps("practice")}>
         <header className="learning-drawer__card-header">
-          <h3 className="learning-drawer__card-title">{copy.practice}</h3>
+          <h3 className="learning-drawer__card-title" title={assist.practiceCaption}>{copy.practice}</h3>
           {practice?.dueCount ? (
             <span className="learning-drawer__card-metric">{format(copy.due, practice.dueCount)}</span>
-          ) : null}
+          ) : (
+            <span className="learning-drawer__card-caption">{assist.practiceCaption}</span>
+          )}
         </header>
         <div className="learning-drawer__card-body">
           {practice?.notice}
@@ -296,10 +284,12 @@ export function LearningDrawer({
 
       <section className="learning-drawer__card learning-drawer__card--progress" {...sectionProps("progress")}>
         <header className="learning-drawer__card-header">
-          <h3 className="learning-drawer__card-title">{copy.progress}</h3>
+          <h3 className="learning-drawer__card-title" title={assist.progressCaption}>{copy.progress}</h3>
           {progress?.evidenceCount ? (
             <span className="learning-drawer__card-metric">{format(copy.totalChecks, progress.evidenceCount)}</span>
-          ) : null}
+          ) : (
+            <span className="learning-drawer__card-caption">{assist.progressCaption}</span>
+          )}
         </header>
         <div className="learning-drawer__card-body">
         {progress?.rows.length ? (

@@ -423,7 +423,7 @@ export function useWorkspaceAdmissionFlow({
       draftModel={providerDraft.model}
       hasStoredApiKey={providerConfig.apiKeyConfigured}
       onDraftChange={(patch) => setProviderDraft((draft: ProviderDraft) => ({ ...draft, ...patch }))}
-      onListModels={onboardingListModels}
+      onListModels={isBrowserSidePanelSurface() ? undefined : onboardingListModels}
       onChooseWorkspaceRoot={() =>
         runWorkspaceAdmissionCommand(trainerCommands.chooseTrainerWorkspaceRoot)
       }

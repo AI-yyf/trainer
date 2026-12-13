@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { BrowserExtensionWizardCard, browserWizardPromoCopy } from "../BrowserExtensionWizardCard";
+import { browserSyncStatusCopy, useBrowserCompanionStatus } from "../useBrowserCompanionStatus";
 import {
   ChoiceList,
   SimpleInfoRow,
@@ -135,6 +136,9 @@ export function PreferencesSettingsSection({
   const [browserWizardOpen, setBrowserWizardOpen] = useState(false);
   const browserWizardPanelId = useId();
   const browserPromo = browserWizardPromoCopy(language);
+  const inSidePanel = isBrowserSidePanelSurface();
+  const browserCompanionStatus = useBrowserCompanionStatus();
+  const browserSyncCopy = browserSyncStatusCopy(language);
   return (
     <>
           <span id="settings-section-preferences-title" hidden>
@@ -179,6 +183,7 @@ export function PreferencesSettingsSection({
                     onChange={onThemePreferenceChange}
                   />
                 </div>
+                {!inSidePanel ? (
                 <div className="settings-row">
                   <span className="eyebrow">{surfaceAlignmentCopy.label}</span>
                   <ChoiceList
@@ -191,15 +196,20 @@ export function PreferencesSettingsSection({
                     onChange={onLearningSurfaceAlignmentChange}
                   />
                 </div>
+                ) : null}
               </div>
             </div>
 
-            {!isBrowserSidePanelSurface() ? (
+            {!inSidePanel ? (
             <div className="settings-subsection" data-settings-subsection="browser-capture">
               <div className="settings-browser-disclosure__head">
                 <div className="settings-browser-disclosure__meta">
                   <span className="eyebrow settings-subsection__title">{browserCaptureCopy.title}</span>
-                  <span className="settings-browser-disclosure__summary">{browserPromo.subtitle}</span>
+                  <span className="settings-browser-disclosure__summary">
+                    {browserCompanionStatus.paired
+                      ? `● ${browserSyncCopy.connectedAutoSync}${browserCompanionStatus.version ? ` · v${browserCompanionStatus.version}` : ""}`
+                      : browserPromo.subtitle}
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -209,7 +219,7 @@ export function PreferencesSettingsSection({
                   aria-controls={browserWizardPanelId}
                   onClick={() => setBrowserWizardOpen((prev) => !prev)}
                 >
-                  {browserWizardOpen ? browserPromo.close : browserPromo.action}
+                  {browserWizardOpen ? browserPromo.close : browserCompanionStatus.paired ? browserSyncCopy.manage : browserPromo.action}
                 </button>
               </div>
               <div

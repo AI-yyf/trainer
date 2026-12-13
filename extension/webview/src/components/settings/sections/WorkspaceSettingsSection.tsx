@@ -5,7 +5,8 @@ import {
 import { trainerCommands } from "../../../../../../shared/src/commands";
 import { resolveCopy as resolveWorkbenchCopy } from "../../../lib/i18n/copy";
 import { REMOTE_SUPPORT_COPY,remoteSupportStateView } from "../../../lib/i18n/segments/remoteSupportCopy";
-import { postMessage as postWebviewMessage } from "../../../lib/vscode";
+import { isBrowserSidePanelSurface, postMessage as postWebviewMessage } from "../../../lib/vscode";
+import { browserSyncStatusCopy } from "../useBrowserCompanionStatus";
 import { useWorkbenchState } from "../../../app/useWorkbenchState";
 import { WorkspaceAuthoritySummary } from "../../coach/parts/WorkspaceAuthoritySummary";
 import { ActionButton } from "../../common/ActionButton";
@@ -60,7 +61,47 @@ export function WorkspaceSettingsSection({ controller }: WorkspaceSettingsSectio
     managedDataUnderRoot,
     addedProjectRows,
   } = controller;
+  const workspaceName = useWorkbenchState((state) => state.data.workspaceName);
   const capabilitySummary = useWorkbenchState((state) => state.data.memory.sandboxState?.capabilitySummary);
+  if (isBrowserSidePanelSurface()) {
+    const sidePanelCopy = browserSyncStatusCopy(language);
+    return (
+      <>
+        <header className="settings-section-head">
+          <span id="settings-section-workspace-title" className="eyebrow">
+            {resolveWorkbenchCopy(language).workspaceRootControl}
+          </span>
+        </header>
+        <div className="settings-sheet__minor-body">
+          <section className="settings-sheet__workspace-card" data-testid="sidepanel-workspace-settings">
+            <div className="settings-sheet__authority-block-head">
+              <span className="eyebrow">{sidePanelCopy.sidePanelWorkspaceTitle}</span>
+            </div>
+            {workspaceName ? (
+              <div className="settings-sheet__summary-grid">
+                <SummaryCard label={copy.currentWorkspace} value={workspaceName} />
+              </div>
+            ) : null}
+            <p className="settings-sheet__note settings-sheet__note--compact">
+              {sidePanelCopy.sidePanelWorkspaceHint}
+            </p>
+            <div className="settings-actions settings-actions--compact">
+              <button
+                type="button"
+                className="button button--accent"
+                data-testid="sidepanel-workspace-open-vscode"
+                onClick={() =>
+                  postWebviewMessage({ type: "ui/openInVsCode", payload: { target: "settings" } })
+                }
+              >
+                {sidePanelCopy.openSettingsInVsCode}
+              </button>
+            </div>
+          </section>
+        </div>
+      </>
+    );
+  }
   const skillRuntime =
     capabilitySummary && typeof capabilitySummary.skill_runtime_status === "object"
       ? (capabilitySummary.skill_runtime_status as Record<string, unknown>)
