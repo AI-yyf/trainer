@@ -67,7 +67,15 @@ export function describeRemoteImageHost(src: string): string {
   try {
     return new URL(src).host;
   } catch {
-    return "";
+    const base = typeof document !== "undefined" ? document.baseURI : "";
+    if (!base) {
+      return "";
+    }
+    try {
+      return new URL(src, base).host;
+    } catch {
+      return "";
+    }
   }
 }
 
@@ -161,6 +169,19 @@ export function activateRemoteImage(placeholder: Element): HTMLImageElement | nu
     if (value) {
       image.setAttribute(dimension, value);
     }
+  }
+  const onError = () => {
+    const fallback = owner.createElement("span");
+    fallback.setAttribute("class", "trainer-remote-image trainer-remote-image--error");
+    fallback.setAttribute("role", "status");
+    const language = languageResolver();
+    const host = describeRemoteImageHost(src);
+    const label = messageRichContentCopy(language, "图片加载失败");
+    fallback.textContent = host ? `${label} (${host})` : label;
+    image.replaceWith(fallback);
+  };
+  if (typeof image.addEventListener === "function") {
+    image.addEventListener("error", onError, { once: true });
   }
   placeholder.replaceWith(image);
   return image;

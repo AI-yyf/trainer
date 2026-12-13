@@ -42,6 +42,7 @@ import {
 export { buildTrainingLaneRequest };
 import { continueInVsCodeTarget } from "./continueInVsCode";
 import { registerWorkbenchHostTransport, type WorkbenchHostTransport } from "./hostTransport";
+import { sanitizeImageAttachments } from "./imageAttachments";
 import {
   coachConversationMarkdown,
   exportChatStatusText,
@@ -1298,7 +1299,10 @@ export function createChromeSidePanelTransport(
       emitPageContext();
     }
 
-    const body = buildStreamRequestBody(request, messageId, pageContext as Record<string, unknown> | undefined);
+    const cleanRequest = request.attachments?.length
+      ? { ...request, attachments: sanitizeImageAttachments(request.attachments) }
+      : request;
+    const body = buildStreamRequestBody(cleanRequest, messageId, pageContext as Record<string, unknown> | undefined);
 
     try {
       const response = await fetchSidecarRaw(auth, "/browser/chat/message/stream", {

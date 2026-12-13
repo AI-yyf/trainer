@@ -358,53 +358,46 @@ export function resourceComposerIntentWire(
   };
 }
 
+const IMAGE_MIME_ALIASES: Record<string, string> = { 'image/jpg': 'image/jpeg', 'image/pjpeg': 'image/jpeg', 'image/x-png': 'image/png', 'image/x-webp': 'image/webp' };
+const DATA_URL_B64_RE = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i;
+
+function normalizeImageMimeAndBase64(rawMime: string | undefined, rawBase64: string | undefined): { mimeType: string; dataBase64?: string } {
+  let mime = (rawMime ?? '').trim().toLowerCase().split(';')[0]?.trim() || 'image/png';
+  let dataBase64 = typeof rawBase64 === 'string' ? rawBase64.trim() : undefined;
+  const match = dataBase64 ? DATA_URL_B64_RE.exec(dataBase64) : null;
+  if (match) { mime = match[1].toLowerCase(); dataBase64 = match[2].replace(/\s+/g, ''); }
+  else if (dataBase64) { dataBase64 = dataBase64.replace(/\s+/g, ''); }
+  return { mimeType: IMAGE_MIME_ALIASES[mime] ?? mime, dataBase64: dataBase64 || undefined };
+}
+
 function extractAttachmentsPayload(value: unknown): MessageAttachmentPayload[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
+  if (!Array.isArray(value)) return undefined;
   const normalized: MessageAttachmentPayload[] = [];
   for (const item of value) {
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-    const record = item as Record<string, unknown>;
-    const id = typeof record.id === 'string' ? record.id : undefined;
-    const kindRaw = typeof record.kind === 'string' ? record.kind : 'image';
-    const kind = kindRaw === 'file' ? 'file' : 'image';
-    const mimeType = typeof record.mimeType === 'string' ? record.mimeType : 'image/png';
-    if (!id) {
-      continue;
-    }
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const id = typeof r.id === 'string' ? r.id : undefined;
+    if (!id) continue;
+    const kind = r.kind === 'file' ? 'file' : 'image';
+    const rawMime = typeof r.mimeType === 'string' ? r.mimeType : typeof r.mime_type === 'string' ? r.mime_type : undefined;
+    const rawB64 = typeof r.dataBase64 === 'string' ? r.dataBase64 : typeof r.data_base64 === 'string' ? r.data_base64 : undefined;
+    const { mimeType, dataBase64 } = kind === 'image' ? normalizeImageMimeAndBase64(rawMime, rawB64) : { mimeType: rawMime ?? 'application/octet-stream', dataBase64: rawB64 };
     normalized.push({
-      id,
-      kind,
-      mimeType,
-      dataBase64: typeof record.dataBase64 === 'string' ? record.dataBase64 : undefined,
-      sourcePath: typeof record.sourcePath === 'string' ? record.sourcePath : undefined,
-      name: typeof record.name === 'string' ? record.name : undefined,
-      caption: typeof record.caption === 'string' ? record.caption : undefined,
-      byteSize: typeof record.byteSize === 'number' ? record.byteSize : undefined,
+      id, kind, mimeType, dataBase64,
+      sourcePath: typeof r.sourcePath === 'string' ? r.sourcePath : typeof r.source_path === 'string' ? r.source_path : undefined,
+      name: typeof r.name === 'string' ? r.name : undefined, caption: typeof r.caption === 'string' ? r.caption : undefined,
+      byteSize: typeof r.byteSize === 'number' ? r.byteSize : typeof r.byte_size === 'number' ? r.byte_size : undefined,
     });
   }
   return normalized.length > 0 ? normalized : undefined;
 }
 
-export function normalizeAttachments(
-  attachments: MessageAttachmentPayload[] | undefined,
-): Array<Record<string, unknown>> | undefined {
-  if (!attachments || attachments.length === 0) {
-    return undefined;
-  }
-  return attachments.map((attachment) => ({
-    id: attachment.id,
-    kind: attachment.kind,
-    mimeType: attachment.mimeType,
-    dataBase64: attachment.dataBase64,
-    sourcePath: attachment.sourcePath,
-    name: attachment.name,
-    caption: attachment.caption,
-    byteSize: attachment.byteSize,
-  }));
+export function normalizeAttachments(attachments: MessageAttachmentPayload[] | undefined): Array<Record<string, unknown>> | undefined {
+  if (!attachments || attachments.length === 0) return undefined;
+  return attachments.map((a) => {
+    const clean = a.kind === 'image' ? normalizeImageMimeAndBase64(a.mimeType, a.dataBase64) : { mimeType: a.mimeType, dataBase64: a.dataBase64 };
+    return { id: a.id, kind: a.kind, mimeType: clean.mimeType, dataBase64: clean.dataBase64, sourcePath: a.sourcePath, name: a.name, caption: a.caption, byteSize: a.byteSize };
+  });
 }
 
 /** The branch a side question is asked on, when the message carries one. */

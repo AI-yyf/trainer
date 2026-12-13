@@ -27,6 +27,7 @@ import {
   resolveTrainerSkillText
 } from "../../../../shared/src/skillCatalog";
 import { appendDockAnchor,composerDockDraftScope,resolveDockContextAnchor } from "../lib/composerDock";
+import { buildOptimisticImagePreviews, sanitizeImageAttachments } from "../lib/imageAttachments";
 import {
   appUiCopy
 } from "../lib/i18n/appUiCopy";
@@ -292,7 +293,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
       planComposerMode:
         turnActiveView === "plan" ? planComposerMode ?? resolvedPlanComposerMode : undefined,
       planRuntimeRecovery: recoveredResume,
-      attachments: attachments?.length ? attachments : undefined,
+      attachments: sanitizeImageAttachments(attachments),
       // The staged reference is consumed below, before this request is read
       // back by the side panel transport, so it travels with the request.
       ...(branchDraft
@@ -308,8 +309,9 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
           }
         : {}),
       useAgentLoop:
-        (resolvedResourceComposerIntent?.mode === "analyze" && !resourcePreparation) ||
-        providerToolsExplicitlyUnsupported
+        !(attachments?.some((item) => item.kind === "image")) &&
+        ((resolvedResourceComposerIntent?.mode === "analyze" && !resourcePreparation) ||
+          providerToolsExplicitlyUnsupported)
           ? false
           : requiresVerifiedAgentTools
             ? true
@@ -322,25 +324,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     // copy lands at the same list position when the snapshot merges.
     // Every reply belongs to the one conversation: the surface only decides
     // where the learner reads it.
-    appendOptimisticTurn(
-      text,
-      "coach",
-      (attachments ?? [])
-        .filter(
-          (item) =>
-            item.kind === "image" &&
-            typeof item.dataBase64 === "string" &&
-            item.dataBase64.trim().length > 0 &&
-            /^image\/(?:png|jpeg|jpg|webp|gif)$/i.test(item.mimeType),
-        )
-        .slice(0, 4)
-        .map((item) => ({
-          id: item.id,
-          ...(item.name ? { name: item.name } : {}),
-          mimeType: item.mimeType,
-          dataUrl: `data:${item.mimeType};base64,${item.dataBase64}`,
-        })),
-    );
+    appendOptimisticTurn(text, "coach", buildOptimisticImagePreviews(payload.attachments));
     useWorkbenchState.getState().beginOptimisticStream();
     if (stagedSelection) {
       // One question, one attachment: the reference is consumed by this turn.
@@ -872,7 +856,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         text: normalizedDraft, intent: submissionAnalysis.intent, activeView,
         goalMode: goalMode || goalDraftPending,
       });
-    if (canCaptureGoalBeforeWorkspaceSetup && normalizedDraft && !unboundConversation) {
+    if (canCaptureGoalBeforeWorkspaceSetup && (normalizedDraft || hasImageAttachments) && !unboundConversation) {
       openWorkspaceAdmission();
       setOperationMessage({
         tone: "info",
@@ -881,7 +865,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       return;
     }
 
-    if (canChatBeforeProjectAdmission && normalizedDraft && !unboundConversation) {
+    if (canChatBeforeProjectAdmission && (normalizedDraft || hasImageAttachments) && !unboundConversation) {
       // Zero-friction cold start: gently bind this project inside <LibraryRoot>
       // (zero writes inside the code repo) while preserving the learner's draft,
       // and auto-send the queued first message as soon as admission finishes.
@@ -1549,7 +1533,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
             learnerNote: normalizedDraft,
             verificationItems: authoritativeVerifyItems,
           }),
-          intent: "review",
+          intent: "coach",
           activeView: "training",
           stream: true,
           includeCurrentFile: false,
@@ -1665,6 +1649,16 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       setOperationMessage({
         tone: "info",
         message: blockedComposerGuidance,
+      });
+      return;
+    }
+    if (hasImageAttachments && !providerImageInputState.supported) {
+      setOperationMessage({
+        tone: "info",
+        message:
+          providerImageInputState.detail ??
+          providerImageInputState.reason ??
+          appUiCopy(layout.composerLanguage, "当前连接还不能验证图片。"),
       });
       return;
     }

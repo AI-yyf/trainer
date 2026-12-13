@@ -21,8 +21,8 @@ _SAFE_IMAGE_ID_RE = re.compile(r"^img_[a-z0-9_]{4,40}$")
 _TRAINER_IMAGE_REF_RE = re.compile(r"trainer-image://(img_[a-z0-9_]{4,40})")
 _SVG_BLOCK_RE = re.compile(r"<svg\b[^>]*>[\s\S]*?</svg>", re.IGNORECASE)
 _SVG_DANGEROUS_TAG_RE = re.compile(
-    r"<\s*(script|foreignObject|iframe|object|embed)\b[^>]*>[\s\S]*?<\s*/\s*\1\s*>|"
-    r"<\s*(script|foreignObject|iframe|object|embed)\b[^>]*/>",
+    r"<\s*(script|foreignObject|iframe|object|embed|animate|animateTransform|animateMotion|set|handler)\b[^>]*>[\s\S]*?<\s*/\s*\1\s*>|"
+    r"<\s*(script|foreignObject|iframe|object|embed|animate|animateTransform|animateMotion|set|handler)\b[^>]*/>",
     re.IGNORECASE,
 )
 _SVG_EVENT_ATTR_RE = re.compile(
@@ -30,7 +30,7 @@ _SVG_EVENT_ATTR_RE = re.compile(
     re.IGNORECASE,
 )
 _SVG_UNSAFE_HREF_RE = re.compile(
-    r"(\s+(?:xlink:)?href\s*=\s*)([\"'])\s*(?:javascript:|vbscript:|data:text/html|https?:|//)[^\"']*\2",
+    r"(\s+(?:xlink:)?href\s*=\s*)(?:([\"'])\s*(?:javascript:|vbscript:|data:(?!image/(?:png|jpeg|webp|gif);base64,)|https?:|//)[^\"']*\2|(?:javascript:|vbscript:|data:(?!image/(?:png|jpeg|webp|gif);base64,)|https?:|//)[^\s>]+)",
     re.IGNORECASE,
 )
 _SVG_SHAPE_RE = re.compile(
@@ -72,14 +72,10 @@ def sanitize_generated_svg(svg_text: str) -> str:
     cleaned = match.group(0)
     cleaned = _SVG_DANGEROUS_TAG_RE.sub("", cleaned)
     cleaned = _SVG_EVENT_ATTR_RE.sub("", cleaned)
-    cleaned = _SVG_UNSAFE_HREF_RE.sub(r"\1\2#\2", cleaned)
-    # Reject CSS url(...) injections that point off-document
-    cleaned = re.sub(
-        r"url\(\s*(['\"]?)(?:https?:|//|javascript:)[^)]*\1\s*\)",
-        "none",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
+    cleaned = _SVG_UNSAFE_HREF_RE.sub(r'\1"#"', cleaned)
+    # Reject CSS url(...) and @import rules pointing off-document
+    cleaned = re.sub(r"@import\b[^;{}]*(?:;|$)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"url\(\s*(['\"]?)(?:https?:|//|javascript:|data:(?!image/(?:png|jpeg|webp|gif);base64,))[^)]*\1\s*\)", "none", cleaned, flags=re.IGNORECASE)
     if not _SVG_SHAPE_RE.search(cleaned):
         return ""
 
@@ -368,17 +364,17 @@ async def _try_provider_photorealistic_image(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    # gpt-image-1 always returns b64_json and rejects `response_format` with HTTP 400.
-    payload = {
-        "model": configured_image_model or "gpt-image-1",
-        "prompt": prompt[:2000],
-        "size": size,
-        "n": 1,
-    }
+    model_name = configured_image_model or "gpt-image-1"
+    payload: dict[str, Any] = {"model": model_name, "prompt": prompt[:2000], "size": size, "n": 1}
+    if not model_name.lower().startswith("gpt-image"):
+        payload["response_format"] = "b64_json"
     trust_env = not bool(getattr(config, "ignore_system_proxy", False))
     try:
         async with httpx.AsyncClient(timeout=25.0, trust_env=trust_env) as client:
             resp = await client.post(endpoint, headers=headers, json=payload)
+            if resp.status_code == 400 and "response_format" in payload:
+                payload.pop("response_format", None)
+                resp = await client.post(endpoint, headers=headers, json=payload)
             if resp.status_code >= 400:
                 return None
             data = resp.json()
@@ -386,12 +382,8 @@ async def _try_provider_photorealistic_image(
         logger.debug("Suppressed exception in image_generation: %s", exc)
         return None
     items = data.get("data") if isinstance(data, dict) else None
-    if not isinstance(items, list) or not items:
-        return None
-    first = items[0]
-    if not isinstance(first, dict):
-        return None
-    b64 = str(first.get("b64_json") or "").strip()
+    first = items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else None
+    b64 = str(first.get("b64_json") or "").strip() if first else ""
     if not b64:
         return None
     try:
@@ -399,9 +391,13 @@ async def _try_provider_photorealistic_image(
     except Exception as exc:
         logger.debug("Suppressed exception in image_generation: %s", exc)
         return None
-    if not raw:
-        return None
-    return raw, "image/png"
+    sniffed_mime = (
+        "image/png" if raw.startswith(b"\x89PNG\r\n\x1a\n")
+        else "image/jpeg" if raw.startswith(b"\xff\xd8\xff")
+        else "image/webp" if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+        else ""
+    )
+    return (raw, sniffed_mime) if sniffed_mime else None
 
 
 async def _try_llm_svg_synthesis(
@@ -551,7 +547,7 @@ async def generate_pedagogical_image(
         mode = "structured_svg"
 
     image_id = f"img_{uuid4().hex[:12]}"
-    ext = ".png" if mime_type == "image/png" else ".svg"
+    ext = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}.get(mime_type, ".svg")
     storage_dir = _resolve_images_storage_dir(runtime)
     storage_dir.mkdir(parents=True, exist_ok=True)
     storage_path = storage_dir / f"{image_id}{ext}"
@@ -564,7 +560,7 @@ async def generate_pedagogical_image(
         if target_info is not None:
             lib_dir, rel_folder = target_info
             lib_dir.mkdir(parents=True, exist_ok=True)
-            filename = f"{_slugify_filename(clean_title)}-{image_id[:8]}{ext}"
+            filename = f"{_slugify_filename(clean_title)}-{image_id}{ext}"
             lib_file = lib_dir / filename
             lib_file.write_bytes(image_bytes)
             library_path = f"{rel_folder}/{filename}"
@@ -591,7 +587,8 @@ async def generate_pedagogical_image(
         if isinstance(generated_list, list) and image_id not in generated_list:
             generated_list.append(image_id)
 
-    markdown = f"![{clean_title}](trainer-image://{image_id})"
+    safe_alt = clean_title.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\r", " ")
+    markdown = f"![{safe_alt}](trainer-image://{image_id})"
     return {
         "ok": True,
         "image_id": image_id,
@@ -666,7 +663,8 @@ def resolve_generated_images_in_text(
             continue
         raw_bytes, mime, title = loaded
         encoded = base64.b64encode(raw_bytes).decode("ascii")
-        missing_blocks.append(f"![{title}](data:{mime};base64,{encoded})")
+        safe_alt = title.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\r", " ")
+        missing_blocks.append(f"![{safe_alt}](data:{mime};base64,{encoded})")
     if missing_blocks:
         sep = "\n\n" if resolved.strip() else ""
         resolved = f"{resolved.rstrip()}{sep}" + "\n\n".join(missing_blocks)

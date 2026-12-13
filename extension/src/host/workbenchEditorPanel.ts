@@ -12,6 +12,7 @@ import { sanitizeErrorSurfaceText } from '../../../shared/src/errorSurfaceSaniti
 
 import { WORKBENCH_VIEW_TYPE } from '../core/constants';
 import { buildWorkbenchHtml } from '../core/webviewContent';
+import { collectWebviewLocalResourceRoots, syncWebviewLocalResourceRoots } from './sidebarRenderState';
 import type { CommandRegistry } from '../core/commandRegistry';
 import type {
   HostMessage,
@@ -121,6 +122,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
       return undefined;
     }
     try {
+      syncWebviewLocalResourceRoots(this.panel.webview, this.extensionContext.extensionUri, this.getState(), filePath);
       return this.panel.webview.asWebviewUri(vscode.Uri.file(filePath)).toString();
     } catch {
       return undefined;
@@ -156,7 +158,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
         vscode.ViewColumn.Active,
         {
           enableScripts: true,
-          localResourceRoots: [this.extensionContext.extensionUri],
+          localResourceRoots: collectWebviewLocalResourceRoots(this.extensionContext.extensionUri, this.getState()),
           retainContextWhenHidden: true,
         },
       );
@@ -228,6 +230,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
     if (this.disposed || !this.panel || !this.ready) {
       return;
     }
+    syncWebviewLocalResourceRoots(this.panel.webview, this.extensionContext.extensionUri, this.getState());
     const hostState = this.getState();
     const payload = toBootstrapPayload(hostState) as unknown as Record<string, unknown>;
     await this.stateTransport.publish(

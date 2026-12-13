@@ -1146,19 +1146,19 @@ def attachment_delivery_line(
     if attachments_delivery_reason == "agent_loop_disabled":
         reason_suffix = localized_text(
             "This turn stayed on the plain reply path, so images were not forwarded to the model.",
-            "",
+            "\u672c\u8f6e\u4f7f\u7528\u4e86\u666e\u901a\u56de\u590d\u901a\u9053\uff0c\u56e0\u6b64\u56fe\u7247\u672a\u80fd\u8f6c\u53d1\u7ed9\u6a21\u578b\u3002",
             response_language,
         )
     elif attachments_delivery_reason == "vision_not_available":
         reason_suffix = localized_text(
             "The current provider turn is not vision-ready, so images were not forwarded to the model.",
-            "",
+            "\u5f53\u524d\u6a21\u578b\u8fde\u63a5\u5c1a\u672a\u5c31\u7eea\u56fe\u50cf\u8f93\u5165\u80fd\u529b\uff0c\u56e0\u6b64\u56fe\u7247\u672a\u80fd\u8f6c\u53d1\u7ed9\u6a21\u578b\u3002",
             response_language,
         )
     elif attachments_delivery_reason == "tools_not_available":
         reason_suffix = localized_text(
             "This provider turn was not running on the tool-enabled coach path, so images were not forwarded to the model.",
-            "",
+            "\u5f53\u524d\u6a21\u578b\u8fde\u63a5\u672a\u542f\u7528\u53ef\u8f6c\u53d1\u56fe\u7247\u7684\u6559\u7ec3\u901a\u9053\uff0c\u56e0\u6b64\u56fe\u7247\u672a\u80fd\u8f6c\u53d1\u7ed9\u6a21\u578b\u3002",
             response_language,
         )
     elif attachments_delivery_reason == "non_image_attachments_not_supported":

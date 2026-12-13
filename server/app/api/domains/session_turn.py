@@ -492,16 +492,11 @@ def build_session_response(domain: DomainState,
     else:
         candidate_reply = reply_content
         repaired_agent_meta = agent_meta
-    sanitized_candidate = sanitize_visible_coach_reply_content(
-        candidate_reply,
-        request.response_language,
-    )
-    reply_content = preserve_streamed_reply_prefix(
-        streamed_prefix,
-        sanitized_candidate,
-        raw_reply_before_repairs,
-        response_language=request.response_language,
-    )
+    sanitized_candidate = sanitize_visible_coach_reply_content(candidate_reply, request.response_language)
+    reply_content = preserve_streamed_reply_prefix(streamed_prefix, sanitized_candidate, raw_reply_before_repairs, response_language=request.response_language)
+    if "trainer-image://" in reply_content:
+        from ...llm.image_generation import resolve_generated_images_in_text
+        reply_content = resolve_generated_images_in_text(reply_content, domain.runtime)
     agent_meta = repaired_agent_meta or None
     # T-0027/T-0035/T-0048 repair — see repair_generic_finalize_next_step.
     refreshed_coach_turn_data = repair_generic_finalize_next_step(
@@ -1612,7 +1607,12 @@ async def _execute_turn_scoped(
     agent_meta: dict[str, Any] = {}
     provider_failure_detected = False
 
-    if request.intent == "coach" and provider_live_usable:
+    effective_intent = (
+        "coach"
+        if request.intent == "review" and request.current_file is None and any(getattr(a, "kind", "") == "image" for a in (request.attachments or []))
+        else request.intent
+    )
+    if effective_intent == "coach" and provider_live_usable:
         if stream:
             return state, coaching_service, user_message
         state.snapshot.memory = turn_memory_snapshot(domain.runtime, state.workspace_id)
@@ -1688,7 +1688,7 @@ async def _execute_turn_scoped(
                 saved_answer_mode=saved_answer_mode,
             )
         )
-    elif request.intent == "coach":
+    elif effective_intent == "coach":
         raw_intent = str(payload.get("intent") or "").strip()
         unusable_kind: Literal["task", "plan", "coach"] = (
             "task" if raw_intent in {"task", "next_task"} else "coach"
@@ -2090,7 +2090,7 @@ async def _execute_turn_scoped(
         if scenario == "idea_implementation" and request.current_file is not None
         else None
     )
-    if stream and request.intent != "coach":
+    if stream and effective_intent != "coach":
         return _build_non_coach_stream_preparation(
             domain,
             state=state,

@@ -1,6 +1,12 @@
-import { useCallback,useEffect,useRef,useState } from "react";
-import { ImageAttachmentError,readImageAttachments } from "./imageAttachments";
-import type { ComposerLanguage,MessageAttachment } from "./types";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { IMAGE_ATTACHMENT_LIMITS as LIMITS } from "../../../../shared/src/imageAttachmentPolicy";
+import {
+  ImageAttachmentError,
+  estimateImageAttachmentBytes,
+  readImageAttachments,
+  resolveImageAttachmentBudget,
+} from "./imageAttachments";
+import type { ComposerLanguage, MessageAttachment } from "./types";
 
 const COPY: Record<ComposerLanguage, { unreadable: string; limit: string; crop: string }> = {
   "zh-CN": { unreadable: "图片无法读取。请选择有效的 PNG、JPEG、GIF 或 WebP 图片。", limit: "最多附加四张图片。单张不超过 6 MB，总大小不超过 12 MB。", crop: "图片过大。请裁剪到需要讨论的代码或错误内容后重试。" },
@@ -14,44 +20,88 @@ const COPY: Record<ComposerLanguage, { unreadable: string; limit: string; crop: 
 };
 
 export function useImageAttachmentStaging(options: {
-  scope: string; language: ComposerLanguage; attachments: MessageAttachment[];
+  scope: string;
+  language: ComposerLanguage;
+  attachments: MessageAttachment[];
   onChange?: (attachments: MessageAttachment[]) => void;
 }) {
   const latest = useRef(options);
   latest.current = options;
   const pending = useRef<AbortController>();
+  const queued = useRef<File[][]>([]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+
   useEffect(() => {
     pending.current?.abort();
+    queued.current = [];
     setError(undefined);
     setBusy(false);
-    return () => { pending.current?.abort(); };
+    return () => {
+      pending.current?.abort();
+      queued.current = [];
+    };
   }, [options.scope]);
-  const stage = useCallback(async (files: FileList | File[]) => {
-    if (!latest.current.onChange || pending.current && !pending.current.signal.aborted) return;
+
+  const clearError = useCallback(() => setError(undefined), []);
+
+  const drain = useCallback(async () => {
+    if (!latest.current.onChange || (pending.current && !pending.current.signal.aborted)) return;
+    const nextBatch = queued.current.shift();
+    if (!nextBatch || nextBatch.length === 0) return;
     const start = latest.current;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
     setError(undefined);
     try {
-      const additions = await readImageAttachments(files, { existing: start.attachments, signal: controller.signal });
+      const additions = await readImageAttachments(nextBatch, {
+        existing: start.attachments,
+        signal: controller.signal,
+      });
       if (controller.signal.aborted || latest.current.scope !== start.scope) return;
-      // Removing an image while this batch runs must not resurrect it.
-      if (latest.current.attachments.map((item) => item.id).join("\0") !== start.attachments.map((item) => item.id).join("\0")) return;
-      latest.current.onChange?.([...start.attachments, ...additions]);
+      const current = latest.current.attachments;
+      const merged = [...current, ...additions];
+      const budget = resolveImageAttachmentBudget();
+      const totalBytes = merged.reduce((sum, item) => sum + estimateImageAttachmentBytes(item), 0);
+      if (merged.length > LIMITS.count) throw new ImageAttachmentError("count");
+      if (totalBytes > budget.totalBytes) throw new ImageAttachmentError("total");
+      latest.current = { ...latest.current, attachments: merged };
+      latest.current.onChange?.(merged);
     } catch (failure) {
       if (controller.signal.aborted || latest.current.scope !== start.scope) return;
       const copy = COPY[latest.current.language];
       const code = failure instanceof ImageAttachmentError ? failure.code : "decode";
-      setError(code === "dimensions" || code === "size" ? copy.crop : code === "count" || code === "total" ? copy.limit : copy.unreadable);
+      setError(
+        code === "dimensions" || code === "size"
+          ? copy.crop
+          : code === "count" || code === "total"
+            ? copy.limit
+            : copy.unreadable,
+      );
     } finally {
       if (pending.current === controller) {
         pending.current = undefined;
-        if (!controller.signal.aborted) setBusy(false);
+        if (!controller.signal.aborted) {
+          if (queued.current.length > 0) {
+            void drain();
+          } else {
+            setBusy(false);
+          }
+        }
       }
     }
   }, []);
-  return { stage, busy, error };
+
+  const stage = useCallback(
+    async (files: FileList | File[]) => {
+      const batch = Array.from(files);
+      if (!latest.current.onChange || batch.length === 0) return;
+      queued.current.push(batch);
+      await drain();
+    },
+    [drain],
+  );
+
+  return { stage, busy, error, clearError };
 }
