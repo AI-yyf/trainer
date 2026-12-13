@@ -10,10 +10,129 @@
  * payload" hook, so this module never reaches back into the controller.
  */
 
+import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { buildWorkbenchHtml } from '../core/webviewContent';
 import type { TrainerHostState } from '../core/types';
+
+function addUniqueFileRoot(roots: vscode.Uri[], seen: Set<string>, candidate?: string): void {
+  const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+  if (!trimmed || !path.isAbsolute(trimmed) || typeof vscode.Uri?.file !== 'function') {
+    return;
+  }
+  const normalized = path.resolve(trimmed);
+  const key = process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+  if (seen.has(key)) {
+    return;
+  }
+  seen.add(key);
+  roots.push(vscode.Uri.file(normalized));
+}
+
+/**
+ * Compute every local root a Trainer webview may legitimately load media from:
+ * the extension bundle, `<LibraryRoot>` / sandbox roots, managed data folder,
+ * active workspace folders, and the parent directory of an explicitly resolved asset.
+ */
+export function collectWebviewLocalResourceRoots(
+  extensionUri: vscode.Uri,
+  state: TrainerHostState,
+  extraFilePath?: string,
+): vscode.Uri[] {
+  const roots: vscode.Uri[] = [];
+  const seen = new Set<string>();
+  const extKey = extensionUri.fsPath
+    ? (process.platform === 'win32' ? path.resolve(extensionUri.fsPath).toLowerCase() : path.resolve(extensionUri.fsPath))
+    : extensionUri.toString();
+  seen.add(extKey);
+  roots.push(extensionUri);
+
+  const sandbox = state.bootstrap?.memory?.sandboxState;
+  const managed = state.bootstrap?.memory?.workspace?.resourceSandbox;
+  const admission = state.bootstrap?.memory?.workspace?.trainerWorkspace;
+  const candidates: Array<string | undefined> = [
+    sandbox?.rootPath,
+    sandbox?.sandboxRootPath,
+    sandbox?.sandboxRoot,
+    sandbox?.workspaceRootPath,
+    sandbox?.activeWorkspaceRoot,
+    ...(sandbox?.managedRoots ?? []),
+    managed?.effectivePath,
+    managed?.configuredPath,
+    managed?.userLibraryRoot,
+    admission?.rootPath,
+    state.workspace?.workspaceFolder,
+    state.workspace?.activeWorkspaceRoot,
+  ];
+  const previewPath = state.bootstrap?.memory?.sandboxPreview?.path;
+  if (typeof previewPath === 'string' && path.isAbsolute(previewPath.trim())) {
+    candidates.push(path.dirname(previewPath.trim()));
+  }
+  if (typeof extraFilePath === 'string' && path.isAbsolute(extraFilePath.trim())) {
+    candidates.push(path.dirname(extraFilePath.trim()));
+  }
+  for (const folder of vscode.workspace?.workspaceFolders ?? []) {
+    if (folder?.uri?.scheme === 'file' && folder.uri.fsPath) {
+      candidates.push(folder.uri.fsPath);
+    }
+  }
+  for (const candidate of candidates) {
+    addUniqueFileRoot(roots, seen, candidate);
+  }
+  return roots;
+}
+
+/** Expand `webview.options.localResourceRoots` whenever new library/workspace roots appear. */
+export function syncWebviewLocalResourceRoots(
+  webview: vscode.Webview | undefined,
+  extensionUri: vscode.Uri,
+  state: TrainerHostState,
+  extraFilePath?: string,
+): void {
+  if (!webview) {
+    return;
+  }
+  try {
+    const nextRoots = collectWebviewLocalResourceRoots(extensionUri, state, extraFilePath);
+    const currentRoots = Array.isArray(webview.options?.localResourceRoots)
+      ? webview.options.localResourceRoots
+      : [];
+    const currentKeys = new Set(
+      currentRoots.map((uri) =>
+        uri.fsPath
+          ? (process.platform === 'win32' ? path.resolve(uri.fsPath).toLowerCase() : path.resolve(uri.fsPath))
+          : uri.toString(),
+      ),
+    );
+    const needsUpdate = nextRoots.some((uri) => {
+      const key = uri.fsPath
+        ? (process.platform === 'win32' ? path.resolve(uri.fsPath).toLowerCase() : path.resolve(uri.fsPath))
+        : uri.toString();
+      return !currentKeys.has(key);
+    });
+    if (!needsUpdate) {
+      return;
+    }
+    const merged = [...currentRoots];
+    for (const uri of nextRoots) {
+      const key = uri.fsPath
+        ? (process.platform === 'win32' ? path.resolve(uri.fsPath).toLowerCase() : path.resolve(uri.fsPath))
+        : uri.toString();
+      if (!currentKeys.has(key)) {
+        currentKeys.add(key);
+        merged.push(uri);
+      }
+    }
+    webview.options = {
+      ...(webview.options ?? {}),
+      enableScripts: true,
+      localResourceRoots: merged,
+    };
+  } catch {
+    // Minimal test stubs may expose read-only webview.options.
+  }
+}
 
 interface SidebarRenderHost {
   readonly extensionContext: vscode.ExtensionContext;
@@ -80,6 +199,7 @@ export class SidebarRenderState {
     }
 
     const refresh = (async () => {
+      syncWebviewLocalResourceRoots(view.webview, this.host.extensionContext.extensionUri, this.host.getState());
       const html = await this.buildHtml(view);
       if (this.host.currentView() !== view) {
         return;
@@ -105,6 +225,7 @@ export class SidebarRenderState {
   }
 
   async ensureRendered(view: vscode.WebviewView, reason: string): Promise<void> {
+    syncWebviewLocalResourceRoots(view.webview, this.host.extensionContext.extensionUri, this.host.getState());
     const currentHtml = view.webview.html?.trim();
     if (currentHtml) {
       return;

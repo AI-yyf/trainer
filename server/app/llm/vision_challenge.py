@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import binascii
+import io
 import json
 import re
 import secrets
@@ -10,6 +12,8 @@ import struct
 import zlib
 from dataclasses import dataclass
 from typing import Any
+
+from PIL import Image, ImageOps
 
 VISION_PROBE_VERSION = "random-grid-v2"
 
@@ -101,14 +105,126 @@ def build_vision_challenge() -> VisionChallenge:
     return VisionChallenge("data:image/png;base64," + base64.b64encode(png).decode(), expected)
 
 
+_PREVIEW_MIME_ALIASES: dict[str, str] = {
+    "image/jpg": "image/jpeg",
+    "image/pjpeg": "image/jpeg",
+    "image/x-png": "image/png",
+    "image/x-webp": "image/webp",
+}
+_ALLOWED_PREVIEW_MIMES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
+_DATA_URL_IMAGE_RE = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,([\s\S]+)$", re.IGNORECASE)
+_COMPACT_PREVIEW_B64_CHARS = 280_000
+_MAX_RAW_PREVIEW_B64_CHARS = 2_800_000
+_MAX_DECODED_PREVIEW_BYTES = 12 * 1024 * 1024
+
+
+def normalize_image_mime_and_base64(
+    raw_mime: object,
+    raw_base64: object,
+) -> tuple[str, str]:
+    """Strip any `data:image/...;base64,` prefix/whitespace and normalize MIME aliases."""
+    mime = str(raw_mime or "").strip().lower().split(";", 1)[0].strip()
+    b64 = str(raw_base64 or "").strip()
+    match = _DATA_URL_IMAGE_RE.match(b64)
+    if match:
+        mime = match.group(1).strip().lower()
+        b64 = re.sub(r"\s+", "", match.group(2))
+    else:
+        b64 = re.sub(r"\s+", "", b64)
+    return _PREVIEW_MIME_ALIASES.get(mime, mime), b64
+
+
+def _compact_preview_data_url(raw_bytes: bytes) -> tuple[str, str] | None:
+    """Create a compact persistent preview thumbnail for large valid attachments."""
+    if not raw_bytes or len(raw_bytes) > _MAX_DECODED_PREVIEW_BYTES:
+        return None
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as opened:
+            if opened.width <= 0 or opened.height <= 0 or opened.width * opened.height > 36_000_000:
+                return None
+            img = ImageOps.exif_transpose(opened)
+            for max_edge, quality in ((1024, 82), (800, 74), (640, 65)):
+                copy = img.copy()
+                copy.thumbnail((max_edge, max_edge))
+                if copy.mode in {"RGBA", "LA"} or (copy.mode == "P" and "transparency" in copy.info):
+                    rgba = copy.convert("RGBA")
+                    bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                    bg.paste(rgba, mask=rgba.getchannel("A"))
+                    rgb = bg
+                elif copy.mode != "RGB":
+                    rgb = copy.convert("RGB")
+                else:
+                    rgb = copy
+                buf = io.BytesIO()
+                rgb.save(buf, format="JPEG", quality=quality, optimize=True)
+                encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+                if len(encoded) <= _COMPACT_PREVIEW_B64_CHARS:
+                    return "image/jpeg", encoded
+            # Return the smallest attempt if it still stays well below the raw ceiling.
+            buf = io.BytesIO()
+            smallest = img.copy()
+            smallest.thumbnail((512, 512))
+            smallest.convert("RGB").save(buf, format="JPEG", quality=60, optimize=True)
+            encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+            if len(encoded) <= _MAX_RAW_PREVIEW_B64_CHARS:
+                return "image/jpeg", encoded
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+    return None
+
+
+def build_persisted_image_previews(attachments: object) -> list[dict[str, str]]:
+    """Build bounded, reload-safe `image_previews` metadata without dropping valid 2–6 MB images."""
+    if not isinstance(attachments, (list, tuple)):
+        return []
+    previews: list[dict[str, str]] = []
+    for attachment in list(attachments)[:4]:
+        if isinstance(attachment, dict):
+            kind = str(attachment.get("kind") or "").strip().lower()
+            raw_mime = attachment.get("mime_type") or attachment.get("mimeType")
+            raw_b64 = attachment.get("data_base64") or attachment.get("dataBase64")
+            raw_id = attachment.get("id")
+            raw_name = attachment.get("name")
+        else:
+            kind = str(getattr(attachment, "kind", "") or "").strip().lower()
+            raw_mime = getattr(attachment, "mime_type", "")
+            raw_b64 = getattr(attachment, "data_base64", "")
+            raw_id = getattr(attachment, "id", "")
+            raw_name = getattr(attachment, "name", "")
+        if kind != "image":
+            continue
+        mime_type, clean_b64 = normalize_image_mime_and_base64(raw_mime, raw_b64)
+        if mime_type not in _ALLOWED_PREVIEW_MIMES or not clean_b64:
+            continue
+        out_mime = mime_type
+        out_b64 = clean_b64
+        if len(clean_b64) > _COMPACT_PREVIEW_B64_CHARS:
+            try:
+                decoded = base64.b64decode(clean_b64, validate=True)
+            except (ValueError, binascii.Error):
+                continue
+            compacted = _compact_preview_data_url(decoded)
+            if compacted is not None:
+                out_mime, out_b64 = compacted
+            elif len(clean_b64) > _MAX_RAW_PREVIEW_B64_CHARS:
+                continue
+        item_id = str(raw_id or "").strip() or f"img-{len(previews) + 1}"
+        item_name = str(raw_name or "").strip()
+        preview_item: dict[str, str] = {
+            "id": item_id,
+            "mime_type": out_mime,
+            "data_url": f"data:{out_mime};base64,{out_b64}",
+        }
+        if item_name:
+            preview_item["name"] = item_name
+        previews.append(preview_item)
+    return previews
+
+
 def openai_responses_input_image_parts(*, prompt: str, image_url: str) -> list[dict[str, Any]]:
     """Build the canonical Responses message content for a vision input."""
-    return [
-        {
-            "role": "user",
-            "content": [
-                {"type": "input_text", "text": prompt},
-                {"type": "input_image", "image_url": image_url},
-            ],
-        }
-    ]
+    content: list[dict[str, Any]] = []
+    if prompt:
+        content.append({"type": "input_text", "text": prompt})
+    content.append({"type": "input_image", "image_url": image_url})
+    return [{"role": "user", "content": content}]

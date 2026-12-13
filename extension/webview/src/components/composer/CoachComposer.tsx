@@ -14,6 +14,8 @@ import {
 
 import { composerAddCopy,composerLocaleCopy } from "../../lib/i18n/segments/coachInlineText";
 import { branchCopy } from "../../lib/i18n/segments/branchCopy";
+import { messageRichContentCopy } from "../../lib/i18n/segments/messageRichContentCopy";
+import { extractClipboardImageFiles,formatImageAttachmentDataUrl } from "../../lib/imageAttachments";
 import type { ComposerLanguage,MessageAttachment } from "../../lib/types";
 import { useImageAttachmentStaging } from "../../lib/useImageAttachmentStaging";
 import { SystemState } from "../common/WorkbenchStateBlocks";
@@ -416,14 +418,8 @@ export const CoachComposer = memo(function CoachComposer({
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement>) => {
-      const items = Array.from(event.clipboardData.items);
-      const images = items
-        .filter((item) => item.type.startsWith("image/"))
-        .map((item) => item.getAsFile())
-        .filter((file): file is File => Boolean(file));
-      if (images.length === 0) {
-        return;
-      }
+      const images = extractClipboardImageFiles(event.clipboardData);
+      if (images.length === 0) return;
       if (!attachmentsInteractive || !onAttachmentsChange) {
         revealAttachmentCapabilityNote();
         return;
@@ -487,18 +483,18 @@ export const CoachComposer = memo(function CoachComposer({
         return;
       }
       void handleAttachFiles(event.dataTransfer.files);
+      textareaRef.current?.focus();
     },
     [attachmentsInteractive, onAttachmentsChange, handleAttachFiles, revealAttachmentCapabilityNote],
   );
 
   const handleRemoveAttachment = useCallback(
     (id: string) => {
-      if (!onAttachmentsChange) {
-        return;
-      }
+      if (!onAttachmentsChange) return;
+      imageStaging.clearError();
       onAttachmentsChange(stagedAttachments.filter((item) => item.id !== id));
     },
-    [onAttachmentsChange, stagedAttachments],
+    [onAttachmentsChange, stagedAttachments, imageStaging.clearError],
   );
   const areActionsDisabled = disabled;
   const trimmedValue = value.trim();
@@ -841,6 +837,15 @@ export const CoachComposer = memo(function CoachComposer({
     }, 0);
   }, []);
 
+  useEffect(() => {
+    if (!previewAttachment) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); setPreviewAttachment(null); }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [previewAttachment]);
+
   const handleTextareaKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.nativeEvent.isComposing || event.keyCode === 229 || imComposingRef.current) {
@@ -867,11 +872,6 @@ export const CoachComposer = memo(function CoachComposer({
         }
       }
       if (mentionMenu) {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          setMentionMenu(null);
-          return;
-        }
         if (filteredMentionItems.length > 0) {
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
@@ -1258,9 +1258,7 @@ export const CoachComposer = memo(function CoachComposer({
             <div className="composer__attachments" aria-label={attachmentCountLabel} aria-live="polite">
               {stagedAttachments.map((attachment) => {
                 const thumbSrc =
-                  attachment.kind === "image" && attachment.dataBase64
-                    ? `data:${attachment.mimeType || "image/png"};base64,${attachment.dataBase64}`
-                    : undefined;
+                  attachment.kind === "image" ? formatImageAttachmentDataUrl(attachment) : undefined;
                 return (
                   <span
                     key={attachment.id}
@@ -1326,14 +1324,14 @@ export const CoachComposer = memo(function CoachComposer({
                   <button
                     type="button"
                     className="composer__attachment-remove"
-                    aria-label={localizedCopy.removeAttachment}
+                    aria-label={messageRichContentCopy(language, "关闭预览")}
                     onClick={() => setPreviewAttachment(null)}
                   >
                     <CloseIcon size={14} />
                   </button>
                 </div>
                 <img
-                  src={`data:${previewAttachment.mimeType || "image/png"};base64,${previewAttachment.dataBase64}`}
+                  src={formatImageAttachmentDataUrl(previewAttachment) ?? ""}
                   alt={previewAttachment.name ?? localizedCopy.image}
                   className="composer__attachment-lightbox-img"
                 />

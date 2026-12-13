@@ -623,6 +623,11 @@ def _resolve_agent_loop_enabled(
     """Choose the tool loop only for requests that need executable tool authority."""
     composer = request.resource_composer_intent
     message_text = str(getattr(request, "message", "") or "")
+    attachments = list(getattr(request, "attachments", None) or [])
+    has_non_image_attachments = any(getattr(a, "kind", "image") != "image" for a in attachments)
+    has_image_only_attachments = bool(attachments) and not has_non_image_attachments
+    if has_image_only_attachments and bool(coaching_service.has_usable_credential()):
+        return True
     if (
         composer is not None
         and composer.mode == "analyze"
@@ -684,16 +689,8 @@ def _resolve_agent_loop_enabled(
         # directly instead of talking about it — including keyed, known
         # tool-capable models before an optional Settings -> Test probe.
         return can_attempt_tools
-    # Images use the independently verified vision/image transport gate; file
-    # attachments require the executable tools binding for grounded reads.
-    if request.attachments:
-        has_non_image = any(
-            getattr(attachment, "kind", "image") != "image"
-            for attachment in request.attachments
-        )
-        if has_non_image:
-            return can_attempt_tools
-        return bool(coaching_service.has_usable_credential())
+    if attachments:
+        return can_attempt_tools if has_non_image_attachments else bool(coaching_service.has_usable_credential())
     if request.use_agent_loop is not None:
         # Explicit Agent requests must have a verified tools capability in both
         # buffered and streaming paths. The previous non-streaming branch
