@@ -61,26 +61,33 @@ const inflightRuntimeRehydrations = new WeakMap<
 // spends a redundant round trip on every later rehydration — and inside the
 // explicit-admission flow that request is not part of the setup the window
 // unlocks, so it must not be sent there at all.
-const serverIssuedSessionIds = new WeakMap<CommandContext, Set<string>>();
+const serverIssuedSessionIds = new WeakMap<CommandContext, { token: string; ids: Set<string> }>();
 
-/** Remember a session id the server handed to this runtime (see above). */
-export function rememberServerIssuedSession(
-  context: CommandContext,
-  sessionId: string | undefined,
-): void {
-  if (!sessionId) {
+function currentSidecarRuntimeToken(context: CommandContext): string {
+  const token = (context.sidecarManager as { getInstanceToken?: () => string | undefined })?.getInstanceToken?.();
+  return typeof token === 'string' ? token : '';
+}
+
+/** Remember a session id the server handed to this runtime (scoped to the live sidecar instance). */
+export function rememberServerIssuedSession(context: CommandContext, sessionId: string | undefined): void {
+  if (!sessionId) return;
+  const token = currentSidecarRuntimeToken(context);
+  const existing = serverIssuedSessionIds.get(context);
+  if (existing && existing.token === token) {
+    existing.ids.add(sessionId);
     return;
   }
-  const issued = serverIssuedSessionIds.get(context);
-  if (issued) {
-    issued.add(sessionId);
-    return;
-  }
-  serverIssuedSessionIds.set(context, new Set([sessionId]));
+  serverIssuedSessionIds.set(context, { token, ids: new Set([sessionId]) });
 }
 
 function sessionIssuedInRuntime(context: CommandContext, sessionId: string): boolean {
-  return serverIssuedSessionIds.get(context)?.has(sessionId) === true;
+  const existing = serverIssuedSessionIds.get(context);
+  if (!existing) return false;
+  if (existing.token !== currentSidecarRuntimeToken(context)) {
+    serverIssuedSessionIds.delete(context);
+    return false;
+  }
+  return existing.ids.has(sessionId);
 }
 
 type RuntimeCopy = {

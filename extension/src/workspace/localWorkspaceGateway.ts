@@ -8,9 +8,8 @@ import type {
   RemoteVerificationSessionRef,
   RemoteVerificationStatus,
 } from '../../../shared/src/remoteProtocol';
-import {
-  detectRemoteWorkspaceTypeFromContext,
-} from '../../../shared/src/remoteWorkspace';
+import { detectRemoteWorkspaceTypeFromContext } from '../../../shared/src/remoteWorkspace';
+import { isUsableCodeEditor } from '../core/editorContextHelpers';
 import type {
   WorkspaceDiagnosticDto,
   WorkspaceDiagnosticsDto,
@@ -75,7 +74,8 @@ export class LocalWorkspaceGateway extends WorkspaceProtocolGatewayBase implemen
   }
 
   location(): WorkspaceLocation | undefined {
-    const folder = vscode.workspace.workspaceFolders?.[0];
+    const activeUri = isUsableCodeEditor(vscode.window?.activeTextEditor) ? vscode.window.activeTextEditor.document.uri : undefined;
+    const folder = (activeUri ? vscode.workspace.getWorkspaceFolder?.(activeUri) : undefined) ?? vscode.workspace.workspaceFolders?.[0];
     if (!folder) return undefined;
     return {
       uri: folder.uri,

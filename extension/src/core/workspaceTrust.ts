@@ -3,6 +3,14 @@ import * as path from 'node:path';
 import { detectRemoteWorkspaceTypeFromContext } from '../../../shared/src/remoteWorkspace';
 import { getWebviewPreferredLanguage } from '../commands/hostLanguageState';
 import {
+  isVirtualUntitledDocument,
+  looksLikeBinaryText,
+  MAX_IMPORT_HEAD_CHARS,
+  MAX_LIVE_SELECTION_CHARS,
+  readBoundedDocumentHead,
+  readBoundedSelectionText,
+} from './documentContextSafety';
+import {
   extractRelativeImportSpecifiers,
   isUsableCodeDocument,
   isUsableCodeEditor,
@@ -90,32 +98,26 @@ function resolveWorkspaceTrustLanguage(): WorkspaceTrustLanguage {
 export class WorkspaceTrustGuard {
   private readonly recentFiles: string[] = [];
   private readonly recentEditedFiles: string[] = [];
-  /**
-   * VS Code clears `window.activeTextEditor` when focus moves into a webview
-   * view. The last editor (and its live selection) is still the context the
-   * user meant to attach, so keep a reference and fall back to it.
-   */
   private lastActiveEditor: vscode.TextEditor | undefined;
-  /**
-   * Explicitly chosen Trainer project for this window (empty window, multi-root
-   * QuickPick, or folder browse) when VS Code itself has no single sovereign
-   * folder. Stored in memory for the window lifetime so admission, rehydration,
-   * and auto-send stay bound to the folder the learner picked.
-   */
   private preferredWorkspaceProject: string | undefined;
+  private preferredProjectListener?: (project: string | undefined) => void;
   private readonly relatedFilesCache = new Map<string, string[]>();
   private readonly relatedFilesByPath = new Map<string, string[]>();
   private readonly inflightRelatedLookups = new Set<string>();
 
-  setPreferredWorkspaceProject(projectPathOrUri: string | undefined): void {
+  onPreferredWorkspaceProjectChange(listener: ((project: string | undefined) => void) | undefined): void {
+    this.preferredProjectListener = listener;
+  }
+
+  setPreferredWorkspaceProject(projectPathOrUri: string | undefined, options?: { silent?: boolean }): void {
     const cleaned = projectPathOrUri?.trim() || undefined;
+    const changed = this.preferredWorkspaceProject !== cleaned;
     this.preferredWorkspaceProject = cleaned;
-    if (cleaned && this.lastActiveEditor) {
+    if (cleaned && this.lastActiveEditor && !isVirtualUntitledDocument(this.lastActiveEditor.document)) {
       const editorFolder = resolveWorkspaceFolderPathForFile(this.lastActiveEditor.document.uri.fsPath);
-      if (editorFolder && editorFolder !== cleaned) {
-        this.lastActiveEditor = undefined;
-      }
+      if (editorFolder && editorFolder !== cleaned) this.lastActiveEditor = undefined;
     }
+    if (changed && !options?.silent) this.preferredProjectListener?.(cleaned);
   }
 
   getPreferredWorkspaceProject(): string | undefined {
@@ -123,70 +125,45 @@ export class WorkspaceTrustGuard {
   }
 
   async ensureTrusted(_reason: string): Promise<boolean> {
-    if (vscode.workspace.isTrusted) {
-      return true;
-    }
-
+    if (vscode.workspace.isTrusted) return true;
     const copy = WORKSPACE_TRUST_COPY[resolveWorkspaceTrustLanguage()];
-    const selection = await vscode.window.showWarningMessage(
-      copy.message,
-      copy.action,
-    );
-
-    if (!selection) {
-      return vscode.workspace.isTrusted;
-    }
-
+    const selection = await vscode.window.showWarningMessage(copy.message, copy.action);
+    if (!selection) return vscode.workspace.isTrusted;
     await vscode.commands.executeCommand('workbench.trust.manage');
-
-    // The trust dialog is the user's current focus; wait for their decision so
-    // the command that prompted trust succeeds in this same attempt instead of
-    // always failing once and requiring a manual retry.
-    if (vscode.workspace.isTrusted) {
-      return true;
-    }
-    return this.waitForTrust(120_000);
+    return vscode.workspace.isTrusted ? true : this.waitForTrust(120_000);
   }
 
   private waitForTrust(timeoutMs: number): Promise<boolean> {
     const trustChanged = vscode.workspace.onDidGrantWorkspaceTrust;
-    if (typeof trustChanged !== 'function') {
-      return Promise.resolve(vscode.workspace.isTrusted);
-    }
+    if (typeof trustChanged !== 'function') return Promise.resolve(vscode.workspace.isTrusted);
     return new Promise<boolean>((resolve) => {
       let settled = false;
       const finish = () => {
-        if (settled) {
-          return;
-        }
+        if (settled) return;
         settled = true;
         subscription.dispose();
         clearTimeout(timeout);
         resolve(vscode.workspace.isTrusted);
       };
-      const subscription = trustChanged(() => {
-        finish();
-      });
+      const subscription = trustChanged(() => finish());
       const timeout = setTimeout(finish, timeoutMs);
       timeout.unref?.();
     });
   }
 
   rememberActiveEditor(editor: vscode.TextEditor | undefined = vscode.window.activeTextEditor): void {
-    if (isUsableCodeEditor(editor)) {
-      const changedEditor = this.lastActiveEditor && this.lastActiveEditor !== editor;
-      this.lastActiveEditor = editor;
-      if (changedEditor && this.preferredWorkspaceProject) {
-        const nextFolder = resolveWorkspaceFolderPathForFile(editor.document.uri.fsPath);
-        if (nextFolder) {
-          this.preferredWorkspaceProject = undefined;
-        }
-      }
-      const fsPath = editor.document.uri.fsPath;
-      if (fsPath) {
-        this.rememberPath(this.recentFiles, fsPath);
+    if (!isUsableCodeEditor(editor)) return;
+    const changedEditor = this.lastActiveEditor && this.lastActiveEditor !== editor;
+    this.lastActiveEditor = editor;
+    const isUntitled = isVirtualUntitledDocument(editor.document);
+    const fsPath = isUntitled ? undefined : editor.document.uri.fsPath;
+    if (changedEditor && this.preferredWorkspaceProject && fsPath) {
+      if (resolveWorkspaceFolderPathForFile(fsPath)) {
+        this.preferredWorkspaceProject = undefined;
+        this.preferredProjectListener?.(undefined);
       }
     }
+    if (fsPath) this.rememberPath(this.recentFiles, fsPath);
   }
 
   forgetClosedDocument(document: vscode.TextDocument | undefined): void {
@@ -194,29 +171,40 @@ export class WorkspaceTrustGuard {
     if (this.lastActiveEditor && (this.lastActiveEditor.document === document || (fsPath && this.lastActiveEditor.document.uri.fsPath === fsPath))) {
       this.lastActiveEditor = undefined;
     }
-    if (fsPath) {
-      this.relatedFilesByPath.delete(fsPath);
-      for (const key of this.relatedFilesCache.keys()) {
-        if (key.startsWith(`${fsPath}\0`)) this.relatedFilesCache.delete(key);
-      }
+    if (fsPath) this.dropRelatedCache(fsPath);
+  }
+
+  forgetDeletedPaths(paths: readonly string[]): void {
+    for (const raw of paths) {
+      const target = raw.trim();
+      if (!target) continue;
+      if (this.lastActiveEditor?.document.uri.fsPath === target) this.lastActiveEditor = undefined;
+      this.removePath(this.recentFiles, target);
+      this.removePath(this.recentEditedFiles, target);
+      this.dropRelatedCache(target);
+    }
+  }
+
+  renameTrackedPaths(entries: ReadonlyArray<{ oldPath: string; newPath: string }>): void {
+    for (const { oldPath, newPath } of entries) {
+      const from = oldPath.trim();
+      const to = newPath.trim();
+      if (!from || !to || from === to) continue;
+      this.replacePath(this.recentFiles, from, to);
+      this.replacePath(this.recentEditedFiles, from, to);
+      this.dropRelatedCache(from);
     }
   }
 
   getLastActiveEditor(): vscode.TextEditor | undefined {
-    if (this.lastActiveEditor && !isUsableCodeEditor(this.lastActiveEditor)) {
-      this.lastActiveEditor = undefined;
-    }
+    if (this.lastActiveEditor && !isUsableCodeEditor(this.lastActiveEditor)) this.lastActiveEditor = undefined;
     return this.lastActiveEditor;
   }
 
   rememberDocumentEdit(document: vscode.TextDocument): void {
-    if (!isUsableCodeDocument(document)) {
-      return;
-    }
+    if (!isUsableCodeDocument(document) || isVirtualUntitledDocument(document)) return;
     const filePath = document.uri.fsPath;
-    if (!filePath) {
-      return;
-    }
+    if (!filePath) return;
     this.rememberPath(this.recentEditedFiles, filePath);
     this.rememberPath(this.recentFiles, filePath);
   }
@@ -250,22 +238,20 @@ export class WorkspaceTrustGuard {
     const editor = activeEditor ?? this.getLastActiveEditor();
     const document = editor?.document;
     const activeFile = document?.uri.fsPath;
+    const isUntitled = isVirtualUntitledDocument(document);
     this.rememberActiveEditor(editor);
     const selection = editor?.selection;
-    const selectionText =
-      document && selection && !selection.isEmpty ? document.getText(selection) : undefined;
+    const rawSelection = document && selection && !selection.isEmpty
+      ? readBoundedSelectionText(document, selection, MAX_LIVE_SELECTION_CHARS).text
+      : undefined;
+    const selectionText = rawSelection && !looksLikeBinaryText(rawSelection) ? rawSelection : undefined;
     const diagnostics = document ? vscode.languages.getDiagnostics(document.uri) : [];
-    const diagnosticErrors = diagnostics.filter(
-      (item) => item.severity === vscode.DiagnosticSeverity.Error,
-    ).length;
-    const diagnosticWarnings = diagnostics.filter(
-      (item) => item.severity === vscode.DiagnosticSeverity.Warning,
-    ).length;
-    const selectionRange =
-      selection && !selection.isEmpty
-        ? `${selection.start.line + 1}:${selection.start.character + 1}-${selection.end.line + 1}:${selection.end.character + 1}`
-        : undefined;
-    const editorWorkspaceRoot = resolveWorkspaceFolderPathForFile(activeFile);
+    const diagnosticErrors = diagnostics.filter((item) => item.severity === vscode.DiagnosticSeverity.Error).length;
+    const diagnosticWarnings = diagnostics.filter((item) => item.severity === vscode.DiagnosticSeverity.Warning).length;
+    const selectionRange = selection && !selection.isEmpty
+      ? `${selection.start.line + 1}:${selection.start.character + 1}-${selection.end.line + 1}:${selection.end.character + 1}`
+      : undefined;
+    const editorWorkspaceRoot = isUntitled ? undefined : resolveWorkspaceFolderPathForFile(activeFile);
     const preferred = this.preferredWorkspaceProject;
     const preferredIsRemoteUri = Boolean(preferred && preferred.includes('://'));
     const matchedPreferredFolder = preferred
@@ -352,33 +338,38 @@ export class WorkspaceTrustGuard {
     };
   }
 
-  private rememberPath(target: string[], path: string): void {
-    const next = path.trim();
-    if (!next) {
-      return;
-    }
+  private rememberPath(target: string[], item: string): void {
+    const next = item.trim();
+    if (!next) return;
     const existingIndex = target.indexOf(next);
-    if (existingIndex >= 0) {
-      target.splice(existingIndex, 1);
-    }
+    if (existingIndex >= 0) target.splice(existingIndex, 1);
     target.unshift(next);
-    if (target.length > 5) {
-      target.length = 5;
+    if (target.length > 5) target.length = 5;
+  }
+
+  private removePath(target: string[], item: string): void {
+    const index = target.indexOf(item);
+    if (index >= 0) target.splice(index, 1);
+  }
+
+  private replacePath(target: string[], oldItem: string, newItem: string): void {
+    const index = target.indexOf(oldItem);
+    if (index >= 0) target[index] = newItem;
+  }
+
+  private dropRelatedCache(fsPath: string): void {
+    this.relatedFilesByPath.delete(fsPath);
+    for (const key of this.relatedFilesCache.keys()) {
+      if (key.startsWith(`${fsPath}\0`)) this.relatedFilesCache.delete(key);
     }
   }
 
   private resolveRelatedFiles(document: vscode.TextDocument): string[] {
     const scheme = typeof document.uri?.scheme === 'string' ? document.uri.scheme : 'file';
     const fsPath = document.uri?.fsPath;
-    if (!fsPath || (scheme && scheme !== 'file')) {
-      return [];
-    }
-    let content: string;
-    try {
-      content = document.getText();
-    } catch {
-      return this.relatedFilesByPath.get(fsPath) ?? [];
-    }
+    if (!fsPath || (scheme && scheme !== 'file')) return [];
+    const content = readBoundedDocumentHead(document, MAX_IMPORT_HEAD_CHARS).text;
+    if (!content || looksLikeBinaryText(content)) return [];
     const specifiers = extractRelativeImportSpecifiers(content, document.languageId);
     if (specifiers.length === 0) {
       this.relatedFilesByPath.delete(fsPath);
@@ -386,9 +377,7 @@ export class WorkspaceTrustGuard {
     }
     const cacheKey = `${fsPath}\0${document.languageId}\0${specifiers.join('\0')}`;
     const cached = this.relatedFilesCache.get(cacheKey);
-    if (cached !== undefined) {
-      return cached;
-    }
+    if (cached !== undefined) return cached;
     if (!this.inflightRelatedLookups.has(cacheKey)) {
       this.inflightRelatedLookups.add(cacheKey);
       void this.refreshRelatedFilesAsync(fsPath, cacheKey, path.dirname(fsPath), document.languageId, specifiers);
@@ -422,7 +411,7 @@ export class WorkspaceTrustGuard {
       }
       this.relatedFilesByPath.set(fsPath, result);
     } catch {
-      // Best-effort background enrichment; never block or throw on the extension host main thread.
+      // Best-effort background enrichment; never block or throw on the host thread.
     } finally {
       this.inflightRelatedLookups.delete(cacheKey);
     }

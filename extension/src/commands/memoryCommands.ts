@@ -92,11 +92,8 @@ export async function refreshMemoryCommand(
   }
   await patchFromSummary(context, summary);
   await refreshHumanCentricUserState(context, status.port);
-  return {
-    ok: true,
-    message: silent ? '' : providerMemoryHostCopy(language, 'memoryRefreshed'),
-    data: summary,
-  };
+  await context.workbench.syncState();
+  return { ok: true, message: silent ? '' : providerMemoryHostCopy(language, 'memoryRefreshed'), data: summary };
 }
 
 export async function refreshWorkspaceAuthorityCommand(
@@ -246,7 +243,9 @@ export async function debugRestoreViewCommand(
     restorePayload.latestTrainingNextHop = resolveLatestTrainingNextHopFromSummary(summary);
   }
 
-  await (context.workbench as { show?: () => Promise<void> }).show?.();
+  await (context.workbench.revealActiveSurface
+    ? context.workbench.revealActiveSurface()
+    : (context.workbench as { show?: () => Promise<void> }).show?.());
   await context.workbench.syncState();
   await context.workbench.postMessage({
     type: 'ui/restoreView',

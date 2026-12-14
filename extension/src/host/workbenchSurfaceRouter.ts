@@ -36,6 +36,7 @@ export interface ComposedEditorPanelSurface {
   collapseToSidebar(): Promise<void>;
   syncState(options?: { forceFull?: boolean }): Promise<void>;
   postHostMessage(message: HostMessage): Promise<boolean>;
+  setRefreshHandler?: (handler: (() => Promise<void>) | undefined) => void;
   adoptOperationScope(): void;
   resolveWebviewUriForPath(filePath: string): string | undefined;
   isVisible(): boolean;
@@ -86,14 +87,18 @@ export function createComposedWorkbenchHost(
       await workbench.postMessage(message);
       await editorPanel.postHostMessage(message);
     },
-    setRefreshHandler: (handler) => workbench.setRefreshHandler(handler),
+    setRefreshHandler: (handler) => {
+      workbench.setRefreshHandler(handler);
+      editorPanel.setRefreshHandler?.(handler);
+    },
     adoptOperationScope: () => {
       workbench.adoptOperationScope();
       editorPanel.adoptOperationScope();
     },
     resolveWebviewUriForPath: (filePath) =>
-      workbench.resolveWebviewUriForPath(filePath) ??
-      editorPanel.resolveWebviewUriForPath(filePath),
+      preferEditorPanelSurface(workbench, editorPanel)
+        ? editorPanel.resolveWebviewUriForPath(filePath) ?? workbench.resolveWebviewUriForPath(filePath)
+        : workbench.resolveWebviewUriForPath(filePath) ?? editorPanel.resolveWebviewUriForPath(filePath),
     openInEditor: (view) => editorPanel.open(view),
     collapseToSidebar: () => editorPanel.collapseToSidebar(),
     isVisible: () => workbench.isVisible() || editorPanel.isVisible(),

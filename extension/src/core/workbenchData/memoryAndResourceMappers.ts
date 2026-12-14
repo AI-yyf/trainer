@@ -524,13 +524,12 @@ function mapMemoryWorkspace(
         incomingWorkspaceId,
         sameWorkspace,
       ) ?? fb?.latestTransferState,
-    latestPlanRuntime: latestPlanRuntime ?? fb?.latestPlanRuntime,
+    latestPlanRuntime:
+      record.latest_plan_runtime === null || record.latestPlanRuntime === null
+        ? undefined
+        : latestPlanRuntime ?? fb?.latestPlanRuntime,
     liveTrainingSelection: selection
-      ? {
-          workspaceId: pickRawStr(selection, 'workspaceId'),
-          cardId: pickRawStr(selection, 'cardId'),
-          selectedAt: pickRawStr(selection, 'selectedAt'),
-        }
+      ? { workspaceId: pickRawStr(selection, 'workspaceId'), cardId: pickRawStr(selection, 'cardId'), selectedAt: pickRawStr(selection, 'selectedAt') }
       : undefined,
     latestProviderCapability: latestProviderCapability ?? fb?.latestProviderCapability,
     latestStreamingCheckpoint: latestStreamingCheckpoint ?? fb?.latestStreamingCheckpoint,

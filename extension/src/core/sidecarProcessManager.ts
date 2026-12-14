@@ -99,6 +99,7 @@ export class SidecarProcessManager implements vscode.Disposable {
   private hostExitHookRegistered = false;
   private ensurePromise?: Promise<SidecarStatus>;
   private startPromise?: Promise<SidecarStatus>;
+  private restartPromise?: Promise<SidecarStatus>;
   // A managed-data switch (learning-folder change, migration, backup restore) in flight. Requests
   // that need the sidecar wait for it instead of starting a process against the folder being replaced.
   private managedDataSwitch?: Promise<void>;
@@ -375,7 +376,7 @@ export class SidecarProcessManager implements vscode.Disposable {
         this.status.lifecycle === 'ready' &&
         this.status.port &&
         this.process !== this.terminatingChild &&
-        (!this.process || isChildProcessAlive(this.process)) &&
+        (!this.process || (isChildProcessAlive(this.process) && (!this.spawnedChildren.has(this.process) || !this.process.pid || isOsPidAlive(this.process.pid)))) &&
         lastCheckAge < SIDECAR_DEFAULTS.healthCheckTtlMs
       ) {
         return this.getStatus();
@@ -565,17 +566,17 @@ export class SidecarProcessManager implements vscode.Disposable {
   }
 
   async restart(): Promise<SidecarStatus> {
-    await this.stop();
-    return this.ensureRunning();
+    if (this.restartPromise) return this.restartPromise;
+    const pending = (async () => {
+      await this.stop();
+      return this.ensureRunning();
+    })();
+    this.restartPromise = pending;
+    try { return await pending; } finally { if (this.restartPromise === pending) this.restartPromise = undefined; }
   }
 
   dispose(): void {
-    // Keep the synchronous exit hook armed while a live child is still shutting
-    // down asynchronously; stop() removes it once the child exits (or immediately
-    // when no child is running).
-    if (!isChildProcessAlive(this.process)) {
-      this.removeHostExitHook();
-    }
+    if (!isChildProcessAlive(this.process)) this.removeHostExitHook();
     void this.stop().catch(() => undefined);
     this.disposeSidecarOutput();
     this.statusEmitter.dispose();

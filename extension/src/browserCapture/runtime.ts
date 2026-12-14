@@ -23,6 +23,7 @@ import {
 } from './deepLink';
 
 interface BrowserCaptureWorkbench extends Pick<WorkbenchHost, 'show' | 'postMessage'> {
+  revealActiveSurface?: () => Promise<void>;
   isVisible?: () => boolean;
 }
 
@@ -39,6 +40,7 @@ interface BrowserCaptureRuntimeDeps {
   intervalMs?: number;
   receiptTimeoutMs?: number;
   refreshLibrary?: () => Promise<void>;
+  refreshLearningState?: (payload?: Record<string, unknown>) => Promise<void>;
   /** Opens a project file read-only, for deep links that name one. */
   openFile?: (target: { path: string; line?: number }) => Promise<void>;
   /** Opens a library resource directly when a deep link specifies a page target. */
@@ -212,12 +214,17 @@ export function createBrowserCaptureRuntime(
     onLibraryPayload: async (payload) => {
       await library.pushLibraryPayload(payload);
     },
+    onLearningStateChanged: async (payload) => {
+      if (deps.refreshLearningState) {
+        await deps.refreshLearningState(payload);
+      }
+    },
     onError: (message) => log(`event stream reconnecting: ${message}`),
   });
   eventsRef = events;
 
   const deepLinkWorkbench = {
-    show: () => workbench.show(),
+    show: () => (workbench.revealActiveSurface ? workbench.revealActiveSurface() : workbench.show()),
     postMessage: (message: HostMessage) => workbench.postMessage(message),
     isVisible: workbench.isVisible,
   };

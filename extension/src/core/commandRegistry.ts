@@ -1,6 +1,15 @@
 import * as vscode from 'vscode';
+import { sanitizeErrorSurfaceText } from '../../../shared/src/errorSurfaceSanitizer';
+
+function redactSecretsIfNeeded(raw: string): string {
+  if (!/(?:bearer\s+\S+|sk-[a-z0-9_-]{8,}|api[_-]?key\s*[:=]\s*\S+)/i.test(raw)) {
+    return raw;
+  }
+  return sanitizeErrorSurfaceText(raw);
+}
 
 import type { CommandContext } from './commandContext';
+import { showCommandFailureToastWithActions } from './commandRecoveryActions';
 import { COMMAND_IDS } from './constants';
 import { resolveCommandProgressTitle } from './hostProgressCopy';
 import { trainerSessionBlockReason } from './runtimeRehydration';
@@ -14,7 +23,13 @@ type CommandHandler = (
 
 const WORKSPACE_ADMISSION_REQUIRED_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.generatePlan,
+  COMMAND_IDS.stageMaterialGenerate,
   COMMAND_IDS.updatePlan,
+  COMMAND_IDS.clearPlan,
+  COMMAND_IDS.resetTraining,
+  COMMAND_IDS.clearReviews,
+  COMMAND_IDS.goalControl,
+  COMMAND_IDS.generateSkillDraft,
   COMMAND_IDS.createGlobalPlan,
   COMMAND_IDS.linkCurrentProjectPlan,
   COMMAND_IDS.taskSpecify,
@@ -22,6 +37,14 @@ const WORKSPACE_ADMISSION_REQUIRED_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.evaluateCurrentFile,
   COMMAND_IDS.evaluateSelection,
   COMMAND_IDS.uploadResource,
+  COMMAND_IDS.saveResearchBrief,
+  COMMAND_IDS.captureResource,
+  COMMAND_IDS.organizeResource,
+  COMMAND_IDS.linkResourceToLearning,
+  COMMAND_IDS.markdownOnlyMigration,
+  COMMAND_IDS.libraryFoldersCreate,
+  COMMAND_IDS.libraryFoldersRename,
+  COMMAND_IDS.libraryFoldersDelete,
   COMMAND_IDS.indexResources,
   COMMAND_IDS.deleteResource,
   COMMAND_IDS.restoreResource,
@@ -44,10 +67,20 @@ const WORKSPACE_ADMISSION_REQUIRED_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.trainingRestoreOrchestration,
   COMMAND_IDS.debugRestoreView,
   COMMAND_IDS.trainingCardStatusTransition,
+  COMMAND_IDS.trainingCardMarkImportant,
+  COMMAND_IDS.trainingCardSetPriority,
+  COMMAND_IDS.trainingCardMerge,
   COMMAND_IDS.trainingGenerateCard,
   COMMAND_IDS.trainingFlashcardCreate,
   COMMAND_IDS.trainingFlashcardAnswer,
   COMMAND_IDS.trainingPracticeReturn,
+  COMMAND_IDS.trainingReflect,
+  COMMAND_IDS.trainingAttemptStart,
+  COMMAND_IDS.trainingAttemptUpdate,
+  COMMAND_IDS.trainingAttemptEvidence,
+  COMMAND_IDS.trainingAttemptClose,
+  COMMAND_IDS.trainingReturn,
+  COMMAND_IDS.trainingReliabilityControl,
   COMMAND_IDS.trainingReviewQueueAction,
   COMMAND_IDS.reviewQueueAction,
 ]);
@@ -55,6 +88,14 @@ const WORKSPACE_ADMISSION_REQUIRED_COMMAND_IDS = new Set<string>([
 /** Resource changes name their admission block in resource terms (see workspaceAdmissionGate). */
 const WORKSPACE_ADMISSION_RESOURCE_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.uploadResource,
+  COMMAND_IDS.saveResearchBrief,
+  COMMAND_IDS.captureResource,
+  COMMAND_IDS.organizeResource,
+  COMMAND_IDS.linkResourceToLearning,
+  COMMAND_IDS.markdownOnlyMigration,
+  COMMAND_IDS.libraryFoldersCreate,
+  COMMAND_IDS.libraryFoldersRename,
+  COMMAND_IDS.libraryFoldersDelete,
   COMMAND_IDS.indexResources,
   COMMAND_IDS.deleteResource,
   COMMAND_IDS.restoreResource,
@@ -122,10 +163,11 @@ export class CommandRegistry implements vscode.Disposable {
       // invocation has no caller to read the return value. Without this the
       // command failed silently and the only trace was the output channel.
       if (result && result.ok === false && result.surfaced !== true && !result.cancelled) {
+        const language = resolveHostCommandLanguage(this.context);
         const message =
           (result.message ?? '').trim() ||
-          hostCommandCopy(resolveHostCommandLanguage(this.context), 'commandCouldNotComplete');
-        void vscode.window?.showWarningMessage?.(`Trainer: ${message}`);
+          hostCommandCopy(language, 'commandCouldNotComplete');
+        showCommandFailureToastWithActions(message, this.context, language, result);
       }
       return result;
     });
@@ -168,9 +210,12 @@ export class CommandRegistry implements vscode.Disposable {
         await this.context!.workbench.syncState();
         return result;
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        this.appendLog(`[command:error] ${commandId}: ${message}`);
-        return { ok: false, message };
+        const rawMessage = error instanceof Error ? error.message : String(error);
+        const safeMessage =
+          redactSecretsIfNeeded(rawMessage).trim() ||
+          hostCommandCopy(resolveHostCommandLanguage(this.context), 'commandCouldNotComplete');
+        this.appendLog(`[command:error] ${commandId}: ${safeMessage}`);
+        return { ok: false, message: safeMessage };
       }
     };
 

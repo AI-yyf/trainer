@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { CommandContext } from "../../core/commandContext";
+import { estimateDocumentCharLength, looksLikeBinaryText, MAX_CONTEXT_FILE_CHARS, MAX_CONTEXT_SELECTION_CHARS, MAX_IMPORT_HEAD_CHARS, readBoundedDocumentHead, readBoundedSelectionText } from "../../core/documentContextSafety";
 import { resolveUsableTextEditor } from "../../core/editorContextHelpers";
 import type { CoachSettingsPayload, LatestTokenUsage, MessageAttachmentPayload, ProviderConfig, SessionMessagePayload, StreamMessagePayload, TurnMemoryUpdate } from "../../core/types";
 import { normalizeRecoveredPlanResumeTurn } from "../../../../shared/src/planOrientationGovernance";
@@ -495,17 +496,18 @@ export async function getCurrentFilePayload(
       : Promise.resolve({}),
   ]);
   const workspace = !selectionOnly ? context.getHostState().workspace : undefined;
+  const boundedContent = selectionOnly ? primaryExcerpt.excerpt : readBoundedDocumentHead(editor.document, MAX_CONTEXT_FILE_CHARS).text;
+  const rawSelectionText = hasSelection ? readBoundedSelectionText(editor.document, selection, MAX_CONTEXT_SELECTION_CHARS).text : undefined;
+  if (looksLikeBinaryText(boundedContent) || (rawSelectionText && looksLikeBinaryText(rawSelectionText))) return undefined;
   return {
     path: editor.document.uri.fsPath,
     language_id: editor.document.languageId,
-    content: selectionOnly ? primaryExcerpt.excerpt : editor.document.getText(),
+    content: boundedContent,
     content_excerpt: primaryExcerpt.excerpt,
     content_line_span: primaryExcerpt.lineSpan,
     content_strategy: primaryExcerpt.strategy,
-    selection_text: hasSelection ? editor.document.getText(selection) : undefined,
-    selection_range: hasSelection
-      ? `${selection.start.line + 1}:${selection.start.character + 1}-${selection.end.line + 1}:${selection.end.character + 1}`
-      : undefined,
+    selection_text: rawSelectionText,
+    selection_range: hasSelection ? `${selection.start.line + 1}:${selection.start.character + 1}-${selection.end.line + 1}:${selection.end.character + 1}` : undefined,
     diagnostics: diagnostics && diagnostics.length > 0 ? diagnostics.slice(0, 20) : undefined,
     recent_files: workspace?.recentFiles?.slice(0, 5),
     recent_edited_files: workspace?.recentEditedFiles?.slice(0, 5),
@@ -527,7 +529,9 @@ async function resolveRelatedFiles(
     Boolean((await context.workspaceGateway?.capabilities().catch(() => undefined))?.companionAvailable);
   if (document.uri.scheme && document.uri.scheme !== 'file' && !useRemoteGateway) return undefined;
 
-  for (const reference of extractImportReferences(document.getText(), language)) {
+  const importHead = readBoundedDocumentHead(document, MAX_IMPORT_HEAD_CHARS).text;
+  if (!importHead || looksLikeBinaryText(importHead)) return undefined;
+  for (const reference of extractImportReferences(importHead, language)) {
     const resolved = await resolveImportReference(
       document.uri,
       language,
@@ -584,7 +588,7 @@ function buildPrimaryExcerpt(
     };
   }
 
-  if (contextDetail !== 'full' && (document.getText().length > 12000 || totalLines > 200)) {
+  if (contextDetail !== 'full' && (estimateDocumentCharLength(document) > 12000 || totalLines > 200)) {
     const endLine = Math.min(totalLines - 1, contextDetail === 'focused' ? 79 : 119);
     return {
       excerpt: collectDocumentLines(document, 0, endLine, maxChars),

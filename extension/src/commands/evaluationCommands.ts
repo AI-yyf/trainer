@@ -8,6 +8,7 @@ import { mergeEvaluationResultSnapshot, mergeMemorySummarySnapshot } from '../co
 import { getRuntimeWorkspaceContext, getRuntimeWorkspaceId, withWorkspaceQuery } from './workspaceContext';
 import { describeProviderSendState, providerBaseUrlIsLocalService } from '../../../shared/src/providerStatus';
 import { normalizeTrainingFilePath, trainingFileMatchesEditorPath } from '../../../shared/src/trainingFilePaths';
+import { documentSafetyCopy, looksLikeBinaryText, MAX_EVALUATION_FILE_CHARS, nonEditableActivePaneMessage, readBoundedSelectionText, readSafeDocumentForEvaluation } from '../core/documentContextSafety';
 import { findFirstExistingFileAsync, resolveUsableTextEditor } from '../core/editorContextHelpers';
 import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
 import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
@@ -17,30 +18,12 @@ function leftoverTrainingEvaluateHttpFailure(
   context: CommandContext,
   error: unknown,
 ): CommandExecutionResult | undefined {
-  if (typeof error !== "object" || error === null) {
-    return undefined;
-  }
-  const statusCode = "statusCode" in error ? error.statusCode : undefined;
-  if (statusCode !== 409) {
-    return undefined;
-  }
+  if (typeof error !== "object" || error === null || ("statusCode" in error ? error.statusCode : undefined) !== 409) return undefined;
   const metadata = "metadata" in error ? error.metadata : undefined;
-  const metadataDetail =
-    typeof metadata === "object" && metadata !== null && "detail" in metadata
-      ? metadata.detail
-      : undefined;
-  const message = error instanceof Error ? error.message : String(error);
-  const detail = `${typeof metadataDetail === "string" ? metadataDetail : ""} ${message}`.toLowerCase();
-  if (!/leftover-not-live|does not match live selected_card_id/.test(detail)) {
-    return undefined;
-  }
-  return {
-    ok: false,
-    message: trainingHostCopy(
-      resolveHostCommandLanguage(context),
-      "evaluationLeftoverNotLive",
-    ),
-  };
+  const metadataDetail = typeof metadata === "object" && metadata !== null && "detail" in metadata ? metadata.detail : undefined;
+  const detail = `${typeof metadataDetail === "string" ? metadataDetail : ""} ${error instanceof Error ? error.message : String(error)}`.toLowerCase();
+  if (!/leftover-not-live|does not match live selected_card_id/.test(detail)) return undefined;
+  return { ok: false, message: trainingHostCopy(resolveHostCommandLanguage(context), "evaluationLeftoverNotLive") };
 }
 
 export async function evaluateCurrentFileCommand(
@@ -69,25 +52,28 @@ export async function evaluateCurrentFileCommand(
     workspaceFolder,
   });
   if (!targetDocument) {
-    const message =
-      evaluationPayload.filesToTouch.length > 0
+    const nonEditableNotice = evaluationPayload.filesToTouch.length === 0
+      ? nonEditableActivePaneMessage(vscode.window?.activeTextEditor, lang)
+      : undefined;
+    const message = nonEditableNotice
+      ?? (evaluationPayload.filesToTouch.length > 0
         ? trainingHostCopy(lang, 'noReadableTrainingTarget')
-        : trainingHostCopy(lang, 'noActiveEditor');
+        : trainingHostCopy(lang, 'noActiveEditor'));
     vscode.window.showWarningMessage(
-      evaluationPayload.filesToTouch.length > 0
-        ? trainingHostCopy(lang, 'openTrainingCardFileFirst')
-        : trainingHostCopy(lang, 'openFileBeforeEvaluation'),
+      nonEditableNotice
+        ?? (evaluationPayload.filesToTouch.length > 0
+          ? trainingHostCopy(lang, 'openTrainingCardFileFirst')
+          : trainingHostCopy(lang, 'openFileBeforeEvaluation')),
     );
-    return { ok: false, message };
+    return { ok: false, message, surfaced: true };
   }
 
-  return evaluateDocument(
-    context,
-    targetDocument,
-    targetDocument.getText(),
-    '/evaluate/current-file',
-    payload,
-  );
+  const safeDoc = readSafeDocumentForEvaluation(targetDocument, lang);
+  if (!safeDoc.ok) {
+    vscode.window.showWarningMessage(safeDoc.message);
+    return { ok: false, message: safeDoc.message, surfaced: true };
+  }
+  return evaluateDocument(context, targetDocument, safeDoc.text, '/evaluate/current-file', payload);
 }
 
 /** Native Testing API reruns read the document again; cached display rows are not proof. */
@@ -112,7 +98,9 @@ export async function evaluatePublishedFileCommand(context: CommandContext, uri:
   }));
   const livePractice = cardId && training?.selectedCardType === 'practice'
     && !['fed_back', 'archived', 'reviewed', 'skipped'].includes(training.selectedCardStatus ?? '') && matches;
-  const result = await evaluateDocument(context, document, document.getText(), '/evaluate/current-file',
+  const safeDoc = readSafeDocumentForEvaluation(document, resolveHostCommandLanguage(context));
+  if (!safeDoc.ok) throw new Error(safeDoc.message);
+  const result = await evaluateDocument(context, document, safeDoc.text, '/evaluate/current-file',
     livePractice ? { source: 'training', trainingPhase: 'verify', cardId, cardTitle: card?.title,
       acceptanceCriteria: card?.acceptanceCriteria?.length ? card.acceptanceCriteria : card?.verificationSteps,
       learnerDeliverables: card?.learnerDeliverables,
@@ -140,14 +128,13 @@ export async function evaluateSelectionCommand(
 
   const editor = resolveUsableTextEditor(context.trustGuard);
   if (!editor) {
-    return { ok: false, message: trainingHostCopy(lang, 'noActiveEditor') };
+    const reason = nonEditableActivePaneMessage(vscode.window?.activeTextEditor, lang) ?? trainingHostCopy(lang, 'noActiveEditor');
+    return { ok: false, message: reason };
   }
-
-  const selectedText = editor.document.getText(editor.selection);
-  if (!selectedText.trim()) {
-    return { ok: false, message: trainingHostCopy(lang, 'noSelectionToEvaluate') };
-  }
-
+  const { text: selectedText, truncated } = readBoundedSelectionText(editor.document, editor.selection, MAX_EVALUATION_FILE_CHARS);
+  if (!selectedText.trim()) return { ok: false, message: trainingHostCopy(lang, 'noSelectionToEvaluate') };
+  if (truncated) return { ok: false, message: documentSafetyCopy(lang, 'fileTooLargeToEvaluate') };
+  if (looksLikeBinaryText(selectedText)) return { ok: false, message: documentSafetyCopy(lang, 'binarySelectionUnsupported') };
   return evaluateDocument(context, editor.document, selectedText, '/evaluate/snippet', payload);
 }
 
@@ -233,6 +220,7 @@ async function evaluateDocument(
     context.tests.publishReport(response, document.uri);
 
     const memoryRefreshError = await refreshMemorySummaryAfterEvaluation(context, status.port);
+    await context.workbench?.syncState?.();
     if (evaluationPayload.source !== 'training') {
       const evalRecord =
         response && typeof response === 'object' ? (response as Record<string, unknown>) : undefined;

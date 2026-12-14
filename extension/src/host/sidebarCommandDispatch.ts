@@ -30,6 +30,7 @@ import type { WebviewStateTransport } from '../core/webviewStateTransport';
 import { hostCommandCopy, resolveHostCommandLanguage } from '../commands/hostCommandCopy';
 import { setWebviewPreferredLanguage } from '../commands/hostLanguageState';
 import {
+  browserCaptureInstallResult,
   operationStatusFromCommandResult,
   resourceTrainingHandoffResult,
   shouldDeliverOperationStatus,
@@ -281,6 +282,10 @@ export async function dispatchSidebarMessage(
             ...(!result.ok ? { message: result.message ?? hostCommandCopy(resolveHostCommandLanguage(), 'sessionsLoadFailed') } : {}),
           },
         });
+      }
+      const installResult = browserCaptureInstallResult(command.commandId, result);
+      if (installResult) {
+        await host.postMessage({ type: 'browserCapture/installResult', payload: installResult });
       }
       await host.syncState();
       return;

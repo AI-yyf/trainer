@@ -86,6 +86,42 @@ export function canOpenPdfLocally(_workspaceTrusted: boolean): boolean {
   return true;
 }
 
+/**
+ * Normalize a PDF document URI into a stable lookup key across `#page=N`
+ * fragments, percent-encoded spaces, and CJK characters.
+ */
+export function normalizePdfDocKey(uri: vscode.Uri): string {
+  const scheme = typeof uri.scheme === 'string' ? uri.scheme.trim().toLowerCase() : 'file';
+  if (scheme === 'file' && uri.fsPath) {
+    const normalized = path.resolve(uri.fsPath);
+    return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+  }
+  const raw = typeof uri.toString === 'function' ? uri.toString(true) : String(uri.path || '');
+  const stripped = raw.split('#')[0].split('?')[0];
+  try {
+    return decodeURIComponent(stripped);
+  } catch {
+    return stripped;
+  }
+}
+
+/** Parse a `#page=N` / `#p=N` / `#N` fragment from a PDF URI. */
+export function parsePdfFragmentPage(uri: vscode.Uri): number | undefined {
+  const rawFragment =
+    (typeof uri.fragment === 'string' && uri.fragment.trim()) ||
+    (typeof uri.toString === 'function' ? uri.toString().split('#')[1] ?? '' : '');
+  const fragment = rawFragment.trim();
+  if (!fragment) {
+    return undefined;
+  }
+  const match = /(?:^|&)(?:page|p)=(\d+)(?:&|$)/i.exec(fragment) ?? /^(\d+)$/.exec(fragment);
+  if (!match) {
+    return undefined;
+  }
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : undefined;
+}
+
 class PdfStudyDocument implements vscode.CustomDocument {
   constructor(public readonly uri: vscode.Uri) {}
   dispose(): void {}
@@ -109,7 +145,7 @@ export class PdfStudyEditorProvider
 
   static requestOpenAtPage(uri: vscode.Uri, page: number): void {
     const normalizedPage = Math.max(1, Math.floor(page));
-    const key = uri.toString();
+    const key = normalizePdfDocKey(uri);
     PdfStudyEditorProvider.pendingInitialPages.set(key, {
       page: normalizedPage,
       expiresAt: Date.now() + 30_000,
@@ -130,7 +166,7 @@ export class PdfStudyEditorProvider
     document: PdfStudyDocument,
     webviewPanel: vscode.WebviewPanel,
   ): Promise<void> {
-    const docKey = document.uri.toString();
+    const docKey = normalizePdfDocKey(document.uri);
     const extensionRoot = this.context.extensionContext?.extensionPath
       ? this.context.extensionContext.extensionPath
       : path.resolve(__dirname, '..', '..', '..');
@@ -165,7 +201,9 @@ export class PdfStudyEditorProvider
     const pending = PdfStudyEditorProvider.pendingInitialPages.get(docKey);
     PdfStudyEditorProvider.pendingInitialPages.delete(docKey);
     const initialPage =
-      pending && pending.expiresAt > Date.now() ? pending.page : 1;
+      (pending && pending.expiresAt > Date.now() ? pending.page : undefined) ??
+      parsePdfFragmentPage(document.uri) ??
+      1;
 
     const pdfUri = webviewPanel.webview.asWebviewUri(document.uri).toString();
     const pdfjsModuleUri = assets.available
@@ -185,6 +223,34 @@ export class PdfStudyEditorProvider
       language: resolveHostCommandLanguage(this.context),
     });
 
+    let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+    let fileWatcher: vscode.FileSystemWatcher | undefined;
+    const isLocalFile = !document.uri.scheme || document.uri.scheme === 'file';
+    if (
+      isLocalFile &&
+      document.uri.fsPath &&
+      typeof vscode.workspace?.createFileSystemWatcher === 'function' &&
+      typeof vscode.RelativePattern === 'function'
+    ) {
+      const pattern = new vscode.RelativePattern(
+        vscode.Uri.file(path.dirname(document.uri.fsPath)),
+        path.basename(document.uri.fsPath),
+      );
+      fileWatcher = vscode.workspace.createFileSystemWatcher(pattern, true, false, true);
+      fileWatcher.onDidChange(() => {
+        if (reloadTimer) clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => {
+          reloadTimer = undefined;
+          const freshUri = webviewPanel.webview.asWebviewUri(document.uri).toString();
+          const sep = freshUri.includes('?') ? '&' : '?';
+          void webviewPanel.webview.postMessage({
+            type: 'pdf/reload',
+            pdfUri: `${freshUri}${sep}v=${Date.now()}`,
+          });
+        }, 250);
+      });
+    }
+
     const messageDisposable = webviewPanel.webview.onDidReceiveMessage(
       async (message: unknown) => {
         if (!message || typeof message !== 'object') {
@@ -202,6 +268,7 @@ export class PdfStudyEditorProvider
           await (this.context.workbench.revealActiveSurface
             ? this.context.workbench.revealActiveSurface()
             : this.context.workbench.show());
+          await this.context.workbench.syncState();
           await this.context.workbench.postMessage({
             type: 'ui/coachPrompt',
             payload: {
@@ -215,6 +282,8 @@ export class PdfStudyEditorProvider
     );
 
     webviewPanel.onDidDispose(() => {
+      if (reloadTimer) clearTimeout(reloadTimer);
+      fileWatcher?.dispose();
       messageDisposable.dispose();
       const set = PdfStudyEditorProvider.activePanelNavigators.get(docKey);
       if (set) {

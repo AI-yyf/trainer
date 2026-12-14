@@ -1932,24 +1932,18 @@ async function runSetCurrentWorkspaceProjectAdmission(
     managedIdentity,
     projectPath.includes('://') ? managedIdentity?.canonicalProjectPath : undefined,
   );
-  if (adoptionMode === 'managed') {
-    if (selectedProjectPath?.trim()) {
-      context.trustGuard.setPreferredWorkspaceProject?.(projectPath);
-    }
-    await includeAdoptedProjectInTransferPromotion(context, managedIdentity, projectPath);
+  if (adoptionMode === 'managed' && selectedProjectPath?.trim()) {
+    context.trustGuard.setPreferredWorkspaceProject?.(projectPath);
   }
   await patchTrainerWorkspaceAdmission(
     context,
     adoptionMode === 'managed' && selectedProjectPath?.trim() ? projectPath : undefined,
   );
   if (adoptionMode === 'managed') {
-    await rehydrateWorkbenchRuntime(context, {
-      ensureSidecar: true,
-      syncWorkbench: true,
-    });
-    // Rehydrate replaces the workbench bootstrap, so the carried connection
-    // evidence must land after it, not before.
+    await includeAdoptedProjectInTransferPromotion(context, managedIdentity, projectPath);
+    await rehydrateWorkbenchRuntime(context, { ensureSidecar: true, syncWorkbench: true });
     await carryProviderTestAcrossProjectAdmission(context);
+    context.workbench.adoptOperationScope?.();
   }
   const persistedAdoptionMode =
     (project as { adoptionMode?: TrainerProjectAdoptionMode } | undefined)?.adoptionMode ??

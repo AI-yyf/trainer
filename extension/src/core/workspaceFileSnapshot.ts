@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { RemoteWorkspaceGateway } from '../workspace/remoteWorkspaceGateway';
 import type { WorkspaceGateway } from '../workspace/workspaceGateway';
+import { MAX_WORKSPACE_SNAPSHOT_FILE_BYTES } from './documentContextSafety';
 import {
   resolveActiveWorkspaceContextForSnapshot,
   uriMatchesFolder,
@@ -288,13 +289,15 @@ export async function buildWorkspaceFileSnapshot(
     }
   }
 
+  const sizeByPath = new Map(files.map((item) => [item.path, item.size]));
   for (const uri of prioritized) {
     if (usedChars >= contentCharLimit) {
       break;
     }
     if (isRemote && !remoteUriWithinRoot(uri, folder.uri)) continue;
     const relative = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, '/');
-    if (!relative || contents[relative]) {
+    const knownSize = sizeByPath.get(relative);
+    if (!relative || contents[relative] || (typeof knownSize === 'number' && knownSize > MAX_WORKSPACE_SNAPSHOT_FILE_BYTES)) {
       continue;
     }
     const text = await readWorkspaceText(uri, PER_FILE_CHAR_LIMIT, gateway);
@@ -355,7 +358,7 @@ function reportRemoteSnapshotFailure(operation: string, error: unknown): void {
 async function readWorkspaceText(uri: vscode.Uri, maxChars: number, gateway?: WorkspaceGateway): Promise<string | undefined> {
   try {
     const bytes = await (gateway ? gateway.readFile(uri) : vscode.workspace.fs.readFile(uri));
-    if (bytes.includes(0)) {
+    if (bytes.byteLength > MAX_WORKSPACE_SNAPSHOT_FILE_BYTES || bytes.includes(0)) {
       return undefined;
     }
     const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);

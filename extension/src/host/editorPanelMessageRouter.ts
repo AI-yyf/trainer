@@ -48,6 +48,7 @@ export interface EditorPanelDispatchHost {
   transportScope(): WebviewSyncCursor;
   transportMaxRevision(): number;
   syncState(options?: { forceFull?: boolean }): Promise<void>;
+  refreshHostAndSync?: (reason: string, options?: { forceFull?: boolean }) => Promise<void>;
   synchronizeAppliedState(): Promise<boolean>;
   onCommandComplete(): Promise<void>;
   postMessage(message: HostMessage): Promise<boolean>;
@@ -260,7 +261,11 @@ async function dispatchEditorPanelInner(
         return;
       }
       case 'request/bootstrap':
-        await host.syncState({ forceFull: true });
+        if (host.refreshHostAndSync) {
+          await host.refreshHostAndSync('request/bootstrap', { forceFull: true });
+        } else {
+          await host.syncState({ forceFull: true });
+        }
         return;
       case 'ui/collapseToSidebar':
         await host.collapseToSidebar();

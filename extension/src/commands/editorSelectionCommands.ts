@@ -3,6 +3,13 @@ import * as vscode from 'vscode';
 import type { ComposerLanguage } from '../../../shared/src/types';
 
 import type { CommandContext } from '../core/commandContext';
+import {
+  documentSafetyCopy,
+  formatDocumentWhereLabel,
+  formatMarkdownCodeBlock,
+  looksLikeBinaryText,
+  readBoundedSelectionText,
+} from '../core/documentContextSafety';
 import { resolveUsableTextEditor } from '../core/editorContextHelpers';
 import type { CommandExecutionResult } from '../core/types';
 import { resolveHostCommandLanguage } from './hostCommandCopy';
@@ -159,8 +166,7 @@ function formatEditorQuestion(
 ): string {
   const copy = EDITOR_SELECTION_COPY[language] ?? EDITOR_SELECTION_COPY['en-US'];
   const code = input.code.replace(/\s+$/, '');
-  const fence = input.languageId.trim() || '';
-  const block = `\`\`\`${fence}\n${code}\n\`\`\``;
+  const block = formatMarkdownCodeBlock(code, input.languageId);
   const note = input.truncated ? copy.truncated(MAX_SELECTION_CHARS) : '';
   if (kind === 'diagnose') {
     const list = input.diagnostics.length
@@ -180,7 +186,7 @@ export async function askCoachAboutEditorSelectionCommand(
   const copy = EDITOR_SELECTION_COPY[language] ?? EDITOR_SELECTION_COPY['en-US'];
   const editor = resolveUsableTextEditor(context.trustGuard);
   const document = editor?.document;
-  if (!editor || !document || document.uri.scheme === 'untitled') {
+  if (!editor || !document) {
     return { ok: false, message: copy.noEditor };
   }
 
@@ -188,16 +194,15 @@ export async function askCoachAboutEditorSelectionCommand(
   const range = editor.selection.isEmpty
     ? document.lineAt(editor.selection.active.line).range
     : editor.selection;
-  const fullText = document.getText(range);
-  const truncated = fullText.length > MAX_SELECTION_CHARS;
-  const code = truncated ? fullText.slice(0, MAX_SELECTION_CHARS) : fullText;
+  const { text: code, truncated } = readBoundedSelectionText(document, range, MAX_SELECTION_CHARS);
   if (!code.trim()) {
     return { ok: false, message: copy.noEditor };
   }
+  if (looksLikeBinaryText(code)) {
+    return { ok: false, message: documentSafetyCopy(language, 'binarySelectionUnsupported') };
+  }
 
-  const where = `${vscode.workspace.asRelativePath(document.uri, false)}:${range.start.line + 1}${
-    range.end.line > range.start.line ? `-${range.end.line + 1}` : ''
-  }`;
+  const where = formatDocumentWhereLabel(document, range);
   const diagnostics = kind === 'diagnose'
     ? vscode.languages
         .getDiagnostics(document.uri)

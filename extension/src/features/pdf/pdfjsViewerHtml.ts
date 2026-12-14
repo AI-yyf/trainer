@@ -157,6 +157,8 @@ export function buildPdfViewerHtml(options: {
     const zoomLabel = document.getElementById('zoomLabel');
     const searchInput = document.getElementById('searchInput');
     const searchCount = document.getElementById('searchCount');
+    const searchPrevBtn = document.getElementById('searchPrev');
+    const searchNextBtn = document.getElementById('searchNext');
 
     function showStatus(message, isError = false) {
       statusBanner.textContent = message;
@@ -171,11 +173,10 @@ export function buildPdfViewerHtml(options: {
     }
 
     function updateNavButtons() {
-      if (!pdfDoc) {
-        prevBtn.disabled = true;
-        nextBtn.disabled = true;
-        return;
-      }
+      const noHits = searchHitPages.length === 0;
+      searchPrevBtn.disabled = noHits;
+      searchNextBtn.disabled = noHits;
+      if (!pdfDoc) { prevBtn.disabled = true; nextBtn.disabled = true; return; }
       prevBtn.disabled = currentPage <= 1;
       nextBtn.disabled = currentPage >= pdfDoc.numPages;
     }
@@ -273,11 +274,7 @@ export function buildPdfViewerHtml(options: {
       searchQuery = String(query || '').trim();
       searchHitPages = [];
       searchHitCursor = -1;
-      if (!pdfDoc || !searchQuery) {
-        searchCount.textContent = '';
-        applyTextLayerHighlights();
-        return;
-      }
+      if (!pdfDoc || !searchQuery) { searchCount.textContent = ''; updateNavButtons(); applyTextLayerHighlights(); return; }
       const needle = searchQuery.toLowerCase();
       for (let p = 1; p <= pdfDoc.numPages; p += 1) {
         if (token !== searchToken) return;
@@ -293,13 +290,10 @@ export function buildPdfViewerHtml(options: {
         if (text.includes(needle)) searchHitPages.push(p);
       }
       if (token !== searchToken) return;
-      if (searchHitPages.length === 0) {
-        searchCount.textContent = config.copy.noMatches;
-        applyTextLayerHighlights();
-        return;
-      }
+      if (searchHitPages.length === 0) { searchCount.textContent = config.copy.noMatches; updateNavButtons(); applyTextLayerHighlights(); return; }
       searchHitCursor = 0;
       searchCount.textContent = '1 / ' + searchHitPages.length;
+      updateNavButtons();
       await renderPage(searchHitPages[0]);
     }
 
@@ -354,10 +348,25 @@ export function buildPdfViewerHtml(options: {
       else if (event.key === '+' || event.key === '=') { event.preventDefault(); scale = Math.min(4.0, scale + 0.25); void renderPage(currentPage); }
       else if (event.key === '-') { event.preventDefault(); scale = Math.max(0.5, scale - 0.25); void renderPage(currentPage); }
     });
+    async function reloadDocument(uri) {
+      if (!pdfjs || !uri) return;
+      try {
+        await cancelActiveRender();
+        pageTextCache.clear();
+        const prev = pdfDoc;
+        pdfDoc = await pdfjs.getDocument(uri).promise;
+        try { await prev?.destroy?.(); } catch {}
+        await renderPage(currentPage);
+      } catch {
+        showStatus(config.copy.loadFailed, true);
+      }
+    }
     window.addEventListener('message', (event) => {
       const msg = event.data;
       if (msg && msg.type === 'pdf/gotoPage' && Number.isFinite(msg.page)) {
         void renderPage(Number(msg.page));
+      } else if (msg && msg.type === 'pdf/reload' && typeof msg.pdfUri === 'string') {
+        void reloadDocument(msg.pdfUri);
       }
     });
 

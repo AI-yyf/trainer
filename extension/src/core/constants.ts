@@ -52,6 +52,9 @@ export const COMMAND_IDS = {
   generatePlan: trainerCommands.generatePlan,
   stageMaterialGenerate: trainerCommands.stageMaterialGenerate,
   updatePlan: trainerCommands.updatePlan,
+  clearPlan: 'trainer.plan.clear',
+  resetTraining: 'trainer.training.reset',
+  clearReviews: 'trainer.training.reviewsClear',
   createGlobalPlan: trainerCommands.createGlobalPlan,
   linkCurrentProjectPlan: trainerCommands.linkCurrentProjectPlan,
   taskSpecify: trainerCommands.taskSpecify,
@@ -180,6 +183,7 @@ export const STORAGE_KEYS = {
   providerActiveProfileId: 'trainer.provider.activeProfileId',
   providerProfileSwitchHistory: 'trainer.provider.profileSwitchHistory',
   sessionByWorkspacePrefix: 'trainer.session.byWorkspace',
+  preferredWorkspaceProject: 'trainer.workspace.preferredProject',
   managedDataFolderByWorkspacePrefix: 'trainer.managedDataFolder.byWorkspace',
   pendingTransferPromotionScope: 'trainer.transfer.pendingPromotionScope',
 } as const;

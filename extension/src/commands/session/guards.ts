@@ -62,33 +62,35 @@ export function isWorkspaceInvalidatedCoachStream(
 }
 
 /**
- * Invalidates all Trainer SSE streams before a workspace/session switch.
- *
- * The generation bump makes any already-buffered coach SSE events stale even
- * when the async iterator yields one more event after AbortController.abort().
- * Training card streams are cancelled through their existing command-local
- * controller.
+ * Invalidates active Trainer SSE streams before workspace/session switches or
+ * deletion, and clears local streaming state so a failed switch never locks the composer.
  */
 export async function invalidateActiveTrainerStreams(
   context: CommandContext,
+  options?: { awaitCancel?: boolean; resetStreamingState?: boolean },
 ): Promise<void> {
   nextStreamGeneration(context);
 
   const activeCoach = activeCoachStreams.get(context);
   activeCoachStreamContexts.delete(context);
+  let cancelPromise: Promise<unknown> | undefined;
   if (activeCoach) {
     activeCoachStreams.delete(context);
     activeCoach.abortController.abort();
-    void context.sidecarClient
-      .postJson(
-        activeCoach.sidecarPort,
-        '/stream/cancel',
-        { stream_id: activeCoach.messageId },
-        { timeoutMs: 2000 },
-      )
-      .catch(() => {
-        // Local abort remains the fallback when the sidecar is unavailable.
-      });
+    cancelPromise = context.sidecarClient
+      .postJson(activeCoach.sidecarPort, '/stream/cancel', { stream_id: activeCoach.messageId }, { timeoutMs: options?.awaitCancel ? 1500 : 2000 })
+      .catch(() => undefined);
+  }
+  if (options?.resetStreamingState && (activeCoach || currentStreamingState(context).isStreaming)) {
+    await updateStreamingState(context, (state) => ({
+      ...state,
+      isStreaming: false,
+      streamError: undefined,
+      completionStopReason: state.isStreaming ? 'cancelled' : state.completionStopReason,
+    }));
+  }
+  if (options?.awaitCancel && cancelPromise) {
+    await cancelPromise;
   }
 
   invalidateActiveTrainingCardStream(context);
@@ -98,18 +100,9 @@ export function trainerWorkspaceSessionGate(
   context: CommandContext,
   conversationPayload?: unknown,
 ): CommandExecutionResult | undefined {
-  if (canConverseBeforeAdmission(
-    context.getHostState().bootstrap.memory?.workspace?.trainerWorkspace?.status,
-    conversationPayload,
-  )) return undefined;
+  if (canConverseBeforeAdmission(context.getHostState().bootstrap.memory?.workspace?.trainerWorkspace?.status, conversationPayload)) return undefined;
   const blockReason = trainerSessionBlockReason(context);
-  if (!blockReason) {
-    return undefined;
-  }
-  return {
-    ok: false,
-    message: blockReason,
-  };
+  return blockReason ? { ok: false, message: blockReason } : undefined;
 }
 
 function providerSendGuard(
