@@ -20,7 +20,7 @@ html {
 body {
   font-family: var(--font-body);
   font-size: var(--trainer-font-xs);
-  background: var(--bg-0);
+  background: var(--surface-canvas);
   color: var(--fg-0);
   line-height: var(--leading-body);
   text-rendering: optimizeLegibility;
@@ -29,7 +29,13 @@ body {
     "liga" 1,
     "calt" 1;
   overflow: hidden;
-  scrollbar-color: color-mix(in srgb, var(--accent) 45%, var(--line)) transparent;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--fg-muted) 36%, transparent) transparent;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--link) 24%, var(--selection-bg));
+  color: var(--fg-0);
 }
 
 .trainer-shell,
@@ -83,8 +89,19 @@ select {
 .trainer-startup-shell h5,
 .trainer-startup-shell h6 {
   font-size: var(--trainer-font-xs);
-  line-height: 1.35;
+  line-height: var(--leading-heading);
   letter-spacing: 0;
+}
+
+/* Tabular figures across counts, metrics, timers, and numeric badges. */
+.trainer-shell .status-pill,
+.trainer-shell .resources-library-stat strong,
+.trainer-shell .collapse-section__badge,
+.trainer-shell .learning-drawer__jump-badge,
+.trainer-shell .learning-drawer__due-preview-meta,
+.trainer-shell .browser-wizard__version,
+.trainer-shell .settings-browser-companion__version {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Keep the sidebar typography on one calm VS Code-sized track. */

@@ -78,24 +78,24 @@
 }
 
 .resources-row:hover {
-  border-color: color-mix(in srgb, var(--line) 58%, transparent);
+  border-color: var(--border-subtle);
   border-inline-start-color: transparent;
-  background: var(--surface-1);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--bg-0) 55%, transparent);
+  background: var(--surface-card);
+  box-shadow: none;
 }
 
 .resources-row.is-marked:hover {
-  border-color: color-mix(in srgb, var(--line) 48%, transparent);
+  border-color: var(--border-subtle);
   border-inline-start-color: transparent;
-  background: var(--bg-1);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--bg-0) 55%, transparent);
+  background: var(--surface-card);
+  box-shadow: none;
 }
 
 .resources-row.is-selected:hover {
-  border-color: color-mix(in srgb, var(--line) 70%, transparent);
+  border-color: var(--selection-border);
   border-inline-start-color: transparent;
-  background: var(--bg-2);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--bg-0) 55%, transparent);
+  background: var(--selection-bg);
+  box-shadow: none;
 }
 
 .resources-empty {
@@ -342,10 +342,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: var(--bg-2);
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
   color: var(--fg-muted);
 }
 
@@ -435,13 +436,13 @@
   display: flex;
   flex: 1 1 116px;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   min-width: min(116px, 100%);
-  min-height: 26px;
+  min-height: 28px;
   padding-inline: 8px 4px;
-  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
-  border-radius: 4px;
-  background: var(--bg-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
 }
 
 .resources-knowledge__search input,
@@ -532,10 +533,11 @@
   flex-direction: column;
   gap: var(--space-2);
   margin-top: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg, 12px);
-  background: var(--bg-0);
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-soft);
 }
 .resource-capture__header {
   display: flex;
@@ -599,7 +601,7 @@
 .resources-import-menu__divider {
   height: 1px;
   margin: 4px 6px;
-  background: color-mix(in srgb, var(--line) 48%, transparent);
+  background: var(--line-hair);
 }
 
 .resources-finder-bar {
@@ -608,11 +610,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 4px 6px;
+  padding: 5px 8px;
   margin-bottom: var(--space-1);
-  border-radius: var(--radius-sm, 8px);
-  background: color-mix(in srgb, var(--bg-2) 60%, transparent);
-  border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
   font-size: var(--trainer-font-2xs);
 }
 
@@ -635,7 +637,7 @@
   height: 24px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--fg-2);
   cursor: pointer;
@@ -665,8 +667,8 @@
 
 .resources-finder-empty-action {
   padding: 1px 6px;
-  border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
-  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--fg-1);
   font: inherit;
@@ -685,7 +687,7 @@
   min-height: 22px;
   padding: 2px 6px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--fg-2);
   font: inherit;
@@ -700,12 +702,13 @@
 
 .resources-finder-crumb.is-current {
   color: var(--fg-0);
+  font-weight: var(--trainer-font-weight-medium);
 }
 
 .resources-finder-crumb.is-drop-target,
 .resources-library-tree__item.is-drop-target > .collapse-section > .collapse-section__header {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
 }
 
 .resources-finder-crumb-group {
@@ -724,7 +727,7 @@
   align-items: center;
   gap: 2px;
   opacity: 0;
-  transition: opacity 0.12s ease;
+  transition: opacity var(--motion-fast) var(--ease-out);
 }
 
 .collapse-section__header-row:hover .resources-finder-folder-actions,
@@ -749,8 +752,8 @@
   height: 22px;
   padding: 1px 6px;
   border: 1px solid color-mix(in srgb, var(--accent) 58%, var(--line));
-  border-radius: 5px;
-  background: var(--bg-0);
+  border-radius: var(--radius-xs);
+  background: var(--surface-canvas);
   color: var(--fg-0);
   font-family: inherit;
   font-size: var(--trainer-font-2xs);
@@ -770,9 +773,9 @@
   width: 20px;
   height: 20px;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
-  border-radius: 4px;
-  background: var(--bg-0);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--surface-canvas);
   color: var(--fg-1);
   cursor: pointer;
 }
@@ -782,30 +785,22 @@
   color: var(--fg-0);
 }
 
-.resources-inline-rename__btn--confirm {
-  color: var(--accent);
-}
-
+.resources-inline-rename__btn--confirm { color: var(--accent); }
 .resources-knowledge__new-folder {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 26px;
-  min-height: 26px;
+  min-width: 28px;
+  min-height: 28px;
   padding: 0 6px;
 }
-
-.resources-row-menu__group {
-  display: flex;
-  flex-direction: column;
-}
-
+.resources-row-menu__group { display: flex; flex-direction: column; }
 .resources-row-menu__move-list {
   display: flex;
   flex-direction: column;
-  margin-left: 10px;
-  padding-left: 6px;
-  border-left: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  margin-inline-start: 10px;
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid var(--line-hair);
   max-height: 160px;
   overflow-y: auto;
 }

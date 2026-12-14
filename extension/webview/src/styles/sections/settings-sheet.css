@@ -2,15 +2,12 @@
    Settings Sheet
    ========================================================================== */
 
-/* State is communicated through text and layout, not color: semantic status
-   tokens resolve to neutral foregrounds inside Settings. --accent stays
-   reserved for interactive affordance (selection, focus, primary actions). */
+/* Semantic status tones inside Settings inherit the calibrated studio tokens
+   from :root / body so Dark, Light, High-Contrast, and explicit theme overrides
+   all stay harmonious and legible. --ok adds a calm mixed status dot tone
+   for active provider and connection indicators. */
 .coach-settings-view {
-  --warning: var(--fg-muted);
-  --danger: var(--fg-1);
-  --success: var(--fg-muted);
-  --ok: var(--fg-muted);
-  --vscode-testing-iconPassed: var(--fg-muted);
+  --ok: color-mix(in srgb, var(--success) 84%, var(--fg-1));
 }
 
 .settings-sheet__body {
@@ -59,10 +56,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: 10px var(--space-3);
-  border: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-1) 38%, transparent);
+  background: var(--surface-card);
 }
 
 .settings-connection-summary__main {
@@ -194,7 +191,7 @@
   min-height: 26px;
   padding: 4px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--fg-muted);
   font-family: inherit;
@@ -220,14 +217,14 @@
   max-height: 236px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-1) 38%, transparent);
+  background: var(--surface-card);
   scrollbar-width: thin;
 }
 
 .settings-provider-directory__group + .settings-provider-directory__group {
-  border-top: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
+  border-top: 1px solid var(--line-hair);
 }
 
 .settings-provider-directory__heading {
@@ -321,9 +318,9 @@
   display: grid;
   grid-template-columns: minmax(54px, 0.36fr) minmax(0, 1fr);
   align-items: start;
-  min-height: 28px;
-  padding: var(--space-1) 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
+  min-height: 30px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-hair);
   gap: 10px;
 }
 
@@ -1615,15 +1612,15 @@
 
 .settings-choice__list {
   position: absolute;
-  top: calc(100% + 3px);
+  top: calc(100% + 4px);
   left: 0;
   right: 0;
   z-index: 30;
-  padding: 3px;
-  border: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-1) 97%, var(--bg-0));
-  box-shadow: 0 10px 22px color-mix(in srgb, var(--bg-0) 30%, transparent);
+  padding: 4px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-soft);
 }
 
 .settings-choice__option {
@@ -2449,22 +2446,22 @@
 .browser-wizard__status {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
   font-size: var(--trainer-font-3xs);
-  font-weight: 500;
+  font-weight: var(--trainer-font-weight-medium);
 }
 
 .browser-wizard__status--ok {
-  color: var(--success);
-  background: color-mix(in srgb, var(--success) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--success) 38%, transparent);
+  color: color-mix(in srgb, var(--success) 78%, var(--fg-0));
+  background: color-mix(in srgb, var(--success) 9%, var(--bg-1));
+  border: 1px solid color-mix(in srgb, var(--success) 28%, var(--line));
 }
 
 .browser-wizard__status--waiting {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--fg-1);
+  background: var(--accent-soft);
+  border: 1px solid var(--border-subtle);
 }
 
 .browser-wizard__drag-diagram {
@@ -2531,20 +2528,20 @@
 .browser-wizard__step {
   display: grid;
   gap: 6px;
-  padding: 8px 0 0;
+  padding: 10px 0 0;
   border-radius: 0;
   border: 0;
-  border-top: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
+  border-top: 1px solid var(--line-hair);
   background: transparent;
 }
 
 .browser-wizard__step.is-done {
-  border-top-color: color-mix(in srgb, var(--success) 48%, var(--line));
+  border-top-color: color-mix(in srgb, var(--success) 38%, var(--line));
 }
 
 .browser-wizard__step-title {
   font-size: var(--trainer-font-xs);
-  font-weight: 500;
+  font-weight: var(--trainer-font-weight-medium);
   color: var(--fg-0);
 }
 
@@ -2553,16 +2550,16 @@
 .browser-wizard__step-error {
   margin: 0;
   font-size: var(--trainer-font-3xs);
-  line-height: 1.45;
+  line-height: 1.48;
   color: var(--fg-muted);
 }
 
 .browser-wizard__step-done {
-  color: var(--success);
+  color: color-mix(in srgb, var(--success) 80%, var(--fg-0));
 }
 
 .browser-wizard__step-error {
-  color: var(--danger, #d94646);
+  color: var(--danger);
 }
 
 .browser-wizard__step-actions {
@@ -2623,10 +2620,10 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 7px;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
-  background: color-mix(in srgb, var(--bg-2) 32%, transparent);
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
   color: var(--fg-0);
   font: inherit;
   font-size: var(--trainer-font-3xs);
@@ -2634,8 +2631,8 @@
 }
 
 .browser-wizard__url-chip:hover {
-  border-color: color-mix(in srgb, var(--line) 74%, transparent);
-  background: color-mix(in srgb, var(--bg-2) 54%, transparent);
+  border-color: var(--border-default);
+  background: var(--surface-2);
 }
 
 .browser-wizard__url-chip code {
@@ -2645,17 +2642,17 @@
 
 .settings-browser-companion {
   margin-top: 10px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
-  background: color-mix(in srgb, var(--bg-1) 38%, transparent);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
   display: grid;
   gap: 8px;
 }
 
 .settings-browser-companion__body {
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
+  padding-top: 9px;
+  border-top: 1px solid var(--line-hair);
 }
 
 .settings-browser-companion__head {
@@ -2675,6 +2672,7 @@
 
 .settings-browser-companion__meta strong {
   font-size: var(--trainer-font-xs);
+  font-weight: var(--trainer-font-weight-medium);
   color: var(--fg-0);
 }
 
@@ -2688,12 +2686,12 @@
   display: inline-flex;
   align-items: center;
   width: fit-content;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--accent-soft);
+  color: var(--fg-0);
   font-size: 10px;
-  font-weight: 500;
+  font-weight: var(--trainer-font-weight-medium);
 }
 
 .onboarding-setup__subbadge {
@@ -2701,17 +2699,17 @@
 }
 
 .onboarding-setup__row--companion {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
 }
 
 .settings-provider-search {
   width: 100%;
   box-sizing: border-box;
   margin-bottom: 6px;
-  padding: 5px 8px;
+  padding: 5px 9px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--bg-0);
+  border: 1px solid var(--border-default);
+  background: var(--surface-canvas);
   color: var(--fg-0);
   font: inherit;
   font-size: var(--trainer-font-xs);

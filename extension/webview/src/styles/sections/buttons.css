@@ -7,27 +7,34 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 26px;
-  padding: var(--space-1) var(--space-2);
+  min-height: 28px;
+  padding: var(--space-1) 10px;
   border-radius: var(--radius-sm);
   font-size: var(--trainer-font-xs);
-  font-weight: 400;
-  border: 1px solid transparent;
-  background: var(--surface-2);
+  font-weight: var(--trainer-font-weight-medium);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
   color: var(--fg-0);
   cursor: pointer;
   transition:
-    background var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease),
     border-color var(--motion-fast) var(--motion-ease),
     color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease),
     transform var(--motion-fast) var(--motion-ease);
   white-space: nowrap;
   box-shadow: none;
 }
 
-.button:hover {
-  background: color-mix(in srgb, var(--bg-3) 82%, var(--bg-2));
+.button:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border-default);
   transform: none;
+}
+
+.button:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 /* Compact density: one deterministic height for every compact button, so a
@@ -38,6 +45,7 @@
   min-height: 24px;
   padding-block: 0;
   padding-inline: var(--space-2);
+  border-radius: var(--radius-xs);
   font-size: var(--trainer-font-2xs);
   line-height: 1.5;
 }
@@ -49,24 +57,26 @@
 }
 
 .button:disabled {
-  opacity: 0.5;
+  opacity: 0.48;
   cursor: not-allowed;
 }
 
-/* Primary actions use the editor's neutral secondary-button surface (the same
-   quiet outlined treatment VS Code uses for "Settings"): graphite background,
-   hairline border, theme foreground. No blue fill and no palette hue of its
-   own. Hierarchy comes from placement and weight, not colour. */
+/* Primary actions use a calm, high-clarity VS Code native control surface:
+   subtle tonal elevation + crisp hairline edge + medium-strong weight, never
+   loud gradients or clashing palette hues. */
 .button--accent,
 .button--primary {
   background: var(--vscode-button-secondaryBackground, var(--bg-2));
-  border-color: color-mix(in srgb, var(--line) 72%, transparent);
+  border-color: color-mix(in srgb, var(--fg-0) 20%, var(--line));
   color: var(--vscode-button-secondaryForeground, var(--fg-0));
+  font-weight: var(--trainer-font-weight-medium);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg-0) 6%, transparent);
 }
 
-.button--accent:hover,
-.button--primary:hover {
+.button--accent:hover:not(:disabled),
+.button--primary:hover:not(:disabled) {
   background: var(--vscode-button-secondaryHoverBackground, var(--bg-3));
+  border-color: color-mix(in srgb, var(--fg-0) 28%, var(--line));
 }
 
 .button--accent:active:not(:disabled),
@@ -76,32 +86,35 @@
 
 .button--ghost {
   background: transparent;
-  border-color: color-mix(in srgb, var(--line) 82%, transparent);
+  border-color: var(--border-default);
   color: var(--fg-1);
 }
 
-.button--ghost:hover {
-  background: color-mix(in srgb, var(--bg-2) 64%, transparent);
+.button--ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bg-2) 56%, transparent);
+  border-color: var(--border-strong);
   color: var(--fg-0);
 }
 
 .button--quiet {
-  padding-inline: 2px;
+  padding-inline: 5px;
   background: transparent;
   border-color: transparent;
   color: var(--fg-muted);
+  font-weight: var(--trainer-font-weight-regular);
 }
 
-.button--quiet:hover {
-  background: transparent;
+.button--quiet:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bg-2) 48%, transparent);
+  border-color: transparent;
   color: var(--fg-0);
 }
 
 .button--micro {
   min-height: 22px;
-  padding: 2px 6px;
+  padding: 2px 7px;
   font-size: var(--trainer-font-2xs);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
 }
 
 .button__icon,
@@ -116,12 +129,12 @@
 }
 
 .button--accent .button__icon {
-  background: color-mix(in srgb, var(--vscode-button-foreground, var(--bg-0)) 14%, transparent);
-  border-color: color-mix(in srgb, var(--vscode-button-foreground, var(--bg-0)) 22%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  border-color: color-mix(in srgb, currentColor 18%, transparent);
 }
 
 .button--ghost .button__icon {
-  background: color-mix(in srgb, var(--bg-2) 68%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 64%, transparent);
 }
 
 .quick-action-btn__kbd,
@@ -129,21 +142,21 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 24px;
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--line) 54%, transparent);
+  min-height: 22px;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
   background: var(--chip-surface);
-  color: var(--fg-0);
+  color: var(--fg-1);
   font-family: var(--font-mono);
   font-size: var(--trainer-font-3xs);
-  font-weight: 400;
+  font-weight: var(--trainer-font-weight-regular);
+  font-variant-numeric: tabular-nums;
   line-height: 1;
-  letter-spacing: 0.045em;
+  letter-spacing: 0.03em;
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--fg-0) 12%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--bg-0) 14%, transparent),
-    0 1px 0 color-mix(in srgb, var(--fg-0) 4%, transparent);
+    inset 0 1px 0 color-mix(in srgb, var(--fg-0) 10%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--bg-0) 16%, transparent);
 }
 
 .practice-card {
@@ -156,22 +169,25 @@
 }
 
 .action-button {
-  transition:
-    background var(--motion-fast) var(--motion-ease),
-    border-color var(--motion-fast) var(--motion-ease),
-    transform var(--motion-fast) var(--motion-ease);  display: flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   width: 100%;
   min-width: 0;
-  min-height: 28px;
-  padding: 6px 7px;
+  min-height: 30px;
+  padding: 6px 9px;
   border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
-  background: var(--bg-1);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
   color: var(--fg-0);
   text-align: left;
+  cursor: pointer;
   box-shadow: none;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease);
 }
 
 .action-button--inline {
@@ -182,46 +198,58 @@
   width: 100%;
 }
 
-.action-button:hover {
-  background: var(--bg-1);
-  border-color: color-mix(in srgb, var(--line) 76%, var(--accent) 10%);
+.action-button:hover:not(:disabled) {
+  background: var(--surface-elevated);
+  border-color: var(--border-default);
+}
+
+.action-button:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .action-button:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.985);
 }
 
 .action-button--accent {
-  border-color: color-mix(in srgb, var(--line) 72%, transparent);
+  border-color: color-mix(in srgb, var(--fg-0) 20%, var(--line));
   background: var(--vscode-button-secondaryBackground, var(--bg-2));
   color: var(--vscode-button-secondaryForeground, var(--fg-0));
 }
 
-.action-button--accent:hover {
+.action-button--accent:hover:not(:disabled) {
   background: var(--vscode-button-secondaryHoverBackground, var(--bg-3));
+  border-color: color-mix(in srgb, var(--fg-0) 28%, var(--line));
 }
 
 .action-button--ghost {
-  background: var(--bg-1);
+  background: transparent;
+  border-color: var(--border-subtle);
+}
+
+.action-button--ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bg-2) 52%, transparent);
+  border-color: var(--border-default);
 }
 
 .action-button__icon {
   flex: none;
   width: 20px;
   height: 20px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--fg-0);
+  color: var(--fg-1);
   background: transparent;
   border: 0;
   box-shadow: none;
 }
 
 .action-button--accent .action-button__icon {
-  background: color-mix(in srgb, var(--vscode-button-foreground, var(--bg-0)) 14%, transparent);
-  color: var(--vscode-button-foreground, var(--bg-0));
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
 }
 
 .action-button__copy {
@@ -234,14 +262,14 @@
 
 .action-button__label {
   font-size: var(--trainer-font-xs);
-  line-height: 1.25;
-  font-weight: 400;
+  line-height: 1.3;
+  font-weight: var(--trainer-font-weight-medium);
 }
 
 .action-button__detail {
   color: var(--fg-muted);
   font-size: var(--trainer-font-2xs);
-  line-height: 1.35;
+  line-height: var(--leading-meta);
 }
 
 .action-button__chev {
@@ -252,22 +280,38 @@
   justify-content: center;
   width: 16px;
   height: 16px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-2) 54%, transparent);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--bg-2) 48%, transparent);
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
 }
 
 .action-button:hover .action-button__icon {
-  background: color-mix(in srgb, var(--accent) 16%, var(--bg-1));
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
+  color: var(--fg-0);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-1));
 }
 
 .action-button:hover .action-button__chev {
   color: var(--fg-0);
-  background: color-mix(in srgb, var(--accent) 8%, var(--bg-2));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-2));
 }
 
 .action-button:disabled .action-button__chev,
 .action-button:disabled .action-button__icon {
-  opacity: 0.55;
+  opacity: 0.52;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button,
+  .action-button,
+  .action-button__chev {
+    transition: none;
+  }
+
+  .button:active:not(:disabled),
+  .action-button:active:not(:disabled) {
+    transform: none;
+  }
 }
 

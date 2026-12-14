@@ -17,19 +17,25 @@
 }
 
 .workbench-surface-button--icon {
-  width: 26px;
-  height: 26px;
-  min-height: 26px;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
   padding: 0;
   gap: 0;
   justify-content: center;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
+  border-color: transparent;
+  background: transparent;
   color: var(--fg-muted);
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
 }
 
 .workbench-surface-button--icon:hover {
   color: var(--fg-0);
-  background: color-mix(in srgb, var(--bg-2) 58%, transparent);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--bg-2) 60%, transparent);
 }
 
 .workbench-surface-button--icon .button__icon {
@@ -81,10 +87,10 @@
   align-items: center;
   gap: var(--space-2);
   margin: var(--space-1) var(--space-3) 0;
-  padding: 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--link) 36%, var(--line));
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--link) 28%, var(--line));
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--link) 10%, var(--bg-1));
+  background: color-mix(in srgb, var(--link) 8%, var(--bg-1));
   color: var(--fg-0);
   font-size: var(--trainer-font-2xs);
 }
@@ -119,10 +125,11 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid var(--line-hair);
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--bg-1) 70%, transparent);
+  background: var(--surface-subtle);
   color: var(--fg-2);
   font-size: var(--trainer-font-3xs);
   font-weight: var(--trainer-font-weight-medium);
@@ -134,7 +141,7 @@
 }
 
 .learning-drawer__jump-pill:hover {
-  border-color: var(--line);
+  border-color: var(--border-default);
   color: var(--fg-0);
   background: color-mix(in srgb, var(--bg-2) 64%, transparent);
 }
@@ -154,31 +161,33 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
+  min-width: 17px;
+  height: 17px;
   padding: 0 5px;
   border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--warning) 20%, var(--bg-2));
-  color: var(--fg-0);
+  background: color-mix(in srgb, var(--warning) 18%, var(--bg-2));
+  color: color-mix(in srgb, var(--warning) 78%, var(--fg-0));
   font-size: 10px;
   font-weight: var(--trainer-font-weight-strong);
+  font-variant-numeric: tabular-nums;
 }
 
 .learning-drawer__card-caption {
   margin: 0 0 var(--space-2);
   color: var(--fg-muted);
   font-size: var(--trainer-font-3xs);
-  line-height: 1.45;
+  line-height: var(--leading-meta);
 }
 
 .learning-drawer__due-preview {
   display: grid;
   gap: 6px;
   margin-top: var(--space-2);
-  padding: 8px 10px;
-  border: 1px solid var(--line-hair);
+  padding: 9px 11px;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-1) 60%, transparent);
+  background: var(--surface-subtle);
+  list-style: none;
 }
 
 .learning-drawer__due-preview-header {
@@ -215,32 +224,34 @@
   flex: none;
   color: var(--fg-muted);
   font-size: var(--trainer-font-3xs);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Resources quiet boundary note & composer attachment toggle chips */
 .resources-boundary-note {
   margin: 0 0 var(--space-2);
-  padding: 6px 10px;
-  border-left: 2px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-1) 52%, transparent);
+  padding: 7px 11px;
+  border-inline-start: 2px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  background: var(--surface-subtle);
   color: var(--fg-muted);
   font-size: var(--trainer-font-3xs);
-  line-height: 1.45;
+  line-height: var(--leading-meta);
 }
 
 .composer-resource-chip--toggle {
   cursor: pointer;
-  border: 1px solid var(--line-hair);
-  background: color-mix(in srgb, var(--bg-1) 70%, transparent);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
   color: var(--fg-1);
   transition:
     border-color var(--motion-fast) var(--motion-ease),
-    background-color var(--motion-fast) var(--motion-ease);
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
 }
 
 .composer-resource-chip--toggle:hover {
-  border-color: var(--line);
+  border-color: var(--border-default);
   color: var(--fg-0);
 }
 
@@ -264,8 +275,8 @@
 .browser-wizard__connected {
   display: grid;
   gap: var(--space-2);
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--success) 34%, var(--line));
+  padding: 13px 14px;
+  border: 1px solid color-mix(in srgb, var(--success) 30%, var(--line));
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--success) 7%, var(--bg-1));
 }
@@ -289,10 +300,11 @@
 }
 
 .settings-browser-companion__badge.is-connected {
-  padding: 2px 8px;
-  border: 1px solid color-mix(in srgb, var(--success) 36%, var(--line));
+  padding: 2px 9px;
+  border: 1px solid color-mix(in srgb, var(--success) 30%, var(--line));
   border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--success) 10%, var(--bg-1));
+  background: color-mix(in srgb, var(--success) 9%, var(--bg-1));
+  color: color-mix(in srgb, var(--success) 76%, var(--fg-0));
 }
 
 .browser-wizard__connected-dot,
@@ -309,13 +321,14 @@
   color: var(--fg-muted);
   font-family: var(--font-mono);
   font-size: var(--trainer-font-3xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .browser-wizard__connected-note {
   margin: 0;
   color: var(--fg-2);
   font-size: var(--trainer-font-2xs);
-  line-height: 1.48;
+  line-height: 1.5;
 }
 
 .browser-wizard__connected-path {
@@ -324,10 +337,10 @@
   gap: var(--space-2);
   justify-self: start;
   max-width: 100%;
-  padding: 4px 8px;
-  border: 1px solid var(--line-hair);
-  border-radius: var(--radius-sm);
-  background: var(--bg-0);
+  padding: 4px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--surface-canvas);
   color: var(--fg-1);
   font-family: var(--font-mono);
   font-size: var(--trainer-font-3xs);
@@ -335,6 +348,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+
+.browser-wizard__connected-path:hover {
+  border-color: var(--border-default);
+  color: var(--fg-0);
 }
 
 .browser-wizard__connected-path:focus-visible {
@@ -360,8 +381,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .workbench-surface-button--icon,
   .learning-drawer__jump-pill,
-  .composer-resource-chip--toggle {
+  .composer-resource-chip--toggle,
+  .browser-wizard__connected-path {
     transition: none;
   }
 }
