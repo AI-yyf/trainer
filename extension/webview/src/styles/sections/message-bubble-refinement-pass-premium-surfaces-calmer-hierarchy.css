@@ -318,11 +318,11 @@
   background:
     radial-gradient(
       circle at 32% 28%,
-      color-mix(in srgb, var(--accent) 40%, white 60%) 0%,
-      var(--accent) 58%,
+      color-mix(in srgb, var(--link) 45%, var(--fg-0) 35%) 0%,
+      var(--link) 58%,
       transparent 60%
     ),
-    var(--accent);
+    var(--link);
   animation: coach-orb-breathe 1.6s ease-in-out infinite;
 }
 
@@ -531,96 +531,82 @@
   background: color-mix(in srgb, var(--bg-1) 70%, transparent);
 }
 
-/* §十六 conversation-first cold start: two-row setup card, not a ladder. */
+/* §十六 conversation-first cold start: calm editorial two-row setup card. */
+.coach-conversation-view--quiet-surface .coach-empty-state--welcome {
+  width: 100%;
+  max-width: 480px;
+  margin-inline: auto;
+  padding: var(--space-3) var(--space-1);
+}
 .onboarding-setup {
   display: grid;
-  gap: 10px;
-  inline-size: min(420px, 100%);
-  padding: var(--space-4);
-  border: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
-  border-radius: var(--radius-md);
+  gap: 12px;
+  inline-size: min(440px, 100%);
+  margin-inline: auto;
+  padding: 18px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg-1) 80%, var(--bg-0));
 }
-
-.onboarding-setup__invite {
-  margin: 0;
-  color: var(--fg, inherit);
-  font-size: var(--trainer-font-md, 13px);
-}
-
-.onboarding-setup__hint {
-  margin: 0;
-  color: var(--vscode-descriptionForeground, inherit);
-  font-size: var(--trainer-font-2xs, 11px);
-}
-
-.onboarding-setup__rows {
-  display: grid;
-  gap: 6px;
-}
-
+.onboarding-setup__invite { margin: 0; color: var(--fg-0); font-size: var(--trainer-font-md); font-weight: var(--trainer-font-weight-medium); line-height: 1.38; }
+.onboarding-setup__hint { margin: 0; color: var(--fg-muted); font-size: var(--trainer-font-2xs); line-height: 1.5; }
+.onboarding-setup__rows { display: grid; gap: 7px; }
 .onboarding-setup__row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  padding: 6px var(--space-2);
-  border-radius: var(--radius-sm, 4px);
-  background: color-mix(in srgb, var(--fg, var(--accent)) 3%, transparent);
+  padding: 8px 11px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-2) 38%, transparent);
 }
-
-.onboarding-setup__row.is-done {
-  opacity: 0.72;
-}
-
-.onboarding-setup__marker {
-  flex: none;
-  color: var(--fg-0);
-}
-
-.onboarding-setup__name {
-  flex: 1 1 9em;
-  min-width: 0;
-  color: var(--fg, inherit);
-  overflow-wrap: normal;
-}
-
-.onboarding-setup__action {
-  flex: none;
-  margin-inline-start: auto;
-}
-
+.onboarding-setup__row:hover { border-color: color-mix(in srgb, var(--line) 74%, transparent); background: color-mix(in srgb, var(--bg-2) 56%, transparent); }
+.onboarding-setup__row.is-done { opacity: 0.72; }
+.onboarding-setup__marker { flex: none; color: var(--fg-0); }
+.onboarding-setup__name { flex: 1 1 9em; min-width: 0; color: var(--fg-0); overflow-wrap: normal; }
+.onboarding-setup__action { flex: none; margin-inline-start: auto; }
 .onboarding-setup__panel {
   display: grid;
   gap: var(--space-2);
-  padding: 10px;
-  border: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
-  border-radius: var(--radius-sm, 4px);
+  padding: 11px 12px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-0) 76%, var(--bg-1));
 }
+.onboarding-setup__detail { margin: 0; color: var(--fg-muted); font-size: var(--trainer-font-2xs); line-height: 1.48; }
+.onboarding-setup__field { display: grid; gap: var(--space-1); }
+.onboarding-setup__field > span { color: var(--fg-muted); font-size: var(--trainer-font-2xs); }
+.onboarding-setup__link { justify-self: start; padding: 0; border: none; background: none; color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 2.5px; }
 
-.onboarding-setup__detail {
-  margin: 0;
-  color: var(--vscode-descriptionForeground, inherit);
+/* Message rich image frames, attachment thumbnail grid & lightbox polish */
+.message-rich-image {
+  border-color: var(--line-hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-1) 88%, var(--bg-0));
 }
-
-.onboarding-setup__field {
-  display: grid;
-  gap: var(--space-1);
+.message-attachment-gallery__thumb {
+  border-color: var(--line-hair);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-thumb);
+  transition: border-color var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
 }
-
-.onboarding-setup__field > span {
-  color: var(--vscode-descriptionForeground, inherit);
-  font-size: var(--trainer-font-2xs, 11px);
+.message-attachment-gallery__thumb:hover { border-color: color-mix(in srgb, var(--line) 78%, transparent); }
+.message-attachment-gallery__thumb:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 1px; }
+.message-image-lightbox { backdrop-filter: blur(8px); }
+.message-image-lightbox__dialog {
+  border-color: color-mix(in srgb, var(--line) 68%, transparent);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
 }
-
-.onboarding-setup__link {
-  justify-self: start;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--accent);
-  cursor: pointer;
-  text-decoration: underline;
+.message-image-lightbox__close {
+  min-height: 28px;
+  padding: 0 10px;
+  border-color: var(--line-hair);
+  border-radius: var(--radius-sm);
+  font-weight: var(--trainer-font-weight-medium);
 }
+.message-image-lightbox__close:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 1px; }
 
 @media (prefers-reduced-motion: reduce) {
   .onboarding-setup,
@@ -726,13 +712,13 @@
 
 .coach-cursor {
   display: inline-block;
-  width: 2.5px;
+  width: 2px;
   height: 1.05em;
   margin-inline-start: 3px;
   vertical-align: -0.16em;
-  border-radius: 999px;
-  background: var(--accent);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--radius-full);
+  background: var(--link);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--link) 36%, transparent);
   animation: coach-cursor-breathe 560ms var(--ease-out) alternate infinite;
 }
 
@@ -785,11 +771,11 @@
 }
 
 .coach-artifact-card:hover {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--link) 38%, var(--line));
 }
 
 .coach-artifact-card:hover .artifact-card__header {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--link) 28%, var(--line));
 }
 
 /* ============================================================
@@ -825,9 +811,9 @@
   gap: 5px;
   max-width: 100%;
   min-height: 24px;
-  padding: 2px 6px 2px 0;
+  padding: 2px 7px 2px 2px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   color: var(--fg-muted);
   font: inherit;
@@ -836,19 +822,18 @@
   text-align: start;
   cursor: pointer;
   user-select: none;
-  transition:
-    color var(--motion-fast) var(--ease-out),
-    background-color var(--motion-fast) var(--ease-out);
+  transition: color var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
 }
 
 .coach-thinking-block__toggle:hover,
 .coach-thinking-block__toggle:focus-visible {
   color: var(--fg-1);
-  background: color-mix(in srgb, var(--fg-0) 4%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 62%, transparent);
 }
 
 .coach-thinking-block__toggle:focus-visible {
   outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .coach-thinking-block__label {
@@ -924,11 +909,12 @@
   max-height: 220px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  margin: 2px 0 4px;
-  padding: 2px 4px 4px 10px;
+  margin: 3px 0 4px 4px;
+  padding: 2px 6px 4px 12px;
   border: 0;
+  border-inline-start: 1.5px solid var(--line-hair);
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--line) 50%, transparent) transparent;
+  scrollbar-color: color-mix(in srgb, var(--line) 56%, transparent) transparent;
 }
 
 .coach-thinking-block__viewport.has-fade-mask {
@@ -1005,12 +991,13 @@
   gap: 6px;
   max-width: 100%;
   margin-top: 6px;
-  padding: 3px 8px 3px 9px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--line) 74%, transparent);
-  background: color-mix(in srgb, var(--bg-1) 82%, transparent);
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-hair);
+  background: color-mix(in srgb, var(--bg-1) 88%, var(--bg-0));
   color: var(--fg-muted);
   font-size: var(--trainer-font-3xs);
+  font-variant-numeric: tabular-nums;
   line-height: 1.35;
   overflow: hidden;
   animation: coach-memory-pill-in 200ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
@@ -1114,6 +1101,7 @@
   .coach-thinking-block__chevron,
   .coach-thinking-block__collapse,
   .coach-thinking-block.is-thinking .coach-thinking-block__viewport,
+  .message-attachment-gallery__thumb,
   .coach-memory-pill,
   .coach-memory-pill::after,
   .coach-memory-pill__action,

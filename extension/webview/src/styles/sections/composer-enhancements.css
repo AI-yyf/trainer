@@ -6,7 +6,7 @@
   width: 28px;
   height: 28px;
   padding: 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--fg-1);
@@ -15,11 +15,10 @@
   justify-content: center;
   cursor: pointer;
   transition:
-    background var(--motion-fast) var(--motion-ease),
-    color var(--motion-fast) var(--motion-ease),
-    border-color var(--motion-fast) var(--motion-ease),
-    box-shadow var(--motion-fast) var(--motion-ease),
-    transform var(--motion-fast) var(--motion-ease);
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out);
   box-shadow: none;
 }
 
@@ -43,10 +42,15 @@
 }
 
 .icon-button:hover {
-  background: color-mix(in srgb, var(--bg-2) 70%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 78%, transparent);
   color: var(--fg-0);
-  border-color: color-mix(in srgb, var(--line) 34%, transparent);
+  border-color: var(--line-hair);
   transform: none;
+}
+
+.icon-button:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .icon-button:hover .icon-button__glyph {
@@ -55,8 +59,8 @@
 
 .icon-button.is-active {
   color: var(--fg-0);
-  border-color: color-mix(in srgb, var(--line) 46%, transparent);
-  background: color-mix(in srgb, var(--bg-2) 72%, transparent);
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
 }
 
 .icon-button.is-active .icon-button__glyph {
@@ -70,7 +74,7 @@
 }
 
 .icon-button:disabled {
-  opacity: 0.52;
+  opacity: 0.48;
   cursor: not-allowed;
 }
 

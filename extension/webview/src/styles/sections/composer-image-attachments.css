@@ -8,8 +8,8 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 6px 4px 2px;
-  border-top: 1px solid color-mix(in srgb, var(--line) 38%, transparent);
+  padding: 7px 2px 4px;
+  border-top: 1px solid var(--line-hair);
 }
 
 .composer__capability-note {
@@ -49,20 +49,26 @@
 
 .composer__attachment-chip {
   animation: trainer-pop-in var(--motion-fast) var(--motion-ease);
-  transition: border-color var(--motion-fast) var(--motion-ease);  display: inline-flex;
+  transition: border-color var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
+  display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 26px;
   padding: 3px var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--bg-2);
-  border: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-2) 72%, var(--bg-1));
+  border: 1px solid var(--line-hair);
   font-size: var(--trainer-font-2xs);
   color: var(--fg-1);
-  max-width: 180px;
+  max-width: 188px;
+}
+
+.composer__attachment-chip:hover {
+  border-color: color-mix(in srgb, var(--line) 74%, transparent);
 }
 
 .composer__attachment-chip--thumb {
-  padding: 2px 6px 2px 3px;
+  padding: 2px 7px 2px 3px;
 }
 
 .composer__attachment-preview-trigger {
@@ -79,11 +85,17 @@
   flex: none;
 }
 
+.composer__attachment-preview-trigger:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
 .composer__attachment-thumb {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   object-fit: cover;
-  border-radius: 4px;
+  border-radius: 5px;
+  box-shadow: var(--shadow-thumb);
   display: block;
 }
 
@@ -95,8 +107,8 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: color-mix(in srgb, var(--bg-0) 76%, transparent);
-  backdrop-filter: blur(4px);
+  background: color-mix(in srgb, var(--bg-0) 80%, transparent);
+  backdrop-filter: blur(8px);
 }
 
 .composer__attachment-lightbox-card {
@@ -104,12 +116,12 @@
   max-height: 84vh;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
   background: var(--bg-1);
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--shadow-md);
 }
 
 .composer__attachment-lightbox-header {
@@ -126,13 +138,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: var(--trainer-font-weight-medium);
 }
 
 .composer__attachment-lightbox-img {
   max-width: 100%;
   max-height: calc(84vh - 54px);
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 .composer__attachment-icon {
@@ -147,15 +160,16 @@
 }
 
 .composer__attachment-remove {
-  transition: color var(--motion-fast) var(--motion-ease);  appearance: none;
+  transition: color var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
+  appearance: none;
   border: none;
   background: transparent;
   color: var(--fg-muted);
   font-size: var(--trainer-font-2xs);
   cursor: pointer;
-  padding: 0 2px;
+  padding: 2px 3px;
   line-height: 1;
-  border-radius: var(--radius-sm);
+  border-radius: 5px;
 }
 
 .composer__attachment-remove:hover:not(:disabled) {
@@ -163,9 +177,22 @@
   background: color-mix(in srgb, var(--bg-1) 70%, transparent);
 }
 
+.composer__attachment-remove:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
 .composer__attachment-remove:disabled {
   cursor: not-allowed;
   opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer__attachment-chip,
+  .composer__attachment-remove {
+    animation: none;
+    transition: none;
+  }
 }
 
 /* Keep the five-view shell on one quiet VS Code-sized title track without
