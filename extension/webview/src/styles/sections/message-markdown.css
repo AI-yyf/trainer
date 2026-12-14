@@ -376,6 +376,18 @@
 
 .coach-inline-card__action:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 1px; }
 .coach-inline-card__link { appearance: none; border: 0; padding: 0; background: transparent; color: inherit; cursor: pointer; text-align: left; }
+.coach-inline-card__link:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 1px; border-radius: 5px; }
+
+@media (max-width: 360px) {
+  .coach-inline-card { flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+  .coach-inline-card__body { flex: 1 1 100%; }
+  .coach-inline-card__action { max-width: 100%; white-space: normal; }
+}
+@container trainer (max-width: 360px) {
+  .coach-inline-card { flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+  .coach-inline-card__body { flex: 1 1 100%; }
+  .coach-inline-card__action { max-width: 100%; white-space: normal; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .message-markdown a, .trainer-markdown-content a, .cell-link, .message-markdown__file-ref, .message-markdown__inline-code--file, .coach-inline-card, .coach-inline-card__action { transition: none; }

@@ -80,6 +80,11 @@
   color: var(--fg-0);
 }
 
+.command-deck__item:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
 .command-deck__item.is-active {
   background: var(--selection-bg);
   border-color: color-mix(in srgb, var(--link) 24%, var(--line));

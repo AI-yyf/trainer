@@ -192,11 +192,14 @@
   font-weight: var(--trainer-font-weight-medium);
   line-height: 1.35;
   cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
 }
+.coach-conversation-view .message-bubble__edit-btn:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 1px; }
 
 .coach-conversation-view .message-bubble__edit-btn--cancel { background: transparent; color: var(--fg-muted); }
 .coach-conversation-view .message-bubble__edit-btn--cancel:hover { background: color-mix(in srgb, var(--bg-2) 72%, transparent); color: var(--fg-0); }
-.coach-conversation-view .message-bubble__edit-btn--save { border-color: transparent; background: var(--accent); color: var(--vscode-button-foreground, var(--bg-0)); font-weight: var(--trainer-font-weight-medium); }
+.coach-conversation-view .message-bubble__edit-btn--save { border-color: transparent; background: var(--accent); color: var(--bg-0); font-weight: var(--trainer-font-weight-medium); }
+.coach-conversation-view .message-bubble__edit-btn--save:hover:not(:disabled) { opacity: 0.88; }
 .coach-conversation-view .message-bubble__edit-btn--save:disabled { opacity: 0.45; cursor: default; }
 
 /* r2-g0-0: the quick-action ⋯ lives at the end of the message row as a real
@@ -802,6 +805,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .coach-conversation-view .message-bubble__edit-btn,
   .coach-conversation-view .message-bubble__tools,
   .coach-conversation-view .message-bubble__more-menu,
   .coach-conversation-view .message-bubble__more-menu[data-menu-placement="above"],
