@@ -688,7 +688,7 @@ def persist_recovered_plan_resume_after_turn(runtime: TrainerRuntime,
     coach_context: dict[str, object] | None,
     recovered_status: dict[str, object] | None = None,
 ) -> dict[str, object] | None:
-    if should_skip_recovered_plan_resume(request, agent_meta):
+    if should_skip_recovered_plan_resume(request, agent_meta, runtime=runtime, workspace_id=workspace_id):
         return None
     accepted = None
     if isinstance(coach_context, dict):

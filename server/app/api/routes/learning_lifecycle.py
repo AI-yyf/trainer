@@ -17,6 +17,7 @@ from ...llm.tool_handlers.learning_lifecycle import handle_learning_lifecycle_ac
 from ...llm.tool_handlers.registry_core import ToolContext
 from ..domains.session_snapshot import hydrate_snapshot
 from ..domains.state import DomainState, invalidate_turn_memory_snapshot, turn_memory_snapshot
+from ..domains.training import effective_response_language
 from ..domains.workspace import trusted_write_workspace_id
 from ..runtime import TrainerRuntime
 
@@ -101,11 +102,12 @@ def build_learning_lifecycle_router(
             session_id=session_id,
             workspace_id=workspace_id,
         )
+        resolved_lang = effective_response_language(runtime, resolved_ws, response_language) or "en-US"
         ctx = ToolContext(
             runtime=runtime,
             workspace_id=resolved_ws,
             session_id=str(session_id or "").strip(),
-            response_language=response_language or "zh-CN",
+            response_language=resolved_lang,
             extra={},
         )
         result = await handle_learning_lifecycle_action(ctx, action, args)

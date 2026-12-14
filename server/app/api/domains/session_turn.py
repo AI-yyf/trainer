@@ -1175,9 +1175,9 @@ async def persist_and_build_coach_turn(
     )
     def _persist_and_build_sync() -> SessionMessageResponse:
         nonlocal assistant_content, suggested_actions, response_snapshot
-        from .learning_cleanup_guard import should_skip_post_turn_reflection, turn_cleared_plan
+        from . import learning_cleanup_guard as _cleanup_guard
         meta_map = agent_meta if isinstance(agent_meta, dict) else {}
-        if not should_skip_post_turn_reflection(meta_map):
+        if not _cleanup_guard.should_skip_post_turn_reflection(meta_map):
             persist_turn_reflection(
                 domain.runtime,
                 workspace_id=state.workspace_id,
@@ -1200,8 +1200,7 @@ async def persist_and_build_coach_turn(
                 reply_content=assistant_content,
                 turn_key=str(request.request_id or "").strip() or None,
             )
-        if turn_cleared_plan(meta_map):
-            state.snapshot.plan, state.snapshot.current_task, state.snapshot.plan_runtime_status = None, None, None
+        _cleanup_guard.reconcile_post_turn_plan_snapshot(domain.runtime, state, meta_map)
         req_coach_context = coach_turn_payload.get("coach_context")
         persist_recovered_plan_resume_after_turn(
             domain.runtime,

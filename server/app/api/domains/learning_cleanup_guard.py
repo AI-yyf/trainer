@@ -33,10 +33,12 @@ _PLAN_CLEARING_ACTIONS = frozenset({"clear_learning_state", "clear_plan"})
 _REVIEW_CLEARING_ACTIONS = frozenset({"clear_learning_state", "clear_reviews"})
 
 
-def _succeeded_manage_task_actions(agent_meta: dict[str, Any] | None) -> set[str]:
+def _succeeded_manage_task_results(
+    agent_meta: dict[str, Any] | None,
+) -> list[tuple[str, dict[str, Any]]]:
     if not isinstance(agent_meta, dict):
-        return set()
-    actions: set[str] = set()
+        return []
+    results: list[tuple[str, dict[str, Any]]] = []
     call_actions_by_id: dict[str, str] = {}
     events = agent_meta.get("tool_events")
     if isinstance(events, list):
@@ -58,13 +60,10 @@ def _succeeded_manage_task_actions(agent_meta: dict[str, Any] | None) -> set[str
             raw_result = item.get("result")
             if item.get("ok") is False or (isinstance(raw_result, dict) and raw_result.get("ok") is False):
                 continue
-            action = ""
-            if isinstance(raw_result, dict):
-                action = str(raw_result.get("action") or "").strip().lower()
-            if not action and call_id:
-                action = call_actions_by_id.get(call_id, "")
+            payload = raw_result if isinstance(raw_result, dict) else {}
+            action = str(payload.get("action") or "").strip().lower() or call_actions_by_id.get(call_id, "")
             if action:
-                actions.add(action)
+                results.append((action, payload))
     steps = agent_meta.get("steps")
     if isinstance(steps, list):
         for step in steps:
@@ -80,26 +79,101 @@ def _succeeded_manage_task_actions(agent_meta: dict[str, Any] | None) -> set[str
                     continue
                 act = str(payload.get("action") or "").strip().lower()
                 if act:
-                    actions.add(act)
-    return actions
+                    results.append((act, payload))
+    return results
 
 
-def turn_cleared_plan(agent_meta: dict[str, Any] | None) -> bool:
-    """Return True when a ``manage_learning_task`` call cleared the plan in this turn."""
-    return bool(_succeeded_manage_task_actions(agent_meta) & _PLAN_CLEARING_ACTIONS)
+def _turn_saved_formal_plan(agent_meta: dict[str, Any] | None) -> bool:
+    if not isinstance(agent_meta, dict):
+        return False
+    for item in agent_meta.get("tool_events") or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("name") or item.get("tool") or "").strip() not in {"save_formal_plan", "learning_action"}:
+            continue
+        raw_res = item.get("result")
+        if isinstance(raw_res, dict) and raw_res.get("ok") is True and (
+            item.get("name") == "save_formal_plan" or str(raw_res.get("action") or "") == "save_formal_plan"
+        ):
+            return True
+    for step in agent_meta.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        for res in step.get("tool_results") or []:
+            if not isinstance(res, dict):
+                continue
+            name = str(res.get("name") or res.get("tool") or "").strip()
+            payload = res.get("result") if isinstance(res.get("result"), dict) else res
+            if name in {"save_formal_plan", "learning_action"} and isinstance(payload, dict) and payload.get("ok") is True:
+                if name == "save_formal_plan" or str(payload.get("action") or "") == "save_formal_plan":
+                    return True
+    return False
+
+
+def _is_full_plan_clear(action: str, payload: dict[str, Any]) -> bool:
+    if action == "clear_learning_state":
+        return True
+    if action != "clear_plan":
+        return False
+    remaining = payload.get("remaining_stages")
+    if isinstance(remaining, int) and remaining > 0:
+        return False
+    return True
+
+
+def turn_cleared_plan(
+    agent_meta: dict[str, Any] | None,
+    *,
+    runtime: TrainerRuntime | None = None,
+    workspace_id: str = "",
+) -> bool:
+    """Return True only when a full plan clear ran and no plan remains persisted."""
+    entries = _succeeded_manage_task_results(agent_meta)
+    if not any(_is_full_plan_clear(action, payload) for action, payload in entries):
+        return False
+    if runtime is not None and workspace_id:
+        return runtime.repository.get_latest_plan(workspace_id) is None
+    return not _turn_saved_formal_plan(agent_meta)
+
+
+def reconcile_post_turn_plan_snapshot(
+    runtime: TrainerRuntime,
+    state: Any,
+    agent_meta: dict[str, Any] | None,
+) -> None:
+    """Keep ``state.snapshot.plan`` truthful after full clear, stage removal, or clear+remake."""
+    workspace_id = str(getattr(state, "workspace_id", "") or "").strip()
+    if turn_cleared_plan(agent_meta, runtime=runtime, workspace_id=workspace_id):
+        state.snapshot.plan = None
+        state.snapshot.current_task = None
+        state.snapshot.plan_runtime_status = None
+        return
+    entries = _succeeded_manage_task_results(agent_meta)
+    touched_plan = _turn_saved_formal_plan(agent_meta) or any(
+        action in _PLAN_CLEARING_ACTIONS for action, _ in entries
+    )
+    if touched_plan and workspace_id:
+        runtime.hydrate_plan_context(state.snapshot, workspace_id)
 
 
 def should_skip_post_turn_reflection(agent_meta: dict[str, Any] | None) -> bool:
     """Skip post-turn reflection synthesis when this turn explicitly cleared reviews/state."""
-    return bool(_succeeded_manage_task_actions(agent_meta) & _REVIEW_CLEARING_ACTIONS)
+    return any(action in _REVIEW_CLEARING_ACTIONS for action, _ in _succeeded_manage_task_results(agent_meta))
 
 
 def should_skip_recovered_plan_resume(
     request: Any,
     agent_meta: dict[str, Any] | None,
+    *,
+    runtime: TrainerRuntime | None = None,
+    workspace_id: str = "",
 ) -> bool:
     """Skip recovered-plan resume persistence for formal-plan turns or post-clear turns."""
-    return bool(getattr(request, "formal_plan_mutation", False)) or turn_cleared_plan(agent_meta)
+    return (
+        bool(getattr(request, "formal_plan_mutation", False))
+        or _turn_saved_formal_plan(agent_meta)
+        or turn_cleared_plan(agent_meta, runtime=runtime, workspace_id=workspace_id)
+    )
 
 
 def sync_refreshed_workspace_sessions(

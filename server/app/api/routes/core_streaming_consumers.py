@@ -892,8 +892,7 @@ async def _finalize_and_build_stream_response(
                 reply_content=st.full_content,
                 turn_key=request_id or None,
             )
-        if _cleanup_guard.turn_cleared_plan(st.final_agent_meta):
-            state.snapshot.plan, state.snapshot.current_task, state.snapshot.plan_runtime_status = None, None, None
+        _cleanup_guard.reconcile_post_turn_plan_snapshot(runtime, state, st.final_agent_meta)
         persist_recovered_plan_resume_after_turn(
             runtime,
             workspace_id=workspace_id,

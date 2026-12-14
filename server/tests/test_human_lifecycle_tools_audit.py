@@ -118,51 +118,21 @@ def _seed_full_learning_state(runtime: Any, workspace_id: str, project_root: Pat
 def test_screenshot_prompt_never_strips_tools_and_enables_agent_loop(tmp_path: Path) -> None:
     prompt = "我需要你清理掉目前的计划和训练内容 都不合理"
     with _make_client(tmp_path) as client:
-        runtime = _rt(client)
-        service = _seed_unverified_tool_provider(runtime)
-        current_file_payload: dict[str, Any] = {
-            "path": "app.py",
-            "language_id": "python",
-            "content": "def f(): return x\n",
-            "diagnostics": ["NameError: name 'x' is not defined"],
-        }
-        req = SessionMessageRequest.model_validate(
-            {
-                "session_id": "sess-diag",
-                "workspace_id": "ws-diag",
-                "message": prompt,
-                "response_language": "zh-CN",
-                "current_file": current_file_payload,
-            }
-        )
+        service = _seed_unverified_tool_provider(_rt(client))
+        cf: dict[str, Any] = {"path": "app.py", "language_id": "python", "content": "def f(): return x\n", "diagnostics": ["NameError: name 'x' is not defined"]}
+        req = SessionMessageRequest.model_validate({"session_id": "sess-diag", "workspace_id": "ws-diag", "message": prompt, "response_language": "zh-CN", "current_file": cf})
         assert _resolve_agent_loop_enabled(req, service) is True
-        extra = _build_agent_tool_context_extra(
-            coach_context={"active_view": "coach"},
-            attachment_delivery={},
-            answer_mode="auto",
-            current_file=current_file_payload,
-            learner_message=prompt,
-        )
-        assert extra.get("tool_free_fast_lane") is not True
-        assert "manage_learning_task" in extra["allowed_tool_names"]
+        extra = _build_agent_tool_context_extra(coach_context={"active_view": "coach"}, attachment_delivery={}, answer_mode="auto", current_file=cf, learner_message=prompt)
+        assert extra.get("tool_free_fast_lane") is not True and "manage_learning_task" in extra["allowed_tool_names"]
 
 
-def test_screenshot_bug_end_to_end_vscode_and_browser_stream_wipe_state_cleanly(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_screenshot_bug_end_to_end_vscode_and_browser_stream_wipe_state_cleanly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     prompt = "我需要你清理掉目前的计划和训练内容 都不合理"
 
     async def _scripted_agent_stream(self: ProviderService, *args: Any, **kwargs: Any):
         coach_ctx = kwargs.get("coach_context") or {}
         registry = build_default_tool_registry()
-        context = ToolContext(
-            runtime=runtime,
-            workspace_id=str(coach_ctx.get("workspace_id") or active_ws[0]),
-            session_id=str(coach_ctx.get("session_id") or ""),
-            response_language=str(kwargs.get("response_language") or "zh-CN"),
-            extra=dict(coach_ctx) if isinstance(coach_ctx, dict) else {},
-        )
+        context = ToolContext(runtime=runtime, workspace_id=str(coach_ctx.get("workspace_id") or active_ws[0]), session_id=str(coach_ctx.get("session_id") or ""), response_language=str(kwargs.get("response_language") or "zh-CN"), extra=dict(coach_ctx) if isinstance(coach_ctx, dict) else {})
         call_args = {"action": "clear_learning_state", "reason": "learner_requested_reset"}
         yield {"type": "tool_call", "id": "call-clear-1", "name": "manage_learning_task", "arguments": call_args}
         result = await registry.invoke(context, "manage_learning_task", call_args)
@@ -173,7 +143,6 @@ def test_screenshot_bug_end_to_end_vscode_and_browser_stream_wipe_state_cleanly(
 
     active_ws: list[str] = [""]
     monkeypatch.setattr(ProviderService, "coaching_reply_agentic_stream", _scripted_agent_stream)
-
     with _make_client(tmp_path) as client:
         runtime = _rt(client)
         _seed_unverified_tool_provider(runtime)
@@ -182,54 +151,29 @@ def test_screenshot_bug_end_to_end_vscode_and_browser_stream_wipe_state_cleanly(
             project_root = tmp_path / f"proj-{ws_id}"
             _seed_full_learning_state(runtime, ws_id, project_root)
             lib_note = Path(runtime.sandbox_service.ensure_operation_root(ws_id)).resolve() / "my_note.md"
-
             if via_browser:
-                cred = _pair_browser(client, ws_id)
-                headers = {"Authorization": f"Bearer {cred}"}
+                headers = {"Authorization": f"Bearer {_pair_browser(client, ws_id)}"}
                 boot = client.get("/browser/chat/bootstrap", headers=headers)
                 assert boot.status_code == 200, boot.text
                 session_id = str(boot.json()["session_id"])
-                with client.stream(
-                    "POST",
-                    "/browser/chat/message/stream",
-                    headers=headers,
-                    json={"session_id": session_id, "message": prompt, "response_language": "zh-CN"},
-                ) as res:
+                with client.stream("POST", "/browser/chat/message/stream", headers=headers, json={"session_id": session_id, "message": prompt, "response_language": "zh-CN"}) as res:
                     assert res.status_code == 200
                     raw = b"".join(res.iter_bytes()).decode("utf-8", errors="replace")
             else:
                 started = client.post("/session/start", json={"workspace_id": ws_id, "workspace_name": "VS Code"})
                 assert started.status_code == 200, started.text
                 session_id = str(started.json()["session_id"])
-                with client.stream(
-                    "POST",
-                    "/session/message/stream",
-                    json={
-                        "session_id": session_id,
-                        "workspace_id": ws_id,
-                        "message": prompt,
-                        "response_language": "zh-CN",
-                        "current_file": {"path": "app.py", "language_id": "python", "content": "x = 1\n", "diagnostics": ["err"]},
-                    },
-                ) as res:
+                with client.stream("POST", "/session/message/stream", json={"session_id": session_id, "workspace_id": ws_id, "message": prompt, "response_language": "zh-CN", "current_file": {"path": "app.py", "language_id": "python", "content": "x = 1\n", "diagnostics": ["err"]}}) as res:
                     assert res.status_code == 200
                     raw = b"".join(res.iter_bytes()).decode("utf-8", errors="replace")
-
-            assert "清理计划与训练内容" in raw
-            assert "学习管理写入接口" not in raw
-            assert "已清理当前学习计划" in raw
-
+            assert "清理计划与训练内容" in raw and "学习管理写入接口" not in raw and "已清理当前学习计划" in raw
             snap = client.get("/snapshot", params={"workspace_id": ws_id, "session_id": session_id, "fields": "full"})
             assert snap.status_code == 200, snap.text
             s = snap.json()["snapshot"]
-            assert s["plan"] is None
-            assert s["current_task"] is None
-            assert s["memory"]["training_card_candidates"] == []
-            assert s["memory"]["due_reviews"] == []
-            assert s["memory"]["active_training_card_routing"] is None
-            assert s["memory"]["flash_deck"] is None
+            assert s["plan"] is None and s["current_task"] is None
+            assert s["memory"]["training_card_candidates"] == [] and s["memory"]["due_reviews"] == []
+            assert s["memory"]["active_training_card_routing"] is None and s["memory"]["flash_deck"] is None
             assert runtime.repository.get_latest_plan(ws_id) is None
-            # Mastery history + <ProjectRoot> + <LibraryRoot> stay untouched.
             assert runtime.memory_service._structured_for(ws_id)._mastery["state-machine"].score == 0.72
             assert (project_root / "app.py").read_text(encoding="utf-8") == "x = 1\n"
             assert lib_note.read_text(encoding="utf-8") == "# Keep Me\nImportant notes.\n"
@@ -269,105 +213,126 @@ async def test_granular_lifecycle_tools_isolation_and_browse_only_safety(tmp_pat
         assert runtime.memory_service.snapshot(ws_a).due_reviews == []
         assert runtime.repository.get_latest_plan(ws_a) is not None
 
-        # 4. Update & clear goal.
-        ug = await registry.invoke(ctx_a, "manage_learning_task", {"action": "update_goal", "title": "掌握状态机测试"})
-        assert ug["ok"] is True
-        assert runtime.goals().current(ws_a).title == "掌握状态机测试"
+        # 4. Update & clear goal (verifying natural_language_goal & focus_area schema fields too).
+        ug1 = await registry.invoke(ctx_a, "manage_learning_task", {"action": "update_goal", "natural_language_goal": "掌握状态机测试"})
+        assert ug1["ok"] is True and runtime.goals().current(ws_a).title == "掌握状态机测试"
+        ug2 = await registry.invoke(ctx_a, "manage_learning_task", {"action": "update_goal", "focus_area": "并发状态机"})
+        assert ug2["ok"] is True and runtime.goals().current(ws_a).title == "并发状态机"
         cg = await registry.invoke(ctx_a, "manage_learning_task", {"action": "clear_goal"})
-        assert cg["ok"] is True
-        assert runtime.goals().current(ws_a) is None
+        assert cg["ok"] is True and runtime.goals().current(ws_a) is None
 
-        # 5. Forget personal memory with strict cross-project isolation.
+        # 5. Honest 1-Glance receipt when clearing without a plan vs already empty.
+        runtime.memory_service.clear_workspace_plan(ws_a, reason="prep", delete_persisted=True)
+        no_plan_clear = await registry.invoke(ctx_a, "manage_learning_task", {"action": "clear_learning_state"})
+        assert no_plan_clear["ok"] is True and "当前学习计划" not in no_plan_clear["summary"]
+        empty_clear = await registry.invoke(ctx_a, "manage_learning_task", {"action": "clear_learning_state"})
+        assert empty_clear["ok"] is True and empty_clear.get("already_empty") is True and "干净状态" in empty_clear["summary"]
+
+        # 6. Forget personal memory with strict cross-project isolation.
         mem_global = runtime.memory_service.remember_personal_memory(kind="preference", title="全局偏好", content="喜欢先看反例", scope="global")
         mem_b = runtime.memory_service.remember_personal_memory(kind="preference", title="项目B偏好", content="B项目专用", scope=f"project:{ws_b}")
-        denied_b = await registry.invoke(ctx_a, "manage_learning_task", {"action": "forget_memory", "memory_id": mem_b.id})
-        assert denied_b["ok"] is False
+        assert (await registry.invoke(ctx_a, "manage_learning_task", {"action": "forget_memory", "memory_id": mem_b.id}))["ok"] is False
 
-        # 6. Browse-only workspace: project write calmly blocked (zero jargon), global forget_memory still allowed!
+        # 7. Browse-only workspace: project write calmly blocked (zero jargon), global forget_memory still allowed!
         runtime.set_workspace_admission_mode(ws_a, "browse")
         blocked = await registry.invoke(ctx_a, "manage_learning_task", {"action": "clear_learning_state"})
-        assert blocked["ok"] is False and blocked.get("blocked") is True
-        assert "只读浏览模式" in blocked["message"]
-        assert "学习管理写入接口" not in blocked["message"]
+        assert blocked["ok"] is False and blocked.get("blocked") is True and "只读浏览模式" in blocked["message"] and "学习管理写入接口" not in blocked["message"]
         forgot_global = await registry.invoke(ctx_a, "manage_learning_task", {"action": "forget_memory", "query": "反例"})
         assert forgot_global["ok"] is True and forgot_global["memory_id"] == mem_global.id
+
+
+def test_stage_removal_and_same_turn_clear_plus_remake_preserve_snapshot_plan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mode = ["stage_remove"]
+
+    async def _scripted_stream(self: ProviderService, *args: Any, **kwargs: Any):
+        coach_ctx = kwargs.get("coach_context") or {}
+        registry = build_default_tool_registry()
+        ws = str(coach_ctx.get("workspace_id") or active_ws[0])
+        ctx = ToolContext(runtime=runtime, workspace_id=ws, session_id=str(coach_ctx.get("session_id") or ""), response_language="zh-CN", extra=dict(coach_ctx))
+        if mode[0] == "stage_remove":
+            c_args = {"action": "clear_plan", "stage_id": "stage-2"}
+            yield {"type": "tool_call", "id": "c-rm", "name": "manage_learning_task", "arguments": c_args}
+            res = await registry.invoke(ctx, "manage_learning_task", c_args)
+            yield {"type": "tool_result", "id": "c-rm", "name": "manage_learning_task", "ok": bool(res.get("ok")), "result": res}
+            yield {"type": "text", "delta": str(res["summary"])}
+            yield {"type": "final", "content": str(res["summary"]), "stop_reason": "completed", "steps": [{"tool_results": [{"name": "manage_learning_task", "result": res}]}]}
+            return
+        clr_args = {"action": "clear_learning_state", "reason": "remake"}
+        yield {"type": "tool_call", "id": "c-1", "name": "manage_learning_task", "arguments": clr_args}
+        r1 = await registry.invoke(ctx, "manage_learning_task", clr_args)
+        yield {"type": "tool_result", "id": "c-1", "name": "manage_learning_task", "ok": bool(r1.get("ok")), "result": r1}
+        new_plan_args = {
+            "title": "全新学习计划",
+            "summary": "按新目标重新规划",
+            "why_now": "按新目标重排",
+            "stages": [{"id": "new-s1", "title": "新阶段一", "goal": "打牢基础", "outcomes": ["完成练习"]}],
+        }
+        yield {"type": "tool_call", "id": "c-2", "name": "save_formal_plan", "arguments": new_plan_args}
+        r2 = await registry.invoke(ctx, "save_formal_plan", new_plan_args)
+        assert r2.get("ok") is True, r2
+        yield {"type": "tool_result", "id": "c-2", "name": "save_formal_plan", "ok": bool(r2.get("ok")), "result": r2}
+        yield {"type": "text", "delta": "已清理旧计划并保存全新学习计划。"}
+        yield {"type": "final", "content": "已清理旧计划并保存全新学习计划。", "stop_reason": "completed", "steps": [{"tool_results": [{"name": "manage_learning_task", "result": r1}, {"name": "save_formal_plan", "result": r2}]}]}
+
+    active_ws = [""]
+    monkeypatch.setattr(ProviderService, "coaching_reply_agentic_stream", _scripted_stream)
+    with _make_client(tmp_path) as client:
+        runtime = _rt(client)
+        _seed_unverified_tool_provider(runtime)
+        ws = "ws-stage-and-remake"
+        active_ws[0] = ws
+        _seed_full_learning_state(runtime, ws, tmp_path / "proj-remake")
+        sid = str(client.post("/session/start", json={"workspace_id": ws, "workspace_name": "Remake"}).json()["session_id"])
+
+        with client.stream("POST", "/session/message/stream", json={"session_id": sid, "workspace_id": ws, "message": "删掉阶段二", "response_language": "zh-CN"}) as res:
+            assert res.status_code == 200 and b"".join(res.iter_bytes())
+        snap1 = client.get("/snapshot", params={"workspace_id": ws, "session_id": sid, "fields": "full"}).json()["snapshot"]
+        assert snap1["plan"] is not None and [st["id"] for st in snap1["plan"]["stages"]] == ["stage-1"]
+
+        mode[0] = "clear_and_remake"
+        with client.stream("POST", "/session/message/stream", json={"session_id": sid, "workspace_id": ws, "message": "清理掉旧计划，帮我重新制定一个新学习计划", "response_language": "zh-CN"}) as res:
+            assert res.status_code == 200 and b"".join(res.iter_bytes())
+        snap2 = client.get("/snapshot", params={"workspace_id": ws, "session_id": sid, "fields": "full"}).json()["snapshot"]
+        assert snap2["plan"] is not None and snap2["plan"]["title"] == "全新学习计划"
 
 
 def test_host_and_browser_chat_parity_routes_and_edge_cases(tmp_path: Path) -> None:
     with _make_client(tmp_path) as client:
         runtime = _rt(client)
         ws = "ws-browser-parity"
-        plan, card_id = _seed_full_learning_state(runtime, ws, tmp_path / "proj-parity")
-        cred = _pair_browser(client, ws)
-        headers = {"Authorization": f"Bearer {cred}"}
-
-        # Keyless local Ollama provider reports configured=True in redacted summary.
-        ollama = ProviderConfig(
-            name="Ollama",
-            baseUrl="http://127.0.0.1:11434/v1",
-            apiKeyRef="",
-            model="qwen2.5:7b",
-            credentialMode="local_no_auth",
-            capabilities=CapabilityFlags(chat=True, tools=True, streaming=True),
-        )
-        runtime.provider_config = ollama
-        runtime.provider_api_key = ""
-        runtime.provider_service = ProviderService(config=ollama, api_key="")
+        _, card_id = _seed_full_learning_state(runtime, ws, tmp_path / "proj-parity")
+        headers = {"Authorization": f"Bearer {_pair_browser(client, ws)}"}
+        ollama = ProviderConfig(name="Ollama", baseUrl="http://127.0.0.1:11434/v1", apiKeyRef="", model="qwen2.5:7b", credentialMode="local_no_auth", capabilities=CapabilityFlags(chat=True, tools=True, streaming=True))
+        runtime.provider_config, runtime.provider_api_key, runtime.provider_service = ollama, "", ProviderService(config=ollama, api_key="")
         assert _redacted_workspace_provider(runtime, ws)["configured"] is True
 
-        # flashcard_answer preserves `rating` (FSRS rating adjustment after answering).
-        ans = client.post(
-            "/browser/chat/training/cards",
-            headers=headers,
-            json={"op": "flashcard_answer", "card_id": card_id, "learner_answer": "状态与转移", "rating": "easy"},
-        )
-        assert ans.status_code == 200, ans.text
-        assert isinstance(ans.json().get("feedback"), dict)
-        adjust = client.post(
-            "/browser/chat/training/cards",
-            headers=headers,
-            json={"op": "flashcard_answer", "card_id": card_id, "rating": "hard"},
-        )
-        assert adjust.status_code == 200, adjust.text
-        assert adjust.json().get("rating_adjusted") is True or adjust.json().get("recall_evidence") is not None
-
-        # card_status, importance, priority, review_queue, plan clear/update, user soul/skills/memory supersede, telemetry.
-        assert client.post("/browser/chat/training/cards", headers=headers, json={"op": "importance", "card_id": card_id, "important": True}).status_code == 200
-        assert client.post("/browser/chat/training/cards", headers=headers, json={"op": "priority", "card_id": card_id, "priority": 2}).status_code == 200
-        assert client.post("/browser/chat/training/cards", headers=headers, json={"op": "review_queue", "concept": "state-machine", "action": "snooze"}).status_code == 200
-        assert client.post("/browser/chat/training/cards", headers=headers, json={"op": "clear_reviews"}).status_code == 200
-        assert client.post("/browser/chat/training/cards", headers=headers, json={"op": "reset_training", "include_reviews": True}).status_code == 200
+        ans = client.post("/browser/chat/training/cards", headers=headers, json={"op": "flashcard_answer", "card_id": card_id, "learner_answer": "状态与转移", "rating": "easy"})
+        assert ans.status_code == 200 and isinstance(ans.json().get("feedback"), dict)
+        adjust = client.post("/browser/chat/training/cards", headers=headers, json={"op": "flashcard_answer", "card_id": card_id, "rating": "hard"})
+        assert adjust.status_code == 200 and (adjust.json().get("rating_adjusted") is True or adjust.json().get("recall_evidence") is not None)
+        for body in (
+            {"op": "importance", "card_id": card_id, "important": True},
+            {"op": "priority", "card_id": card_id, "priority": 2},
+            {"op": "review_queue", "concept": "state-machine", "action": "snooze"},
+            {"op": "clear_reviews"},
+            {"op": "reset_training", "include_reviews": True},
+        ):
+            assert client.post("/browser/chat/training/cards", headers=headers, json=body).status_code == 200
         clr_plan = client.post("/browser/chat/plan", headers=headers, json={"op": "clear", "reason": "ui_clear"})
-        assert clr_plan.status_code == 200, clr_plan.text
-        assert clr_plan.json()["snapshot"]["plan"] is None
-
-        # User soul GET, skills GET/POST, telemetry status (retired per-id routes stay unpublished).
+        assert clr_plan.status_code == 200 and clr_plan.json()["snapshot"]["plan"] is None
         assert client.get("/browser/chat/user/soul", headers=headers).status_code == 200
         assert client.get("/browser/chat/telemetry/status", headers=headers).status_code == 200
-        created_sk = client.post(
-            "/browser/chat/user/skills",
-            headers=headers,
-            json={"id": "sk-audit-1", "title": "反例讲解", "trigger": "counterexample", "instructions": "先给反例"},
-        )
-        assert created_sk.status_code == 200, created_sk.text
+        assert client.post("/browser/chat/user/skills", headers=headers, json={"id": "sk-audit-1", "title": "反例讲解", "trigger": "counterexample", "instructions": "先给反例"}).status_code == 200
         assert client.get("/browser/chat/user/skills", headers=headers).status_code == 200
-
-        # /browser/chat/cancel is browse-safe (never 409 in browse-only mode).
         runtime.set_workspace_admission_mode(ws, "browse")
-        cancel_res = client.post("/browser/chat/cancel", headers=headers, json={"session_id": "s-browse", "stream_id": "st-1"})
-        assert cancel_res.status_code == 200, cancel_res.text
-
-        # Host routes work on empty workspace with no open session.
-        empty_ws = "ws-empty-host-clear"
+        assert client.post("/browser/chat/cancel", headers=headers, json={"session_id": "s-browse", "stream_id": "st-1"}).status_code == 200
         for route in ("/plan/clear", "/training/reset", "/training/reviews/clear"):
-            r = client.post(route, json={"workspace_id": empty_ws, "response_language": "zh-CN"})
-            assert r.status_code == 200, r.text
-            body = r.json()
-            assert body["ok"] is True and isinstance(body["snapshot"], dict)
-
-        # Browser Side Panel `intent="plan"` arms formal_plan_mutation while `intent="review"` stays blocked.
+            r = client.post(route, json={"workspace_id": "ws-empty-host-clear", "response_language": "zh-CN"})
+            assert r.status_code == 200 and r.json()["ok"] is True and isinstance(r.json()["snapshot"], dict)
         from app.api.routes.browser_chat import _apply_browser_coaching_fields
-
         plan_payload: dict[str, Any] = {"workspace_id": ws, "message": "重新制定学习计划"}
         _apply_browser_coaching_fields(plan_payload, {"intent": "plan"}, strict_attachments=True)
         assert plan_payload.get("intent") == "plan" and plan_payload.get("formal_plan_mutation") is True

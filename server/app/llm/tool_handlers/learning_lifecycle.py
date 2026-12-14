@@ -282,15 +282,16 @@ async def handle_learning_lifecycle_action(context: ToolContext, action: str, ar
         cleared_cards = int(runtime.memory_service.reset_workspace_training_state(workspace_id).get("cleared_cards") or 0)
         cleared_reviews = int(runtime.memory_service.clear_workspace_due_reviews(workspace_id, reason=reason).get("cleared_reviews") or 0)
         _sync_after_mutation(runtime, workspace_id, action=action, session_id=context.session_id)
+        parts_en = [*(["current learning plan"] if had_plan else []), *([f"{cleared_cards} training card(s)"] if cleared_cards else []), *([f"{cleared_reviews} due review item(s)"] if cleared_reviews else [])]
+        parts_zh = [*(["当前学习计划"] if had_plan else []), *([f"{cleared_cards} 张训练卡片"] if cleared_cards else []), *([f"{cleared_reviews} 条待复习内容"] if cleared_reviews else [])]
+        summary_en = (f"Cleared {', '.join(parts_en)}. Your project code and library files were not touched." if parts_en else "Your learning plan, training cards, and due review queue are already empty — nothing needed clearing.")
+        summary_zh = (f"已清理{'、'.join(parts_zh)}。你的项目代码和资料库文件均未受影响。" if parts_zh else "当前没有生效的学习计划、训练卡片或待复习内容，已经处于干净状态。")
         return {
             "ok": True,
             "action": action,
+            "already_empty": not parts_en,
             "cleared": {"plan": had_plan, "cards": cleared_cards, "reviews": cleared_reviews},
-            "summary": _loc(
-                context,
-                f"Cleared your current learning plan, {cleared_cards} training card(s), and {cleared_reviews} due review item(s). Your project code and library files were not touched.",
-                f"已清理当前学习计划、{cleared_cards} 张训练卡片和 {cleared_reviews} 条待复习内容。你的项目代码和资料库文件均未受影响。",
-            ),
+            "summary": _loc(context, summary_en, summary_zh),
         }
 
     if action == "clear_plan":
@@ -348,7 +349,14 @@ async def handle_learning_lifecycle_action(context: ToolContext, action: str, ar
         return _archive_or_skip_card(runtime, workspace_id, context, args, target_status="skipped")
 
     if action == "update_goal":
-        title = str(args.get("title") or args.get("concept") or args.get("focus") or "").strip()
+        title = str(
+            args.get("title")
+            or args.get("natural_language_goal")
+            or args.get("focus_area")
+            or args.get("concept")
+            or args.get("focus")
+            or ""
+        ).strip()
         if not title:
             return {"ok": False, "action": action, "message": _loc(context, "Tell me the new learning goal you want to focus on.", "请告诉我你想设定的新学习目标。")}
         plan = runtime.repository.get_latest_plan(workspace_id)
