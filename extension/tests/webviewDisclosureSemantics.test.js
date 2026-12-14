@@ -509,12 +509,7 @@ test('a library collection describes itself with a reference, and says whether i
  * and a dangling id is worse than no id at all. That one case is named here
  * so the exception cannot quietly grow.
  */
-const DISCLOSURES_WITHOUT_A_REGION = new Map([
-  [
-    'app/useWorkbenchSurfaceRenderers.tsx',
-    'the collapsed inline-practice toggle: the inline training view it opens is not mounted while the slot is collapsed',
-  ],
-]);
+const DISCLOSURES_WITHOUT_A_REGION = new Map();
 
 function webviewSourceFiles(directory) {
   const found = [];

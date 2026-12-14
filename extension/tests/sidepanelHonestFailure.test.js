@@ -28,11 +28,19 @@ const TRAINING_LANES = new Map([
   ['trainer.training.attempt.start', ['/training/attempts', 'start']],
   ['trainer.training.attempt.update', ['/training/attempts', 'update']],
   ['trainer.training.attempt.evidence', ['/training/attempts', 'evidence']],
+  ['trainer.training.attempt.recover', ['/training/attempts', 'recover']],
+  ['trainer.training.attempt.close', ['/training/attempts', 'close']],
   ['trainer.training.flashcardAnswer', ['/training/cards', 'flashcard_answer']],
   ['trainer.training.practiceReturn', ['/training/cards', 'practice_return']],
-  ['trainer.training.return', ['/training/cards', 'practice_return']],
+  ['trainer.training.return', ['/training/cards', 'handoff_return']],
   ['trainer.training.generateCard', ['/training/cards', 'generate']],
+  ['trainer.training.reflect', ['/training/cards', 'reflect']],
+  ['trainer.training.reviewQueueAction', ['/training/cards', 'review_queue']],
   ['trainer.trainingCard.libraryAction', ['/training/cards', 'library']],
+  ['trainer.trainingCard.transition', ['/training/cards', 'card_status']],
+  ['trainer.trainingCard.markImportant', ['/training/cards', 'importance']],
+  ['trainer.trainingCard.setPriority', ['/training/cards', 'priority']],
+  ['trainer.trainingCard.merge', ['/training/cards', 'merge']],
 ]);
 
 // Commands `handleCommandExecute` implements itself; everything else in the
@@ -75,6 +83,12 @@ const SUPPORTED_COMMAND_IDS = new Set([
   'trainer.remote.companionState',
   'trainer.skills.generateDraft',
   'trainer.insights.refreshLocalUsage',
+  'trainer.telemetry.refreshStatus',
+  'trainer.resource.open',
+  'trainer.memory.refreshWorkspaceAuthority',
+  'trainer.reviewQueue.action',
+  'trainer.plan.generate',
+  'trainer.plan.update',
 ]);
 const SUPPORTED_COMMAND_PREFIXES = [
   'trainer.training.',
@@ -228,21 +242,18 @@ test('a training/evidence command with no browser lane is acknowledged ok:false 
     );
   }
 
-  assert.ok(unsupported >= 10, 'most training/evidence commands have no browser lane');
+  assert.ok(unsupported >= 5, 'host-only training/evidence commands still have no browser lane');
   assert.equal(messages.size, 1, 'the failure message is stable across commands');
 });
 
 test('a durable training command is answered on the persistence channel whatever its prefix', async () => {
   const { trainerCommands } = await loadOnce('../../shared/src/commands.ts');
-  // Sent by the webview through requestTrainingPersistence, so the caller is
-  // holding a promise that only a training/persistenceAck settles.
-  //
-  // The card library has a browser lane: accepting and starting a card is a
-  // server-owned write, and the panel has to be able to make it. The other two
-  // have no lane, so they must be acknowledged as failed rather than as saved.
-  const laneBackedCommands = [trainerCommands.trainingCardLibrary];
-  const hostOnlyCommands = [
+  const laneBackedCommands = [
+    trainerCommands.trainingCardLibrary,
     trainerCommands.trainingCardStatusTransition,
+  ];
+  const hostOnlyCommands = [
+    trainerCommands.trainingReliabilityControl,
     trainerCommands.evaluateCurrentFile,
   ];
   for (const commandId of [...laneBackedCommands, ...hostOnlyCommands]) {
@@ -301,7 +312,19 @@ test('ok:true is emitted for a training/evidence command only after the sidecar 
 
       const ack = await replyTo(
         harness,
-        { type: 'command/execute', payload: { commandId, payload: { cardId: 'card-1', __trainerTrainingPersistenceId: 'persist-1' } } },
+        {
+          type: 'command/execute',
+          payload: {
+            commandId,
+            payload: {
+              cardId: 'card-1',
+              priority: 1,
+              keepCardId: 'card-1',
+              duplicateCardIds: ['card-2'],
+              __trainerTrainingPersistenceId: 'persist-1',
+            },
+          },
+        },
         `an acknowledgement for ${commandId} (${scenario.name})`,
       );
       await settle();
@@ -386,7 +409,6 @@ test('an action with no side panel handler fails out loud while receipts and dia
   const harness = await createHarness();
   const requests = [
     'plan/generate',
-    'plan/freeze',
     'task/specify',
     'task/next',
     'task/evaluateCurrentFile',

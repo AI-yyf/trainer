@@ -12,6 +12,7 @@ import type {
   LearningDrawerConceptRow,
   LearningDrawerConceptStatus,
 } from "./LearningDrawer";
+import { LearningDrawerPlanReset, LearningDrawerPracticeReset } from "./LearningResetControls";
 import { LearningDrawerDuePreview } from "./LearningDrawerNavAndPreview";
 
 /**
@@ -75,6 +76,7 @@ interface LearningDrawerSections {
     cardTitle?: string;
     detail?: ReactNode;
     notice?: ReactNode;
+    controls?: ReactNode;
     actionLabel?: string;
     onAction?: () => void;
   };
@@ -117,34 +119,41 @@ export function useLearningDrawerSections(input: LearningDrawerSectionsInput): L
     !isSameLearningFact(summary.dueCardTitle, summary.goalStep) &&
     !isSameLearningFact(summary.dueCardTitle, input.goalActionTitle);
 
-  const goalControls = input.goal.active ? (
+  const goalControls = (
     <>
-      <button
-        type="button"
-        className="button button--ghost button--compact"
-        data-goal-control={input.goal.paused ? "resume" : "pause"}
-        onClick={() => {
-          if (input.goal.paused) {
-            input.goal.onResume();
-            return;
-          }
-          input.goal.onPause();
-        }}
-      >
-        {input.goal.paused ? goalCopy.resume : goalCopy.pause}
-      </button>
-      <button
-        type="button"
-        className="button button--ghost button--compact"
-        data-goal-control="clear"
-        onClick={() => {
-          input.goal.onClear();
-        }}
-      >
-        {goalCopy.exit}
-      </button>
+      {input.goal.active ? (
+        <>
+          <button
+            type="button"
+            className="button button--ghost button--compact"
+            data-goal-control={input.goal.paused ? "resume" : "pause"}
+            onClick={() => {
+              if (input.goal.paused) {
+                input.goal.onResume();
+                return;
+              }
+              input.goal.onPause();
+            }}
+          >
+            {input.goal.paused ? goalCopy.resume : goalCopy.pause}
+          </button>
+          <button
+            type="button"
+            className="button button--ghost button--compact"
+            data-goal-control="clear"
+            onClick={() => {
+              input.goal.onClear();
+            }}
+          >
+            {goalCopy.exit}
+          </button>
+        </>
+      ) : null}
+      <LearningDrawerPlanReset language={language} />
     </>
-  ) : undefined;
+  );
+
+  const practiceControls = <LearningDrawerPracticeReset language={language} dueCount={summary.dueCount} />;
 
   return {
     goal: {
@@ -181,6 +190,7 @@ export function useLearningDrawerSections(input: LearningDrawerSectionsInput): L
           />
         ) : undefined,
       notice: sectionNotice(input.operationMessage, input.operationMessageSurface, "training", language),
+      controls: practiceControls,
       actionLabel: summary.dueCount || practiceAddsSomething
         ? templateCopy[language].startReview
         : undefined,

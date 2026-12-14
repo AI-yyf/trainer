@@ -35,4 +35,11 @@ export interface ChromeExtensionGlobals {
       removeListener(listener: (tabId: number, changeInfo: Record<string, unknown>, tab: ChromeTabLike) => void): void;
     };
   };
+  windows?: {
+    WINDOW_ID_NONE?: number;
+    onFocusChanged?: {
+      addListener(listener: (windowId: number) => void): void;
+      removeListener(listener: (windowId: number) => void): void;
+    };
+  };
 }

@@ -51,6 +51,7 @@ import "./styles/sections/message-bubble-refinement-pass-premium-surfaces-calmer
 import "./styles/sections/coach-empty-state.css";
 import "./styles/sections/panel-surface.css";
 import "./styles/sections/templates.css";
+import "./styles/sections/ui-corners-and-clarity.css";
 // Last, so its overrides win over every ring and tint defined above.
 import "./styles/sections/forced-colors.css";
 

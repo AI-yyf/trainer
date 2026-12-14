@@ -21,6 +21,7 @@ import { useImageAttachmentStaging } from "../../lib/useImageAttachmentStaging";
 import { SystemState } from "../common/WorkbenchStateBlocks";
 import { AttachmentIcon,CheckMarkIcon,CloseIcon,PlusIcon,SendIcon,SquareIcon } from "../icons";
 import { ComposerIconButton } from "./ComposerIconButton";
+import { ComposerPageContextChip, hasDisplayablePageContext } from "./ComposerPageContextTray";
 
 interface ComposerActionItem {
   id: string;
@@ -117,9 +118,11 @@ interface CoachComposerProps {
   pageContextCapsule?: {
     selection?: string;
     pageTitle?: string;
+    url?: string;
     includePage: boolean;
     onTogglePage: () => void;
     onDismissSelection: () => void;
+    onCapturePdf?: () => void;
   };
   busyLabel?: string;
   textareaId?: string;
@@ -597,7 +600,7 @@ export const CoachComposer = memo(function CoachComposer({
   const isNearLimit = charCount >= maxLength * 0.9;
   const dropPromptText = attachmentsInteractive ? localizedCopy.dropToAttach : localizedCopy.imageUnavailable;
   const hasContextChips = Boolean(contextChips && contextChips.length > 0);
-  const hasPageContext = Boolean(pageContextCapsule && (pageContextCapsule.selection || pageContextCapsule.pageTitle));
+  const hasPageContext = hasDisplayablePageContext(pageContextCapsule);
 
   const focusModeOption = useCallback((index: number) => {
     modeOptionRefs.current[index]?.focus();
@@ -1092,26 +1095,9 @@ export const CoachComposer = memo(function CoachComposer({
                   </button>
                 </>
               ) : null}
-              {hasPageContext && pageContextCapsule ? (() => {
-                const rawTitle = pageContextCapsule.pageTitle?.trim() || "";
-                const shortPageTitle = rawTitle.length > 26 ? `${rawTitle.slice(0, 25)}…` : rawTitle;
-                return (
-                  <button
-                    type="button"
-                    className={`composer__page-context-chip composer__page-context-toggle ${
-                      pageContextCapsule.includePage ? "composer__page-context-chip--on" : ""
-                    }`.trim()}
-                    title={rawTitle || undefined}
-                    aria-pressed={pageContextCapsule.includePage}
-                    onClick={pageContextCapsule.onTogglePage}
-                  >
-                    <span>{(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).page}</span>
-                    {shortPageTitle ? (
-                      <span className="composer__page-context-title"> · {shortPageTitle}</span>
-                    ) : null}
-                  </button>
-                );
-              })() : null}
+              {hasPageContext && pageContextCapsule ? (
+                <ComposerPageContextChip language={language} capsule={pageContextCapsule} />
+              ) : null}
               {contextChips?.map((chip) => (
                 <span
                   key={chip.id}
@@ -1645,7 +1631,13 @@ export const CoachComposer = memo(function CoachComposer({
             ) : (
               <button
                 aria-label={busy ? resolvedCancelLabel : resolvedSubmitButtonLabel}
-                title={busy ? resolvedCancelLabel : resolvedSubmitButtonLabel}
+                title={
+                  busy
+                    ? resolvedCancelLabel
+                    : !canSubmit && resolvedSubmitBlockedReason
+                      ? resolvedSubmitBlockedReason
+                      : resolvedSubmitButtonLabel
+                }
                 className={`composer__send ${busy ? "is-busy" : ""}`.trim()}
                 disabled={busy ? !onCancel : !canSubmit}
                 onClick={busy ? onCancel : undefined}

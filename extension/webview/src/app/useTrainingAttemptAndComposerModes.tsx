@@ -598,22 +598,17 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     planComposerModes[0];
 
   const handleCancelStream = useCallback((options?: { restoreDraft?: boolean }) => {
-    if (!streaming.isStreaming) {
-      return;
-    }
-    const shouldRestoreDraft =
-      options && typeof options === "object" && "restoreDraft" in options
-        ? options.restoreDraft !== false
-        : true;
+    const liveStreaming = useWorkbenchState.getState().streaming;
+    if (!streaming.isStreaming && !liveStreaming.isStreaming) return;
+    const shouldRestoreDraft = options && typeof options === "object" && "restoreDraft" in options ? options.restoreDraft !== false : true;
     const resumeDraft = streamResumeDraftRef.current;
     if (shouldRestoreDraft && resumeDraft.trim() && !draft.trim()) {
-      // Restore the sent text only when the learner has not already started
-      // editing a new draft while the reply was in flight.
       setComposerDraft(resumeDraft);
     }
+    const targetMessageId = streaming.streamMessageId || liveStreaming.streamMessageId;
     postMessage({
       type: "session/cancelStreamMessage",
-      payload: streaming.streamMessageId ? { messageId: streaming.streamMessageId } : undefined,
+      payload: targetMessageId ? { messageId: targetMessageId } : undefined,
     });
   }, [draft, setComposerDraft, streaming.isStreaming, streaming.streamMessageId]);
 

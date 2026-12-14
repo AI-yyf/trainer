@@ -324,7 +324,7 @@ export function PreferencesSettingsSection({
             language={language}
             connectionState={backendConnectionState}
             telemetryOptIn={telemetryOptIn}
-            onTelemetryOptInChange={onTelemetryOptInChange}
+            onTelemetryOptInChange={inSidePanel ? undefined : onTelemetryOptInChange}
             onTelemetryStatusRefresh={onTelemetryStatusRefresh}
           />
             </div>

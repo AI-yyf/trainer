@@ -174,7 +174,7 @@
       pairRevokeHint: '断开此浏览器与 Trainer 的连接？待投递记录会保留在本地，重新配对后可继续。',
       pairRevokeDone: '已撤销配对',
       pairRevokeLocalOnly: '已在本地撤销；未能通知 Trainer（可能已离线）。',
-      openTrainer: '打开 Trainer',
+      openTrainer: '打开教练侧边栏',
       moreOptions: '更多选项',
       close: '关闭',
       captureHeading: '加入资料库',
@@ -211,7 +211,7 @@
       captureDuplicateQueued: '已在待投递队列：{title}',
       captureQueued: 'Trainer 未能完成采集，已排队（{count} 条待投递）',
       captureFailed: '添加失败：{message}',
-      captureNoUrl: '该条目没有可采集的 http/https 地址。',
+      captureNoUrl: '当前页面暂不支持收录到资料库。',
       captureGithubNeedsRepo: 'GitHub 采集需要仓库地址（github.com/<owner>/<repo>）。',
       coachSent: '已送入 Trainer 输入框（未发送）',
       coachFailed: '送入失败：{message}',
@@ -273,7 +273,7 @@
       pairRevokeHint: 'Disconnect this browser from Trainer? Pending captures stay safely queued locally.',
       pairRevokeDone: 'Pairing revoked',
       pairRevokeLocalOnly: 'Revoked locally; Trainer could not be notified (probably offline).',
-      openTrainer: 'Open Trainer',
+      openTrainer: 'Open Coach panel',
       moreOptions: 'More options',
       close: 'Close',
       captureHeading: 'Add to library',
@@ -310,7 +310,7 @@
       captureDuplicateQueued: 'Already queued for delivery: {title}',
       captureQueued: 'Trainer could not finish the capture; queued ({count} pending)',
       captureFailed: 'Capture failed: {message}',
-      captureNoUrl: 'This entry has no http/https address to capture.',
+      captureNoUrl: 'This page cannot be saved to the library.',
       captureGithubNeedsRepo: 'Capturing GitHub needs a repository URL (github.com/<owner>/<repo>).',
       coachSent: 'Sent to the Trainer composer (not sent yet)',
       coachFailed: 'Could not send to Trainer: {message}',
@@ -372,7 +372,7 @@
       pairRevokeHint: '¿Desconectar este navegador de Trainer? Las capturas pendientes permanecen guardadas localmente.',
       pairRevokeDone: 'Emparejamiento anulado',
       pairRevokeLocalOnly: 'Anulado localmente; no se pudo avisar a Trainer (probablemente sin conexión).',
-      openTrainer: 'Abrir Trainer',
+      openTrainer: 'Abrir panel Coach',
       moreOptions: 'Más opciones',
       close: 'Cerrar',
       captureHeading: 'Añadir a la biblioteca',
@@ -409,7 +409,7 @@
       captureDuplicateQueued: 'Ya está en la cola de entrega: {title}',
       captureQueued: 'Trainer no pudo completar la captura; en cola ({count} pendientes)',
       captureFailed: 'Error al añadir: {message}',
-      captureNoUrl: 'Esta entrada no tiene una dirección http/https que capturar.',
+      captureNoUrl: 'Esta página no se puede guardar en la biblioteca.',
       captureGithubNeedsRepo: 'Capturar GitHub requiere una URL de repositorio (github.com/<owner>/<repo>).',
       coachSent: 'Enviado al cuadro de entrada de Trainer (sin enviar)',
       coachFailed: 'No se pudo enviar a Trainer: {message}',
@@ -471,7 +471,7 @@
       pairRevokeHint: 'Déconnecter ce navigateur de Trainer ? Les captures en attente restent enregistrées localement.',
       pairRevokeDone: 'Association supprimée',
       pairRevokeLocalOnly: 'Révoqué localement ; Trainer n’a pas pu être prévenu (probablement hors ligne).',
-      openTrainer: 'Ouvrir Trainer',
+      openTrainer: 'Ouvrir le panneau Coach',
       moreOptions: 'Plus d’options',
       close: 'Fermer',
       captureHeading: 'Ajouter à la bibliothèque',
@@ -508,7 +508,7 @@
       captureDuplicateQueued: 'Déjà dans la file d’envoi : {title}',
       captureQueued: 'Trainer n’a pas pu terminer la capture ; mis en attente ({count} en attente)',
       captureFailed: 'Échec de l’ajout : {message}',
-      captureNoUrl: 'Cette entrée n’a pas d’adresse http/https à capturer.',
+      captureNoUrl: 'Cette page ne peut pas être enregistrée dans la bibliothèque.',
       captureGithubNeedsRepo: 'La capture GitHub nécessite une URL de dépôt (github.com/<owner>/<repo>).',
       coachSent: 'Envoyé dans la zone de saisie de Trainer (pas encore envoyé)',
       coachFailed: 'Impossible d’envoyer à Trainer : {message}',
@@ -570,7 +570,7 @@
       pairRevokeHint: 'Diesen Browser von Trainer trennen? Ausstehende Erfassungen bleiben lokal in der Warteschlange.',
       pairRevokeDone: 'Kopplung aufgehoben',
       pairRevokeLocalOnly: 'Lokal aufgehoben; Trainer konnte nicht benachrichtigt werden (wahrscheinlich offline).',
-      openTrainer: 'Trainer öffnen',
+      openTrainer: 'Coach-Seitenleiste öffnen',
       moreOptions: 'Weitere Optionen',
       close: 'Schließen',
       captureHeading: 'Zur Bibliothek hinzufügen',
@@ -607,7 +607,7 @@
       captureDuplicateQueued: 'Bereits in der Übertragungswarteschlange: {title}',
       captureQueued: 'Trainer konnte die Erfassung nicht abschließen; in Warteschlange ({count} ausstehend)',
       captureFailed: 'Hinzufügen fehlgeschlagen: {message}',
-      captureNoUrl: 'Dieser Eintrag hat keine http/https-Adresse zum Erfassen.',
+      captureNoUrl: 'Diese Seite kann nicht in der Bibliothek gespeichert werden.',
       captureGithubNeedsRepo: 'GitHub-Erfassung erfordert eine Repository-URL (github.com/<owner>/<repo>).',
       coachSent: 'In das Trainer-Eingabefeld übernommen (noch nicht gesendet)',
       coachFailed: 'Senden an Trainer fehlgeschlagen: {message}',
@@ -669,7 +669,7 @@
       pairRevokeHint: 'このブラウザーと Trainer の接続を解除しますか？配信待ちのキャプチャはローカルに安全に残ります。',
       pairRevokeDone: 'ペアリングを解除しました',
       pairRevokeLocalOnly: 'ローカルでは解除しましたが、Trainer に通知できませんでした（オフラインの可能性があります）。',
-      openTrainer: 'Trainer を開く',
+      openTrainer: 'コーチパネルを開く',
       moreOptions: 'その他のオプション',
       close: '閉じる',
       captureHeading: 'ライブラリに追加',
@@ -706,7 +706,7 @@
       captureDuplicateQueued: 'すでに配信待ちキューにあります：{title}',
       captureQueued: 'Trainer がキャプチャを完了できなかったため、キューに追加しました（{count} 件待ち）',
       captureFailed: '追加に失敗しました：{message}',
-      captureNoUrl: 'この項目にはキャプチャできる http/https アドレスがありません。',
+      captureNoUrl: 'このページはライブラリに保存できません。',
       captureGithubNeedsRepo: 'GitHub のキャプチャにはリポジトリ URL（github.com/<owner>/<repo>）が必要です。',
       coachSent: 'Trainer の入力欄に送りました（未送信）',
       coachFailed: 'Trainer への送信に失敗しました：{message}',
@@ -768,7 +768,7 @@
       pairRevokeHint: '이 브라우저와 Trainer의 연결을 해제할까요? 대기 중인 캡처는 로컬에 안전하게 보관됩니다.',
       pairRevokeDone: '페어링을 해제했습니다',
       pairRevokeLocalOnly: '로컬에서 해제했지만 Trainer에 알리지 못했습니다(오프라인 상태일 수 있습니다).',
-      openTrainer: 'Trainer 열기',
+      openTrainer: '코치 패널 열기',
       moreOptions: '추가 옵션',
       close: '닫기',
       captureHeading: '라이브러리에 추가',
@@ -805,7 +805,7 @@
       captureDuplicateQueued: '이미 전송 대기 큐에 있습니다: {title}',
       captureQueued: 'Trainer가 캡처를 완료하지 못해 대기열에 넣었습니다({count}개 대기)',
       captureFailed: '추가 실패: {message}',
-      captureNoUrl: '이 항목에는 캡처할 http/https 주소가 없습니다.',
+      captureNoUrl: '이 페이지는 라이브러리에 저장할 수 없습니다.',
       captureGithubNeedsRepo: 'GitHub 캡처에는 리포지토리 URL(github.com/<owner>/<repo>)이 필요합니다.',
       coachSent: 'Trainer 입력창에 넣었습니다(아직 전송 안 됨)',
       coachFailed: 'Trainer로 보내지 못했습니다: {message}',
@@ -867,7 +867,7 @@
       pairRevokeHint: 'Desconectar este navegador do Trainer? As capturas pendentes continuam salvas localmente na fila.',
       pairRevokeDone: 'Emparelhamento revogado',
       pairRevokeLocalOnly: 'Revogado localmente; não foi possível avisar o Trainer (provavelmente offline).',
-      openTrainer: 'Abrir Trainer',
+      openTrainer: 'Abrir painel Coach',
       moreOptions: 'Mais opções',
       close: 'Fechar',
       captureHeading: 'Adicionar à biblioteca',
@@ -904,7 +904,7 @@
       captureDuplicateQueued: 'Já está na fila de entrega: {title}',
       captureQueued: 'O Trainer não conseguiu concluir a captura; na fila ({count} pendentes)',
       captureFailed: 'Falha ao adicionar: {message}',
-      captureNoUrl: 'Este item não tem um endereço http/https para capturar.',
+      captureNoUrl: 'Esta página não pode ser salva na biblioteca.',
       captureGithubNeedsRepo: 'A captura do GitHub exige uma URL de repositório (github.com/<owner>/<repo>).',
       coachSent: 'Enviado para o campo do Trainer (ainda não enviado)',
       coachFailed: 'Não foi possível enviar ao Trainer: {message}',
@@ -1040,7 +1040,14 @@
   }
 
   function httpUrlOnly(url) {
-    return /^https?:\/\//i.test(String(url || '').trim());
+    const raw = String(url || '').trim();
+    if (!/^https?:\/\//i.test(raw)) return false;
+    try {
+      const { hostname, pathname } = new URL(raw);
+      const host = hostname.toLowerCase();
+      const path = pathname.toLowerCase();
+      return !(host === 'chromewebstore.google.com' || host === 'addons.mozilla.org' || (host === 'chrome.google.com' && path.startsWith('/webstore')) || (host === 'microsoftedge.microsoft.com' && path.startsWith('/addons')));
+    } catch (_error) { return false; }
   }
 
   function isNonPublicIpv4Octets(a, b) {

@@ -13,7 +13,6 @@ import {
   normalizeLatestTokenUsage,
   normalizePersonalMemoryItems,
 } from "../../../../shared/src/snapshotMapper";
-import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalog";
 import { parseToolCallArguments } from "../../../../shared/src/turnProcessTimeline";
 import type { WebviewSyncEnvelope } from "../../../../shared/src/webviewSync";
 import { extractSidePanelCompleteExtras, parseSidecarHttpError } from "./sidePanelStreamHelpers";
@@ -21,7 +20,6 @@ import { createSidePanelAutoSyncBridge, extractSseStagedUpdateHint } from "./sid
 import type { ChromeExtensionGlobals, ChromeTabLike } from "./chromeExtensionApi";
 import {
   buildStreamRequestBody,
-  buildTrainingLaneRequest,
   classifyResourceHandoffReason,
   computeReconnectDelayMs,
   consumeSseFrames,
@@ -29,8 +27,6 @@ import {
   finiteNumber,
   formatActiveTabLabel,
   isHttpUrl,
-  isSupportedPageUrl,
-  isTrainingPersistenceCommand,
   nonEmptyString,
   omitUndefined,
   pickString,
@@ -39,7 +35,9 @@ import {
   resourceTrainingHandoffRequest,
   trainingPersistenceRequestId,
 } from "./chromeSidePanelHelpers";
-export { buildTrainingLaneRequest };
+import { buildExtendedTrainingLaneRequest, buildPlanLaneRequest, buildUserApiCommandRequest, isExtendedTrainingCommand, isPlanLaneCommand } from "./sidePanelCommandRoutes";
+import { buildPreservedHumanCentricOverlay, isDisplayableBrowserPageUrl, isReadableWebPageUrl } from "./sidePanelPagePolicy";
+export { buildExtendedTrainingLaneRequest as buildTrainingLaneRequest };
 import { continueInVsCodeTarget } from "./continueInVsCode";
 import { registerWorkbenchHostTransport, type WorkbenchHostTransport } from "./hostTransport";
 import { sanitizeImageAttachments } from "./imageAttachments";
@@ -499,7 +497,7 @@ export function createChromeSidePanelTransport(
       const tab = platform?.queryActiveTab
         ? await platform.queryActiveTab()
         : (await getChromeApi()?.tabs?.query?.({ active: true, currentWindow: true }))?.[0];
-      if (!tab || !isSupportedPageUrl(tab.url)) {
+      if (!tab || !isDisplayableBrowserPageUrl(tab.url)) {
         activeTabMeta = null;
         return null;
       }
@@ -518,7 +516,7 @@ export function createChromeSidePanelTransport(
 
   const extractTabContextOnDemand = async (): Promise<BrowserTabLiveSummary | undefined> => {
     const tab = await readPassiveActiveTab();
-    if (!tab) return undefined;
+    if (!tab || !isReadableWebPageUrl(tab.url)) return undefined;
     if (typeof tab.id !== "number") return { url: tab.url, title: tab.title };
     const extracted = await sendToRuntime({ type: "trainer:extract-tab-context", tabId: tab.id, url: tab.url });
     const pageContext = asRecord(extracted.pageContext);
@@ -526,7 +524,7 @@ export function createChromeSidePanelTransport(
     const content = nonEmptyString(pageContext?.content);
     const anchor = nonEmptyString(pageContext?.anchor);
     return {
-      url: typeof pageContext?.url === "string" && isSupportedPageUrl(pageContext.url) ? pageContext.url : tab.url,
+      url: typeof pageContext?.url === "string" && isReadableWebPageUrl(pageContext.url) ? pageContext.url : tab.url,
       title: nonEmptyString(pageContext?.title) ?? tab.title,
       ...(selection ? { selection } : {}),
       ...(content ? { content } : {}),
@@ -1174,7 +1172,7 @@ export function createChromeSidePanelTransport(
               autoSyncBridge.reportStagedUpdateHint(stagedHint);
               if (stagedHint.kind === "staged-update-event") return;
             }
-            if (frameText.includes("event: workspace_event") && !eventStreamRefreshPending) {
+            if ((frameText.includes("event: workspace_event") || frameText.includes("event: learning_state_changed")) && !eventStreamRefreshPending) {
               if (activeStreamAbort) {
                 deferredWorkspaceEventRefresh = true;
                 return;
@@ -1445,9 +1443,11 @@ export function createChromeSidePanelTransport(
             latestBootstrap = finalizeBootstrapPayload(baseMapped, {
               thinkingConfigFallback: cfg?.thinkingConfig,
               latestTokenUsage,
+              overlay: buildPreservedHumanCentricOverlay(latestBootstrap, baseMapped),
             });
             settledInlineSnapshot = true;
             emitStatePatch(latestBootstrap, auth.workspaceId);
+            if (memoryUpdates?.length) void syncHumanCentricUserData(auth);
           } else if (latestTokenUsage) {
             if (!isStreamStillCurrent()) return;
             emitStatePatch({ latestTokenUsage } as unknown as Partial<BootstrapData>, auth.workspaceId);
@@ -1612,7 +1612,7 @@ export function createChromeSidePanelTransport(
       return;
     }
 
-    const lane = buildTrainingLaneRequest(
+    const lane = buildExtendedTrainingLaneRequest(
       commandId,
       rawPayload,
       activeSessionId,
@@ -1730,17 +1730,24 @@ export function createChromeSidePanelTransport(
     await handleCommandExecute(trainerCommands.listCoachSessions, {});
   };
 
-  const executeMemoryItemApi = async (
+  const executePlanLaneCommand = async (
+    commandId: string,
     payload: Record<string, unknown>,
-    build: (encodedId: string) => { method: "POST" | "PATCH" | "DELETE"; path: string; body?: Record<string, unknown>; failMessage: string },
+    language: ComposerLanguage,
   ): Promise<void> => {
-    const memoryId = String(payload.id ?? payload.memoryId ?? "").trim();
-    if (!memoryId) {
-      emitOperationStatus("error", "Memory item id is required.");
-      return;
+    const auth = await requirePairedAuth();
+    const planLane = auth ? buildPlanLaneRequest(commandId, payload, activeSessionId, latestBootstrap, language) : null;
+    if (!auth || !planLane) return;
+    const response = await fetchSidecar(auth, `/browser/chat${planLane.lanePath}`, {
+      method: "POST",
+      body: planLane.body,
+    });
+    if (response?.ok) {
+      await fetchBootstrapSnapshot(activeSessionId || undefined, { follow: false });
+      emitOperationStatus("success", "OK");
+    } else {
+      emitOperationStatus("error", formatHttpFailure("Plan update failed", response));
     }
-    const spec = build(encodeURIComponent(memoryId));
-    await executeUserApi(spec.path, spec);
   };
 
   const handleCommandExecute = async (commandId: unknown, rawPayload: unknown): Promise<void> => {
@@ -1771,10 +1778,12 @@ export function createChromeSidePanelTransport(
       }
       case trainerCommands.newCoachSession:
       case "trainer.session.new":
+        if (activeStreamAbort) await handleCancelStream();
         await fetchBootstrapSnapshot("", { createNewSession: true });
         return;
       case trainerCommands.activateCoachSession:
       case "trainer.session.select":
+        if (activeStreamAbort) await handleCancelStream();
         await fetchBootstrapSnapshot(String(payload.sessionId ?? payload.session_id ?? "").trim());
         return;
       case "trainer.session.rename": {
@@ -1806,6 +1815,7 @@ export function createChromeSidePanelTransport(
           emitOperationStatus("error", "Session id is required.");
           return;
         }
+        if (activeStreamAbort && targetSessionId === activeSessionId) await handleCancelStream();
         const query = activeSessionId ? `?${new URLSearchParams({ active_session_id: activeSessionId }).toString()}` : "";
         const response = await fetchSidecar(auth, `/browser/chat/session/${encodeURIComponent(targetSessionId)}${query}`, {
           method: "DELETE",
@@ -1846,16 +1856,27 @@ export function createChromeSidePanelTransport(
           }),
         });
         if (response?.ok) await fetchBootstrapSnapshot(activeSessionId, { follow: false });
-        else emitOperationStatus("error", activeBridgeCopy().unsupportedActionInBrowser);
+        else emitOperationStatus("error", formatHttpFailure("Goal update failed", response));
         return;
       }
       case trainerCommands.remoteCompanionState:
       case "trainer.remoteCompanion.state":
-        // Quiet state query fired on Settings mount: browser side panel never hosts Remote-SSH.
-        emitHostMessage({
-          type: "remoteCompanion/state",
-          payload: { state: "not_installed" },
-        });
+        emitHostMessage({ type: "remoteCompanion/state", payload: { state: "not_installed" } });
+        return;
+      case trainerCommands.refreshTelemetryStatus: {
+        const res = currentAuth ? await fetchSidecarJson<Record<string, unknown>>(currentAuth, "/browser/chat/telemetry/status", { cache: "no-store" }) : undefined;
+        emitStatePatch({ telemetryOptIn: Boolean(res?.opt_in ?? res?.optIn ?? res?.enabled) }, currentAuth?.workspaceId);
+        return;
+      }
+      case trainerCommands.openResource: {
+        const resourceId = nonEmptyString(payload.resourceId ?? payload.resource_id);
+        if (!resourceId) { emitOperationStatus("error", activeBridgeCopy().unsupportedActionInBrowser); return; }
+        await dispatchAction({ type: "resource/open", payload: { ...payload, resourceId } });
+        emitOperationStatus("success", "OK");
+        return;
+      }
+      case trainerCommands.refreshWorkspaceAuthority:
+        if (currentAuth) await fetchBootstrapSnapshot(activeSessionId || undefined, { follow: false });
         return;
       case trainerCommands.generateSkillDraft: {
         const requestId = nonEmptyString(payload.requestId) ?? opId ?? `skill-draft-${Date.now()}`;
@@ -2236,52 +2257,6 @@ export function createChromeSidePanelTransport(
       case trainerCommands.refreshMemory:
         await fetchBootstrapSnapshot(activeSessionId || undefined, { follow: false });
         return;
-      case trainerCommands.userProfileSave:
-        await executeUserApi("/browser/chat/user/profile", {
-          method: "PUT",
-          body: payload,
-          failMessage: "Failed updating coaching profile",
-        });
-        return;
-      case trainerCommands.userSkillsSave:
-        await executeUserApi("/browser/chat/user/skills", {
-          method: "PUT",
-          body: { skills: normalizeTrainerCustomSkills(payload.skills ?? payload.customSkills) ?? [] },
-          failMessage: "Failed saving personal skills",
-        });
-        return;
-      case trainerCommands.userMemoryCreate:
-        await executeUserApi("/browser/chat/user/memory", {
-          method: "POST",
-          body: { ...payload, provenance: payload.provenance ?? "explicit_user" },
-          failMessage: "Failed saving personal memory",
-        });
-        return;
-      case trainerCommands.userMemoryUpdate: {
-        const { id: _id, memoryId: _memoryId, ...updates } = payload;
-        await executeMemoryItemApi(payload, (encodedId) => ({
-          method: "PATCH",
-          path: `/browser/chat/user/memory/${encodedId}`,
-          body: updates,
-          failMessage: "Failed updating personal memory",
-        }));
-        return;
-      }
-      case trainerCommands.userMemoryConfirm:
-        await executeMemoryItemApi(payload, (encodedId) => ({
-          method: "POST",
-          path: `/browser/chat/user/memory/${encodedId}/confirm`,
-          body: { provenance: "explicit_user" },
-          failMessage: "Failed confirming personal memory",
-        }));
-        return;
-      case trainerCommands.userMemoryDelete:
-        await executeMemoryItemApi(payload, (encodedId) => ({
-          method: "DELETE",
-          path: `/browser/chat/user/memory/${encodedId}`,
-          failMessage: "Failed deleting personal memory",
-        }));
-        return;
       case trainerCommands.userIdentityRefresh: {
         const auth = await requirePairedAuth();
         if (!auth) return;
@@ -2289,18 +2264,22 @@ export function createChromeSidePanelTransport(
         emitOperationStatus("success", "OK");
         return;
       }
-      case trainerCommands.userSoulSave:
-        await executeUserApi("/browser/chat/user/soul", {
-          method: "PUT",
-          body: { content: typeof payload.content === "string" ? payload.content : "" },
-          failMessage: "Failed saving SOUL.md",
-        });
-        return;
       default:
         break;
     }
 
-    if (isTrainingPersistenceCommand(commandId, payload)) {
+    const userApiReq = buildUserApiCommandRequest(commandId, payload);
+    if (userApiReq) {
+      if (userApiReq.kind === "error") emitOperationStatus("error", userApiReq.message);
+      else await executeUserApi(userApiReq.path, userApiReq);
+      return;
+    }
+
+    if (isPlanLaneCommand(commandId)) {
+      await executePlanLaneCommand(commandId, payload, language);
+      return;
+    }
+    if (isExtendedTrainingCommand(commandId, payload)) {
       await handleTrainingCommand(commandId, payload);
       return;
     }
@@ -2364,6 +2343,9 @@ export function createChromeSidePanelTransport(
         if (steerText) await handleSteerStream(steerText);
         return;
       }
+      case "plan/freeze":
+        await handleCommandExecute("plan/freeze", (action as { payload?: unknown }).payload);
+        return;
       case "command/execute": {
         const cmd = (action as { payload?: { commandId?: unknown; payload?: unknown } }).payload;
         await handleCommandExecute(cmd?.commandId, cmd?.payload);
@@ -2448,18 +2430,17 @@ export function createChromeSidePanelTransport(
   };
 
   const handleTabSwitch = (): void => {
+    const previousTabId = activeTabMeta?.id;
     void readPassiveActiveTab().then((tab) => {
-      if (stagedSelection && tab && stagedSelection.url && stagedSelection.url !== tab.url) {
+      const switchedTabId = previousTabId !== undefined && tab?.id !== undefined && previousTabId !== tab.id;
+      if (stagedSelection && (!tab || switchedTabId || (stagedSelection.url && stagedSelection.url !== tab.url))) {
         stagedSelection = null;
       }
-      if (liveSelection && (!tab || (liveSelection.url && liveSelection.url !== tab.url))) {
+      if (liveSelection && (!tab || switchedTabId || (liveSelection.url && liveSelection.url !== tab.url))) {
         liveSelection = null;
       }
       let resetAutoInclude = false;
-      if (
-        autoIncludePageUrl &&
-        (!tab || urlWithoutHash(tab.url) !== urlWithoutHash(autoIncludePageUrl))
-      ) {
+      if (autoIncludePageUrl && (!tab || urlWithoutHash(tab.url) !== urlWithoutHash(autoIncludePageUrl))) {
         autoIncludePageUrl = null;
         resetAutoInclude = true;
       }
@@ -2473,6 +2454,9 @@ export function createChromeSidePanelTransport(
         },
       });
     });
+  };
+  const handleWindowFocusChanged = (windowId: number): void => {
+    if (windowId !== (getChromeApi()?.windows?.WINDOW_ID_NONE ?? -1)) handleTabSwitch();
   };
 
   const handleTabUpdated = (_tabId: number, changeInfo: Record<string, unknown>, tab: ChromeTabLike): void => {
@@ -2571,6 +2555,7 @@ export function createChromeSidePanelTransport(
     attachedChromeApi = chromeApi;
     chromeApi.tabs?.onActivated?.addListener(handleTabSwitch);
     chromeApi.tabs?.onUpdated?.addListener(handleTabUpdated);
+    chromeApi.windows?.onFocusChanged?.addListener(handleWindowFocusChanged);
     chromeApi.storage?.onChanged?.addListener(handleStorageChanged);
     chromeApi.runtime?.onMessage?.addListener(handleRuntimeMessage);
   };
@@ -2585,6 +2570,7 @@ export function createChromeSidePanelTransport(
     attachedChromeApi = undefined;
     chromeApi.tabs?.onActivated?.removeListener(handleTabSwitch);
     chromeApi.tabs?.onUpdated?.removeListener(handleTabUpdated);
+    chromeApi.windows?.onFocusChanged?.removeListener(handleWindowFocusChanged);
     chromeApi.storage?.onChanged?.removeListener(handleStorageChanged);
     chromeApi.runtime?.onMessage?.removeListener(handleRuntimeMessage);
   };

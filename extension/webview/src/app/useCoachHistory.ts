@@ -287,6 +287,13 @@ export function useCoachHistory(input: UseCoachHistoryInput): CoachHistoryContro
         return;
       }
       setOpenMenu(undefined);
+      const liveStream = useWorkbenchState.getState().streaming;
+      if (!isBrowserPreview && liveStream.isStreaming) {
+        postMessage({
+          type: "session/cancelStreamMessage",
+          payload: liveStream.streamMessageId ? { messageId: liveStream.streamMessageId } : undefined,
+        });
+      }
       useWorkbenchState.getState().resetStream();
       if (isBrowserPreview) {
         return;
@@ -304,6 +311,13 @@ export function useCoachHistory(input: UseCoachHistoryInput): CoachHistoryContro
 
   const startNewCoachChat = useCallback(() => {
     setOpenMenu(undefined);
+    const liveStream = useWorkbenchState.getState().streaming;
+    if (!isBrowserPreview && liveStream.isStreaming) {
+      postMessage({
+        type: "session/cancelStreamMessage",
+        payload: liveStream.streamMessageId ? { messageId: liveStream.streamMessageId } : undefined,
+      });
+    }
     onNewChatStart?.();
     if (isBrowserPreview) {
       setOperationMessage({

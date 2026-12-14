@@ -182,11 +182,11 @@ test('a practice step that needs local code is refused once, with the way back t
   harness.transport.postMessage({
     type: 'command/execute',
     payload: {
-      commandId: 'trainer.trainingCard.transition',
+      commandId: 'trainer.training.reliabilityControl',
       payload: {
         __trainerTrainingPersistenceId: 'req-1',
         cardId: 'card-queues',
-        newStatus: 'active',
+        action: 'recover',
         filesToTouch: ['src/queue.py'],
       },
     },
