@@ -19,12 +19,12 @@
 .stage-row--active::before {
   content: "";
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 4px;
+  bottom: 4px;
   left: 0;
-  width: 2px;
-  border-radius: 6px 0 0 6px;
-  background: var(--accent);
+  width: 2.5px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--link) 76%, var(--accent));
   pointer-events: none;
   z-index: 1;
 }
@@ -34,17 +34,21 @@
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+  font-weight: var(--trainer-font-weight-medium);
+  line-height: 1.4;
 }
 
 .stage-material-generate {
   justify-content: center;
   min-width: 76px;
+  min-height: 28px;
 }
 
 .stage-material-generate__shimmer {
   display: block;
   width: 48px;
   height: 8px;
+  border-radius: var(--radius-full);
   animation: plan-skeleton-collapse var(--motion-slow) var(--ease-out) infinite;
 }
 
@@ -72,11 +76,218 @@
 }
 
 .plan-material-enter {
-  animation: plan-material-enter var(--motion-slow) var(--ease-out) both;
+  animation: plan-material-enter var(--motion-base) var(--ease-trainer-spring) both;
 }
 
 .stage-material-empty {
   padding: 10px var(--space-1);
+}
+
+/* --- Flashcard Feedback Receipt & Serene 4-Button FSRS Rating Strip --- */
+.training-flash-panel__feedback {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 11px 12px;
+  border: 1px solid color-mix(in srgb, var(--success) 28%, var(--line));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--success) 7%, var(--bg-1));
+}
+
+.training-flash-panel__feedback[data-flash-outcome="retry"] {
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--line));
+  background: color-mix(in srgb, var(--danger) 7%, var(--bg-1));
+}
+
+.training-flash-panel__answer-row {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--trainer-font-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.training-flash-panel__answer-row[data-flash-expected-answer="true"] {
+  color: var(--fg-0);
+  font-weight: var(--trainer-font-weight-medium);
+}
+
+.training-flash-panel__ratings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line-hair);
+}
+
+.training-flash-panel__rating-prompt {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--trainer-font-2xs);
+  line-height: var(--leading-meta);
+}
+
+.training-flash-panel__rating-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.training-flash-panel__rating-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 6px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-0) 76%, var(--bg-1));
+  color: var(--fg-1);
+  font: inherit;
+  font-size: var(--trainer-font-2xs);
+  font-weight: var(--trainer-font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+
+.training-flash-panel__rating-btn[data-flash-rating="again"]:is(:hover:not(:disabled), .is-selected) {
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--line));
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-1));
+  color: color-mix(in srgb, var(--danger) 76%, var(--fg-0));
+}
+
+.training-flash-panel__rating-btn[data-flash-rating="hard"]:is(:hover:not(:disabled), .is-selected) {
+  border-color: color-mix(in srgb, var(--warning) 36%, var(--line));
+  background: color-mix(in srgb, var(--warning) 10%, var(--bg-1));
+  color: color-mix(in srgb, var(--warning) 76%, var(--fg-0));
+}
+
+.training-flash-panel__rating-btn[data-flash-rating="good"]:is(:hover:not(:disabled), .is-selected) {
+  border-color: color-mix(in srgb, var(--success) 36%, var(--line));
+  background: color-mix(in srgb, var(--success) 10%, var(--bg-1));
+  color: color-mix(in srgb, var(--success) 76%, var(--fg-0));
+}
+
+.training-flash-panel__rating-btn[data-flash-rating="easy"]:is(:hover:not(:disabled), .is-selected) {
+  border-color: color-mix(in srgb, var(--link) 36%, var(--line));
+  background: color-mix(in srgb, var(--link) 10%, var(--bg-1));
+  color: color-mix(in srgb, var(--link) 76%, var(--fg-0));
+}
+
+/* --- Progressive Hint Ladder, Card Library, Review Rows & Drawer Due List --- */
+.training-hint-reveal {
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.training-hint-reveal__list {
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-1) 58%, var(--bg-0));
+}
+
+.training-hint-reveal__list li {
+  gap: var(--space-2);
+  line-height: 1.5;
+}
+
+.training-hint-reveal__index {
+  width: 18px;
+  height: 18px;
+  border-color: var(--line-hair);
+  background: var(--bg-0);
+  color: var(--fg-2);
+  font-weight: var(--trainer-font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.training-hint-reveal__button {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-color: var(--line-hair);
+  border-radius: var(--radius-sm);
+  font-size: var(--trainer-font-2xs);
+  font-weight: var(--trainer-font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.training-library__card {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-1) 58%, var(--bg-0));
+}
+
+.training-library__card[data-library-card-type="flash"] {
+  border-inline-start: 2.5px solid color-mix(in srgb, var(--warning) 62%, var(--line));
+}
+
+.training-library__card[data-library-card-type="practice"] {
+  border-inline-start: 2.5px solid color-mix(in srgb, var(--link) 58%, var(--line));
+}
+
+.training-library__counts,
+.training-review-row__memory,
+.learning-drawer__due-preview-meta {
+  font-variant-numeric: tabular-nums;
+}
+
+.training-review-row {
+  padding: 10px 12px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-1) 66%, var(--bg-0));
+}
+
+.learning-drawer .learning-drawer__due-preview {
+  list-style: none;
+  margin: var(--space-1) 0 0;
+  padding: 6px 8px;
+}
+
+.learning-drawer__due-preview-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px var(--space-2);
+  min-width: 0;
+  padding: 2px 0;
+}
+
+.learning-drawer__due-preview-row + .learning-drawer__due-preview-row {
+  border-top: 1px solid var(--line-hair);
+  padding-top: 4px;
+}
+
+.learning-drawer__due-preview-row .learning-drawer__due-preview-title {
+  min-width: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+@container trainer (max-width: 360px) {
+  .training-flash-panel__rating-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 360px) {
+  .training-flash-panel__rating-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -84,5 +295,7 @@
   .stage-material-generate__shimmer {
     animation: none;
   }
+  .training-flash-panel__rating-btn {
+    transition: none;
+  }
 }
-
