@@ -775,6 +775,7 @@ button.inline-practice-answer__cue:focus-visible { outline: 1.5px solid var(--fo
 .template-overflow__actions { display: flex; flex-direction: column; align-items: stretch; min-width: 150px; padding: 4px; border: 1px solid color-mix(in srgb, var(--line) 68%, transparent); border-radius: var(--radius-md); background: var(--bg-1); box-shadow: var(--shadow-soft); }
 .template-overflow__actions button { padding: 5px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-1); text-align: start; font: inherit; font-size: var(--trainer-font-xs); line-height: 1.35; cursor: pointer; }
 .template-overflow__actions button:hover { background: var(--bg-2); color: var(--fg-0); }
+.template-overflow__actions button:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -1px; background: var(--bg-2); color: var(--fg-0); }
 .template-overflow__divider { margin: 4px 6px; border: 0; border-top: 1px solid var(--line-hair); }
 .template-reply-evidence { margin-block: 8px; color: var(--fg-muted); font-size: var(--trainer-font-xs); }
 .template-reply-evidence > summary { cursor: pointer; padding-block: 4px; }

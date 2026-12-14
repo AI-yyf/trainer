@@ -53,7 +53,7 @@ export function buildPdfViewerHtml(options: {
       --pdf-focus: var(--vscode-focusBorder, #6e9eff);
       --pdf-shadow: 0 10px 28px rgba(0, 0, 0, 0.34), 0 1px 4px rgba(0, 0, 0, 0.18);
       --pdf-page-ring: rgba(255, 255, 255, 0.08);
-      --pdf-hit: rgba(229, 165, 53, 0.56);
+      --pdf-hit: rgba(245, 194, 66, 0.90);
     }
     body.vscode-light, body.vscode-high-contrast-light {
       --pdf-chrome-bg: color-mix(in srgb, var(--vscode-editorWidget-background, #f5f6f8) 92%, var(--vscode-editor-background, #fcfcfd));
@@ -65,7 +65,6 @@ export function buildPdfViewerHtml(options: {
       --pdf-focus: var(--vscode-focusBorder, #2e59c7);
       --pdf-shadow: 0 8px 24px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.06);
       --pdf-page-ring: rgba(15, 23, 42, 0.10);
-      --pdf-hit: rgba(156, 89, 10, 0.34);
     }
     body.vscode-high-contrast, body.vscode-high-contrast-light { --pdf-line-hair: var(--vscode-contrastBorder, var(--pdf-line)); --pdf-shadow: none; }
     * { box-sizing: border-box; }

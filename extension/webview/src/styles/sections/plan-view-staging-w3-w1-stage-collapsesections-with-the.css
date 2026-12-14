@@ -278,7 +278,13 @@
   overflow-wrap: anywhere;
 }
 
-@container trainer (max-width: 300px) {
+@container trainer (max-width: 360px) {
+  .training-flash-panel__rating-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 360px) {
   .training-flash-panel__rating-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
