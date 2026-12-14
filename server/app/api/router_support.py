@@ -905,11 +905,12 @@ def _message_benefits_from_autonomous_tools(
         is_casual_greeting_or_smalltalk,
         is_exploratory_or_research_query,
     )
+    from ..llm.learning_intent_cues import message_requests_learning_management
 
     cleaned = " ".join(str(message or "").split()).strip()
     if not cleaned or is_casual_greeting_or_smalltalk(cleaned):
         return False
-    if is_exploratory_or_research_query(cleaned):
+    if is_exploratory_or_research_query(cleaned) or message_requests_learning_management(cleaned):
         return True
     if _URL_IN_MESSAGE_RE.search(cleaned):
         return True

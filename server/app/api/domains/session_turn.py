@@ -1175,29 +1175,33 @@ async def persist_and_build_coach_turn(
     )
     def _persist_and_build_sync() -> SessionMessageResponse:
         nonlocal assistant_content, suggested_actions, response_snapshot
+        from .learning_cleanup_guard import should_skip_post_turn_reflection, turn_cleared_plan
         meta_map = agent_meta if isinstance(agent_meta, dict) else {}
-        persist_turn_reflection(
-            domain.runtime,
-            workspace_id=state.workspace_id,
-            session_id=state.session_id,
-            user_message=request.message,
-            scenario=scenario,
-            response_language=request.response_language,
-            answer_mode=answer_mode_preference_for_persistence(
-                raw_requested_answer_mode,
-                saved_answer_mode,
-                request.answer_mode,
-                profile.answer_policy,
-            ),
-            coach_defaults=request.coach_defaults,
-            coach_turn_data=coach_turn_payload,
-            grounding_decision=grounding_decision,
-            stop_reason=str(meta_map.get("stop_reason") or ""),
-            recovered_stop_reason=str(meta_map.get("recovered_stop_reason") or ""),
-            local_sequence_fallback=bool(meta_map.get("local_sequence_fallback")),
-            reply_content=assistant_content,
-            turn_key=str(request.request_id or "").strip() or None,
-        )
+        if not should_skip_post_turn_reflection(meta_map):
+            persist_turn_reflection(
+                domain.runtime,
+                workspace_id=state.workspace_id,
+                session_id=state.session_id,
+                user_message=request.message,
+                scenario=scenario,
+                response_language=request.response_language,
+                answer_mode=answer_mode_preference_for_persistence(
+                    raw_requested_answer_mode,
+                    saved_answer_mode,
+                    request.answer_mode,
+                    profile.answer_policy,
+                ),
+                coach_defaults=request.coach_defaults,
+                coach_turn_data=coach_turn_payload,
+                grounding_decision=grounding_decision,
+                stop_reason=str(meta_map.get("stop_reason") or ""),
+                recovered_stop_reason=str(meta_map.get("recovered_stop_reason") or ""),
+                local_sequence_fallback=bool(meta_map.get("local_sequence_fallback")),
+                reply_content=assistant_content,
+                turn_key=str(request.request_id or "").strip() or None,
+            )
+        if turn_cleared_plan(meta_map):
+            state.snapshot.plan, state.snapshot.current_task, state.snapshot.plan_runtime_status = None, None, None
         req_coach_context = coach_turn_payload.get("coach_context")
         persist_recovered_plan_resume_after_turn(
             domain.runtime,
@@ -1206,11 +1210,7 @@ async def persist_and_build_coach_turn(
             reply_content=assistant_content,
             agent_meta=agent_meta if isinstance(agent_meta, dict) else None,
             coach_context=req_coach_context if isinstance(req_coach_context, dict) else None,
-            recovered_status=(
-                state.snapshot.plan_runtime_status
-                if isinstance(state.snapshot.plan_runtime_status, dict)
-                else None
-            ),
+            recovered_status=state.snapshot.plan_runtime_status if isinstance(state.snapshot.plan_runtime_status, dict) else None,
         )
         if not provider_failure_detected:
             persist_external_references_as_background(

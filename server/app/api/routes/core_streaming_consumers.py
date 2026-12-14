@@ -356,6 +356,14 @@ async def _consume_agentic_coach_events(
             normalized_args = normalize_agent_tool_arguments(normalized_event.get("arguments"))
             if normalized_args is not None:
                 normalized_event["arguments"] = normalized_args
+            from ..domains.learning_cleanup_guard import format_tool_event_label
+            display_label = format_tool_event_label(
+                str(normalized_event.get("name") or ""),
+                normalized_args if isinstance(normalized_args, dict) else None,
+                request.response_language,
+            )
+            if display_label:
+                normalized_event["display_label"] = display_label
             st.agent_tool_events.append(normalized_event)
             yield stream_frame("tool_call", normalized_event, stream_id)
         elif event_type == "tool_result":
@@ -859,28 +867,33 @@ async def _finalize_and_build_stream_response(
         return True, None, None, abort_frames
 
     def _persist_and_build() -> tuple[SessionMessageResponse, dict[str, object]]:
-        persist_turn_reflection(
-            runtime,
-            workspace_id=workspace_id,
-            session_id=state.session_id,
-            user_message=request.message,
-            scenario=scenario,
-            response_language=request.response_language,
-            answer_mode=answer_mode_preference_for_persistence(
-                raw_requested_answer_mode,
-                saved_answer_mode,
-                request.answer_mode,
-                profile.answer_policy if profile else None,
-            ),
-            coach_defaults=request.coach_defaults,
-            coach_turn_data=coach_turn_data,
-            grounding_decision=grounding_decision,
-            stop_reason=str(st.final_agent_meta.get("stop_reason") or ""),
-            recovered_stop_reason=str(st.final_agent_meta.get("recovered_stop_reason") or ""),
-            local_sequence_fallback=bool(st.final_agent_meta.get("local_sequence_fallback")),
-            reply_content=st.full_content,
-            turn_key=request_id or None,
-        )
+        from ..domains import learning_cleanup_guard as _cleanup_guard
+
+        if not _cleanup_guard.should_skip_post_turn_reflection(st.final_agent_meta):
+            persist_turn_reflection(
+                runtime,
+                workspace_id=workspace_id,
+                session_id=state.session_id,
+                user_message=request.message,
+                scenario=scenario,
+                response_language=request.response_language,
+                answer_mode=answer_mode_preference_for_persistence(
+                    raw_requested_answer_mode,
+                    saved_answer_mode,
+                    request.answer_mode,
+                    profile.answer_policy if profile else None,
+                ),
+                coach_defaults=request.coach_defaults,
+                coach_turn_data=coach_turn_data,
+                grounding_decision=grounding_decision,
+                stop_reason=str(st.final_agent_meta.get("stop_reason") or ""),
+                recovered_stop_reason=str(st.final_agent_meta.get("recovered_stop_reason") or ""),
+                local_sequence_fallback=bool(st.final_agent_meta.get("local_sequence_fallback")),
+                reply_content=st.full_content,
+                turn_key=request_id or None,
+            )
+        if _cleanup_guard.turn_cleared_plan(st.final_agent_meta):
+            state.snapshot.plan, state.snapshot.current_task, state.snapshot.plan_runtime_status = None, None, None
         persist_recovered_plan_resume_after_turn(
             runtime,
             workspace_id=workspace_id,
@@ -888,9 +901,7 @@ async def _finalize_and_build_stream_response(
             reply_content=st.full_content,
             agent_meta=st.final_agent_meta,
             coach_context=coach_context,
-            recovered_status=state.snapshot.plan_runtime_status
-            if isinstance(state.snapshot.plan_runtime_status, dict)
-            else None,
+            recovered_status=state.snapshot.plan_runtime_status if isinstance(state.snapshot.plan_runtime_status, dict) else None,
         )
         state.snapshot.memory = turn_memory_snapshot(runtime, workspace_id, refresh=True)
         state.snapshot.profile = runtime.memory_service.effective_profile(workspace_id) or profile

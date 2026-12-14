@@ -73,13 +73,15 @@ _TOOL_SEEKING_TOKENS: frozenset[str] = frozenset(
         "运行", "跑一", "跑下", "测试", "验证", "检查", "执行", "搜索", "搜一", "查找", "找一", "看看", "看一下",
         "读一", "读下", "打开", "项目", "工程", "文件夹", "目录", "整个", "所有", "其他", "别的", "另外", "资料",
         "讲讲", "讲解", "解释", "分析", "原理", "计划", "复习", "卡片", "笔记", "讲稿", "保存", "生成", "创建",
-        "新建", "截图", "图片", "网页", "链接", "对比", "列出", "查",
+        "新建", "截图", "图片", "网页", "链接", "对比", "列出", "查", "清理", "清空", "清除", "删掉", "删除",
+        "移除", "重置", "归档", "跳过", "忘掉", "忘记", "训练", "目标", "偏好", "阶段",
         # The Latin product languages (English, Spanish, French, German, Portuguese)
         "run", "test", "verif", "verifica", "check", "search", "find", "look", "read", "open", "project",
         "repo", "folder", "file", "explain", "expli", "explique", "erklär", "analy", "analyse", "walk",
         "overview", "plan", "review", "save", "guarda", "speicher", "enregistre", "note", "card",
         "generate", "create", "fetch", "url", "link", "list", "liste", "show", "ejecu", "exécute",
-        "ausführen", "prüf", "such", "cherch", "busca",
+        "ausführen", "prüf", "such", "cherch", "busca", "clear", "delete", "remove", "reset", "wipe",
+        "archive", "skip", "forget", "training", "goal", "stage", "memory",
     }
 )
 
@@ -372,8 +374,7 @@ def _build_agent_tool_context_extra(
         "subject_family",
         # Local-only cooperative cancellation signal for active SSE turns.
         "stream_cancel_event",
-        "workspace_id",
-        "session_id",
+        "workspace_id", "session_id", "admission_mode", "workspace_read_only",
         "memory_extraction_hook",
     ):
         _add_if_present(key, coach_context.get(key))

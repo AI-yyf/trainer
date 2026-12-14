@@ -931,37 +931,16 @@ class TrainerRuntime:
         self._persist_session(state)
 
     def refresh_workspace_sessions(self, workspace_id: str) -> int:
-        """Refresh active session snapshots after a resource or memory mutation."""
+        """Refresh active session snapshots after a resource or memory mutation.
 
-        resolved_workspace_id = self.repository.resolve_context_id(workspace_id) or workspace_id
-        matching_states = [
-            state for state in self.sessions.values() if state.workspace_id == resolved_workspace_id
-        ]
-        if not matching_states:
-            return 0
+        Delegates to ``sync_refreshed_workspace_sessions`` so turn-memory caches
+        are invalidated, cleared plans drop stale ``current_task`` /
+        ``plan_runtime_status`` fields, and every session advances its
+        ``snapshot_revision`` atomically.
+        """
+        from .domains.learning_cleanup_guard import sync_refreshed_workspace_sessions
 
-        # Read workspace-level state once; each session receives independent copies so
-        # later session-local mutations cannot alter another session's snapshot.
-        memory = self.memory_service.snapshot(resolved_workspace_id)
-        profile = self.memory_service.effective_profile(resolved_workspace_id)
-        workspace_snapshot = WorkbenchSnapshot(
-            contextId=resolved_workspace_id,
-            memory=memory,
-            profile=profile,
-            goal=self.goals().current(resolved_workspace_id),
-        )
-        self.hydrate_plan_context(workspace_snapshot, resolved_workspace_id)
-
-        for state in matching_states:
-            state.snapshot.context_id = resolved_workspace_id
-            state.snapshot.memory = deepcopy(workspace_snapshot.memory)
-            state.snapshot.profile = deepcopy(workspace_snapshot.profile)
-            state.snapshot.plan = deepcopy(workspace_snapshot.plan)
-            state.snapshot.goal = deepcopy(workspace_snapshot.goal)
-            state.snapshot.global_plan = deepcopy(workspace_snapshot.global_plan)
-            state.snapshot.project_plan_link = deepcopy(workspace_snapshot.project_plan_link)
-            self.save_session_state(state.session_id)
-        return len(matching_states)
+        return sync_refreshed_workspace_sessions(self, workspace_id)
 
     @staticmethod
     def _validate_agent_checkpoint_id(checkpoint_id: str) -> str:

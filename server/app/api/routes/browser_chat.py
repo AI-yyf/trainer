@@ -49,6 +49,11 @@ from ...platform.http_safe import (
 )
 from ..runtime import TrainerRuntime
 from .browser import _browser_bridge, _require_browser_credential, sidecar_runtime_metadata
+from .browser_chat_ops import (
+    EXTRA_TRAINING_ATTEMPT_OPS,
+    EXTRA_TRAINING_CARD_OPS,
+    register_browser_chat_parity_routes,
+)
 from .provider import generate_skill_draft
 
 logger = logging.getLogger(__name__)
@@ -221,6 +226,7 @@ _TRAINING_ATTEMPT_OPS: dict[str, tuple[str, tuple[str, ...]]] = {
     "start": ("/training/attempt/start", ("card_id", "session_id")),
     "update": ("/training/attempt/update", ("attempt_id", "card_id", "answer_draft", "assistance_level", "assistanceLevel")),
     "evidence": ("/training/attempt/evidence", ("attempt_id", "artifact_hash", "result", "runner_version", "execution_location", "limitations")),
+    **EXTRA_TRAINING_ATTEMPT_OPS,
 }
 # `library` starts a card, which is what turns a freshly minted candidate into the
 # practice in front of the learner; without it the browser panel could generate a
@@ -228,8 +234,9 @@ _TRAINING_ATTEMPT_OPS: dict[str, tuple[str, tuple[str, ...]]] = {
 _TRAINING_CARD_OPS: dict[str, tuple[str, tuple[str, ...]]] = {
     "library": ("/training/card/library", ("card_id", "action", "prompt", "acceptance_criteria")),
     "generate": ("/training/generate-card", _GENERATE_CARD_FIELDS),
-    "flashcard_answer": ("/training/flashcard/answer", ("card_id", "learner_answer", "selected_option_index", "selectedOptionIndex", "selected_option_indices", "selectedOptionIndices", "fill_blank_answers", "fillBlankAnswers", "sort_order", "sortOrder", "assistance_level", "assistanceLevel")),
+    "flashcard_answer": ("/training/flashcard/answer", ("card_id", "learner_answer", "rating", "selected_option_index", "selectedOptionIndex", "selected_option_indices", "selectedOptionIndices", "fill_blank_answers", "fillBlankAnswers", "sort_order", "sortOrder", "assistance_level", "assistanceLevel")),
     "practice_return": ("/training/practice-return", ("card_id", "passed", "summary", "next_step", "focus_area", "evidence_source", "assistance_level", "assistanceLevel")),
+    **EXTRA_TRAINING_CARD_OPS,
 }
 _RESOURCE_WRITE_OPS: dict[str, tuple[str, tuple[str, ...]]] = {
     "delete": ("/v1/library/resources/delete", _RESOURCE_ID_ONLY_FIELDS),
@@ -248,8 +255,9 @@ def _redacted_workspace_provider(runtime: TrainerRuntime, workspace_id: str) -> 
     service = runtime.workspace_provider_service(workspace_id) or getattr(runtime, "provider_service", None)
     config = getattr(service, "_config", None) if service is not None else None
     has_key = bool(getattr(service, "has_api_key", False))
+    has_usable = bool(service.has_usable_credential()) if service is not None and hasattr(service, "has_usable_credential") else has_key
     model = str(getattr(config, "model", "") or "").strip() if config is not None else ""
-    if not (config is not None and model and has_key):
+    if not (config is not None and model and has_usable):
         return {"configured": False, "api_key_configured": False}
     caps_obj = getattr(config, "capabilities", None)
     model_dump_fn = getattr(caps_obj, "model_dump", None)
@@ -526,6 +534,8 @@ def _apply_browser_coaching_fields(
     raw_chat_intent = str(body.get("intent") or "").strip().lower()
     if raw_chat_intent in _ALLOWED_BROWSER_INTENTS:
         payload["intent"] = raw_chat_intent
+        if raw_chat_intent == "plan" and body.get("formal_plan_mutation") is not False and body.get("formalPlanMutation") is not False:
+            payload["formal_plan_mutation"] = True
 
     if body.get("goal_mode") is True or body.get("goalMode") is True:
         payload["goal_mode"] = True
@@ -1102,7 +1112,8 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         credential = _require_browser_credential(runtime, request)
         body = await _read_json_object(request)
         payload = prepare_message_payload(credential.workspace_id, body, stream=False)
-        return await dispatch_json(request, method="POST", path="/session/message", payload=payload)
+        upstream_path = "/turn" if payload.get("intent") in {"plan", "task", "next_task"} else "/session/message"
+        return await dispatch_json(request, method="POST", path=upstream_path, payload=payload)
 
     @router.post("/message/stream")
     async def browser_chat_message_stream(request: Request) -> Any:
@@ -1111,10 +1122,11 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         payload = prepare_message_payload(credential.workspace_id, body, stream=True)
 
         raw_body = json.dumps(payload).encode("utf-8")
+        upstream_stream_path = "/turn/stream" if payload.get("intent") in {"plan", "task", "next_task"} else "/session/message/stream"
         scope = _build_inprocess_scope(
             request,
             method="POST",
-            path="/session/message/stream",
+            path=upstream_stream_path,
             body=raw_body,
             accept=b"text/event-stream",
             include_content_type=True,
@@ -1283,6 +1295,17 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         ("/user/memory/{memory_id}/confirm", ["POST"], "/confirm", _USER_MEMORY_CONFIRM_FIELDS, "browser_chat_confirm_user_memory"),
     ):
         register_memory_id_body(b_path, b_methods, suffix, allowed, name=b_name)
+    register_browser_chat_parity_routes(
+        router,
+        require_credential=lambda req: _require_browser_credential(runtime, req),
+        read_json_object=_read_json_object,
+        build_payload=_browser_payload,
+        safe_path_id=_safe_opaque_path_id,
+        dispatch_json=dispatch_json,
+        register_action_body=register_action_body,
+        register_simple_get=register_simple_get,
+        register_memory_id_body=register_memory_id_body,
+    )
 
     @router.delete("/user/memory/{memory_id}")
     async def browser_chat_delete_user_memory(

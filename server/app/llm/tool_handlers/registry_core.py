@@ -40,9 +40,9 @@ from .argument_parsing import (
 logger = logging.getLogger("trainer.llm.tools")
 
 _CARD_AND_REVIEW_TASK_ACTIONS: frozenset[str] = frozenset({
-    "create_review_card", "generate_review_card", "create_flashcard", "generate_flashcard",
-    "create_quiz", "generate_quiz", "create_practice_card", "generate_practice_card",
-    "schedule_review", "enqueue_review", "record_review", "update_review",
+    "create_review_card", "generate_review_card", "create_flashcard", "generate_flashcard", "create_quiz", "generate_quiz",
+    "create_practice_card", "generate_practice_card", "schedule_review", "enqueue_review", "record_review", "update_review",
+    "clear_learning_state", "clear_plan", "clear_training", "clear_reviews", "archive_card", "skip_card", "forget_memory", "update_goal", "clear_goal",
 })
 
 

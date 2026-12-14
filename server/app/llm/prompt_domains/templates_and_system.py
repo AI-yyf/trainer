@@ -371,7 +371,7 @@ def _agent_loop_core_instructions() -> str:
         "The project's file list is already in your context; call `project_read(action='list')` only for subdirs or truncated trees.\n"
         "- Domains: `<ProjectRoot>` is strictly read-only (`project_read`, `project_verify`); "
         "`<LibraryRoot>` is your study sandbox (`library_read`, `library_write`, `library_organize`, `save_lecture_note`, `library_exec`, `web_fetch`) with FTS5 & `.trash/`; "
-        "dedicated learning tools (`learning_inspect`, `save_formal_plan`, `record_learning_note`, `remember_personal_memory`, `manage_learning_task`, `invoke_skill`, `generate_image`) manage state.\n"
+        "dedicated learning tools (`learning_inspect`, `save_formal_plan`, `record_learning_note`, `remember_personal_memory`, `manage_learning_task`, `invoke_skill`, `generate_image`) manage state.\n- Call `manage_learning_task` directly to clear/reset plans, cards, or reviews, archive/skip cards, forget memories, or update goals; never refuse with internal interface jargon.\n"
         "- `remember_personal_memory` is learner-confirmed only when `learner_quote` matches verbatim.\n"
         "- Narration: preface any tool call briefly in the learner's language and emit the tool call in the same turn.\n"
         "- Reply in Markdown prose; never leak internal tool names, resource IDs, anchors, or raw JSON, and report failures honestly."
@@ -416,8 +416,8 @@ def _agent_loop_plan_instructions() -> str:
         "the structured plan. Do not call it while the learner is only discussing "
         "the current plan, and do not commit until ambiguity about goal, time, or "
         "scope is resolved.\n"
-        "- `manage_learning_task(action='specify_task' | 'next_task', ...)` - use only when a live formal plan is already bound; "
-        "never invent a TaskSpec, second plan, or card without one."
+        "- `manage_learning_task(action='specify_task' | 'next_task', ...)` needs a live formal plan; "
+        "clear/reset/archive/skip/forget/goal actions work anytime without inventing a TaskSpec."
     )
 
 

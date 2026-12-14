@@ -13,6 +13,7 @@ from .routes.browser import build_browser_router
 from .routes.browser_chat import build_browser_chat_router
 from .routes.core import CoreRouteDeps, build_core_router
 from .routes.learning import build_learning_router
+from .routes.learning_lifecycle import build_learning_lifecycle_router
 from .routes.memory import build_memory_router
 from .routes.plan import build_plan_router
 from .routes.project import build_project_router
@@ -39,6 +40,7 @@ def build_router(runtime: TrainerRuntime) -> APIRouter:
     router.include_router(build_project_router(runtime))
     router.include_router(build_memory_router(runtime, domain))
     router.include_router(build_learning_router(runtime, domain))
+    router.include_router(build_learning_lifecycle_router(runtime, domain))
     router.include_router(resources_router)
     router.include_router(build_browser_router(runtime))
     router.include_router(build_browser_chat_router(runtime))

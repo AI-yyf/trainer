@@ -96,7 +96,7 @@ class PlanRuntimeCoordinatorCore:
         record = stamp_workspace_scope(record, workspace_id)
         if record is None:
             return None
-        patch: dict[str, Any] = {PLAN_RUNTIME_KEY: record}
+        patch: dict[str, Any] = {PLAN_RUNTIME_KEY: record, "review_queue_cleared_plan_id": ""}
         turn = structured._workspace.get(COACH_TURN_KEY)
         if not isinstance(turn, dict):
             turn = structured._workspace.get("latestCoachTurn")
@@ -162,23 +162,39 @@ class PlanRuntimeCoordinatorCore:
         )
         return record
 
-    def clear_workspace_plan(self, workspace_id: str, *, reason: str = "") -> None:
-        """Clear the active formal plan binding and emit ``EVENT_PLAN_CLEARED`` atomically."""
+    def clear_workspace_plan(
+        self,
+        workspace_id: str,
+        *,
+        reason: str = "",
+        delete_persisted: bool = True,
+    ) -> None:
+        """Clear the active formal plan binding, delete persisted plan rows, and emit ``EVENT_PLAN_CLEARED``."""
+        canonical_ws = self._memory._canonical_workspace_id(workspace_id)
         structured = self._memory._structured_for(workspace_id)
         structured._active_training_card_routing = None
+        structured._workspace.pop("latestPlanRuntime", None)
         structured.update_workspace(
             **{
                 PLAN_RUNTIME_KEY: None,
                 "selected_card_id": "",
                 "selected_card_status": "",
                 "latest_training_next_hop": {},
+                "live_training_selection": {},
+                "latest_training_handoff": {},
+                "review_queue_cleared_plan_id": "",
             }
         )
+        if delete_persisted:
+            delete_fn = getattr(self._memory.repository, "delete_plans", None)
+            if callable(delete_fn):
+                delete_fn(workspace_id)
+                if canonical_ws and canonical_ws != workspace_id:
+                    delete_fn(canonical_ws)
 
         def _record_plan_cleared(tx: Any) -> None:
             if self._memory._event_ledger is None:
                 return
-            canonical_ws = self._memory._canonical_workspace_id(workspace_id)
             self._memory._event_ledger.record_event(
                 EVENT_PLAN_CLEARED,
                 actor="learner",
@@ -193,6 +209,7 @@ class PlanRuntimeCoordinatorCore:
             workspace_id,
             in_tx=_record_plan_cleared if self._memory._event_ledger is not None else None,
         )
+        self._memory._invalidate_snapshot_cache()
 
     def _enqueue_waiting_verify_payload(
         self,

@@ -308,3 +308,15 @@ class LearningPlanRepository:
         if not row:
             return None
         return str(row["workspace_id"]), LearningPlan.model_validate_json(row["payload"])
+
+    def delete_plans(self, workspace_id: str) -> int:
+        """Delete all persisted learning plans for a workspace and return row count."""
+        scope = (workspace_id or "").strip()
+        if not scope:
+            return 0
+        with self._connect(immediate=True) as connection:
+            cursor = connection.execute(
+                "DELETE FROM learning_plan WHERE workspace_id = ?",
+                (scope,),
+            )
+            return max(0, int(cursor.rowcount or 0))

@@ -36,6 +36,7 @@ class CardLifecycleCoordinatorCore:
 
     def reset_workspace_training_state(self, workspace_id: str) -> dict[str, Any]:
         structured = self._memory._structured_for(workspace_id)
+        previous_cards = len(structured._training_cards)
         structured._training_cards = {}
         structured._card_ledger = []
         structured._active_training_card_routing = None
@@ -50,6 +51,11 @@ class CardLifecycleCoordinatorCore:
             latest_training_submode="",
             latest_training_next_hop={},
             latest_flashcard_recovery_mode="",
+            latest_training_fsrs_states={},
+            latestTrainingFsrsStates={},
+            pending_verification_concepts={},
+            latest_training_handoff={},
+            live_training_selection={},
         )
 
         def _record_reset(tx: Any) -> None:
@@ -73,7 +79,51 @@ class CardLifecycleCoordinatorCore:
         self._memory._card_ledger = [
             entry for entry in self._memory._card_ledger if entry.get("workspace_id") != workspace_id
         ]
-        return {"workspace_id": workspace_id, "ok": True}
+        self._memory._invalidate_snapshot_cache()
+        return {"workspace_id": workspace_id, "ok": True, "cleared_cards": previous_cards}
+
+    def clear_workspace_due_reviews(
+        self,
+        workspace_id: str,
+        *,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        """Clear scheduled due-review queue items without deleting mastery scores or resources."""
+        before_count = len(self._memory.snapshot(workspace_id).due_reviews)
+        structured = self._memory._structured_for(workspace_id)
+        now_iso = self._memory._now().isoformat()
+        latest_plan = self._memory.repository.get_latest_plan(workspace_id)
+        active_plan_id = str(getattr(latest_plan, "id", "") or "").strip() if latest_plan else ""
+
+        structured._weaknesses.clear()
+        structured._reflections.clear()
+        structured._review_queue_actions.clear()
+        for mastery in structured._mastery.values():
+            mastery.next_review_at = None
+            mastery.fsrs_due = None
+            mastery.due_date = None
+        for progress in structured._progress.values():
+            progress.next_step = ""
+        structured.update_workspace(
+            latest_training_fsrs_states={},
+            latestTrainingFsrsStates={},
+            pending_verification_concepts={},
+            active_thread={},
+            focus_area="",
+            next_step="",
+            latest_coach_review_note="",
+            scenario="",
+            review_queue_cleared_at=now_iso,
+            review_queue_cleared_reason=str(reason or "").strip(),
+            review_queue_cleared_plan_id=active_plan_id,
+        )
+        self._memory._persist_structured(workspace_id)
+        self._memory._invalidate_snapshot_cache()
+        return {
+            "workspace_id": workspace_id,
+            "ok": True,
+            "cleared_reviews": before_count,
+        }
 
     @staticmethod
     def _normalize_learning_phase(value: object | None) -> str:

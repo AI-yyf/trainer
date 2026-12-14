@@ -259,6 +259,23 @@ class DraftsMixin(SecurityStateMixin):
             return
         self._publish_event(normalized, "coach_turn", session_id=str(session_id or "").strip())
 
+    def notify_learning_state_changed(
+        self,
+        workspace_id: str,
+        *,
+        action: str = "",
+        session_id: str = "",
+    ) -> None:
+        normalized = str(workspace_id or "").strip()
+        if not normalized:
+            return
+        self._publish_event(
+            normalized,
+            "learning_state_changed",
+            action=str(action or "").strip(),
+            session_id=str(session_id or "").strip(),
+        )
+
     def notify_staged_extension_updated(
         self,
         *,
