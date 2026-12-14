@@ -51,7 +51,9 @@ const PERSONAL_MEMORY_TOOL_NAMES = new Set<string>([
 ]);
 
 interface ActivityLike {
+  type?: unknown;
   name?: unknown;
+  tool_name?: unknown;
   tool?: unknown;
   args?: unknown;
   arguments?: unknown;
@@ -63,6 +65,15 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+function readActivityAction(args?: Record<string, unknown>, result?: unknown): string {
+  const fromArgs = args && typeof args === 'object' ? String(args.action ?? '').trim().toLowerCase() : '';
+  if (fromArgs) {
+    return fromArgs;
+  }
+  const resultRec = asRecord(result);
+  return resultRec ? String(resultRec.action ?? '').trim().toLowerCase() : '';
 }
 
 export function isLearningStateMutatingActivity(
@@ -80,7 +91,7 @@ export function isLearningStateMutatingActivity(
   if (MUTATING_LEARNING_TOOL_NAMES.has(normalized)) {
     return true;
   }
-  const action = args && typeof args === 'object' ? String(args.action ?? '').trim().toLowerCase() : '';
+  const action = readActivityAction(args, result);
   if (
     (normalized === 'manage_learning_task' || normalized === 'learning_action') &&
     MUTATING_LEARNING_TASK_ACTIONS.has(action)
@@ -121,7 +132,7 @@ export function isPersonalMemoryMutatingActivity(
   if (PERSONAL_MEMORY_TOOL_NAMES.has(normalized)) {
     return true;
   }
-  const action = args && typeof args === 'object' ? String(args.action ?? '').trim().toLowerCase() : '';
+  const action = readActivityAction(args, result);
   if (
     (normalized === 'manage_learning_task' || normalized === 'learning_action') &&
     action === 'forget_memory'
@@ -137,25 +148,79 @@ export function isPersonalMemoryMutatingActivity(
   );
 }
 
+function collectToolItems(list: unknown, out: ActivityLike[], onlyToolParts: boolean): void {
+  if (!Array.isArray(list)) {
+    return;
+  }
+  for (const entry of list) {
+    const record = asRecord(entry);
+    if (!record) {
+      continue;
+    }
+    const entryType = String(record.type ?? '').trim();
+    if (onlyToolParts && entryType !== 'tool_result' && entryType !== 'tool_call') {
+      continue;
+    }
+    out.push(record as ActivityLike);
+  }
+}
+
+function latestAssistantMessageRecord(snapshot: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  const messages = snapshot?.messages;
+  if (!Array.isArray(messages)) {
+    return undefined;
+  }
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const record = asRecord(messages[index]);
+    if (record && String(record.role ?? '').trim().toLowerCase() === 'assistant') {
+      return record;
+    }
+  }
+  return undefined;
+}
+
 function extractResponseActivities(response: unknown): ActivityLike[] {
   const rec = asRecord(response);
   if (!rec) {
     return [];
   }
-  const candidates = [
+  const collected: ActivityLike[] = [];
+  for (const list of [
     rec.agent_activity,
     rec.agentActivity,
     rec.tool_activities,
     rec.toolActivities,
     rec.tool_calls,
     rec.toolCalls,
-  ];
-  for (const list of candidates) {
-    if (Array.isArray(list)) {
-      return list.filter((item): item is ActivityLike => Boolean(item && typeof item === 'object'));
+  ]) {
+    collectToolItems(list, collected, false);
+  }
+  const agentMeta = asRecord(rec.agent_meta) ?? asRecord(rec.agentMeta) ?? asRecord(rec.agent);
+  if (agentMeta) {
+    collectToolItems(agentMeta.tool_events ?? agentMeta.toolEvents, collected, true);
+  }
+  const reply = asRecord(rec.reply);
+  const replyMeta = asRecord(reply?.metadata);
+  if (replyMeta) {
+    collectToolItems(replyMeta.parts, collected, true);
+  }
+  const latestAssistant = latestAssistantMessageRecord(asRecord(rec.snapshot));
+  if (latestAssistant) {
+    collectToolItems(latestAssistant.parts, collected, true);
+    const assistantMeta = asRecord(latestAssistant.metadata);
+    if (assistantMeta) {
+      collectToolItems(assistantMeta.parts, collected, true);
     }
   }
-  return [];
+  return collected;
+}
+
+function hasNonEmptyMemoryUpdates(record: Record<string, unknown> | undefined): boolean {
+  if (!record) {
+    return false;
+  }
+  const updates = record.memory_updates ?? record.memoryUpdates;
+  return Array.isArray(updates) && updates.length > 0;
 }
 
 function responseHasMemoryUpdates(response: unknown): boolean {
@@ -163,8 +228,19 @@ function responseHasMemoryUpdates(response: unknown): boolean {
   if (!rec) {
     return false;
   }
-  const updates = rec.memory_updates ?? rec.memoryUpdates;
-  return Array.isArray(updates) && updates.length > 0;
+  if (hasNonEmptyMemoryUpdates(rec)) {
+    return true;
+  }
+  const agentMeta = asRecord(rec.agent_meta) ?? asRecord(rec.agentMeta) ?? asRecord(rec.agent);
+  if (hasNonEmptyMemoryUpdates(agentMeta)) {
+    return true;
+  }
+  const replyMeta = asRecord(asRecord(rec.reply)?.metadata);
+  if (hasNonEmptyMemoryUpdates(replyMeta)) {
+    return true;
+  }
+  const latestAssistant = latestAssistantMessageRecord(asRecord(rec.snapshot));
+  return hasNonEmptyMemoryUpdates(latestAssistant) || hasNonEmptyMemoryUpdates(asRecord(latestAssistant?.metadata));
 }
 
 export function detectPostTurnMutationNeeds(
@@ -182,7 +258,11 @@ export function detectPostTurnMutationNeeds(
     if (item.status === 'failed' || item.status === 'skipped') {
       continue;
     }
-    const name = String(item.name ?? item.tool ?? '').trim();
+    const resultRec = asRecord(item.result);
+    if (resultRec?.ok === false) {
+      continue;
+    }
+    const name = String(item.name ?? item.tool_name ?? item.tool ?? '').trim();
     if (!name) {
       continue;
     }

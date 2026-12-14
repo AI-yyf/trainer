@@ -174,11 +174,15 @@ async function runLearningClearRoute(
       {
         workspace_id: workspaceId,
         ...(sessionId ? { session_id: sessionId } : {}),
+        response_language: lang,
         ...options.body,
       },
     );
     await applyPostClearRefresh(context, status.port, workspaceId, response, identity);
-    const serverSummary = readOptionalString(asRecord(response), 'summary');
+    const serverSummary =
+      lang === 'zh-CN' || lang === 'en-US'
+        ? readOptionalString(asRecord(response), 'summary')
+        : undefined;
     return {
       ok: true,
       message: serverSummary ?? clearCopy(lang, options.fallbackSuccessKey),

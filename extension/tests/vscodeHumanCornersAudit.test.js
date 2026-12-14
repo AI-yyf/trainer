@@ -217,9 +217,20 @@ test('post-turn refresh detects all #128 actions + host clear commands + SSE + s
   const forgetNeeds = detectPostTurnMutationNeeds([{ name: 'manage_learning_task', args: { action: 'forget_memory' }, status: 'succeeded' }]);
   assert.equal(forgetNeeds.refreshMemorySummary, true);
   assert.equal(forgetNeeds.refreshUserIdentity, true);
+  // Non-streaming SessionMessageResponse shape (`agent_meta.tool_events` + `reply.metadata.parts` with `result.action` only)
+  const nonStreamClear = detectPostTurnMutationNeeds([], {
+    agent_meta: { tool_events: [{ type: 'tool_result', name: 'manage_learning_task', result: { ok: true, action: 'clear_learning_state' } }] },
+  });
+  assert.equal(nonStreamClear.refreshMemorySummary, true);
+  const nonStreamForget = detectPostTurnMutationNeeds([], {
+    reply: { metadata: { parts: [{ type: 'tool_result', name: 'manage_learning_task', result: { ok: true, action: 'forget_memory' } }], memory_updates: [{ id: 'm1' }] } },
+  });
+  assert.equal(nonStreamForget.refreshMemorySummary, true);
+  assert.equal(nonStreamForget.refreshUserIdentity, true);
 
   const postedRoutes = [];
   let syncCalls = 0;
+  let activeLang = 'en-US';
   const { clearPlanCommand, resetTrainingCommand, clearReviewsCommand } = loadDist('commands/learningClearCommands.js', {});
   const { createDefaultBootstrapData } = loadDist('core/workbenchData.js', {});
   const bootstrap = createDefaultBootstrapData({ trusted: true }, undefined, { lifecycle: 'ready', host: '127.0.0.1', port: 34891, canStart: true }, 'en-US');
@@ -231,16 +242,21 @@ test('post-turn refresh detects all #128 actions + host clear commands + SSE + s
       getJson: async () => ({ due_reviews: [], plan: null, plan_runtime_status: null, review_queue_summary: '', next_review_due: null, workspace: { latest_plan_runtime: null } }),
     },
     getSessionId: () => 'sess-empty-1',
-    getHostState: () => ({ workspace: { trusted: true }, bootstrap }),
+    getHostState: () => ({ workspace: { trusted: true }, bootstrap: { ...bootstrap, memory: { ...bootstrap.memory, workspace: { ...bootstrap.memory.workspace, responseLanguage: activeLang } } } }),
     patchWorkbenchData: async () => {},
     workbench: { syncState: async () => { syncCalls += 1; } },
     outputChannel: { appendLine() {} },
   };
   assert.equal((await clearPlanCommand(clearCtx, { stageId: 'stage-2' })).ok, true);
   assert.equal((await resetTrainingCommand(clearCtx, { includeReviews: true })).ok, true);
-  assert.equal((await clearReviewsCommand(clearCtx, {})).ok, true);
+  activeLang = 'fr-FR';
+  const frRes = await clearReviewsCommand(clearCtx, {});
+  assert.equal(frRes.ok, true);
+  assert.equal(frRes.message, 'La file de révision a été vidée.');
   assert.deepEqual(postedRoutes.map((x) => x.route), ['/plan/clear', '/training/reset', '/training/reviews/clear']);
   assert.equal(postedRoutes[0].body.workspace_id, 'workspace-default');
+  assert.equal(postedRoutes[0].body.response_language, 'en-US');
+  assert.equal(postedRoutes[2].body.response_language, 'fr-FR');
   assert.equal(postedRoutes[0].body.stage_id, 'stage-2');
   assert.equal(postedRoutes[1].body.include_reviews, true);
   assert.equal(syncCalls, 3);
