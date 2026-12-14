@@ -40,43 +40,88 @@ export function buildPdfViewerHtml(options: {
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${options.cspSource} data: blob:; script-src 'nonce-${nonce}' ${options.cspSource}; style-src 'unsafe-inline' ${options.cspSource}; connect-src ${options.cspSource} blob: data:; worker-src ${options.cspSource} blob:;" />
   <title>${escapeHtml(options.fileName)}</title>
   <style>
-    :root { color-scheme: light dark; }
+    :root {
+      color-scheme: light dark;
+      --pdf-chrome-bg: color-mix(in srgb, var(--vscode-editorWidget-background, #1a1c21) 88%, var(--vscode-editor-background, #141518));
+      --pdf-stage-bg: color-mix(in srgb, var(--vscode-sideBar-background, #141518) 58%, var(--vscode-editor-background, #141518));
+      --pdf-group-bg: color-mix(in srgb, var(--vscode-input-background, #22252c) 76%, transparent);
+      --pdf-hover: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.08));
+      --pdf-line: var(--vscode-panel-border, rgba(255, 255, 255, 0.12));
+      --pdf-line-hair: color-mix(in srgb, var(--pdf-line) 54%, transparent);
+      --pdf-fg: var(--vscode-editor-foreground, #eceef2);
+      --pdf-muted: var(--vscode-descriptionForeground, #8b909c);
+      --pdf-focus: var(--vscode-focusBorder, #6e9eff);
+      --pdf-shadow: 0 10px 28px rgba(0, 0, 0, 0.34), 0 1px 4px rgba(0, 0, 0, 0.18);
+      --pdf-page-ring: rgba(255, 255, 255, 0.08);
+      --pdf-hit: rgba(229, 165, 53, 0.56);
+    }
+    body.vscode-light, body.vscode-high-contrast-light {
+      --pdf-chrome-bg: color-mix(in srgb, var(--vscode-editorWidget-background, #f5f6f8) 92%, var(--vscode-editor-background, #fcfcfd));
+      --pdf-stage-bg: color-mix(in srgb, var(--vscode-sideBar-background, #ebedf1) 64%, var(--vscode-editor-background, #fcfcfd));
+      --pdf-group-bg: color-mix(in srgb, var(--vscode-editor-background, #fcfcfd) 86%, var(--vscode-sideBar-background, #f5f6f8));
+      --pdf-hover: var(--vscode-list-hoverBackground, rgba(15, 23, 42, 0.06));
+      --pdf-line: var(--vscode-panel-border, rgba(15, 23, 42, 0.12));
+      --pdf-muted: var(--vscode-descriptionForeground, #636977);
+      --pdf-focus: var(--vscode-focusBorder, #2e59c7);
+      --pdf-shadow: 0 8px 24px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.06);
+      --pdf-page-ring: rgba(15, 23, 42, 0.10);
+      --pdf-hit: rgba(156, 89, 10, 0.34);
+    }
+    body.vscode-high-contrast, body.vscode-high-contrast-light { --pdf-line-hair: var(--vscode-contrastBorder, var(--pdf-line)); --pdf-shadow: none; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: var(--vscode-font-family, sans-serif); background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--vscode-panel-border); background: var(--vscode-editorWidget-background); flex-shrink: 0; font-size: 12px; }
-    .toolbar button { border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; }
-    .toolbar button:disabled { opacity: 0.45; cursor: default; }
-    .toolbar button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-    .toolbar input { background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; padding: 3px 6px; font-size: 12px; }
-    .toolbar input.page-input { width: 52px; text-align: center; }
-    .toolbar input.search-input { width: 150px; }
-    .toolbar .search-count { opacity: 0.78; min-width: 44px; text-align: center; }
-    .toolbar .spacer { flex: 1; }
-    .viewport { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 16px; gap: 16px; }
-    .status-banner { max-width: 520px; width: 100%; padding: 12px 14px; border-radius: 6px; border: 1px solid var(--vscode-panel-border); background: var(--vscode-editorWidget-background); color: var(--vscode-descriptionForeground, var(--vscode-editor-foreground)); font-size: 13px; line-height: 1.5; text-align: center; }
+    body { margin: 0; font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif); background: var(--pdf-stage-bg); color: var(--pdf-fg); display: flex; flex-direction: column; height: 100vh; overflow: hidden; -webkit-font-smoothing: antialiased; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 42px; padding: 6px 12px; border-bottom: 1px solid var(--pdf-line-hair); background: var(--pdf-chrome-bg); backdrop-filter: blur(10px); flex-shrink: 0; font-size: 12px; }
+    .toolbar-group { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--pdf-line-hair); border-radius: 8px; background: var(--pdf-group-bg); }
+    .toolbar-group.search-group { padding-inline-start: 6px; }
+    .toolbar-group.search-group:focus-within { border-color: color-mix(in srgb, var(--pdf-focus) 64%, var(--pdf-line)); }
+    .toolbar button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; border: 1px solid transparent; background: transparent; color: var(--pdf-fg); border-radius: 6px; padding: 0 7px; cursor: pointer; font: inherit; font-size: 12px; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
+    .toolbar button:hover:not(:disabled) { background: var(--pdf-hover); }
+    .toolbar button:focus-visible, .toolbar input:focus-visible { outline: 1.5px solid var(--pdf-focus); outline-offset: 1px; }
+    .toolbar button:disabled { opacity: 0.38; cursor: default; }
+    .toolbar button.primary { min-height: 28px; padding: 0 12px; border-radius: 9999px; background: var(--vscode-button-background, #2e59c7); color: var(--vscode-button-foreground, #ffffff); border-color: var(--vscode-button-border, transparent); font-weight: 500; }
+    .toolbar button.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground, color-mix(in srgb, var(--vscode-button-background, #2e59c7) 88%, #ffffff)); }
+    .toolbar input { background: transparent; color: var(--vscode-input-foreground, var(--pdf-fg)); border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; min-height: 26px; font: inherit; font-size: 12px; }
+    .toolbar input.page-input { width: 46px; text-align: center; font-variant-numeric: tabular-nums; appearance: textfield; }
+    .toolbar input.page-input::-webkit-inner-spin-button, .toolbar input.page-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    .toolbar input.search-input { width: 156px; }
+    .toolbar .page-total, .toolbar .zoom-label, .toolbar .search-count { color: var(--pdf-muted); font-variant-numeric: tabular-nums; user-select: none; }
+    .toolbar .page-total { padding-inline: 2px 6px; }
+    .toolbar .zoom-label { min-width: 44px; text-align: center; color: var(--pdf-fg); font-weight: 500; }
+    .toolbar .search-count { min-width: 40px; padding-inline: 4px; text-align: center; font-size: 11px; }
+    .toolbar .spacer { flex: 1; min-width: 8px; }
+    .viewport { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 24px 20px; gap: 18px; }
+    .status-banner { max-width: 480px; width: 100%; padding: 12px 16px; border-radius: 11px; border: 1px solid var(--pdf-line-hair); background: var(--pdf-chrome-bg); color: var(--pdf-muted); font-size: 13px; line-height: 1.5; text-align: center; }
     .status-banner[hidden] { display: none; }
-    .status-banner.is-error { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-panel-border)); color: var(--vscode-errorForeground, var(--vscode-editor-foreground)); }
-    .page-shell { position: relative; box-shadow: 0 2px 12px rgba(0,0,0,0.22); background: #fff; }
+    .status-banner.is-error { border-color: var(--vscode-inputValidation-errorBorder, var(--pdf-line)); color: var(--vscode-errorForeground, var(--pdf-fg)); background: color-mix(in srgb, var(--vscode-errorForeground, #ec6562) 8%, var(--pdf-chrome-bg)); }
+    .page-shell { position: relative; border-radius: 4px; border: 1px solid var(--pdf-page-ring); box-shadow: var(--pdf-shadow); background: #fff; overflow: hidden; }
     .page-shell[hidden] { display: none; }
     canvas { display: block; }
-    .text-layer { position: absolute; inset: 0; overflow: hidden; opacity: 0.25; line-height: 1; user-select: text; }
+    .text-layer { position: absolute; inset: 0; overflow: hidden; opacity: 0.28; line-height: 1; user-select: text; }
     .text-layer span { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
-    .text-layer span.search-hit { background: rgba(255, 213, 0, 0.75); border-radius: 2px; }
+    .text-layer span.search-hit { background: var(--pdf-hit); border-radius: 2px; }
+    @media (prefers-reduced-motion: reduce) { .toolbar button { transition: none; } }
+    @media (forced-colors: active) { .toolbar-group, .page-shell, .status-banner { border-color: CanvasText; box-shadow: none; } .toolbar button:focus-visible, .toolbar input:focus-visible { outline: 2px solid CanvasText; } }
   </style>
 </head>
 <body>
-  <div class="toolbar">
-    <button id="prev" type="button" title="${escapeHtml(copy.prevPage)}" aria-label="${escapeHtml(copy.prevPage)}">◀</button>
-    <input id="pageInput" class="page-input" type="number" min="1" value="${Math.max(1, Math.floor(options.initialPage || 1))}" aria-label="${escapeHtml(copy.pageNumber)}" />
-    <span id="pageTotal">/ 1</span>
-    <button id="next" type="button" title="${escapeHtml(copy.nextPage)}" aria-label="${escapeHtml(copy.nextPage)}">▶</button>
-    <button id="zoomOut" type="button" title="${escapeHtml(copy.zoomOut)}" aria-label="${escapeHtml(copy.zoomOut)}">−</button>
-    <span id="zoomLabel">125%</span>
-    <button id="zoomIn" type="button" title="${escapeHtml(copy.zoomIn)}" aria-label="${escapeHtml(copy.zoomIn)}">+</button>
-    <input id="searchInput" class="search-input" type="search" placeholder="${escapeHtml(copy.searchPlaceholder)}" aria-label="${escapeHtml(copy.searchPlaceholder)}" />
-    <button id="searchPrev" type="button" title="${escapeHtml(copy.prevMatch)}" aria-label="${escapeHtml(copy.prevMatch)}">↑</button>
-    <button id="searchNext" type="button" title="${escapeHtml(copy.nextMatch)}" aria-label="${escapeHtml(copy.nextMatch)}">↓</button>
-    <span id="searchCount" class="search-count" aria-live="polite"></span>
+  <div class="toolbar" role="toolbar">
+    <div class="toolbar-group">
+      <button id="prev" type="button" title="${escapeHtml(copy.prevPage)}" aria-label="${escapeHtml(copy.prevPage)}">◀</button>
+      <input id="pageInput" class="page-input" type="number" min="1" value="${Math.max(1, Math.floor(options.initialPage || 1))}" aria-label="${escapeHtml(copy.pageNumber)}" />
+      <span id="pageTotal" class="page-total">/ 1</span>
+      <button id="next" type="button" title="${escapeHtml(copy.nextPage)}" aria-label="${escapeHtml(copy.nextPage)}">▶</button>
+    </div>
+    <div class="toolbar-group">
+      <button id="zoomOut" type="button" title="${escapeHtml(copy.zoomOut)}" aria-label="${escapeHtml(copy.zoomOut)}">−</button>
+      <span id="zoomLabel" class="zoom-label">125%</span>
+      <button id="zoomIn" type="button" title="${escapeHtml(copy.zoomIn)}" aria-label="${escapeHtml(copy.zoomIn)}">+</button>
+    </div>
+    <div class="toolbar-group search-group">
+      <input id="searchInput" class="search-input" type="search" placeholder="${escapeHtml(copy.searchPlaceholder)}" aria-label="${escapeHtml(copy.searchPlaceholder)}" />
+      <span id="searchCount" class="search-count" aria-live="polite"></span>
+      <button id="searchPrev" type="button" title="${escapeHtml(copy.prevMatch)}" aria-label="${escapeHtml(copy.prevMatch)}">↑</button>
+      <button id="searchNext" type="button" title="${escapeHtml(copy.nextMatch)}" aria-label="${escapeHtml(copy.nextMatch)}">↓</button>
+    </div>
     <span class="spacer"></span>
     <button id="askCoach" class="primary" type="button">${escapeHtml(copy.askCoach)}</button>
   </div>

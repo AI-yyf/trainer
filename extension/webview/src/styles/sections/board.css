@@ -27,7 +27,9 @@
 
 .learning-cards > .learning-cards__header h2 {
   margin: 0;
-  font-size: calc(var(--trainer-font-lg) + 3px);
+  font-size: calc(var(--trainer-font-lg) + 2px);
+  font-weight: var(--trainer-font-weight-medium);
+  letter-spacing: -0.01em;
   line-height: 1.35;
 }
 
@@ -44,40 +46,23 @@
 .learning-cards--roadmap .stage-row + .stage-row { margin-top: 0; }
 .learning-cards--roadmap [data-learning-card-group="route"] .learning-card-group__cards { gap: 0 var(--space-3); }
 
-.learning-cards__subhead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 24px;
-}
-
-.learning-cards__subhead .template-metadata {
-  margin: 0;
-}
-
-.learning-card-stack {
-  display: grid;
-  gap: 8px;
-}
-
-.learning-card-stack--more {
-  gap: 4px;
-  padding-top: 2px;
-}
+.learning-cards__subhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.learning-cards__subhead .template-metadata { margin: 0; }
+.learning-card-stack { display: grid; gap: 8px; }
+.learning-card-stack--more { gap: 4px; padding-top: 2px; }
 
 .learning-card {
   min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--bg-1) 46%, transparent);
+  padding: 8px 10px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-1) 58%, var(--bg-0));
 }
 
 .learning-card--now {
   padding: var(--space-3) 0;
   border: 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line-hair);
   border-radius: 0;
   background: transparent;
 }
@@ -103,16 +88,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--trainer-font-3xs);
-  letter-spacing: 0.06em;
+  font-weight: var(--trainer-font-weight-medium);
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--fg-2);
 }
 
 .learning-card-group__count {
   min-width: 18px;
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-0) 55%, transparent);
+  padding: 1px 6px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--bg-2) 56%, transparent);
   color: var(--fg-2);
   font-size: var(--trainer-font-3xs);
   font-variant-numeric: tabular-nums;
@@ -139,19 +126,19 @@
 
 .board-card {
   min-width: 0;
-  padding: 6px 7px;
-  border: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--bg-1) 46%, transparent);
+  padding: 7px 9px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-1) 58%, var(--bg-0));
   box-shadow: none;
   transition:
-    border-color var(--motion-fast) ease,
-    background-color var(--motion-fast) ease;
+    border-color var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease);
 }
 
 .board-card:hover {
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
-  background: color-mix(in srgb, var(--bg-1) 70%, transparent);
+  border-color: color-mix(in srgb, var(--line) 74%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 52%, var(--bg-1));
 }
 
 .board-card:focus-within {
@@ -161,14 +148,14 @@
 .board-card--stage {
   padding: var(--space-1) 0;
   border: 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line-hair);
   border-radius: 0;
   background: transparent;
 }
 
 .board-card--stage:hover {
-  border-color: var(--line);
-  background: var(--bg-1);
+  border-color: var(--line-hair);
+  background: color-mix(in srgb, var(--bg-1) 74%, transparent);
 }
 
 .board-card--stage.stage-row--active::before {
@@ -218,7 +205,7 @@
 .learning-focus-more {
   margin-top: 2px;
   padding-top: 2px;
-  border-top: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  border-top: 1px solid var(--line-hair);
 }
 
 .learning-focus-more > summary {
@@ -332,7 +319,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .board-card {
+  .board-card,
+  .learning-focus-more > summary::before,
+  .learning-card-group--collapsible > summary .learning-card-group__header h3::before {
     transition: none;
   }
 }
@@ -373,9 +362,10 @@
 
 .board-card--evidence[data-evidence-disclosure="true"] > summary span {
   margin-inline-start: auto;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-0) 50%, transparent);
+  padding: 0 6px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--bg-2) 54%, transparent);
   color: var(--fg-2);
   font-variant-numeric: tabular-nums;
 }
@@ -387,7 +377,7 @@
 .board-card--evidence[data-evidence-disclosure="true"] .coach-plan-view__evidence-row {
   padding: var(--space-2) 0;
   border: 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line-hair);
   border-radius: 0;
   background: transparent;
 }
@@ -431,10 +421,18 @@
   transform: rotate(90deg);
 }
 
+.learning-focus-more > summary:focus-visible,
+.learning-card-group--collapsible > summary:focus-visible,
+.board-card--evidence[data-evidence-disclosure="true"] > summary:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: var(--radius-sm);
+}
+
 .training-card {
-  border: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
+  border: 1px solid var(--line-hair);
   border-radius: var(--radius-md);
   padding: var(--space-3);
-  background: var(--surface-1);
+  background: color-mix(in srgb, var(--bg-1) 86%, var(--bg-0));
   min-width: 0;
 }

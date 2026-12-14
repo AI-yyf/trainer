@@ -114,7 +114,7 @@ export function TrainingCardLibrary({
           const prompt = (card.type === "flash" ? card.question : card.problemStatement)?.trim() || "";
           const criteria = card.acceptanceCriteria?.join("\n").trim() || "";
           return (
-            <details key={card.cardId} className="training-library__card" data-candidate-id={card.cardId}>
+            <details key={card.cardId} className="training-library__card" data-candidate-id={card.cardId} data-library-card-type={card.type}>
               <summary>{`${cardTypeBadge(card)} · ${card.title}${card.reviewState === "deferred" ? ` · ${deferred}` : ""}`}</summary>
               <form className="training-library__editor" onSubmit={(event) => saveCandidate(event, card, prompt, criteria)}>
                 <label>{promptLabel}

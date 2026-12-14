@@ -46,8 +46,8 @@ export function FlashcardStructuredControls({
   if (mode === "single_choice" || mode === "true_false") {
     return (
       <div className="training-flash-panel__choices" role="radiogroup" aria-label={copy.modeLabels[mode]}>
-        <p className="template-metadata">{copy.chooseOneHint}</p>
-        <div className="training-review-row__actions">
+        <p className="template-metadata training-flash-panel__hint">{copy.chooseOneHint}</p>
+        <div className="training-flash-panel__option-list">
           {choices.map((choice, index) => {
             const selected = selectedIndex === index;
             return (
@@ -56,7 +56,7 @@ export function FlashcardStructuredControls({
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                className={selected ? "button button--primary" : "button button--ghost"}
+                className={`training-flash-panel__option${selected ? " is-selected" : ""}`}
                 data-flash-choice-index={index}
                 disabled={busy}
                 onClick={() => onSelectSingle(index)}
@@ -66,7 +66,7 @@ export function FlashcardStructuredControls({
             );
           })}
         </div>
-        <div className="training-library__actions">
+        <div className="training-flash-panel__actions">
           <button
             type="button"
             className="button button--primary"
@@ -84,8 +84,8 @@ export function FlashcardStructuredControls({
   if (mode === "multiple_choice") {
     return (
       <div className="training-flash-panel__choices" role="group" aria-label={copy.modeLabels[mode]}>
-        <p className="template-metadata">{copy.chooseMultipleHint}</p>
-        <div className="training-review-row__actions">
+        <p className="template-metadata training-flash-panel__hint">{copy.chooseMultipleHint}</p>
+        <div className="training-flash-panel__option-list">
           {choices.map((choice, index) => {
             const checked = selectedIndices.includes(index);
             return (
@@ -94,7 +94,7 @@ export function FlashcardStructuredControls({
                 type="button"
                 role="checkbox"
                 aria-checked={checked}
-                className={checked ? "button button--primary" : "button button--ghost"}
+                className={`training-flash-panel__option training-flash-panel__option--multi${checked ? " is-selected" : ""}`}
                 data-flash-choice-index={index}
                 disabled={busy}
                 onClick={() => onToggleMulti(index)}
@@ -104,7 +104,7 @@ export function FlashcardStructuredControls({
             );
           })}
         </div>
-        <div className="training-library__actions">
+        <div className="training-flash-panel__actions">
           <button
             type="button"
             className="button button--primary"
@@ -122,12 +122,13 @@ export function FlashcardStructuredControls({
   if (mode === "fill_blank") {
     return (
       <div className="training-flash-panel__blanks" role="group" aria-label={copy.modeLabels[mode]}>
-        <p className="template-metadata">{copy.fillBlankHint}</p>
+        <p className="template-metadata training-flash-panel__hint">{copy.fillBlankHint}</p>
         {Array.from({ length: blankCount }, (_, index) => (
-          <label key={index} className="training-candidate-manage__priority">
+          <label key={index} className="training-flash-panel__blank-row">
             <span>{copy.blankLabel(index)}</span>
             <input
               type="text"
+              className="training-flash-panel__blank-input"
               data-flash-blank-index={index}
               value={blankValues[index] ?? ""}
               placeholder={copy.blankPlaceholder}
@@ -136,7 +137,7 @@ export function FlashcardStructuredControls({
             />
           </label>
         ))}
-        <div className="training-library__actions">
+        <div className="training-flash-panel__actions">
           <button
             type="button"
             className="button button--primary"
@@ -155,12 +156,16 @@ export function FlashcardStructuredControls({
     const ordered = sortOrder.length === choices.length ? sortOrder : choices.map((_, index) => index);
     return (
       <div className="training-flash-panel__sorting" role="group" aria-label={copy.modeLabels[mode]}>
-        <p className="template-metadata">{copy.sortingHint}</p>
-        <ol className="training-card-list" data-flash-sort-list="true">
+        <p className="template-metadata training-flash-panel__hint">{copy.sortingHint}</p>
+        <ol className="training-card-list training-flash-panel__sort-list" data-flash-sort-list="true">
           {ordered.map((choiceIdx, position) => (
-            <li key={`${choiceIdx}-${choices[choiceIdx] ?? ""}`} data-flash-sort-position={position}>
-              <span>{`${position + 1}. ${choices[choiceIdx] ?? ""}`}</span>
-              <span className="training-review-row__actions">
+            <li
+              key={`${choiceIdx}-${choices[choiceIdx] ?? ""}`}
+              className="training-flash-panel__sort-item"
+              data-flash-sort-position={position}
+            >
+              <span className="training-flash-panel__sort-label">{`${position + 1}. ${choices[choiceIdx] ?? ""}`}</span>
+              <span className="training-flash-panel__sort-controls">
                 <button
                   type="button"
                   className="button button--ghost button--micro"
@@ -183,7 +188,7 @@ export function FlashcardStructuredControls({
             </li>
           ))}
         </ol>
-        <div className="training-library__actions">
+        <div className="training-flash-panel__actions">
           <button
             type="button"
             className="button button--primary"
@@ -221,19 +226,24 @@ export function FlashcardFeedbackSection({
   onRateRecall: (rating: FlashRecallRating) => void;
 }) {
   return (
-    <section className="training-flash-panel__feedback" data-flash-feedback="true" aria-live="polite">
+    <section
+      className="training-flash-panel__feedback"
+      data-flash-feedback="true"
+      data-flash-outcome={isRetryRequired ? "retry" : "ready"}
+      aria-live="polite"
+    >
       {displayedLearnerAnswer ? (
-        <p className="template-metadata" data-flash-learner-answer="true">
+        <p className="template-metadata training-flash-panel__answer-row" data-flash-learner-answer="true">
           {`${copy.yourAnswer}: ${displayedLearnerAnswer}`}
         </p>
       ) : null}
       {displayedExpectedAnswer ? (
-        <p className="template-metadata" data-flash-expected-answer="true">
+        <p className="template-metadata training-flash-panel__answer-row" data-flash-expected-answer="true">
           {`${copy.referenceAnswer}: ${displayedExpectedAnswer}`}
         </p>
       ) : null}
       {isRetryRequired ? (
-        <div className="training-library__actions">
+        <div className="training-flash-panel__actions">
           <button
             type="button"
             className="button button--ghost button--compact"
@@ -246,17 +256,16 @@ export function FlashcardFeedbackSection({
         </div>
       ) : (
         <div className="training-flash-panel__ratings" role="group" aria-label={copy.rateRecallPrompt}>
-          <p className="template-metadata">{recordedRating ? copy.ratingRecorded : copy.rateRecallPrompt}</p>
-          <div className="training-review-row__actions">
+          <p className="template-metadata training-flash-panel__rating-prompt">
+            {recordedRating ? copy.ratingRecorded : copy.rateRecallPrompt}
+          </p>
+          <div className="training-flash-panel__rating-grid">
             {FSRS_RATINGS.map((rating) => (
               <button
                 key={rating}
                 type="button"
-                className={
-                  recordedRating === rating
-                    ? "button button--primary button--compact"
-                    : "button button--ghost button--compact"
-                }
+                aria-pressed={recordedRating === rating}
+                className={`training-flash-panel__rating-btn${recordedRating === rating ? " is-selected" : ""}`}
                 data-flash-rating={rating}
                 disabled={busy}
                 onClick={() => onRateRecall(rating)}

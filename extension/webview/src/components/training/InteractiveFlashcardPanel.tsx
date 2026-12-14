@@ -291,9 +291,11 @@ export function InteractiveFlashcardPanel({
       data-flash-mode={mode}
       data-flash-status={effectiveStatus || "active"}
     >
-      <p className="template-metadata" data-flash-badge="true">
-        {`${copy.reviewCardBadge} · ${copy.modeLabels[mode]}`}
-      </p>
+      <div className="training-flash-panel__header">
+        <span className="training-flash-panel__badge" data-flash-badge="true">
+          {`${copy.reviewCardBadge} · ${copy.modeLabels[mode]}`}
+        </span>
+      </div>
 
       {showInteractiveControls && mode !== "text" ? (
         <FlashcardStructuredControls
