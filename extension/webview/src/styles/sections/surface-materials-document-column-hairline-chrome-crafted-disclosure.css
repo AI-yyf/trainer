@@ -165,12 +165,13 @@ details[open] > :not(summary) {
 }
 
 /* The quiet transparent treatment above is for secondary actions. The accent
-   primary action must keep its fill; otherwise its white foreground lands on a
-   transparent card background and the label/icon become unreadable. */
+   primary action must keep its inverted fill and canvas foreground (`--bg-0`,
+   not `--vscode-button-foreground` which is white in VS Code Dark on a light
+   `--accent` fill) so the label and icon stay high-contrast in every theme. */
 .training-current__actions--primary .button.button--accent {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--vscode-button-foreground, var(--bg-0));
+  color: var(--bg-0);
 }
 
 .training-current__actions--primary .button.button--accent:hover {

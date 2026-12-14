@@ -87,7 +87,7 @@
 }
 
 :root[data-theme="light"],
-body.vscode-light {
+:root:not([data-theme-explicit="true"]) body.vscode-light {
   --trainer-fallback-bg-0: #fcfcfd;
   --trainer-fallback-bg-1: #f5f6f8;
   --trainer-fallback-bg-2: #ebedf1;
@@ -175,7 +175,7 @@ body {
 
 :root[data-theme="light"],
 :root[data-theme="light"] body,
-body.vscode-light {
+:root:not([data-theme-explicit="true"]) body.vscode-light {
   --line-hair: color-mix(in srgb, var(--line) 56%, transparent);
   --selection-bg: color-mix(in srgb, var(--fg-0) 7.5%, var(--bg-1));
   --selection-border: color-mix(in srgb, var(--fg-0) 24%, transparent);
@@ -188,8 +188,8 @@ body.vscode-light {
 }
 
 /* VS Code High-Contrast themes (dark & light): crisp host borders, zero muddy shadows. */
-body.vscode-high-contrast,
-body.vscode-high-contrast-light {
+:root:not([data-theme-explicit="true"]) body.vscode-high-contrast,
+:root:not([data-theme-explicit="true"]) body.vscode-high-contrast-light {
   --line: var(--vscode-contrastBorder, var(--fg-0));
   --line-hair: var(--vscode-contrastBorder, var(--line));
   --border-subtle: var(--line);

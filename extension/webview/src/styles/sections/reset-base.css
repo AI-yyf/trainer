@@ -58,15 +58,10 @@ select {
   font: inherit;
 }
 
-/* Suppress heavy default browser / VS Code focus rings on clicked controls
+/* Suppress heavy default browser / VS Code focus rings on pointer-clicked
+   controls without overriding single-class `:focus-visible` keyboard rings,
    while keeping a transparent outline that Windows High Contrast recolours. */
-.trainer-shell button:focus,
-.trainer-shell input:focus,
-.trainer-shell textarea:focus,
-.trainer-shell select:focus,
-.trainer-shell summary:focus,
-.trainer-shell a:focus,
-.trainer-shell [tabindex]:focus {
+:where(.trainer-shell) :where(button, input, textarea, select, summary, a, [tabindex]):focus:not(:focus-visible) {
   outline: 1px solid transparent;
 }
 
