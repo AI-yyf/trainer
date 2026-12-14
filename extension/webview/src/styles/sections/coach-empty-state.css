@@ -21,9 +21,12 @@
 }
 
 .coach-empty-state--welcome {
+  width: 100%;
+  max-width: 480px;
+  margin-inline: auto;
   min-height: 0;
   justify-content: center;
-  padding-bottom: 0;
+  padding: var(--space-3) 0;
 }
 
 .coach-empty-state--blocked {
@@ -85,14 +88,15 @@
 
 .workspace-admission {
   display: grid;
-  gap: 10px;
+  gap: 11px;
   width: 100%;
-  max-width: 100%;
+  max-width: 480px;
+  margin-inline: auto;
   min-width: 0;
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+  padding: 14px 16px;
+  border: 1px solid var(--line-hair);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--bg-1) 76%, var(--bg-0));
+  background: color-mix(in srgb, var(--bg-1) 82%, var(--bg-0));
 }
 
 .workspace-admission__status {
@@ -117,7 +121,7 @@
 
 .workspace-admission__status-dot--project-found,
 .workspace-admission__status-dot--browse {
-  background: var(--accent);
+  background: var(--link);
 }
 
 .workspace-admission__status-dot--managed {
@@ -156,8 +160,8 @@
   gap: 2px;
   padding: 8px 10px;
   border-radius: var(--radius-md);
-  border: 0;
-  background: color-mix(in srgb, var(--bg-2) 42%, transparent);
+  border: 1px solid var(--line-hair);
+  background: color-mix(in srgb, var(--bg-2) 34%, transparent);
 }
 
 .workspace-admission__reconciliation-state {
@@ -180,10 +184,10 @@
   gap: 2px;
   min-width: 0;
   margin: 0;
-  padding: 7px 10px;
-  border: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-hair);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-2) 34%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 30%, transparent);
 }
 
 .workspace-admission__project-row {
@@ -369,28 +373,9 @@
   }
 }
 
-.coach-empty-state__copy {
-  font-size: var(--trainer-font-xs);
-  line-height: 1.4;
-  color: var(--fg-1);
-  margin-bottom: 0;
-  max-width: 100%;
-}
-
-.coach-empty-state__copy h3 {
-  font-size: var(--trainer-font-xs);
-  line-height: 1.25;
-  font-weight: 400;
-  color: var(--fg-0);
-}
-
-.coach-empty-state__lead {
-  margin-top: 1px;
-  font-size: var(--trainer-font-xs);
-  line-height: 1.3;
-  font-weight: 400;
-  color: var(--fg-1);
-}
+.coach-empty-state__copy { font-size: var(--trainer-font-xs); line-height: 1.44; color: var(--fg-1); margin-bottom: 0; max-width: 100%; }
+.coach-empty-state__copy h3 { font-size: var(--trainer-font-xs); line-height: 1.25; font-weight: var(--trainer-font-weight-medium); color: var(--fg-0); }
+.coach-empty-state__lead { margin-top: 2px; font-size: var(--trainer-font-xs); line-height: 1.4; font-weight: 400; color: var(--fg-1); }
 
 .coach-empty-state__copy p,
 .coach-empty-state > p {
@@ -521,9 +506,11 @@
   animation: onboarding-panel-enter 180ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1));
 }
 .onboarding-setup__presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.onboarding-setup__preset.is-selected { border-color: var(--accent, currentColor); background: color-mix(in srgb, var(--accent, currentColor) 14%, transparent); }
+.onboarding-setup__preset.is-selected { border-color: color-mix(in srgb, var(--link) 42%, var(--line)); background: color-mix(in srgb, var(--link) 11%, var(--bg-1)); color: var(--fg-0); }
+.onboarding-setup__subbadge { margin-inline-start: 6px; padding: 1px 6px; border: 1px solid var(--line-hair); border-radius: var(--radius-full); background: color-mix(in srgb, var(--bg-2) 64%, transparent); color: var(--fg-muted); font-size: var(--trainer-font-3xs); }
 .onboarding-setup__hint--retry { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .coach-empty-state__tips {
+  width: 100%;
   margin: var(--space-2) 0 0;
   color: var(--fg-muted);
   font-size: var(--trainer-font-3xs);

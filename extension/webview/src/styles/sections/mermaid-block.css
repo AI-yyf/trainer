@@ -5,28 +5,82 @@
 .message-mermaid {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  background: color-mix(in srgb, var(--bg-1) 96%, var(--bg-0));
-  border: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
+  gap: 0;
+  background: color-mix(in srgb, var(--bg-1) 88%, var(--bg-0));
+  border: 1px solid var(--line-hair);
   border-radius: var(--radius-md);
-  padding: 10px;
-  margin: var(--space-2) 0;
+  padding: 0;
+  margin: 10px 0;
   overflow: hidden;
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.message-mermaid:hover {
+  border-color: color-mix(in srgb, var(--line) 74%, transparent);
+}
+
+.message-mermaid--streaming {
+  border-color: color-mix(in srgb, var(--link) 28%, var(--line));
+}
+
+.message-mermaid--streaming .message-markdown__code-block {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line-hair);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--bg-0) 42%, transparent);
 }
 
 .message-mermaid--error {
-  border-color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  gap: var(--space-2);
+  padding: 10px 12px;
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
+  background: color-mix(in srgb, var(--danger) 8%, var(--bg-1));
+}
+
+.message-mermaid--error > p {
+  margin: 0;
+  color: color-mix(in srgb, var(--danger) 76%, var(--fg-0));
+  font-size: var(--trainer-font-2xs);
+  font-weight: var(--trainer-font-weight-medium);
+  line-height: var(--leading-meta);
 }
 
 .message-mermaid__label {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 12px;
+  background: color-mix(in srgb, var(--bg-2) 42%, var(--bg-1));
+  border-bottom: 1px solid var(--line-hair);
+  font-family: var(--font-mono);
+  font-size: var(--trainer-font-3xs);
+  font-weight: var(--trainer-font-weight-medium);
+  letter-spacing: 0.02em;
+  text-transform: none;
   color: var(--fg-muted);
 }
 
 .message-mermaid__canvas {
+  display: flex;
+  align-items: center;
+  justify-content: safe center;
+  min-height: 64px;
   overflow: auto;
-  max-height: 320px;
-  padding-bottom: 2px;
+  max-height: 360px;
+  padding: 14px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--line) 72%, transparent) transparent;
+}
+
+.message-mermaid__canvas::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.message-mermaid__canvas::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: var(--radius-full);
 }
 
 /* The diagram SVG lives in a closed shadow root of its own (see
@@ -40,8 +94,8 @@
 
 @media (max-width: 340px) {
   .code-block-header {
-    min-height: 24px;
-    padding: var(--space-1) var(--space-2);
+    min-height: 28px;
+    padding: 3px var(--space-2);
   }
 
   .message-table-wrap table {
@@ -50,10 +104,14 @@
 
   .message-table-wrap th,
   .message-table-wrap td {
-    padding: 5px 6px;
+    padding: 6px 8px;
   }
 
-  .message-mermaid {
+  .message-mermaid__canvas {
+    padding: 10px var(--space-2);
+  }
+
+  .message-mermaid--error {
     padding: var(--space-2);
   }
 }
@@ -61,11 +119,18 @@
 .message-mermaid--error pre {
   margin: 0;
   padding: 10px var(--space-3);
+  border: 1px solid var(--line-hair);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-1) 88%, var(--bg-0));
+  background: color-mix(in srgb, var(--bg-1) 92%, var(--bg-0));
   overflow: auto;
   white-space: pre;
   font-family: var(--font-mono);
   font-size: var(--trainer-font-2xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-mermaid {
+    transition: none;
+  }
 }
 
