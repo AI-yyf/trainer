@@ -18,19 +18,23 @@
   color: var(--fg-muted);
 }
 
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
 .eyebrow {
   font-size: var(--trainer-font-2xs);
-  font-weight: 400;
+  font-weight: var(--trainer-font-weight-medium);
   text-transform: none;
-  letter-spacing: 0;
+  letter-spacing: var(--tracking-meta);
   color: var(--fg-muted);
 }
 
 .trainer-startup-error,
 .trainer-startup-shell {
   min-height: 100vh;
-  padding: 14px;
-  background: var(--bg-0);
+  padding: var(--space-4);
+  background: var(--surface-canvas);
   color: var(--fg-0);
   font-family: var(--font-ui);
   display: grid;
@@ -44,26 +48,29 @@
   align-items: center;
   gap: var(--space-2);
   font-size: var(--trainer-font-3xs);
-  font-weight: 400;
-  letter-spacing: 0;
+  font-weight: var(--trainer-font-weight-medium);
+  letter-spacing: var(--tracking-meta);
   text-transform: none;
   color: var(--fg-1);
 }
 
 .trainer-startup-error__panel,
 .trainer-startup-shell__card {
-  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xl);
-  background: color-mix(in srgb, var(--bg-1) 92%, transparent);
-  padding: var(--space-3);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-soft);
+  padding: var(--space-4);
   display: grid;
   gap: var(--space-2);
 }
 
 .trainer-startup-error__heading,
 .trainer-startup-shell__heading {
-  font-size: var(--trainer-font-xs);
-  line-height: 1.4;
+  font-size: var(--trainer-font-sm);
+  font-weight: var(--trainer-font-weight-strong);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-tight);
   color: var(--fg-0);
 }
 
@@ -71,7 +78,7 @@
 .trainer-startup-shell__message {
   margin: 0;
   font-size: var(--trainer-font-xs);
-  line-height: 1.5;
+  line-height: var(--leading-body);
   color: var(--fg-1);
   white-space: pre-wrap;
 }

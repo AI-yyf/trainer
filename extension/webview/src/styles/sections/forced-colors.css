@@ -58,7 +58,11 @@
   [aria-selected="true"],
   [aria-pressed="true"],
   [aria-checked="true"],
-  [aria-current="true"] {
+  [aria-current="true"],
+  [aria-current="page"],
+  .resources-library-tree__node.is-selected,
+  .menu-list__item.is-active,
+  .settings-answer-style__option.is-active {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
   }

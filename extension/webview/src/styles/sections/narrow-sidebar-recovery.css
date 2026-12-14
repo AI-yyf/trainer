@@ -123,7 +123,20 @@
     right: auto;
     transform: none;
   }
+}
 
+@media (max-width: 340px) {
+  .settings-section--flat {
+    padding: 10px;
+  }
+
+  .browser-wizard__connected {
+    padding: 10px 11px;
+  }
+
+  .resources-finder-bar {
+    padding: 4px 6px;
+  }
 }
 
 /* Resources owns the available work canvas; list and preview scroll internally. */

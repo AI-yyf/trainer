@@ -5,18 +5,19 @@
    both driven by the shared motion tokens.
    ============================================================ */
 .collapse-section {
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--surface-1);
+  background: var(--surface-card);
   overflow: hidden;
+  transition: border-color var(--motion-fast) var(--ease-out);
 }
 
 .collapse-section--level-2 {
-  background: color-mix(in srgb, var(--surface-0) 82%, var(--surface-1));
+  background: var(--surface-subtle);
 }
 
 .collapse-section--level-3 {
-  background: color-mix(in srgb, var(--surface-0) 64%, var(--surface-1));
+  background: color-mix(in srgb, var(--surface-0) 72%, var(--surface-1));
 }
 
 /* Flatten nested folding containers inside already-framed surfaces so panels
@@ -45,7 +46,8 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-2) 10px;
+  min-height: 32px;
+  padding: var(--space-2) 11px;
   border: none;
   background: transparent;
   color: inherit;
@@ -66,9 +68,16 @@
 
 .collapse-section__chevron {
   flex: none;
-  color: var(--vscode-descriptionForeground, inherit);
+  color: var(--fg-muted);
   transform: rotate(0deg);
-  transition: transform var(--motion-base) var(--ease-out);
+  transition:
+    transform var(--motion-base) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.collapse-section__header:hover .collapse-section__chevron,
+.collapse-section.is-open > .collapse-section__header-row .collapse-section__chevron {
+  color: var(--fg-1);
 }
 
 .collapse-section.is-open > .collapse-section__header-row .collapse-section__chevron {
@@ -78,6 +87,8 @@
 .collapse-section__title {
   flex: 0 1 auto;
   min-width: 0;
+  font-weight: var(--trainer-font-weight-medium);
+  color: var(--fg-0);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -85,11 +96,13 @@
 
 .collapse-section__badge {
   flex: none;
-  padding: 1px 6px;
-  border: 1px solid var(--line);
+  padding: 1px 7px;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
+  background: var(--surface-subtle);
   font-size: var(--trainer-font-3xs);
-  color: var(--vscode-descriptionForeground, inherit);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
 }
 
 .collapse-section__subtitle {
@@ -97,7 +110,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--vscode-descriptionForeground, inherit);
+  color: var(--fg-muted);
   font-size: var(--trainer-font-2xs);
 }
 
@@ -121,14 +134,15 @@
 .collapse-section__body {
   min-height: 0;
   overflow: hidden;
-  padding: 0 10px;
+  padding: 0 11px;
 }
 
 .collapse-section.is-open > .collapse-section__body-wrap > .collapse-section__body {
-  padding: var(--space-1) 10px 10px;
+  padding: var(--space-1) 11px 11px;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .collapse-section,
   .collapse-section__chevron,
   .collapse-section__body-wrap,
   .collapse-section__body,

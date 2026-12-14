@@ -497,15 +497,15 @@
   gap: var(--space-2);
   padding: 14px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
-  background: var(--bg-1);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
   box-shadow: none;
 }
 
 .training-state__title {
   font-size: var(--trainer-font-xs);
-  font-weight: 400;
-  color: var(--fg-1);
+  font-weight: var(--trainer-font-weight-medium);
+  color: var(--fg-0);
 }
 
 .training-active-card-route {
@@ -515,8 +515,8 @@
   gap: 10px;
   padding: 14px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
-  background: var(--bg-1);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
   box-shadow: none;
 }
 
@@ -688,13 +688,11 @@
   max-width: min(260px, calc(100vw - 24px));
   margin: 0;
   padding: 5px;
-  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-1) 96%, var(--bg-0));
+  background: var(--surface-elevated);
   backdrop-filter: blur(12px);
-  box-shadow:
-    0 12px 28px color-mix(in srgb, var(--bg-0) 44%, transparent),
-    0 2px 6px color-mix(in srgb, var(--bg-0) 18%, transparent);
+  box-shadow: var(--shadow-md);
   transform-origin: top right;
 }
 
@@ -720,13 +718,11 @@
   min-width: 184px;
   max-width: min(260px, calc(100vw - 16px));
   padding: 5px;
-  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-1) 96%, var(--bg-0));
+  background: var(--surface-elevated);
   backdrop-filter: blur(12px);
-  box-shadow:
-    0 12px 28px color-mix(in srgb, var(--bg-0) 44%, transparent),
-    0 2px 6px color-mix(in srgb, var(--bg-0) 18%, transparent);
+  box-shadow: var(--shadow-md);
 }
 
 .resources-knowledge__toolbar {
@@ -895,11 +891,11 @@
   min-height: 28px;
   padding: 0 8px 0 24px;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--fg-1);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--trainer-font-2xs);
   text-align: left;
   cursor: pointer;
 }
@@ -981,7 +977,7 @@
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--fg-muted);
   cursor: pointer;
@@ -1468,8 +1464,8 @@
 }
 
 .training-verification-return.is-verified {
-  border-color: color-mix(in srgb, var(--success) 16%, var(--line));
-  background: color-mix(in srgb, var(--success) 4%, var(--bg-1));
+  border-color: color-mix(in srgb, var(--success) 26%, var(--line));
+  background: color-mix(in srgb, var(--success) 6%, var(--bg-1));
 }
 
 .training-verification-return.is-verified .training-verification-return__rail {
@@ -1477,8 +1473,8 @@
 }
 
 .training-verification-return.is-needs-review {
-  border-color: color-mix(in srgb, var(--warning) 18%, var(--line));
-  background: color-mix(in srgb, var(--warning) 4%, var(--bg-1));
+  border-color: color-mix(in srgb, var(--warning) 26%, var(--line));
+  background: color-mix(in srgb, var(--warning) 6%, var(--bg-1));
 }
 
 .training-verification-return.is-needs-review .training-verification-return__rail {
@@ -1486,8 +1482,8 @@
 }
 
 .training-verification-return.is-blocked {
-  border-color: color-mix(in srgb, var(--danger) 18%, var(--line));
-  background: color-mix(in srgb, var(--danger) 4%, var(--bg-1));
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--line));
+  background: color-mix(in srgb, var(--danger) 6%, var(--bg-1));
 }
 
 .training-verification-return.is-blocked .training-verification-return__rail {
@@ -2082,8 +2078,8 @@
   display: flex;
   flex-direction: column;
   padding: 8px var(--trainer-gutter, 12px) 6px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 44%, transparent);
-  background: color-mix(in srgb, var(--bg-1) 48%, var(--bg-0));
+  border-bottom: 1px solid var(--line-hair);
+  background: var(--surface-subtle);
   overflow: visible;
 }
 
@@ -2115,12 +2111,12 @@
   align-items: center;
   gap: 4px;
   max-width: 180px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--accent) 44%, var(--line));
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--fg-0);
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--selection-border);
+  background: var(--selection-bg);
+  color: var(--selection-fg);
   font-size: var(--trainer-font-3xs);
 }
 
@@ -2149,8 +2145,8 @@
 .resources-shelf-toggle {
   gap: 4px;
   min-height: 28px;
-  padding: 2px 8px;
-  border-radius: 7px;
+  padding: 2px 9px;
+  border-radius: var(--radius-sm);
   font-size: var(--trainer-font-2xs);
   color: var(--fg-1);
 }
@@ -2168,9 +2164,9 @@
   max-height: min(36vh, 260px);
   overflow-y: auto;
   margin-top: 6px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
-  background: var(--bg-0);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-canvas);
 }
 
 .resources-pane--stream-first .resources-knowledge__tree {
@@ -2222,10 +2218,10 @@
 
 .resources-starter-pill {
   appearance: none;
-  padding: 5px 11px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--line) 66%, transparent);
-  background: color-mix(in srgb, var(--bg-1) 88%, var(--bg-0));
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
   color: var(--fg-1);
   font: inherit;
   font-size: var(--trainer-font-2xs);
@@ -2233,13 +2229,13 @@
   cursor: pointer;
   transition:
     border-color var(--motion-fast) var(--motion-ease),
-    background var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease),
     color var(--motion-fast) var(--motion-ease);
 }
 
 .resources-starter-pill:hover {
-  border-color: color-mix(in srgb, var(--accent) 44%, var(--line));
-  background: color-mix(in srgb, var(--accent) 9%, var(--bg-1));
+  border-color: var(--border-default);
+  background: var(--surface-elevated);
   color: var(--fg-0);
 }
 

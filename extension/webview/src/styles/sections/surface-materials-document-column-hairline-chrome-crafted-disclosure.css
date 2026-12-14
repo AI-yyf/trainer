@@ -130,21 +130,18 @@ details[open] > :not(summary) {
   border-top: 0;
   padding-top: var(--space-1);
 }
-
 .settings-sheet__body--hierarchical > .workspace-root-recovery,
 .settings-sheet__body--hierarchical > .settings-section--panel:not(.settings-section--summary) {
-  border-top-color: color-mix(in srgb, var(--line) 24%, transparent);
+  border-top-color: var(--line-hair);
   margin-bottom: 0;
   padding-top: 6px;
 }
-
 .composer-shell--quiet .composer-secondary-button {
   border-color: transparent;
   background: transparent;
 }
-
 .composer-shell--quiet .composer-secondary-button:hover {
-  border-color: color-mix(in srgb, var(--line) 48%, transparent);
+  border-color: var(--border-subtle);
   background: color-mix(in srgb, var(--bg-2) 54%, transparent);
 }
 
@@ -168,12 +165,13 @@ details[open] > :not(summary) {
 }
 
 /* The quiet transparent treatment above is for secondary actions. The accent
-   primary action must keep its fill; otherwise its white foreground lands on a
-   transparent card background and the label/icon become unreadable. */
+   primary action must keep its inverted fill and canvas foreground (`--bg-0`,
+   not `--vscode-button-foreground` which is white in VS Code Dark on a light
+   `--accent` fill) so the label and icon stay high-contrast in every theme. */
 .training-current__actions--primary .button.button--accent {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--vscode-button-foreground, var(--bg-0));
+  color: var(--bg-0);
 }
 
 .training-current__actions--primary .button.button--accent:hover {
@@ -277,10 +275,10 @@ details[open] > :not(summary) {
   max-inline-size: none;
   max-block-size: min(48dvh, 360px);
   padding: var(--space-1);
-  border-radius: var(--radius-lg);
-  border: 1px solid color-mix(in srgb, var(--line) 58%, transparent);
-  background: var(--bg-1);
-  box-shadow: none;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-soft);
 }
 
 .composer-plus-menu__heading {
@@ -326,9 +324,9 @@ details[open] > :not(summary) {
 .message-rich-image {
   margin: var(--space-3) 0;
   padding: var(--space-2);
-  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--bg-1) 86%, var(--bg-2));
+  background: var(--surface-card);
   max-width: 100%;
 }
 
@@ -451,7 +449,8 @@ details[open] > :not(summary) {
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
-  background: color-mix(in srgb, var(--bg-0) 84%, transparent);
+  background: color-mix(in srgb, var(--bg-0) 82%, transparent);
+  backdrop-filter: blur(8px);
 }
 
 .message-image-lightbox__dialog {
@@ -462,17 +461,18 @@ details[open] > :not(summary) {
   max-width: min(92vw, 960px);
   max-height: 90vh;
   padding: var(--space-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
-  background: var(--bg-1);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-md);
 }
 
 .message-image-lightbox__close {
   align-self: flex-end;
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--bg-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
   color: var(--fg-0);
   font-size: var(--trainer-font-2xs);
   cursor: pointer;

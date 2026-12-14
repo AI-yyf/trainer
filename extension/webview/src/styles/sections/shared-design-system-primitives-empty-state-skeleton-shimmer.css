@@ -18,15 +18,17 @@
   gap: var(--space-2);
   padding: var(--space-5) var(--space-4);
   text-align: center;
-  color: var(--vscode-descriptionForeground, inherit);
+  color: var(--fg-muted);
 }
 
 .empty-state__icon {
-  opacity: 0.8;
+  opacity: 0.78;
 }
 
 .empty-state__title {
-  color: var(--fg, inherit);
+  color: var(--fg-0);
+  font-weight: var(--trainer-font-weight-medium);
+  line-height: var(--leading-heading);
 }
 
 @keyframes trainer-shimmer {
@@ -37,7 +39,7 @@
 .skeleton {
   position: relative;
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--surface-2);
   min-height: 12px;
 }
@@ -50,7 +52,7 @@
   background: linear-gradient(
     90deg,
     transparent,
-    color-mix(in srgb, var(--fg, var(--accent)) 8%, transparent),
+    color-mix(in srgb, var(--fg-0) 7%, transparent),
     transparent
   );
   animation: trainer-shimmer var(--motion-slow) var(--ease-out) infinite;
@@ -118,19 +120,21 @@
   display: grid;
   gap: var(--space-2);
   margin-top: var(--space-2);
-  padding: 10px;
-  border: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--fg, var(--accent)) 3%, transparent);
+  background: var(--surface-subtle);
 }
 
 .remote-verify-panel__output {
   margin: 0;
   max-block-size: 160px;
   overflow: auto;
-  font-size: var(--trainer-font-2xs, 11px);
-  line-height: 1.45;
-  color: var(--vscode-descriptionForeground, inherit);
+  font-family: var(--font-mono);
+  font-size: var(--trainer-font-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  color: var(--fg-muted);
   white-space: pre-wrap;
   word-break: break-word;
 }

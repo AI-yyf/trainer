@@ -24,28 +24,28 @@
 .settings-field {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .settings-field label {
   font-size: var(--trainer-font-2xs);
-  font-weight: 400;
-  color: var(--fg-0);
+  font-weight: var(--trainer-font-weight-medium);
+  color: var(--fg-1);
 }
 
 .settings-field input:not([type="range"]),
 .settings-field select,
 .settings-field textarea {
-  min-height: 30px;
-  padding: var(--space-1) var(--space-2);
+  min-height: 32px;
+  padding: 5px 10px;
   border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
-  background: var(--bg-0);
+  border: 1px solid var(--border-default);
+  background: var(--surface-canvas);
   color: var(--fg-0);
   font-size: var(--trainer-font-xs);
   outline: none;
   transition:
-    background var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease),
     border-color var(--motion-fast) var(--motion-ease);
   font-family: inherit;
 }
@@ -53,14 +53,20 @@
 .settings-field input:not([type="range"]):hover,
 .settings-field select:hover,
 .settings-field textarea:hover {
-  border-color: color-mix(in srgb, var(--line) 82%, transparent);
+  border-color: var(--border-strong);
 }
 
 .settings-field input:not([type="range"]):focus,
 .settings-field select:focus,
 .settings-field textarea:focus {
-  outline: none;
-  border-color: color-mix(in srgb, var(--line) 82%, transparent);
+  border-color: color-mix(in srgb, var(--focus-ring) 82%, var(--line));
+}
+
+.settings-field input:not([type="range"]):focus-visible,
+.settings-field select:focus-visible,
+.settings-field textarea:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: -1px;
 }
 
 .settings-field input:not([type="range"])::placeholder,
@@ -74,23 +80,26 @@
 
 .settings-model-picker > summary {
   display: flex;
-  min-height: 30px;
+  min-height: 32px;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+  padding: 5px 10px;
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
-  background: var(--bg-0);
+  background: var(--surface-canvas);
   color: var(--fg-0);
   cursor: pointer;
   font-size: var(--trainer-font-xs);
   list-style: none;
-  transition: border-color var(--motion-fast) var(--motion-ease);
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease);
 }
 
 .settings-model-picker > summary:hover {
-  border-color: color-mix(in srgb, var(--line) 82%, transparent);
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
 }
 
 .settings-model-picker > summary::-webkit-details-marker {
