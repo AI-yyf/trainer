@@ -60,8 +60,6 @@ class SubprocessCommandRunner:
                 stdout = completed.stdout or ""
                 stderr = completed.stderr or ""
             else:
-                if os.path.isabs(executable) and not os.path.exists(executable):
-                    raise FileNotFoundError(2, os.strerror(2), executable)
                 bounded = run_bounded_sandboxed_command(
                     argv,
                     cwd=command.cwd,
@@ -69,6 +67,13 @@ class SubprocessCommandRunner:
                     timeout_seconds=60.0,
                     project_root=command.project_root,
                 )
+                if (
+                    bounded.sandbox_backend != "none"
+                    and os.path.isabs(executable)
+                    and not os.path.exists(executable)
+                    and (bounded.exit_code == 71 or "execvp" in bounded.stderr.lower())
+                ):
+                    raise FileNotFoundError(2, os.strerror(2), executable)
                 kernel_sandbox_enforced = bounded.kernel_sandbox_enforced
                 sandbox_backend = bounded.sandbox_backend
                 if bounded.timed_out:
