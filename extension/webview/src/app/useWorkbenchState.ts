@@ -1916,20 +1916,16 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
             : undefined;
         const restoredTargetId = restoredNextHop?.targetId ?? restoredNextHop?.candidateId;
         const incomingTrainingState = nextData.workspaceTrainingState;
-        // Practice lives in Chat + the learning drawer now. A legacy training
-        // route is normalized before this point, so accept both shapes.
-        const practiceSurfaceActive =
-          nextLayout.activeView === "training" ||
-          (nextLayout.activeView === "coach" &&
-            nextLayout.learningDrawerOpen === true &&
-            nextLayout.learningSection === "practice");
+        const incomingTrainingCleared = Boolean(
+          incomingTrainingState && !incomingTrainingState.selectedCardId &&
+            (!Array.isArray(incomingTrainingState.trainingCardCandidates) || !incomingTrainingState.trainingCardCandidates.length),
+        );
+        const practiceSurfaceActive = nextLayout.activeView === "training" ||
+          (nextLayout.activeView === "coach" && nextLayout.learningDrawerOpen === true && nextLayout.learningSection === "practice");
         const shouldPreserveRestoredNextHop = Boolean(
-          !runtimeDataChanged && practiceSurfaceActive &&
-            restoredNextHop &&
+          !runtimeDataChanged && !incomingTrainingCleared && practiceSurfaceActive && restoredNextHop &&
             !incomingTrainingState?.latestTrainingNextHop &&
-            (!incomingTrainingState?.selectedCardId ||
-              !restoredTargetId ||
-              incomingTrainingState.selectedCardId === restoredTargetId),
+            (!incomingTrainingState?.selectedCardId || !restoredTargetId || incomingTrainingState.selectedCardId === restoredTargetId),
         );
         const resolvedData = shouldPreserveRestoredNextHop
           ? normalizeBootstrapData({
@@ -1937,22 +1933,10 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
               workspaceTrainingState: {
                 ...(incomingTrainingState ?? {}),
                 latestTrainingNextHop: restoredNextHop,
-                selectedCardId:
-                  restoredTargetId ??
-                  incomingTrainingState?.selectedCardId ??
-                  state.data.workspaceTrainingState?.selectedCardId,
-                selectedCardType:
-                  restoredNextHop?.cardType ??
-                  incomingTrainingState?.selectedCardType ??
-                  state.data.workspaceTrainingState?.selectedCardType,
-                selectedCardTitle:
-                  restoredNextHop?.cardTitle ??
-                  restoredNextHop?.title ??
-                  incomingTrainingState?.selectedCardTitle ??
-                  state.data.workspaceTrainingState?.selectedCardTitle,
-                selectedCardStatus:
-                  incomingTrainingState?.selectedCardStatus ??
-                  state.data.workspaceTrainingState?.selectedCardStatus,
+                selectedCardId: restoredTargetId ?? incomingTrainingState?.selectedCardId ?? state.data.workspaceTrainingState?.selectedCardId,
+                selectedCardType: restoredNextHop?.cardType ?? incomingTrainingState?.selectedCardType ?? state.data.workspaceTrainingState?.selectedCardType,
+                selectedCardTitle: restoredNextHop?.cardTitle ?? restoredNextHop?.title ?? incomingTrainingState?.selectedCardTitle ?? state.data.workspaceTrainingState?.selectedCardTitle,
+                selectedCardStatus: incomingTrainingState?.selectedCardStatus ?? state.data.workspaceTrainingState?.selectedCardStatus,
               },
             })
           : nextData;
@@ -1988,8 +1972,8 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           stageMaterials: resolvedData.stageMaterials ?? {},
           stageMaterialGenerating: {},
           resourceRestoreContext: runtimeDataChanged ? undefined : state.resourceRestoreContext,
-          trainingRestoreContext: runtimeDataChanged ? undefined : state.trainingRestoreContext,
-          trainingReviewQueueRequested: runtimeDataChanged ? false : state.trainingReviewQueueRequested,
+          trainingRestoreContext: runtimeDataChanged || incomingTrainingCleared ? undefined : state.trainingRestoreContext,
+          trainingReviewQueueRequested: runtimeDataChanged || resolvedData.memory.dueReviews.length === 0 ? false : state.trainingReviewQueueRequested,
           ...(runtimeDataChanged
             ? operationBannerState(undefined)
             : operationBannerState(
@@ -2098,6 +2082,10 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
               nextData.workspaceTrainingState?.selectedCardId !== state.data.workspaceTrainingState?.selectedCardId)
               ? undefined
               : state.trainingRestoreContext,
+          trainingReviewQueueRequested:
+            workspaceEpochBumped || nextData.memory.dueReviews.length === 0
+              ? false
+              : state.trainingReviewQueueRequested,
           syncCursor: versionedState ? appliedWebviewSyncCursor(versionedState) : state.syncCursor,
           syncStatus: "current" as const,
           hasReceivedHostState: true,

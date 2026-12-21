@@ -2,13 +2,17 @@
 
 // Side-panel shortcut command controller.
 
+const openSidePanelTabsByWindow = new Map();
+
 function sidePanelTabStorageKey(windowId) {
   return Number.isInteger(windowId) ? `${SIDE_PANEL_TAB_KEY}:${windowId}` : SIDE_PANEL_TAB_KEY;
 }
 
 async function rememberSidePanelTab(tabId, windowId) {
+  const key = sidePanelTabStorageKey(windowId);
+  if (tabId === null) openSidePanelTabsByWindow.delete(key);
+  else openSidePanelTabsByWindow.set(key, tabId);
   try {
-    const key = sidePanelTabStorageKey(windowId);
     if (tabId === null) {
       await chrome.storage.session.remove(key);
     } else {
@@ -20,11 +24,18 @@ async function rememberSidePanelTab(tabId, windowId) {
 }
 
 async function recallSidePanelTab(windowId) {
+  const key = sidePanelTabStorageKey(windowId);
+  if (openSidePanelTabsByWindow.has(key)) {
+    return openSidePanelTabsByWindow.get(key);
+  }
   try {
-    const key = sidePanelTabStorageKey(windowId);
     const stored = await chrome.storage.session.get({ [key]: null });
     const tabId = stored[key];
-    return Number.isInteger(tabId) ? tabId : null;
+    if (Number.isInteger(tabId)) {
+      openSidePanelTabsByWindow.set(key, tabId);
+      return tabId;
+    }
+    return null;
   } catch (_error) {
     return null;
   }
@@ -35,7 +46,12 @@ async function toggleSidePanel(commandTab) {
   if (!tab || !Number.isInteger(tab.id) || !chrome.sidePanel) {
     return;
   }
-  const openFor = await recallSidePanelTab(tab.windowId);
+  const key = sidePanelTabStorageKey(tab.windowId);
+  const cachedOpenFor = openSidePanelTabsByWindow.get(key);
+  // Only check async session storage for closing when in-memory state knows
+  // the panel might already be open; otherwise dispatch sidePanel.open
+  // synchronously on the first tick so Chrome's MV3 user gesture is preserved.
+  const openFor = cachedOpenFor !== undefined ? cachedOpenFor : (typeof chrome.sidePanel.close === 'function' ? await recallSidePanelTab(tab.windowId) : null);
   if (openFor === tab.id && typeof chrome.sidePanel.close === 'function') {
     let closed = true;
     try {

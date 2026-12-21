@@ -1015,14 +1015,14 @@ export function App() {
               pageContextCapsule={
                 isBrowserSidePanelSurface()
                   ? {
-                      selection: pageContext?.selection,
-                      pageTitle: pageContext?.title || data.liveContext.activeFile,
+                      selection: pageContext?.selection, pageTitle: pageContext?.title || data.liveContext.activeFile, url: pageContext?.url,
                       includePage: pageContext?.includePage === true,
                       onTogglePage: () =>
                         useWorkbenchState.setState((state) => ({
                           pageContext: { ...(state.pageContext ?? {}), includePage: !(state.pageContext?.includePage ?? false) },
                         })),
                       onDismissSelection: () => useWorkbenchState.getState().clearPageSelection(),
+                      onCapturePdf: () => postMessage({ type: "command/execute", payload: { commandId: "trainer.browserCapture.captureActiveTab", payload: { url: pageContext?.url, title: pageContext?.title } } }),
                     }
                   : undefined
               }

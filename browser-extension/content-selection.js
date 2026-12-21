@@ -21,6 +21,7 @@
   let lastSentKey = '';
   let hasSentNonEmpty = false;
   let tornDown = false;
+  let lastKnownHref = String((window.location && window.location.href) || '');
 
   function teardownListeners() {
     if (tornDown) return;
@@ -33,6 +34,10 @@
       document.removeEventListener('selectionchange', scheduleFlush);
       document.removeEventListener('mouseup', scheduleFlush);
       document.removeEventListener('keyup', scheduleFlush);
+    }
+    if (typeof window.removeEventListener === 'function') {
+      window.removeEventListener('popstate', handleRouteChange);
+      window.removeEventListener('hashchange', handleRouteChange);
     }
   }
 
@@ -53,7 +58,9 @@
     }
     if (typeof el.closest === 'function') {
       return Boolean(
-        el.closest('input, textarea, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]'),
+        el.closest(
+          'input, textarea, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"], .monaco-editor, .cm-editor, .cm-content, .ace_editor',
+        ),
       );
     }
     return false;
@@ -135,6 +142,7 @@
   }
 
   function scheduleFlush() {
+    checkSpaUrlDrift();
     if (timer !== null) {
       clearTimeout(timer);
     }
@@ -209,6 +217,31 @@
     }
   }
 
+  function handleRouteChange() {
+    const href = String((window.location && window.location.href) || '');
+    lastKnownHref = href;
+    if (!hasSentNonEmpty || !/^https?:\/\//i.test(href)) {
+      return;
+    }
+    lastSentKey = `${href}||`;
+    hasSentNonEmpty = false;
+    try {
+      chrome.runtime.sendMessage(
+        { type: 'trainer:live-selection', url: href, title: String(document.title || ''), selection: '', anchor: '' },
+        () => { void chrome.runtime.lastError; },
+      );
+    } catch (_err) {
+      teardownListeners();
+    }
+  }
+
+  function checkSpaUrlDrift() {
+    const href = String((window.location && window.location.href) || '');
+    if (href && href !== lastKnownHref) {
+      handleRouteChange();
+    }
+  }
+
   if (chrome.runtime && chrome.runtime.onMessage && typeof chrome.runtime.onMessage.addListener === 'function') {
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!message || message.type !== 'trainer:read-page-context') {
@@ -219,18 +252,10 @@
         sendResponse(null);
         return false;
       }
-      const selection = window.getSelection();
-      const text = selection ? selection.toString() : '';
-      const common =
-        text && selection && selection.rangeCount === 1
-          ? selection.getRangeAt(0).commonAncestorContainer
-          : null;
-      const element = common instanceof Element ? common : common ? common.parentElement : null;
-      const anchorEl = element && typeof element.closest === 'function' ? element.closest('[id]') : null;
-      const anchor = anchorEl && anchorEl.id && String(anchorEl.id).length <= 200 ? String(anchorEl.id) : undefined;
+      const snap = readSelectionSnapshot();
       sendResponse({
-        selection: text,
-        anchor,
+        selection: snap.selection,
+        anchor: snap.anchor || undefined,
         content: extractVisiblePageContent(),
       });
       return false;
@@ -240,4 +265,8 @@
   document.addEventListener('selectionchange', scheduleFlush, { passive: true });
   document.addEventListener('mouseup', scheduleFlush, { passive: true });
   document.addEventListener('keyup', scheduleFlush, { passive: true });
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('popstate', handleRouteChange, { passive: true });
+    window.addEventListener('hashchange', handleRouteChange, { passive: true });
+  }
 })();

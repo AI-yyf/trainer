@@ -156,6 +156,10 @@
     "title": "Workbench surface controls + open-in-editor width behaviour"
   },
   {
+    "file": "styles/sections/ui-corners-and-clarity.css",
+    "title": "UI corners, anti-clipping & 1-glance clarity"
+  },
+  {
     "file": "styles/sections/forced-colors.css",
     "title": "High-contrast (forced-colors) support"
   }

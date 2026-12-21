@@ -242,13 +242,15 @@ async function extractTabSelectionOnDemand(tabId, expectedUrl) {
         if (window.location.href !== targetUrl) {
           return null;
         }
+        const isEd = (n) => {
+          const e = n && n.nodeType === 1 ? n : n?.parentElement;
+          return Boolean(e && (['INPUT', 'TEXTAREA', 'SELECT'].includes(String(e.tagName || '').toUpperCase()) || e.isContentEditable || e.closest?.('input,textarea,[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"],.monaco-editor,.cm-editor,.cm-content,.ace_editor')));
+        };
         const selection = window.getSelection();
-        const text = selection ? selection.toString() : '';
-        const common =
-          text && selection && selection.rangeCount === 1
-            ? selection.getRangeAt(0).commonAncestorContainer
-            : null;
-        const element = common instanceof Element ? common : common ? common.parentElement : null;
+        const rawText = selection ? selection.toString() : '';
+        const common = rawText && selection && selection.rangeCount >= 1 ? selection.getRangeAt(0).commonAncestorContainer : null;
+        const text = isEd(document.activeElement) || isEd(common) ? '' : rawText;
+        const element = text && common ? (common instanceof Element ? common : common.parentElement) : null;
         const anchorElement = element && typeof element.closest === 'function' ? element.closest('[id]') : null;
         const anchor = anchorElement && anchorElement.id ? String(anchorElement.id) : '';
         let content = '';

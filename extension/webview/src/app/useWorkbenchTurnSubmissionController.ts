@@ -752,7 +752,12 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     // A question sent from the editor (`steer: false`) is a turn of its own,
     // code and all: while a reply runs it waits for it, as every message did
     // before steering, instead of being poured into the running reply.
-    const inFlight = streaming.isStreaming || isOperationReliabilityInFlight(streaming.reliabilityPhase);
+    const liveStreaming = useWorkbenchState.getState().streaming;
+    const inFlight =
+      streaming.isStreaming ||
+      liveStreaming.isStreaming ||
+      isOperationReliabilityInFlight(streaming.reliabilityPhase) ||
+      isOperationReliabilityInFlight(liveStreaming.reliabilityPhase);
     const maySteer = !overrideSubmission && options?.steer !== false;
     if (inFlight && (!overrideSubmission || options?.steer === false)) {
       if (!trainingPersistencePending && !composerUsesTrainingFlow) {

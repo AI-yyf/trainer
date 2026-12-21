@@ -257,7 +257,7 @@ export function buildStreamRequestBody(
   });
 }
 
-export { buildTrainingLaneRequest } from "./chromeSidePanelTraining";
+export { buildTrainingLaneRequest } from "./sidePanelCommandRoutes";
 
 export function nextSidePanelSyncEnvelope(
   state: { generation: number; revision: number },

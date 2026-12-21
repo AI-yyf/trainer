@@ -1,0 +1,315 @@
+/* UI Corners, Anti-Clipping & 1-Glance Clarity
+ * Hardens narrow (280–400px) and short (520–640px) viewports across VS Code
+ * sidebar, Editor panel, and Browser Side Panel without growing legacy CSS baselines.
+ */
+
+/* 1. Coach scroll containment & bottom breathing room */
+.coach-view .coach-pane { overflow: hidden; padding-top: 0; }
+.coach-conversation-view__list { scroll-padding-bottom: 16px; }
+
+/* 2. Unified inline practice card chrome (prevents orphaned bisected toggle) */
+.inline-practice-slot { display: flex; flex-direction: column; min-width: 0; max-width: 100%; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-elevated); overflow: hidden; box-sizing: border-box; }
+.inline-practice-slot .inline-practice-slot__header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 36px; min-width: 0; max-width: 100%; padding: 6px var(--space-3); border: 0; border-radius: 0; background: transparent; box-sizing: border-box; }
+.inline-practice-slot .inline-practice-slot__header--expanded { border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 70%, transparent); padding: 6px var(--space-3); }
+.inline-practice-slot__meta { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
+.inline-practice-slot__badge { flex: none; display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.3; white-space: nowrap; border: 1px solid var(--border-subtle); background: var(--surface-subtle); color: var(--fg-2); }
+.inline-practice-slot__badge[data-inline-practice-badge="review"],
+.inline-practice-slot__badge[data-inline-practice-badge="queue"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 34%, var(--border-subtle)); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.inline-practice-slot__summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-meta); color: var(--fg-2); }
+.inline-practice-slot .inline-practice-slot__toggle { flex: none; white-space: nowrap; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border-subtle); background: var(--surface-0); color: var(--fg-2); font-size: var(--type-meta); line-height: 1.35; }
+.inline-practice-slot .inline-practice-slot__toggle:hover { color: var(--fg-0); border-color: var(--border-strong); background: var(--surface-2); }
+.inline-practice-slot__body { min-width: 0; max-width: 100%; overflow-x: hidden; }
+.inline-practice-slot__body > .training-pane { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+
+/* 3. Header, SidePanelProjectChip & LearningStrip horizontal containment */
+.app-shell-header {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.app-shell-header__identity {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.app-shell-header__utilities {
+  flex: none;
+  min-width: 0;
+}
+
+.side-panel-project {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.side-panel-project__chip {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.side-panel-project__name {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-panel-project__lock,
+.side-panel-project__mode-tag {
+  flex: none;
+  white-space: nowrap;
+}
+
+.side-panel-project__popover {
+  max-width: min(320px, calc(100vw - 24px));
+  box-sizing: border-box;
+}
+
+.learning-strip {
+  flex: none;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.learning-strip__icon,
+.learning-strip__label,
+.learning-strip__chevron {
+  flex: none;
+}
+
+.learning-strip__item {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.learning-strip__item[data-learning-strip-item="due"] {
+  flex: none;
+  overflow: visible;
+}
+
+.learning-strip__due {
+  white-space: nowrap;
+}
+
+@container trainer (max-width: 360px) {
+  .learning-strip__item[data-learning-strip-item="step"] {
+    display: none;
+  }
+
+  .side-panel-project__lock {
+    font-size: 10px;
+    padding: 1px 5px;
+  }
+}
+
+@media (max-width: 360px) {
+  .learning-strip__item[data-learning-strip-item="step"] {
+    display: none;
+  }
+}
+
+/* 4. Settings narrow-width overflow fix (settings-sheet__defaults-preview & rows) */
+.settings-sheet__defaults-preview,
+.settings-sheet__remembered-preview {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: end;
+}
+
+.settings-memory-sharing__summary,
+.settings-sheet__minor-panel > summary {
+  flex-wrap: wrap;
+  gap: 4px var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.settings-memory-sharing__trust {
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.settings-memory-sharing__trust > span {
+  min-width: 0;
+  flex: 1 1 150px;
+  overflow-wrap: anywhere;
+}
+
+/* 5. GlobalOperationBanner & SidePanelUpdatePill narrow wrapping */
+.template-global-state .template-system-state {
+  flex-wrap: wrap;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.template-global-state .template-system-state h3,
+.template-global-state .template-system-state p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.side-panel-update-pill {
+  flex-wrap: wrap;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.side-panel-update-pill__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 6. LearningDrawer card headers, due-preview rows & clear/reset controls */
+.learning-drawer__card-header {
+  flex-wrap: wrap;
+  gap: 4px var(--space-2);
+  min-width: 0;
+}
+
+.learning-drawer__card-title,
+.learning-drawer__card-caption,
+.learning-drawer__card-metric {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.learning-drawer__due-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.learning-drawer__due-preview-row:last-child {
+  border-bottom: 0;
+}
+
+.learning-drawer__due-preview-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.learning-drawer__due-preview-meta {
+  flex: none;
+  font-size: var(--type-meta);
+  color: var(--fg-muted);
+}
+
+.learning-drawer__controls,
+.learning-drawer__manage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.learning-drawer__controls:empty {
+  display: none;
+}
+
+.learning-drawer__controls:empty {
+  display: none;
+}
+
+.learning-drawer__danger-btn {
+  color: var(--danger);
+  border-color: color-mix(in srgb, currentColor 32%, var(--border-subtle));
+}
+
+.learning-drawer__confirm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  font-size: var(--type-meta);
+  box-sizing: border-box;
+}
+
+.learning-drawer__confirm-text {
+  flex: 1 1 140px;
+  min-width: 0;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+/* 7. Composer page context tray (PDF capture & narrow clamp) */
+.composer__page-context {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.composer__page-context-chip {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.composer__page-context-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.composer__page-context-action {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-size: var(--type-meta);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.composer__page-context-action:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.composer__page-context-note {
+  font-size: 11px;
+  color: var(--fg-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 8. Message bubble right-edge tooltip & menu safety */
+.message-bubble__actions .message-bubble__action-btn:last-child::after {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  transform: none;
+}
+
+.message-bubble__more-menu {
+  max-width: calc(100vw - 24px);
+}

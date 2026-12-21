@@ -152,6 +152,8 @@ interface LearningDrawerPractice {
    * error banner.
    */
   notice?: ReactNode;
+  /** Safe reset controls for practice cards and due review queue. */
+  controls?: ReactNode;
 }
 
 interface LearningDrawerProgressRow {
@@ -279,6 +281,7 @@ export function LearningDrawer({ language, section, onSectionChange, onAdjustInC
               {practice.actionLabel}
             </button>
           ) : null}
+          {practice?.controls ? <div className="learning-drawer__controls">{practice.controls}</div> : null}
         </div>
       </section>
 

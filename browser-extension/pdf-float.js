@@ -153,8 +153,20 @@
     return 'en';
   }
 
+  const PDF_FLOAT_DISMISS = {
+    zh: '隐藏此工具条',
+    en: 'Hide this bar',
+    es: 'Ocultar esta barra',
+    fr: 'Masquer cette barre',
+    de: 'Diese Leiste ausblenden',
+    ja: 'このバーを隠す',
+    ko: '이 막대 숨기기',
+    pt: 'Ocultar esta barra',
+  };
+
   const locale = resolvePdfFloatLocale(typeof navigator !== 'undefined' ? navigator.language : '');
   const labels = Object.assign({}, PDF_FLOAT_COPY.en, PDF_FLOAT_COPY[locale]);
+  const dismissLabel = PDF_FLOAT_DISMISS[locale] || PDF_FLOAT_DISMISS.en;
 
   function createBar() {
     const bar = document.createElement('div');
@@ -162,8 +174,9 @@
     bar.setAttribute('role', 'group');
     bar.style.cssText = [
       'position: fixed',
-      'right: 18px',
-      'bottom: 18px',
+      'right: 22px',
+      'bottom: 26px',
+      'max-width: calc(100vw - 32px)',
       'z-index: 2147483647',
       'display: inline-flex',
       'align-items: stretch',
@@ -210,17 +223,31 @@
     ].join('; ');
 
     let busy = false;
-    const settle = (text, disable) => {
+    let saveResetTimer = null;
+    const clearSaveResetTimer = () => {
+      if (saveResetTimer !== null) {
+        clearTimeout(saveResetTimer);
+        saveResetTimer = null;
+      }
+    };
+    const settle = (text, disable, autoReset) => {
+      clearSaveResetTimer();
       saveBtn.textContent = text;
       if (disable) {
         saveBtn.disabled = true;
         saveBtn.style.cursor = 'default';
         saveBtn.style.opacity = '0.88';
+      } else if (autoReset) {
+        saveResetTimer = setTimeout(() => {
+          if (!busy && !saveBtn.disabled) saveBtn.textContent = labels.idle;
+          saveResetTimer = null;
+        }, 4500);
       }
     };
 
     saveBtn.addEventListener('click', () => {
       if (busy || saveBtn.disabled) return;
+      clearSaveResetTimer();
       busy = true;
       saveBtn.textContent = labels.working;
       try {
@@ -229,20 +256,20 @@
           (response) => {
             busy = false;
             if (chrome.runtime.lastError) {
-              settle(labels.failed, false);
+              settle(labels.failed, false, true);
               return;
             }
             const status = response && response.status ? String(response.status) : 'failed';
-            if (status === 'ok') return settle(labels.done, true);
-            if (status === 'duplicated' || status === 'duplicate-local') return settle(labels.duplicate, true);
-            if (status === 'queued') return settle(labels.queued, false);
-            if (status === 'unpaired') return settle(labels.needsPair, false);
-            settle(labels.failed, false);
+            if (status === 'ok') return settle(labels.done, true, false);
+            if (status === 'duplicated' || status === 'duplicate-local') return settle(labels.duplicate, true, false);
+            if (status === 'queued') return settle(labels.queued, false, true);
+            if (status === 'unpaired') return settle(labels.needsPair, false, true);
+            settle(labels.failed, false, true);
           },
         );
       } catch (_err) {
         busy = false;
-        settle(labels.failed, false);
+        settle(labels.failed, false, true);
       }
     });
 
@@ -273,8 +300,46 @@
       }
     });
 
+    const dismissBtn = document.createElement('span');
+    dismissBtn.setAttribute('role', 'button');
+    dismissBtn.setAttribute('tabindex', '0');
+    dismissBtn.setAttribute('data-trainer-pdf-dismiss', 'true');
+    dismissBtn.textContent = '×';
+    dismissBtn.title = dismissLabel;
+    dismissBtn.setAttribute('aria-label', dismissLabel);
+    dismissBtn.style.cssText = [
+      'display: inline-flex',
+      'align-items: center',
+      'padding: 7px 10px',
+      'border: none',
+      'border-left: 1px solid rgba(255, 255, 255, 0.14)',
+      'border-radius: 0',
+      'background: transparent',
+      'color: #94a3b8',
+      'font: inherit',
+      'cursor: pointer',
+      'user-select: none',
+    ].join('; ');
+    const dismissBar = () => {
+      clearSaveResetTimer();
+      if (askResetTimer !== null) {
+        clearTimeout(askResetTimer);
+        askResetTimer = null;
+      }
+      if (typeof bar.remove === 'function') bar.remove();
+      else if (bar.parentNode && typeof bar.parentNode.removeChild === 'function') bar.parentNode.removeChild(bar);
+    };
+    dismissBtn.addEventListener('click', dismissBar);
+    dismissBtn.addEventListener('keydown', (event) => {
+      if (event && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault?.();
+        dismissBar();
+      }
+    });
+
     bar.appendChild(saveBtn);
     bar.appendChild(askBtn);
+    bar.appendChild(dismissBtn);
     return bar;
   }
 

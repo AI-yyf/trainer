@@ -60,7 +60,7 @@
     "extension/webview/src/app/useWorkbenchHostMessageHandler.ts": 508,
     "extension/webview/src/app/useWorkbenchRuntimeDerivedState.tsx": 1143,
     "extension/webview/src/app/useWorkbenchState.ts": 2901,
-    "extension/webview/src/app/useWorkbenchSurfaceRenderers.tsx": 2387,
+    "extension/webview/src/app/useWorkbenchSurfaceRenderers.tsx": 2361,
     "extension/webview/src/app/useWorkbenchTurnSubmissionController.ts": 1788,
     "extension/webview/src/app/useWorkspaceAdmissionController.tsx": 495,
     "extension/webview/src/components/coach/AgentActivityStripSmart.tsx": 439,

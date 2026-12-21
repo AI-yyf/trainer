@@ -51,6 +51,7 @@ import "./styles/sections/plan-view-staging-w3-w1-stage-collapsesections-with-th
 import "./styles/sections/settings-ia-rebuild-status-summary-bar-section-anchors.css";
 import "./styles/sections/message-bubble-refinement-pass-premium-surfaces-calmer-hierarchy.css";
 import "./styles/sections/panel-surface.css";
+import "./styles/sections/ui-corners-and-clarity.css";
 // Last, so its overrides win over every ring and tint defined above.
 import "./styles/sections/forced-colors.css";
 

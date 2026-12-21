@@ -38,6 +38,7 @@ import {
   ArrowRightIcon,
   ChevronRightIcon
 } from "../components/icons";
+import { InlinePracticeSlotHeader } from "../components/training/InlinePracticeSlotHeader";
 import { TrainingCardLibrary,trainingCardLibraryHeadline,type TrainingCardLibraryAction } from "../components/training/TrainingCardLibrary";
 import { composerDockDraftScope, primaryDestinationForRoute } from "../lib/composerDock";
 import {
@@ -643,40 +644,29 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
             data-inline-practice="true"
             data-inline-practice-collapsed={inlinePracticeCollapsed ? "true" : "false"}
           >
-            {inlinePracticeCollapsed ? (
-              <div className="inline-practice-slot__header">
-                <span className="inline-practice-slot__summary">
-                  {hasTrainingCard
-                    ? appUiCopy(layout.composerLanguage, "当前练习")
-                    : trainingCardLibraryHeadline(libraryCards, layout.composerLanguage)}
-                  {visibleTrainingCardTitle || liveTrainingTitle
-                    ? ` · ${visibleTrainingCardTitle || liveTrainingTitle}`
-                    : ""}
-                </span>
-                <button
-                  type="button"
-                  className="inline-practice-slot__toggle"
-                  data-inline-practice-toggle="true"
-                  aria-expanded="false"
-                  onClick={() => setInlinePracticeCollapsed(false)}
-                >
-                  {appUiCopy(layout.composerLanguage, "展开练习")}
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="inline-practice-slot__header inline-practice-slot__header--expanded">
-                  <button
-                    type="button"
-                    className="inline-practice-slot__toggle"
-                    data-inline-practice-toggle="true"
-                    aria-expanded="true"
-                    aria-controls={inlinePracticeContentId}
-                    onClick={() => setInlinePracticeCollapsed(true)}
-                  >
-                    {appUiCopy(layout.composerLanguage, "收起练习")}
-                  </button>
-                </div>
+            <InlinePracticeSlotHeader
+              language={layout.composerLanguage}
+              collapsed={inlinePracticeCollapsed}
+              kind={
+                hasTrainingCard
+                  ? trainingCardType === "flash"
+                    ? "review"
+                    : "practice"
+                  : trainingReviewQueueRequested && trainingReviewItems.length > 0
+                    ? "queue"
+                    : "library"
+              }
+              summaryPrefix={
+                hasTrainingCard
+                  ? appUiCopy(layout.composerLanguage, "当前练习")
+                  : trainingCardLibraryHeadline(libraryCards, layout.composerLanguage)
+              }
+              title={visibleTrainingCardTitle || liveTrainingTitle}
+              contentId={inlinePracticeContentId}
+              onToggle={setInlinePracticeCollapsed}
+            />
+            {!inlinePracticeCollapsed ? (
+              <div className="inline-practice-slot__body">
                 {renderTrainingView(true)}
                 {trainingCardSettled ? (
                   <InlineProgressCard
@@ -690,8 +680,8 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
                     }}
                   />
                 ) : null}
-              </>
-            )}
+              </div>
+            ) : null}
           </div>
         ) : undefined,
     };

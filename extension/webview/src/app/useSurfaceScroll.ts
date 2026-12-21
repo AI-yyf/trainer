@@ -30,9 +30,36 @@ export function resolveCoachBottomScrollTop(container: HTMLElement): number {
   if (!lastItem) {
     return maxScrollTop;
   }
-  const itemBottom =
-    container.scrollTop + (lastItem.getBoundingClientRect().bottom - container.getBoundingClientRect().top);
-  return Math.max(0, Math.min(maxScrollTop, itemBottom - container.clientHeight + 16));
+  const containerRect = container.getBoundingClientRect();
+  const itemRect = lastItem.getBoundingClientRect();
+  const itemBottom = container.scrollTop + (itemRect.bottom - containerRect.top);
+  let target = Math.max(0, Math.min(maxScrollTop, itemBottom - container.clientHeight + 16));
+
+  // Prevent the inline practice toggle header from being sliced horizontally by
+  // the bottom edge of the scroll list directly above the composer.
+  const practiceHeader =
+    container.querySelector<HTMLElement>(".inline-practice-slot__header") ??
+    container.querySelector<HTMLElement>('[data-inline-practice-toggle="true"]');
+  if (practiceHeader && container.clientHeight > 0) {
+    const headerRect = practiceHeader.getBoundingClientRect();
+    if (headerRect.height > 0) {
+      const headerTop = container.scrollTop + (headerRect.top - containerRect.top);
+      const headerBottom = headerTop + headerRect.height;
+      const visibleBottom = target + container.clientHeight;
+      if (headerTop < visibleBottom && headerBottom > visibleBottom) {
+        const revealTarget = Math.min(maxScrollTop, Math.ceil(headerBottom - container.clientHeight + 10));
+        const hideTarget = Math.max(0, Math.floor(headerTop - container.clientHeight - 4));
+        const keepsMessageVisible =
+          itemBottom - revealTarget >= Math.min(itemRect.height, container.clientHeight * 0.4);
+        if (target === 0 || (keepsMessageVisible && revealTarget <= maxScrollTop)) {
+          target = revealTarget;
+        } else {
+          target = hideTarget;
+        }
+      }
+    }
+  }
+  return target;
 }
 
 /** Preserve reading positions by real workspace/session identity, including reload. */

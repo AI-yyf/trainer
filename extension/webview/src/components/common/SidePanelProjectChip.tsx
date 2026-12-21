@@ -145,6 +145,20 @@ const PERSONAL_LABEL: Record<ComposerLanguage, string> = {
   "ko-KR": "개인 학습", "pt-BR": "Estudo pessoal",
 };
 
+const MODE_BADGE_COPY: Record<
+  ComposerLanguage,
+  { standalone: string; standaloneHint: string; offlineTag: string }
+> = {
+  "zh-CN": { standalone: "独立", standaloneHint: "独立模式：在浏览器中直接运行，无需打开 VS Code。", offlineTag: "离线" },
+  "en-US": { standalone: "Standalone", standaloneHint: "Standalone mode: runs locally without VS Code.", offlineTag: "Offline" },
+  "es-ES": { standalone: "Local", standaloneHint: "Modo independiente: funciona en local sin VS Code.", offlineTag: "Sin conexión" },
+  "fr-FR": { standalone: "Autonome", standaloneHint: "Mode autonome : fonctionne localement sans VS Code.", offlineTag: "Hors ligne" },
+  "de-DE": { standalone: "Eigenständig", standaloneHint: "Eigenständiger Modus: läuft lokal ohne VS Code.", offlineTag: "Offline" },
+  "ja-JP": { standalone: "単体", standaloneHint: "スタンドアロンモード：VS Code なしでローカル動作します。", offlineTag: "オフライン" },
+  "ko-KR": { standalone: "독립", standaloneHint: "독립 모드: VS Code 없이 로컬에서 실행됩니다.", offlineTag: "오프라인" },
+  "pt-BR": { standalone: "Local", standaloneHint: "Modo independente: funciona localmente sem o VS Code.", offlineTag: "Offline" },
+};
+
 interface SidePanelProjectChipProps {
   language: ComposerLanguage;
   status: SidePanelProjectsPayload;
@@ -199,11 +213,23 @@ export function SidePanelProjectChip({ language, status, onRequestProjects, onPi
     onEscape: () => setOpen(false),
   });
 
+  const modeBadge = MODE_BADGE_COPY[language] ?? MODE_BADGE_COPY["en-US"];
+
   if (status.workspaceId === "trainer-browser-personal") {
+    const isPersonalOffline = status.connection === "offline";
     return (
-      <span className="side-panel-project__chip" role="status" data-connection={status.connection} data-testid="trainer-side-panel-personal">
+      <span
+        className="side-panel-project__chip"
+        role="status"
+        data-connection={status.connection}
+        data-testid="trainer-side-panel-personal"
+        title={isPersonalOffline ? copy.offline : modeBadge.standaloneHint}
+      >
         <span className="side-panel-project__dot" aria-hidden="true" />
         <span className="side-panel-project__name">{PERSONAL_LABEL[language]}</span>
+        <span className="side-panel-project__lock side-panel-project__mode-tag">
+          {isPersonalOffline ? modeBadge.offlineTag : modeBadge.standalone}
+        </span>
       </span>
     );
   }
@@ -229,7 +255,11 @@ export function SidePanelProjectChip({ language, status, onRequestProjects, onPi
       >
         <span className="side-panel-project__dot" aria-hidden="true" />
         <span className="side-panel-project__name">{label}</span>
-        {locked ? <span className="side-panel-project__lock">{copy.locked}</span> : null}
+        {locked ? (
+          <span className="side-panel-project__lock">{copy.locked}</span>
+        ) : status.connection === "offline" ? (
+          <span className="side-panel-project__lock side-panel-project__mode-tag">{modeBadge.offlineTag}</span>
+        ) : null}
         <span className="side-panel-project__caret" aria-hidden="true" />
       </button>
       {open ? (
