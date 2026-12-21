@@ -311,14 +311,14 @@ def test_browser_auto_pair_follows_host_focus_and_chat_events_stream(
             token_a = auto.json()["credential"]
 
             # Unauthenticated SSE rejected with 401
-            unauth = await client.get("/browser/chat/events/stream", params={"once": "true"})
+            unauth = await client.get("/v1/browser-bridge/events/stream", params={"channel": "chat", "once": "true"})
             assert unauth.status_code == 401
 
             # Authenticated SSE snapshot succeeds for ws-a
             snap_sse = await client.get(
-                "/browser/chat/events/stream",
+                "/v1/browser-bridge/events/stream",
                 headers={"Authorization": f"Bearer {token_a}"},
-                params={"once": "true"},
+                params={"channel": "chat", "once": "true"},
             )
             assert snap_sse.status_code == 200
             assert "ws-a" in snap_sse.text
@@ -331,9 +331,9 @@ def test_browser_auto_pair_follows_host_focus_and_chat_events_stream(
             producer = asyncio.create_task(_trigger())
             async with client.stream(
                 "GET",
-                "/browser/chat/events/stream",
+                "/v1/browser-bridge/events/stream",
                 headers={"Authorization": f"Bearer {token_a}"},
-                params={"max_events": 1},
+                params={"channel": "chat", "max_events": 1},
             ) as resp:
                 assert resp.status_code == 200
                 payload_text = (
@@ -369,7 +369,7 @@ def test_browser_chat_defaults_agent_loop_enabled(
 
         cred = _pair_browser(client, workspace_id, code="246810")
         headers = {"Authorization": f"Bearer {cred}"}
-        sess_id = client.get("/browser/chat/bootstrap", headers=headers).json()["session_id"]
+        sess_id = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers).json()["session_id"]
 
         seen_agentic: list[str] = []
 
@@ -385,7 +385,7 @@ def test_browser_chat_defaults_agent_loop_enabled(
 
         monkeypatch.setattr(ProviderService, "coaching_reply_agentic", _fake_agentic)
         res = client.post(
-            "/browser/chat/message",
+            "/v1/coach/messages",
             headers=headers,
             json={"session_id": sess_id, "message": "讲讲Attention机制"},
         )

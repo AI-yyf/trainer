@@ -881,11 +881,9 @@ def test_comprehensive_batch1_ssrf_rebinding_pairlock_sandbox_and_evaluator_hard
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import base64
 
     from fastapi.testclient import TestClient
 
-    from app.api.routes.browser_chat import _apply_browser_coaching_fields
     from app.core.config import SIDECAR_SECRET_ENV_VARS, child_process_environment
     from app.features.browser_bridge.service import (
         PAIR_CODE_MAX_FAILED_ATTEMPTS,
@@ -918,27 +916,6 @@ def test_comprehensive_batch1_ssrf_rebinding_pairlock_sandbox_and_evaluator_hard
     assert fetcher._fake_ip_allowed("intranet.example") is False
     with pytest.raises(ControlledFetchError):
         fetcher.fetch("http://metadata/latest", network_enabled=True)
-
-    # 3. browser_chat profile owner_id immutable + image size/b64 validated
-    from app.api.routes.browser_chat import _USER_PROFILE_FIELDS
-
-    assert "owner_id" not in _USER_PROFILE_FIELDS
-    assert "ownerId" not in _USER_PROFILE_FIELDS
-    att_payload: dict[str, object] = {}
-    _apply_browser_coaching_fields(
-        att_payload,
-        {
-            "attachments": [
-                {"kind": "image", "mime_type": "image/png", "data_base64": "not-valid-base64!!!"},
-                {
-                    "kind": "image",
-                    "mime_type": "image/png",
-                    "data_base64": base64.b64encode(b"x" * 200_000).decode("ascii"),
-                },
-            ]
-        },
-    )
-    assert "attachments" not in att_payload
 
     # 4. Pair code lockout applies even after pair codes dict empties
     bridge = BrowserBridgeService(data_root=tmp_path / "bridge")

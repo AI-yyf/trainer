@@ -66,11 +66,11 @@ def test_browser_message_uses_the_provider_the_host_last_used_for_the_workspace(
         _script_reply(monkeypatch)
         credential = _pair_browser(client, workspace_id)
         headers = {"Authorization": f"Bearer {credential}"}
-        session_id = str(client.get("/browser/chat/bootstrap", headers=headers).json()["session_id"])
+        session_id = str(client.get("/v1/coach/snapshot?view=bootstrap", headers=headers).json()["session_id"])
 
         # Nothing from the UI host yet: the sidecar has no provider to use.
         before = client.post(
-            "/browser/chat/message", headers=headers, json={"session_id": session_id, "message": "你好"}
+            "/v1/coach/messages", headers=headers, json={"session_id": session_id, "message": "你好"}
         )
         assert before.status_code == 400
 
@@ -87,7 +87,7 @@ def test_browser_message_uses_the_provider_the_host_last_used_for_the_workspace(
         assert host.status_code == 200, host.text
 
         after = client.post(
-            "/browser/chat/message",
+            "/v1/coach/messages",
             headers=headers,
             json={"session_id": session_id, "message": "给我一个最小练习"},
         )
@@ -121,11 +121,11 @@ def test_browser_message_keeps_workspaces_apart(
 
         unused_session = str(
             client.get(
-                "/browser/chat/bootstrap", headers={"Authorization": f"Bearer {unused_credential}"}
+                "/v1/coach/snapshot?view=bootstrap", headers={"Authorization": f"Bearer {unused_credential}"}
             ).json()["session_id"]
         )
         refused = client.post(
-            "/browser/chat/message",
+            "/v1/coach/messages",
             headers={"Authorization": f"Bearer {unused_credential}"},
             json={"session_id": unused_session, "message": "你好"},
         )
@@ -133,11 +133,11 @@ def test_browser_message_keeps_workspaces_apart(
 
         used_session = str(
             client.get(
-                "/browser/chat/bootstrap", headers={"Authorization": f"Bearer {used_credential}"}
+                "/v1/coach/snapshot?view=bootstrap", headers={"Authorization": f"Bearer {used_credential}"}
             ).json()["session_id"]
         )
         allowed = client.post(
-            "/browser/chat/message",
+            "/v1/coach/messages",
             headers={"Authorization": f"Bearer {used_credential}"},
             json={"session_id": used_session, "message": "你好"},
         )
@@ -176,7 +176,7 @@ def test_browser_bootstrap_exposes_redacted_workspace_provider_without_secrets(
         credential = _pair_browser(client, workspace_id)
         headers = {"Authorization": f"Bearer {credential}"}
 
-        initial = client.get("/browser/chat/bootstrap", headers=headers)
+        initial = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers)
         assert initial.status_code == 200
         initial_body = initial.json()
         assert initial_body["workspace_provider"]["configured"] is False
@@ -193,7 +193,7 @@ def test_browser_bootstrap_exposes_redacted_workspace_provider_without_secrets(
         )
         assert host.status_code == 200, host.text
 
-        refreshed = client.get("/browser/chat/bootstrap", headers=headers)
+        refreshed = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers)
         assert refreshed.status_code == 200
         wp = refreshed.json()["workspace_provider"]
         assert wp["configured"] is True
@@ -203,6 +203,6 @@ def test_browser_bootstrap_exposes_redacted_workspace_provider_without_secrets(
         assert "baseUrl" not in wp
         assert "api_key" not in wp
 
-        new_sess = client.post("/browser/chat/session/new", headers=headers, json={})
+        new_sess = client.post("/v1/coach/sessions/action", headers=headers, json={"op": "new"})
         assert new_sess.status_code == 200
         assert new_sess.json()["workspace_provider"]["configured"] is True

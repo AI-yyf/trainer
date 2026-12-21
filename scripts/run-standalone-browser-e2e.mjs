@@ -175,7 +175,7 @@ async function main() {
     // with the credential it now holds.
     const bootstrap = await popup.evaluate(
       async ([base, credential]) => {
-        const response = await fetch(`${base}/browser/chat/bootstrap`, {
+        const response = await fetch(`${base}/v1/coach/snapshot?view=bootstrap`, {
           headers: { authorization: `Bearer ${credential}` },
         });
         return { status: response.status, body: await response.json().catch(() => null) };
@@ -191,7 +191,7 @@ async function main() {
     // it rather than starting over, which is what "open it in VS Code later" relies on.
     const sessions = await popup.evaluate(
       async ([base, credential]) => {
-        const response = await fetch(`${base}/browser/chat/sessions`, {
+        const response = await fetch(`${base}/v1/coach/sessions`, {
           headers: { authorization: `Bearer ${credential}` },
         });
         return { status: response.status, body: await response.json().catch(() => null) };

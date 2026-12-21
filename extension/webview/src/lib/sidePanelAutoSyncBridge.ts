@@ -124,7 +124,7 @@ function nonEmpty(value: unknown): string {
 
 /**
  * Extracts staged extension metadata from an SSE frame on
- * `/browser/chat/events/stream` without triggering unnecessary bootstrap reloads.
+ * `/v1/browser-bridge/events/stream?channel=chat` without triggering unnecessary bootstrap reloads.
  */
 export function extractSseStagedUpdateHint(frameText: string): SseStagedUpdateHint | null {
   let eventName = "";

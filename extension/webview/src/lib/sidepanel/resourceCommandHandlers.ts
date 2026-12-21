@@ -64,7 +64,7 @@ export function createResourceCommandHandlers(
   };
 
   const fetchFolderTree = async (auth: BrowserPairedAuth): Promise<{ ok: boolean; tree: unknown }> => {
-    const response = await authClient.fetchSidecar(auth, "/browser/chat/library/groups", { cache: "no-store" });
+    const response = await authClient.fetchSidecar(auth, "/v1/library/groups", { cache: "no-store" });
     return { ok: Boolean(response?.ok), tree: await authClient.readResponseJson(response) };
   };
 
@@ -87,7 +87,7 @@ export function createResourceCommandHandlers(
           return true;
         }
         const projectOnly = payload.projectOnly === true || payload.workspaceOnly === true;
-        const response = await authClient.fetchSidecar(state.currentAuth, "/browser/chat/resource/search", {
+        const response = await authClient.fetchSidecar(state.currentAuth, "/v1/library/search", {
           method: "POST",
           includeSession: true,
           body: omitUndefined({
@@ -126,7 +126,7 @@ export function createResourceCommandHandlers(
           await runResourcePost(
             "upload",
             opId,
-            "/browser/chat/resource/upload",
+            "/v1/library/resources/upload",
             { uploads: inlineUploads },
             { ok: "Saved", fail: "Save failed" },
           );
@@ -148,8 +148,9 @@ export function createResourceCommandHandlers(
         await runResourcePost(
           "save-research-brief",
           opId,
-          "/browser/chat/resource/research-brief/draft",
+          "/v1/library/resources/action",
           {
+            op: "research_brief_draft",
             researchGoal: String(payload.researchGoal ?? payload.research_goal ?? ""),
             reply: String(payload.reply ?? ""),
             resourceIds: Array.isArray(payload.resourceIds) ? payload.resourceIds : [],
@@ -182,7 +183,7 @@ export function createResourceCommandHandlers(
         const isRename = commandId === trainerCommands.libraryFoldersRename;
         const response = await authClient.fetchSidecar(
           auth,
-          isRename ? "/browser/chat/library/groups/rename" : "/browser/chat/library/groups",
+          isRename ? "/v1/library/groups/rename" : "/v1/library/groups",
           {
             method: commandId === trainerCommands.libraryFoldersDelete ? "DELETE" : "POST",
             includeSession: true,
@@ -207,7 +208,7 @@ export function createResourceCommandHandlers(
         await runResourcePost(
           "organize",
           opId,
-          "/browser/chat/resource/write",
+          "/v1/library/resources/organize",
           omitUndefined({
             resource_id: String(payload.resource_id ?? payload.resourceId ?? ""),
             action: String(payload.action ?? ""),
@@ -232,10 +233,10 @@ export function createResourceCommandHandlers(
             : [];
         let allOk = ids.length > 0;
         for (const id of ids) {
-          const res = await authClient.fetchSidecar(auth, "/browser/chat/resource/write", {
+          const res = await authClient.fetchSidecar(auth, `/v1/library/resources/${opKind}`, {
             method: "POST",
             includeSession: true,
-            body: { op: opKind, resource_id: id },
+            body: { resource_id: id },
           });
           if (!res?.ok) allOk = false;
         }

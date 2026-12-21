@@ -19,12 +19,12 @@ export interface SidePanelLaneRequest {
 }
 
 const cardLane = (op: string, fields: Record<string, unknown>): SidePanelLaneRequest => ({
-  lanePath: "/training/cards",
+  lanePath: "/v1/learning/training/cards",
   body: omitUndefined({ op, ...fields }),
 });
 
 const attemptLane = (op: string, fields: Record<string, unknown>): SidePanelLaneRequest => ({
-  lanePath: "/training/attempts",
+  lanePath: "/v1/learning/training/attempts",
   body: omitUndefined({ op, ...fields }),
 });
 
@@ -74,7 +74,7 @@ export function isPlanLaneCommand(commandId: string): boolean {
 
 /**
  * Single authoritative Side Panel training lane mapper aligned with
- * `/browser/chat/training/cards` and `/browser/chat/training/attempts`
+ * `/v1/learning/training/cards` and `/v1/learning/training/attempts`
  * using canonical op names (`transition`, `return`).
  */
 export function buildExtendedTrainingLaneRequest(
@@ -150,15 +150,18 @@ export function buildExtendedTrainingLaneRequest(
   }
   if (commandId === trainerCommands.trainingReviewQueueAction || commandId === trainerCommands.reviewQueueAction) {
     const rawAction = String(rawPayload.action ?? "").trim();
-    return cardLane("review_queue", {
-      concept: String(rawPayload.concept ?? ""),
-      action: rawAction === "start" ? "accept" : rawAction,
-      scope: nonEmptyString(rawPayload.scope) ?? "single",
-      batch_limit: finiteNumber(rawPayload.batchLimit ?? rawPayload.batch_limit) ?? 4,
-      focus_area: String(rawPayload.focusArea ?? rawPayload.focus_area ?? ""),
-      task_hint: String(rawPayload.taskHint ?? rawPayload.task_hint ?? ""),
-      note: String(rawPayload.note ?? ""),
-    });
+    return {
+      lanePath: "/v1/learning/reviews/action",
+      body: omitUndefined({
+        concept: String(rawPayload.concept ?? ""),
+        action: rawAction === "start" ? "accept" : rawAction,
+        scope: nonEmptyString(rawPayload.scope) ?? "single",
+        batch_limit: finiteNumber(rawPayload.batchLimit ?? rawPayload.batch_limit) ?? 4,
+        focus_area: String(rawPayload.focusArea ?? rawPayload.focus_area ?? ""),
+        task_hint: String(rawPayload.taskHint ?? rawPayload.task_hint ?? ""),
+        note: String(rawPayload.note ?? ""),
+      }),
+    };
   }
   if (commandId === trainerCommands.trainingReflect) {
     return cardLane("reflect", {
@@ -243,7 +246,7 @@ export function buildExtendedTrainingLaneRequest(
 
 export { buildExtendedTrainingLaneRequest as buildTrainingLaneRequest };
 
-/** Map formal plan commands onto `POST /browser/chat/plan`. */
+/** Map formal plan commands onto `POST /v1/learning/plan/action`. */
 export function buildPlanLaneRequest(
   commandId: string,
   rawPayload: Record<string, unknown>,
@@ -253,7 +256,7 @@ export function buildPlanLaneRequest(
 ): SidePanelLaneRequest | null {
   if (commandId === PLAN_CLEAR_COMMAND) {
     return {
-      lanePath: "/plan",
+      lanePath: "/v1/learning/plan/action",
       body: omitUndefined({
         op: "clear",
         session_id: activeSessionId || undefined,
@@ -276,7 +279,7 @@ export function buildPlanLaneRequest(
       rawPayload.expectedRevision ?? rawPayload.expected_revision ?? latestBootstrap?.plan?.revision,
     );
     return {
-      lanePath: "/plan",
+      lanePath: "/v1/learning/plan/action",
       body: omitUndefined({
         op: "update",
         plan_id: nonEmptyString(rawPayload.planId ?? rawPayload.plan_id) ?? latestBootstrap?.plan?.id ?? "",
@@ -301,7 +304,7 @@ export function buildPlanLaneRequest(
       ? (rawPayload.resourceIds ?? rawPayload.resource_ids)
       : undefined;
     return {
-      lanePath: "/plan",
+      lanePath: "/v1/learning/plan/action",
       body: omitUndefined({
         op: "generate",
         profile: rawPayload.profile ?? latestBootstrap?.memory?.globalUserProfile ?? {},
@@ -325,32 +328,32 @@ export function buildUserApiCommandRequest(
   payload: Record<string, unknown>,
 ): UserApiCommandRequest | null {
   if (commandId === trainerCommands.userProfileSave) {
-    return { kind: "ok", path: "/browser/chat/user/profile", method: "PUT", body: payload, failMessage: "Failed updating coaching profile" };
+    return { kind: "ok", path: "/v1/learning/user/action", method: "POST", body: { op: "profile_put", ...payload }, failMessage: "Failed updating coaching profile" };
   }
   if (commandId === trainerCommands.userSkillsSave) {
     return {
       kind: "ok",
-      path: "/browser/chat/user/skills",
-      method: "PUT",
-      body: { skills: normalizeTrainerCustomSkills(payload.skills ?? payload.customSkills) ?? [] },
+      path: "/v1/learning/user/action",
+      method: "POST",
+      body: { op: "skills_put", skills: normalizeTrainerCustomSkills(payload.skills ?? payload.customSkills) ?? [] },
       failMessage: "Failed saving personal skills",
     };
   }
   if (commandId === trainerCommands.userMemoryCreate) {
     return {
       kind: "ok",
-      path: "/browser/chat/user/memory",
+      path: "/v1/learning/user/action",
       method: "POST",
-      body: { ...payload, provenance: payload.provenance ?? "explicit_user" },
+      body: { op: "memory_create", ...payload, provenance: payload.provenance ?? "explicit_user" },
       failMessage: "Failed saving personal memory",
     };
   }
   if (commandId === trainerCommands.userSoulSave) {
     return {
       kind: "ok",
-      path: "/browser/chat/user/soul",
-      method: "PUT",
-      body: { content: typeof payload.content === "string" ? payload.content : "" },
+      path: "/v1/learning/user/action",
+      method: "POST",
+      body: { op: "soul_put", content: typeof payload.content === "string" ? payload.content : "" },
       failMessage: "Failed saving SOUL.md",
     };
   }
@@ -361,15 +364,14 @@ export function buildUserApiCommandRequest(
   ) {
     const memoryId = String(payload.id ?? payload.memoryId ?? "").trim();
     if (!memoryId) return { kind: "error", message: "Memory item id is required." };
-    const encodedId = encodeURIComponent(memoryId);
     if (commandId === trainerCommands.userMemoryUpdate) {
       const { id: _id, memoryId: _memoryId, ...updates } = payload;
-      return { kind: "ok", path: `/browser/chat/user/memory/${encodedId}`, method: "PATCH", body: updates, failMessage: "Failed updating personal memory" };
+      return { kind: "ok", path: "/v1/learning/user/action", method: "POST", body: { op: "memory_patch", memory_id: memoryId, ...updates }, failMessage: "Failed updating personal memory" };
     }
     if (commandId === trainerCommands.userMemoryConfirm) {
-      return { kind: "ok", path: `/browser/chat/user/memory/${encodedId}/confirm`, method: "POST", body: { provenance: "explicit_user" }, failMessage: "Failed confirming personal memory" };
+      return { kind: "ok", path: "/v1/learning/user/action", method: "POST", body: { op: "memory_confirm", memory_id: memoryId, provenance: "explicit_user" }, failMessage: "Failed confirming personal memory" };
     }
-    return { kind: "ok", path: `/browser/chat/user/memory/${encodedId}`, method: "DELETE", failMessage: "Failed deleting personal memory" };
+    return { kind: "ok", path: "/v1/learning/user/action", method: "POST", body: { op: "memory_delete", memory_id: memoryId }, failMessage: "Failed deleting personal memory" };
   }
   return null;
 }

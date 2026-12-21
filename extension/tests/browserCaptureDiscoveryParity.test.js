@@ -341,8 +341,8 @@ test('cached stale standalone 34880 automatically upgrades to live VS Code 8765 
     respond: (req) => {
       const url = new URL(req.url);
       if (url.port === '34880') {
-        if (url.pathname === '/health') return { status: 401, body: { detail: 'token required' } };
-        if (url.pathname === '/browser/auto-pair/candidates') {
+        if (url.pathname === '/v1/coach/health') return { status: 401, body: { detail: 'token required' } };
+        if (url.pathname === '/v1/browser-bridge/pair') {
           return {
             status: 200,
             body: {
@@ -353,7 +353,7 @@ test('cached stale standalone 34880 automatically upgrades to live VS Code 8765 
             },
           };
         }
-        if (url.pathname === '/browser/status') {
+        if (url.pathname === '/v1/browser-bridge/status') {
           return {
             status: 200,
             body: { workspace_id: 'trainer-browser-personal', workspace_name: 'Trainer', library_count: 1 },
@@ -362,8 +362,8 @@ test('cached stale standalone 34880 automatically upgrades to live VS Code 8765 
         return { status: 404, body: {} };
       }
       if (url.port === '8765') {
-        if (url.pathname === '/health') return { status: 401, body: { detail: 'token required' } };
-        if (url.pathname === '/browser/auto-pair/candidates') {
+        if (url.pathname === '/v1/coach/health') return { status: 401, body: { detail: 'token required' } };
+        if (url.pathname === '/v1/browser-bridge/pair' && req.body?.op === 'auto_pair_candidates') {
           return {
             status: 200,
             body: {
@@ -376,7 +376,7 @@ test('cached stale standalone 34880 automatically upgrades to live VS Code 8765 
             },
           };
         }
-        if (url.pathname === '/browser/auto-pair') {
+        if (url.pathname === '/v1/browser-bridge/pair' && req.body?.op === 'auto_pair') {
           return {
             status: 200,
             body: {
@@ -388,7 +388,7 @@ test('cached stale standalone 34880 automatically upgrades to live VS Code 8765 
             },
           };
         }
-        if (url.pathname === '/browser/status') {
+        if (url.pathname === '/v1/browser-bridge/status') {
           return {
             status: 200,
             body: {
@@ -438,8 +438,8 @@ test('when VS Code is closed, browser-home.json falls back cleanly to standalone
     respond: (req) => {
       const url = new URL(req.url);
       if (url.port !== '34880') return undefined;
-      if (url.pathname === '/health') return { status: 401, body: { detail: 'token required' } };
-      if (url.pathname === '/browser/auto-pair') {
+      if (url.pathname === '/v1/coach/health') return { status: 401, body: { detail: 'token required' } };
+      if (url.pathname === '/v1/browser-bridge/pair') {
         return {
           status: 200,
           body: {
@@ -450,7 +450,7 @@ test('when VS Code is closed, browser-home.json falls back cleanly to standalone
           },
         };
       }
-      if (url.pathname === '/browser/status') {
+      if (url.pathname === '/v1/browser-bridge/status') {
         return {
           status: 200,
           body: {
@@ -499,24 +499,24 @@ test('unpaired live VS Code sidecar surfaces needsPairing instead of staying sil
     respond: (req) => {
       const url = new URL(req.url);
       if (url.port === '34880') {
-        if (url.pathname === '/health') return { status: 401, body: {} };
-        if (url.pathname === '/browser/auto-pair/candidates') {
+        if (url.pathname === '/v1/coach/health') return { status: 401, body: {} };
+        if (url.pathname === '/v1/browser-bridge/pair' && req.body?.op === 'auto_pair_candidates') {
           return {
             status: 200,
             body: { workspace_id: 'trainer-browser-personal', workspace_name: 'Trainer', has_session: true },
           };
         }
-        if (url.pathname === '/browser/pair') {
+        if (url.pathname === '/v1/browser-bridge/pair' && req.body?.op === 'pair') {
           return { status: 404, body: { detail: { code: 'unknown_pair_code' } } };
         }
         return { status: 200, body: { workspace_id: 'trainer-browser-personal', workspace_name: 'Trainer' } };
       }
       if (url.port === '34891') {
-        if (url.pathname === '/health') return { status: 401, body: {} };
-        if (url.pathname === '/browser/auto-pair/candidates' || url.pathname === '/browser/auto-pair') {
+        if (url.pathname === '/v1/coach/health') return { status: 401, body: {} };
+        if (url.pathname === '/v1/browser-bridge/pair' && req.body?.op !== 'pair') {
           return { status: 403, body: { detail: { code: 'extension_not_paired' } } };
         }
-        if (url.pathname === '/browser/pair' && req.body && req.body.code === '654321') {
+        if (url.pathname === '/v1/browser-bridge/pair' && req.body?.op === 'pair' && req.body.code === '654321') {
           return {
             status: 200,
             body: {
@@ -600,7 +600,7 @@ test('chromeSidePanelTransport switches to live VS Code when trainer:state upgra
   for (let i = 0; i < 100 && !messages.some((m) => m.type === 'bootstrap'); i += 1) {
     await new Promise((r) => setTimeout(r, 10));
   }
-  assert.ok(fetchedUrls.some((url) => url.startsWith('http://127.0.0.1:8765/browser/chat/bootstrap')));
+  assert.ok(fetchedUrls.some((url) => url.startsWith('http://127.0.0.1:8765/v1/coach/snapshot')));
   assert.equal(
     fetchedUrls.some((url) => url.startsWith('http://127.0.0.1:34880/')),
     false,
@@ -808,7 +808,7 @@ test('unpacked extension auto-reloads on staged update, defers while Side Panel 
     [AUTH_KEYS.workspaceId]: 'ws-auto',
   };
   const respondWithStaged = (stagedVersion, stagedHash) => (req) => {
-    if (req.url === 'http://127.0.0.1:8765/browser/status') {
+    if (req.url === 'http://127.0.0.1:8765/v1/browser-bridge/status') {
       return {
         status: 200,
         body: {

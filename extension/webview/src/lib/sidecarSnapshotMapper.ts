@@ -11,7 +11,7 @@ import type { BootstrapData } from "./types";
 export type { BrowserTabLiveSummary, RedactedWorkspaceProviderSummary };
 
 /**
- * Maps a real Sidecar `/browser/chat/bootstrap` (or SSE inline `snapshot`)
+ * Maps a real Sidecar `/v1/coach/snapshot?view=bootstrap` (or SSE inline `snapshot`)
  * response into the canonical `BootstrapData` consumed by `extension/webview`.
  */
 export function mapSidecarSnapshotToBootstrapData(

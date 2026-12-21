@@ -51,12 +51,13 @@ BROWSE_SAFE_POST_PATHS = frozenset(
     {
         "/provider/test",
         "/provider/models",
+        "/v1/providers/action",
         "/v1/library/search",
         "/v1/library/export/render",
         "/v1/library/organization/cancel",
-        "/browser/chat/resource/search",
-        "/browser/chat/export/render",
-        "/browser/chat/skills/generate-draft",
+        "/v1/learning/user/action",
+        "/v1/learning/memory/action",
+        "/v1/coach/stream/control",
         # Owner-global user identity, profile, memory, SOUL, and global custom skills.
         "/user/profile",
         "/user/skills",
@@ -64,28 +65,17 @@ BROWSE_SAFE_POST_PATHS = frozenset(
         "/user/soul",
         "/user/identity-files",
         "/user/capability",
-        "/browser/chat/user/profile",
-        "/browser/chat/user/skills",
-        "/browser/chat/user/memory",
-        "/browser/chat/user/soul",
-        "/browser/chat/user/identity-files",
-        "/browser/chat/user/capability",
         "/memory/global",
         "/memory/settings",
-        "/browser/chat/memory/settings",
         # Ephemeral chat/stream controls that never write project plans, cards, or <ProjectRoot>.
         "/stream/cancel",
-        "/browser/chat/cancel",
         "/session/steer",
-        "/browser/chat/steer",
     }
 )
 
 BROWSE_SAFE_PREFIXES = (
     "/user/memory/",
     "/user/skills/",
-    "/browser/chat/user/memory/",
-    "/browser/chat/user/skills/",
 )
 
 BROWSE_SESSION_CONTROL_PATHS = frozenset(
@@ -93,8 +83,7 @@ BROWSE_SESSION_CONTROL_PATHS = frozenset(
         "/session/start",
         "/session/activate",
         "/v1/coach/sessions/fork",
-        "/browser/chat/session/new",
-        "/browser/chat/session/fork",
+        "/v1/coach/sessions/action",
     }
 )
 
@@ -104,8 +93,8 @@ BROWSE_CHAT_MESSAGE_PATHS = frozenset(
         "/session/message/stream",
         "/turn",
         "/turn/stream",
-        "/browser/chat/message",
-        "/browser/chat/message/stream",
+        "/v1/coach/messages",
+        "/v1/coach/messages/stream",
     }
 )
 
@@ -292,6 +281,8 @@ def _authoritative_server_admission_mode(
 ) -> str | None:
     if normalized_path.startswith("/workspace/discovery") or normalized_path == "/workspace/classify":
         return None
+    if normalized_path == "/v1/workspace/action" and isinstance(payload, Mapping) and str(payload.get("op") or "").strip() in {"classify", "discovery_decision"}:
+        return None
     app_state = getattr(getattr(request, "app", None), "state", None)
     runtime = getattr(app_state, "runtime", None) if app_state is not None else None
     getter = getattr(runtime, "get_workspace_admission_mode", None) if runtime is not None else None
@@ -354,6 +345,10 @@ def request_would_persist_browse_state(
     if normalized_method in {"GET", "HEAD", "OPTIONS"}:
         return normalized_path in BROWSE_BLOCKED_READ_PATHS
     if normalized_method in {"POST", "PUT", "PATCH", "DELETE"}:
+        if normalized_path == "/v1/learning/memory/action" and isinstance(payload, Mapping):
+            op = str(payload.get("op") or "").strip()
+            if op and op not in {"settings", "global_create", "global_update"}:
+                return True
         if _is_browse_safe_path(normalized_path):
             return False
         if normalized_method == "POST" and normalized_path in BROWSE_CHAT_TURN_PATHS:
@@ -386,6 +381,8 @@ async def browse_only_rejection(request: Request) -> Response | None:
         valid_json, parsed_payload = await _parse_request_json_mapping(request)
         if valid_json:
             payload = parsed_payload
+    if request.method.upper() in {"GET", "HEAD"} and normalized_path == "/v1/learning/state" and request.query_params.get("kind") == "active_card":
+        return JSONResponse(status_code=409, content={"detail": "Browse-only admission does not allow persistent Trainer operations.", "code": BROWSE_ONLY_BLOCK_CODE, "admission_mode": admission_mode})
     if not request_would_persist_browse_state(request.method, normalized_path, payload):
         return None
     return JSONResponse(

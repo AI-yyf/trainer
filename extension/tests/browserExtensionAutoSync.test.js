@@ -360,7 +360,7 @@ test('cold-start MV3 SW uses chrome.storage.session loaded marker to detect same
     manifestVersion: '1.6.7',
     getDiskBundleMarker: () => ({ version: '1.6.7', contentHash: diskHash }),
     respond: (req) => {
-      if (req.url.endsWith('/browser/status')) {
+      if (req.url.endsWith('/v1/browser-bridge/status')) {
         return {
           status: 200,
           body: {
@@ -388,7 +388,7 @@ test('cold-start MV3 SW uses chrome.storage.session loaded marker to detect same
     manifestVersion: '1.6.7',
     getDiskBundleMarker: () => ({ version: '1.6.7', contentHash: 'hash-new' }),
     respond: (req) => {
-      if (req.url.endsWith('/browser/status')) {
+      if (req.url.endsWith('/v1/browser-bridge/status')) {
         return {
           status: 200,
           body: {
@@ -425,7 +425,7 @@ test('real-time SSE push defers while Side Panel is visible or busy and reloads 
     manifestVersion: '1.6.7',
     getDiskBundleMarker: () => ({ version: '1.6.7', contentHash: 'hash-old' }),
     respond: (req) => {
-      if (req.url.endsWith('/browser/chat/events/stream')) return { bodyStream: sse.body };
+      if (req.url.endsWith('/v1/browser-bridge/events/stream?channel=chat')) return { bodyStream: sse.body };
       return undefined;
     },
   });
@@ -470,8 +470,8 @@ test('pairWithCode persists credential and bindingSecret BEFORE auto-reload can 
     getDiskBundleMarker: () => ({ version: '1.6.7', contentHash: 'hash-old' }),
     onReload: ({ storage }) => { authAtReload = storage; },
     respond: (req) => {
-      if (req.url === 'http://127.0.0.1:8765/health') return { status: 200, body: { ok: true } };
-      if (req.url === 'http://127.0.0.1:8765/browser/pair') {
+      if (req.url === 'http://127.0.0.1:8765/v1/coach/health') return { status: 200, body: { ok: true } };
+      if (req.url === 'http://127.0.0.1:8765/v1/browser-bridge/pair') {
         return {
           status: 200,
           body: {
@@ -510,7 +510,7 @@ test('pairWithCode persists credential and bindingSecret BEFORE auto-reload can 
     storage: draftStorage,
     session: {},
     respond: (req) => {
-      if (req.url.endsWith('/browser/coach-draft')) return { status: 401, body: { detail: 'revoked' } };
+      if (req.url.endsWith('/v1/browser-bridge/action')) return { status: 401, body: { detail: 'revoked' } };
       return undefined;
     },
   });
@@ -557,7 +557,7 @@ test('store installs never auto-reload; brief tab-switch never kills an open Sid
     session: {},
     manifestVersion: '1.6.7',
     getDiskBundleMarker: () => ({ version: '1.6.7', contentHash: 'hash-old' }),
-    respond: (req) => (req.url.endsWith('/browser/chat/events/stream') ? { bodyStream: storeSse.body } : undefined),
+    respond: (req) => (req.url.endsWith('/v1/browser-bridge/events/stream?channel=chat') ? { bodyStream: storeSse.body } : undefined),
   });
   await storeWorker.settle(80);
   assert.equal(storeWorker.reloadCalls.length, 0, 'store installs must never call chrome.runtime.reload()');
@@ -667,7 +667,7 @@ test('windows.onFocusChanged triggers throttled update check and ignores WINDOW_
     manifestVersion: '1.6.7',
     getDiskBundleMarker: () => ({ version: '1.6.7', contentHash: 'hash-old' }),
     respond: (req) => {
-      if (req.url.endsWith('/browser/status')) {
+      if (req.url.endsWith('/v1/browser-bridge/status')) {
         statusCalls += 1;
         return {
           status: 200,
@@ -686,12 +686,12 @@ test('windows.onFocusChanged triggers throttled update check and ignores WINDOW_
   await worker.settle();
   worker.triggerFocus(-1);
   await worker.settle();
-  assert.equal(statusCalls, 0, 'WINDOW_ID_NONE must not poll /browser/status');
+  assert.equal(statusCalls, 0, 'WINDOW_ID_NONE must not poll /v1/browser-bridge/status');
 
   worker.triggerFocus(42);
   worker.triggerFocus(43);
   await worker.settle();
-  assert.equal(statusCalls, 1, 'rapid focus changes must be throttled to a single /browser/status check');
+  assert.equal(statusCalls, 1, 'rapid focus changes must be throttled to a single /v1/browser-bridge/status check');
 });
 
 test('content-selection skips empty-selection SW wakeups and detaches listeners on context invalidation', () => {

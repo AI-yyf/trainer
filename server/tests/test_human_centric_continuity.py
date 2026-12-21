@@ -330,18 +330,19 @@ def test_host_user_and_browser_chat_parity_across_zero_ws_browse_and_ignored_adm
             )
             assert plan_blocked.status_code == 409, plan_blocked.text
 
-            browser_profile = client.put(
-                "/browser/chat/user/profile",
+            browser_profile = client.post(
+                "/v1/learning/user/action",
                 headers={**browser_headers, **adm_headers},
-                json={"learnerInstructions": f"Updated in sidepanel under {mode}"},
+                json={"op": "profile_put", "learnerInstructions": f"Updated in sidepanel under {mode}"},
             )
             assert browser_profile.status_code == 200, browser_profile.text
 
         # 4. Chrome Side Panel memory CRUD + confirm + delete reflects in Host GET /user/memory.
         created = client.post(
-            "/browser/chat/user/memory",
+            "/v1/learning/user/action",
             headers=browser_headers,
             json={
+                "op": "memory_create",
                 "kind": "teaching_insight",
                 "title": "Sidepanel contrast note",
                 "content": "Learns invariance faster when shown a broken baseline first.",
@@ -351,9 +352,9 @@ def test_host_user_and_browser_chat_parity_across_zero_ws_browse_and_ignored_adm
         mem_id = created.json()["item"]["id"]
 
         confirmed = client.post(
-            f"/browser/chat/user/memory/{mem_id}/confirm",
+            "/v1/learning/user/action",
             headers=browser_headers,
-            json={"confidence": 0.96, "evidenceSummary": "Observed across sidepanel session"},
+            json={"op": "memory_confirm", "memory_id": mem_id, "confidence": 0.96, "evidenceSummary": "Observed across sidepanel session"},
         )
         assert confirmed.status_code == 200, confirmed.text
         assert confirmed.json()["item"]["confidence"] >= 0.95
@@ -362,16 +363,16 @@ def test_host_user_and_browser_chat_parity_across_zero_ws_browse_and_ignored_adm
         assert host_search.status_code == 200, host_search.text
         assert any(item["id"] == mem_id for item in host_search.json()["items"])
 
-        deleted = client.delete(
-            f"/browser/chat/user/memory/{mem_id}",
+        deleted = client.post(
+            "/v1/learning/user/action",
             headers=browser_headers,
-            params={"reason": "retired during test"},
+            json={"op": "memory_delete", "memory_id": mem_id, "reason": "retired during test"},
         )
         assert deleted.status_code == 200, deleted.text
         after_delete = client.get("/user/memory", params={"q": "broken baseline first"})
         assert after_delete.json()["items"] == []
 
-        browser_files = client.get("/browser/chat/user/identity-files", headers=browser_headers)
+        browser_files = client.get("/v1/learning/user?section=identity_files", headers=browser_headers)
         assert browser_files.status_code == 200, browser_files.text
         assert "Sidepanel contrast note" not in browser_files.json()["teaching"]["content"]
 

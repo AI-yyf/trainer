@@ -12,12 +12,17 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.api.routes.browser_chat import _TRAINING_ATTEMPT_OPS, _TRAINING_CARD_OPS
 from app.core.models import (
     CardGenerationContext,
     TrainingCardCandidateSnapshot,
 )
 from app.core.subject_taxonomy import classify_learning_subject
+from app.features.browser_bridge.v1_bearer_tables import (
+    ATTEMPT_ACTION_FIELDS as _TRAINING_ATTEMPT_OPS,
+)
+from app.features.browser_bridge.v1_bearer_tables import (
+    CARD_ACTION_FIELDS as _TRAINING_CARD_OPS,
+)
 from app.features.learning.pedagogy.controls_card import _resize_hint_ladder
 from app.features.learning.training.card_generator import CardGenerationService
 from app.features.learning.training.card_generator_parse_llm_json import (
@@ -204,8 +209,9 @@ def test_seatbelt_regrants_verifier_cache_after_isolated_deny() -> None:
 
 
 def test_browser_chat_training_ops_include_full_parity() -> None:
-    assert _TRAINING_CARD_OPS["return"][0] == "/training/return"
-    for op in ("transition", "reflect", "review_queue", "importance", "priority", "merge"):
+    assert "return" in _TRAINING_CARD_OPS
+    assert "handoff_id" in _TRAINING_CARD_OPS["return"]
+    for op in ("transition", "reflect", "importance", "priority", "merge"):
         assert op in _TRAINING_CARD_OPS
     for op in ("recover", "close"):
         assert op in _TRAINING_ATTEMPT_OPS

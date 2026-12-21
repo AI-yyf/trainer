@@ -1,10 +1,4 @@
-"""The browser lane forwards this app's own instance token.
-
-Two sidecars can live in one process (tests, tooling) while the environment
-holds only one ``TRAINER_SIDECAR_TOKEN``. A lane reading the environment would
-forward the last value written there, and the other app's guard would refuse
-every proxied request. The token is taken from the app the request is on.
-"""
+"""Verify `/v1/` never forges `x-trainer-token` and enforces Bearer boundaries."""
 
 from __future__ import annotations
 
@@ -14,11 +8,9 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from starlette.requests import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.api.routes.browser_chat import _sidecar_token
 from tests.client_fixtures import build_client
 
 
@@ -28,48 +20,31 @@ def _app(client: TestClient) -> FastAPI:
     return application
 
 
-def _forwarded_for(app: FastAPI) -> str:
-    """The token the browser lane forwards for a request that arrives on `app`."""
-    return _sidecar_token(
-        Request(
-            {
-                "type": "http",
-                "method": "GET",
-                "path": "/browser/chat/bootstrap",
-                "query_string": b"",
-                "headers": [],
-                "app": app,
-            }
-        )
-    )
-
-
-def test_the_lane_forwards_the_token_of_the_app_it_is_on(tmp_path: Path, monkeypatch) -> None:
+def test_paired_apps_keep_independent_tokens_and_never_forge_host_token(
+    tmp_path: Path, monkeypatch
+) -> None:
     monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "token-of-a")
     with build_client(tmp_path / "a", configure_provider=False) as client_a:
         monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "token-of-b")
         with build_client(tmp_path / "b", configure_provider=False) as client_b:
-            # The environment now says "b"; app A was created with its own token.
             app_a = _app(client_a)
             app_b = _app(client_b)
             assert getattr(app_a.state, "instance_token", "") == "token-of-a"
             assert getattr(app_b.state, "instance_token", "") == "token-of-b"
 
-            assert _forwarded_for(app_a) == "token-of-a"
-            assert _forwarded_for(app_b) == "token-of-b"
+            # Without X-Trainer-Token, auto_pair and auto_pair_candidates must stay refused (403).
+            for op in ("auto_pair", "auto_pair_candidates"):
+                refused = client_a.post(
+                    "/v1/browser-bridge/pair",
+                    json={"op": op},
+                    headers={"Origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop"},
+                )
+                assert refused.status_code == 403, (op, refused.status_code, refused.text)
 
 
-def test_without_an_app_token_the_environment_is_still_read(monkeypatch) -> None:
-    monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "env-only")
-    bare = Request(
-        {"type": "http", "method": "GET", "path": "/", "query_string": b"", "headers": [], "app": FastAPI()}
-    )
-    assert _sidecar_token(bare) == "env-only"
-
-
-def test_a_paired_request_is_forwarded_with_the_app_token_across_two_apps(tmp_path: Path) -> None:
-    """End to end: app A's lane proxies into app A's core routes, which accept
-    A's token — not B's, however the environment reads."""
+def test_paired_v1_bootstrap_works_across_env_change_and_evaluate_stays_non_code(
+    tmp_path: Path,
+) -> None:
     with build_client(tmp_path / "a", configure_provider=False) as client_a:
         host = {"x-trainer-token": str(getattr(_app(client_a).state, "instance_token", ""))}
         previous = os.environ.get("TRAINER_SIDECAR_TOKEN")
@@ -83,8 +58,9 @@ def test_a_paired_request_is_forwarded_with_the_app_token_across_two_apps(tmp_pa
             assert started.status_code == 200, started.text
             session_id = str(started.json()["session_id"])
             registered = client_a.post(
-                "/browser/pair-code",
+                "/v1/browser-bridge/action",
                 json={
+                    "op": "pair_code",
                     "code": "135790",
                     "expires_in": 600,
                     "session_id": session_id,
@@ -93,15 +69,43 @@ def test_a_paired_request_is_forwarded_with_the_app_token_across_two_apps(tmp_pa
                 headers=host,
             )
             assert registered.status_code == 200, registered.text
-            paired = client_a.post("/browser/pair", json={"code": "135790"})
+            paired = client_a.post("/v1/browser-bridge/pair", json={"op": "pair", "code": "135790"})
+            assert paired.status_code == 200, paired.text
             auth = {"Authorization": f"Bearer {paired.json()['credential']}"}
 
-            # The lane proxies in-process to the guarded core route.
-            bootstrapped = client_a.get("/browser/chat/bootstrap", headers=auth)
+            bootstrapped = client_a.get("/v1/coach/snapshot?view=bootstrap", headers=auth)
+            assert bootstrapped.status_code == 200, bootstrapped.text
+            assert bootstrapped.json()["memory"]["workspace"]["workspace_id"] == "ws-scope"
+
+            # Non-code snippet evaluation is permitted on Bearer lane.
+            allowed_eval = client_a.post(
+                "/v1/verify/evaluate",
+                json={
+                    "target": "snippet",
+                    "non_code_submission": True,
+                    "language_id": "markdown",
+                    "content": "Theorem proof sketch with clear base case.",
+                },
+                headers=auth,
+            )
+            assert allowed_eval.status_code == 200, allowed_eval.text
+
+            # Arbitrary file or code evaluation stays strictly refused on Bearer lane.
+            denied_file = client_a.post(
+                "/v1/verify/evaluate",
+                json={"target": "current_file", "non_code_submission": True, "language_id": "markdown", "content": "x"},
+                headers=auth,
+            )
+            assert denied_file.status_code == 403, denied_file.text
+
+            denied_py = client_a.post(
+                "/v1/verify/evaluate",
+                json={"target": "snippet", "non_code_submission": True, "language_id": "python", "content": "print(1)"},
+                headers=auth,
+            )
+            assert denied_py.status_code == 403, denied_py.text
         finally:
             if previous is None:
                 os.environ.pop("TRAINER_SIDECAR_TOKEN", None)
             else:
                 os.environ["TRAINER_SIDECAR_TOKEN"] = previous
-    assert bootstrapped.status_code == 200, bootstrapped.text
-    assert bootstrapped.json()["memory"]["workspace"]["workspace_id"] == "ws-scope"

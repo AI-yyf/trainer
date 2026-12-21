@@ -119,7 +119,7 @@ async function waitForHealth(baseUrl, deadlineMs = 30000) {
   const deadline = Date.now() + deadlineMs;
   while (Date.now() < deadline) {
     try {
-      const response = await hostFetch(`${baseUrl}/health`);
+      const response = await hostFetch(`${baseUrl}/v1/coach/health`);
       if (response.ok) return await response.json();
     } catch {
       // keep polling
@@ -153,7 +153,7 @@ function sha256File(filePath) {
 }
 
 async function browserStatus(baseUrl, credential) {
-  const response = await fetch(`${baseUrl}/browser/status`, {
+  const response = await fetch(`${baseUrl}/v1/browser-bridge/status`, {
     headers: { authorization: `Bearer ${credential}` },
   });
   return { status: response.status, body: await response.json().catch(() => null) };
@@ -228,10 +228,10 @@ async function main() {
     // Isolate this run from any other Trainer window on the machine: the
     // extension ranks auto-pair by host focus, so make this sidecar the most
     // recently focused one before the popup starts discovering.
-    const focusResponse = await hostFetch(`${baseUrl}/browser/host-focus`, {
+    const focusResponse = await hostFetch(`${baseUrl}/v1/browser-bridge/action`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ workspace_id: session.contextId }),
+      body: JSON.stringify({ op: "host_focus", workspace_id: session.contextId }),
     });
     assert(focusResponse.ok, `Host focus failed: HTTP ${focusResponse.status}`);
     ok("host-focus", session.contextId);
@@ -370,12 +370,13 @@ async function main() {
     // is refused for an origin this sidecar has not trusted yet, so it shows
     // the code form; register a code on the host boundary and type it in.
     const pairCode = String(crypto.randomInt(100000, 1000000));
-    const registeredCode = await hostFetch(`${baseUrl}/browser/pair-code`, {
+    const registeredCode = await hostFetch(`${baseUrl}/v1/browser-bridge/action`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
       },
       body: JSON.stringify({
+        op: "pair_code",
         code: pairCode,
         workspace_id: session.contextId,
         workspace_name: WORKSPACE_NAME,
@@ -451,11 +452,11 @@ async function main() {
     // probe the draft scope across a new conversation.
     const sessionNewRequests = [];
     panel.on("request", (request) => {
-      if (request.url().includes("/browser/chat/session/new")) sessionNewRequests.push(request.url());
+      if (request.url().includes("/v1/coach/sessions/action")) sessionNewRequests.push(request.url());
     });
     const panelBootstrap = panel
       .waitForResponse(
-        (response) => response.url().includes("/browser/chat/bootstrap") && response.status() === 200,
+        (response) => response.url().includes("/v1/coach/snapshot") && response.url().includes("view=bootstrap") && response.status() === 200,
         { timeout: 30000 },
       )
       .catch(() => null);
@@ -604,10 +605,10 @@ async function main() {
     ok("library-status", `count=${status.body.library_count}`);
 
     const refreshHostFocus = () =>
-      hostFetch(`${baseUrl}/browser/host-focus`, {
+      hostFetch(`${baseUrl}/v1/browser-bridge/action`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ workspace_id: session.contextId }),
+        body: JSON.stringify({ op: "host_focus", workspace_id: session.contextId }),
       }).catch(() => undefined);
     const sendCapture = async (payload) => {
       // Every capture re-checks the focused Trainer window. Keep this run's
@@ -764,13 +765,14 @@ async function main() {
     );
     ok("download-404-not-retried");
 
-    const traversal = await fetch(`${baseUrl}/resources/capture`, {
+    const traversal = await fetch(`${baseUrl}/v1/library/resources/action`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${credential}`,
         "content-type": "application/json",
       },
       body: JSON.stringify({
+        op: "capture",
         url: `${PDF_URL}?trav=1`,
         kind: "pdf",
         title: "Traversal",

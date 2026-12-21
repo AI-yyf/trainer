@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from app.api.routes.browser_chat import _browser_payload
+from app.features.browser_bridge import v1_bearer_sanitize
 from app.llm.agent_loop import AgentProvider, CoachAgentLoop
 from app.llm.provider.text import (
     ReasoningBlockFilter,
@@ -162,7 +162,7 @@ def test_agent_loop_reasoning_budget_survives_deep_multistep_turn() -> None:
 
 def test_browser_payload_clips_long_page_context_instead_of_413() -> None:
     long_page = "A" * 45_000
-    payload = _browser_payload(
+    payload = v1_bearer_sanitize.build_allowlisted_payload(
         "ws-browser",
         {
             "message": "总结这一页的核心内容",

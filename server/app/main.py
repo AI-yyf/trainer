@@ -351,48 +351,16 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
     # TR-077: per-instance token gate; browser lane routes enforce Bearer/pair auth themselves.
     instance_token = os.getenv("TRAINER_SIDECAR_TOKEN", "").strip()
     app.state.instance_token = instance_token
-    browser_lane_paths = frozenset(
-        {
-            "/browser/status",
-            "/browser/auto-pair",
-            "/browser/auto-pair/candidates",
-            "/browser/coach-draft",
-        }
-    )
+    from .api.v1_internal_dispatch import is_browser_lane_request, mount_transitional_routers
+    from .features.browser_bridge.v1_bearer_policy import V1BearerPolicyMiddleware
+    from .features.v1_router import build_v1_router
 
-    def browser_lane_request(request: Request) -> bool:
-        path = request.url.path.rstrip("/") or "/"
-        # The full browser chat client authenticates with the same paired
-        # Bearer credential; the router enforces that credential itself.
-        if path.startswith("/browser/chat/") and request.headers.get("authorization"):
-            return str(request.headers.get("authorization") or "").strip().lower().startswith("bearer ")
-        if path == "/browser/pair":
-            # T-0045: the exemption is method-scoped. The browser's code
-            # exchange (POST) and a Bearer-authenticated self-revoke (DELETE)
-            # ride the lane; the bearer-less host revoke requires the
-            # instance token — otherwise any local process could revoke the
-            # user's pairing.
-            method = request.method.upper()
-            if method == "POST":
-                return True
-            if method == "DELETE":
-                authorization = str(request.headers.get("authorization") or "").strip().lower()
-                return authorization.startswith("bearer ")
-            return False
-        if path in browser_lane_paths:
-            return True
-        if path == "/resources/capture":
-            authorization = str(request.headers.get("authorization") or "").strip().lower()
-            return authorization.startswith("bearer ")
-        return False
-
-    # Starlette wraps add_middleware LIFO, so register inner -> outer:
-    # _LocalHostHeaderMiddleware -> CORSMiddleware -> _InstanceTokenMiddleware -> _BrowseOnlyAdmissionMiddleware -> app.
     app.add_middleware(_BrowseOnlyAdmissionMiddleware)
+    app.add_middleware(V1BearerPolicyMiddleware)
     app.add_middleware(
         _InstanceTokenMiddleware,
         instance_token=instance_token,
-        browser_lane_request=browser_lane_request,
+        browser_lane_request=is_browser_lane_request,
     )
     app.add_middleware(
         CORSMiddleware,
@@ -412,13 +380,20 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         expose_headers=["X-PDF-Page-Width", "X-PDF-Page-Height", "Content-Disposition"],
     )
     app.add_middleware(_LocalHostHeaderMiddleware)
-    from .features.v1_router import build_v1_router
-
-    app.include_router(build_router(runtime))
+    mount_transitional_routers(
+        app,
+        runtime,
+        settings,
+        instance_token=instance_token,
+        version=SIDECAR_VERSION,
+        legacy_routers=(
+            build_router(runtime),
+            build_training_handoff_router(runtime),
+            build_training_attempts_router(runtime),
+            build_skills_router(runtime),
+        ),
+    )
     app.include_router(build_v1_router(runtime))
-    app.include_router(build_training_handoff_router(runtime))
-    app.include_router(build_training_attempts_router(runtime))
-    app.include_router(build_skills_router(runtime))
     app.state.runtime = runtime
     app.state.settings = settings
     return app

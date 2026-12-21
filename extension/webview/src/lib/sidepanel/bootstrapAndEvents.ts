@@ -167,14 +167,14 @@ export function createBootstrapController(
 
     try {
       const response = optionsOverride?.createNewSession
-        ? await authClient.fetchSidecarRaw(auth, "/browser/chat/session/new", {
+        ? await authClient.fetchSidecarRaw(auth, "/v1/coach/sessions/action", {
             method: "POST",
-            body: {},
+            body: { op: "new" },
             cache: "no-store",
           })
         : await authClient.fetchSidecarRaw(
             auth,
-            `/browser/chat/bootstrap${targetSession ? `?${new URLSearchParams({ session_id: targetSession }).toString()}` : ""}`,
+            `/v1/coach/snapshot?view=bootstrap${targetSession ? `&${new URLSearchParams({ session_id: targetSession }).toString()}` : ""}`,
             { cache: "no-store" },
           );
 

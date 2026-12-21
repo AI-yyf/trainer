@@ -99,17 +99,19 @@ def test_browser_chat_local_usage_and_skill_draft_parity(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "test-b4-host-token")
     workspace_id = "ws-batch4-parity"
     with _build_client(tmp_path) as client:
         # Both routes enforce bearer auth.
-        assert client.get("/browser/chat/insights/local-usage").status_code == 401
-        assert client.post("/browser/chat/skills/generate-draft", json={"description": "help"}).status_code == 401
+        assert client.get("/v1/learning/state?kind=insights_local_usage").status_code == 401
+        assert client.post("/v1/providers/action", json={"op": "skill_draft", "description": "help"}).status_code == 401
+        client.headers["x-trainer-token"] = "test-b4-host-token"
 
         credential = _pair_browser(client, workspace_id)
         headers = {"Authorization": f"Bearer {credential}"}
 
         # Read-only local usage insights.
-        usage = client.get("/browser/chat/insights/local-usage?window_days=14", headers=headers)
+        usage = client.get("/v1/learning/state?kind=insights_local_usage&window_days=14", headers=headers)
         assert usage.status_code == 200, usage.text
         usage_body = usage.json()
         assert usage_body["window_days"] == 14
@@ -118,17 +120,17 @@ def test_browser_chat_local_usage_and_skill_draft_parity(
 
         # Validation on too-short description.
         bad_desc = client.post(
-            "/browser/chat/skills/generate-draft",
+            "/v1/providers/action",
             headers=headers,
-            json={"description": "x"},
+            json={"op": "skill_draft", "description": "x"},
         )
         assert bad_desc.status_code == 422
 
         # Unconfigured workspace provider returns 409 cleanly.
         no_provider = client.post(
-            "/browser/chat/skills/generate-draft",
+            "/v1/providers/action",
             headers=headers,
-            json={"description": "Guide me through debugging tests"},
+            json={"op": "skill_draft", "description": "Guide me through debugging tests"},
         )
         assert no_provider.status_code == 409
 
@@ -160,9 +162,9 @@ def test_browser_chat_local_usage_and_skill_draft_parity(
         monkeypatch.setattr(ProviderService, "chat_completion", _fake_chat)
 
         draft_res = client.post(
-            "/browser/chat/skills/generate-draft",
+            "/v1/providers/action",
             headers={**headers, "x-trainer-admission-mode": "browse"},
-            json={"description": "Walk through reproducing and isolating a bug", "response_language": "en-US"},
+            json={"op": "skill_draft", "description": "Walk through reproducing and isolating a bug", "response_language": "en-US"},
         )
         assert draft_res.status_code == 200, draft_res.text
         draft_body = draft_res.json()
@@ -177,27 +179,27 @@ def test_browser_chat_goal_start_and_complete_roundtrip(tmp_path: Path) -> None:
         headers = {"Authorization": f"Bearer {credential}"}
 
         started = client.post(
-            "/browser/chat/goal/action",
+            "/v1/learning/goal/action",
             headers=headers,
             json={"action": "start", "title": "Understand async cancellation"},
         )
         assert started.status_code == 200, started.text
         assert started.json()["goal"]["title"] == "Understand async cancellation"
 
-        boot_active = client.get("/browser/chat/bootstrap", headers=headers)
+        boot_active = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers)
         assert boot_active.status_code == 200, boot_active.text
         assert boot_active.json()["goal"]["title"] == "Understand async cancellation"
         assert boot_active.json()["goal"]["status"] == "active"
 
         completed = client.post(
-            "/browser/chat/goal/action",
+            "/v1/learning/goal/action",
             headers=headers,
             json={"action": "complete"},
         )
         assert completed.status_code == 200, completed.text
         assert completed.json()["goal"]["status"] == "completed"
 
-        boot_after = client.get("/browser/chat/bootstrap", headers=headers)
+        boot_after = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers)
         assert boot_after.status_code == 200, boot_after.text
         assert boot_after.json().get("goal") is None
 

@@ -84,7 +84,7 @@ def test_browser_lane_security_and_server_side_browse_admission(
         login_res = client.post(
             "/browser/chat/open-login-profile",
             json={"url": "https://example.com"},
-            headers={"Authorization": f"Bearer {bearer_a}"},
+            headers=host_headers,
         )
         assert login_res.status_code == 404
 
@@ -95,7 +95,7 @@ def test_browser_lane_security_and_server_side_browse_admission(
             headers=host_headers,
         )
         res_search = client.post(
-            "/browser/chat/resource/search",
+            "/v1/library/search",
             json={"query": "anything", "workspace_only": False, "project_scope": True},
             headers={"Authorization": f"Bearer {bearer_a}"},
         )
@@ -128,8 +128,8 @@ def test_browser_lane_security_and_server_side_browse_admission(
         assert decided.status_code == 200
 
         blocked = client.post(
-            "/browser/chat/resource/write",
-            json={"op": "delete", "resource_id": "res-1"},
+            "/v1/library/resources/delete",
+            json={"resource_id": "res-1"},
             headers={"Authorization": f"Bearer {bearer_a}"},
         )
         assert blocked.status_code == 409

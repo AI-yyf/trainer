@@ -95,10 +95,10 @@ def test_moved_core_and_training_vertical_slice_symbols() -> None:
     assert callable(training_card_is_live_for_verify)
 
 
-def test_build_v1_router_rejects_empty_sub_router_and_mounts_30_routes(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_build_v1_router_rejects_empty_sub_router_and_mounts_59_routes(monkeypatch: pytest.MonkeyPatch) -> None:
     router = build_v1_router(cast(Any, object()))
     http_routes = iter_router_http_routes(router)
-    assert len(http_routes) == 30
+    assert len(http_routes) == 59
 
     monkeypatch.setattr(
         "app.features.v1_router.build_verify_v1_router",

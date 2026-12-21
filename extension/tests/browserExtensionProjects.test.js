@@ -76,7 +76,7 @@ test('a locked project is never replaced by a window focused later', async () =>
     title: 'Guide'
   });
   assert.equal(captured.status, 'ok');
-  const sent = app.requests.find((request) => request.url.includes('/resources/capture'));
+  const sent = app.requests.find((request) => request.url.includes('/v1/library/resources/action'));
   assert.equal(sent.url.startsWith(portOf('alpha')), true);
 
   // Unlocking goes back to following the focused window.

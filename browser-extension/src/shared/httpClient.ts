@@ -149,7 +149,7 @@ export async function pairSidecar(baseUrl: string, code: string): Promise<PairRe
     baseUrl: base,
     path: API.pair,
     method: "POST",
-    body: { code: normalized },
+    body: { op: "pair", code: normalized },
     timeoutMs: PAIR_TIMEOUT_MS,
   });
   if (!result.ok) {
@@ -216,7 +216,7 @@ export async function sendCapture(
     path: API.capture,
     method: "POST",
     credential,
-    body: payload,
+    body: { op: "capture", ...payload },
     timeoutMs: REQUEST_TIMEOUT_MS,
   });
   if (!result.ok) {
@@ -253,7 +253,7 @@ export async function sendCoachDraft(
     path: API.coachDraft,
     method: "POST",
     credential,
-    body: payload,
+    body: { op: "coach_draft", ...payload },
     timeoutMs: STATUS_TIMEOUT_MS,
   });
   if (!result.ok) {

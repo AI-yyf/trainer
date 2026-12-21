@@ -64,7 +64,7 @@ async function createHarness({ pendingQuestion, fetch, storage = { ...AUTH }, on
       },
       fetchFn: async (url, init) => {
         fetchCalls.push({ url: String(url), init });
-        if (String(url).includes('/browser/chat/bootstrap')) return json(SNAPSHOT);
+        if (String(url).includes('/v1/coach/snapshot')) return json(SNAPSHOT);
         if (fetch) return fetch(String(url), init);
         return new Response('data: {"type":"complete"}\n\n', {
           status: 200,
@@ -115,7 +115,7 @@ test('a selection staged from the context menu becomes the pending question, sho
   harness.transport.postMessage({ type: 'session/sendStreamMessage', payload: { text: '这一段在讲什么？', stream: true } });
   await harness.waitFor((m) => m.type === 'stream/complete', 'stream completion');
 
-  const streamCall = harness.fetchCalls.find((call) => call.url.includes('/browser/chat/message/stream'));
+  const streamCall = harness.fetchCalls.find((call) => call.url.includes('/v1/coach/messages/stream'));
   const body = JSON.parse(streamCall.init.body);
   assert.equal(body.page_context.selection, 'list comprehensions');
   assert.equal(body.page_context.url, 'https://docs.example.org/guide');
@@ -135,7 +135,7 @@ test('without a staged selection the page is read only when the learner sends wi
   });
   await harness.waitFor((m) => m.type === 'stream/complete', 'first stream');
   assert.equal(
-    harness.fetchCalls.filter((call) => call.url.includes('/browser/chat/message/stream'))[0].init.body.includes('page_context'),
+    harness.fetchCalls.filter((call) => call.url.includes('/v1/coach/messages/stream'))[0].init.body.includes('page_context'),
     false,
   );
 
@@ -149,7 +149,7 @@ test('without a staged selection the page is read only when the learner sends wi
   }
   assert.equal(harness.messages.filter((m) => m.type === 'stream/complete').length, completions + 1);
   const second = JSON.parse(
-    harness.fetchCalls.filter((call) => call.url.includes('/browser/chat/message/stream'))[1].init.body,
+    harness.fetchCalls.filter((call) => call.url.includes('/v1/coach/messages/stream'))[1].init.body,
   );
   assert.equal(second.page_context.url, 'https://docs.example.org/guide');
 });
@@ -171,7 +171,7 @@ test('dismissing the reference drops the staged selection before the next messag
     payload: { text: '换个问题', stream: true, includeCurrentFile: false },
   });
   await harness.waitFor((m) => m.type === 'stream/complete', 'stream');
-  const body = JSON.parse(harness.fetchCalls.find((call) => call.url.includes('/browser/chat/message/stream')).init.body);
+  const body = JSON.parse(harness.fetchCalls.find((call) => call.url.includes('/v1/coach/messages/stream')).init.body);
   assert.equal('page_context' in body, false);
 });
 
@@ -267,7 +267,7 @@ test('a locked project is the only one the panel talks to; another pairing does 
   assert.equal(bootstrap.payload.connection.state, 'offline');
   assert.equal(bootstrap.payload.workspaceName, 'Other project');
   // Nothing was sent to the project the learner is not locked to.
-  assert.equal(harness.fetchCalls.some((call) => call.url.includes('/browser/chat/bootstrap')), false);
+  assert.equal(harness.fetchCalls.some((call) => call.url.includes('/v1/coach/snapshot')), false);
   const status = harness.messages.find((m) => m.type === 'ui/sidePanelProjects');
   assert.equal(status.payload.connection, 'offline');
   assert.equal(status.payload.pinnedWorkspaceId, 'ws-other');
@@ -353,7 +353,7 @@ test('the reference travels with the request, so a staged copy dropped first is 
   });
   await harness.waitFor((m) => m.type === 'stream/complete', 'stream');
 
-  const body = JSON.parse(harness.fetchCalls.find((call) => call.url.includes('/browser/chat/message/stream')).init.body);
+  const body = JSON.parse(harness.fetchCalls.find((call) => call.url.includes('/v1/coach/messages/stream')).init.body);
   assert.equal(body.page_context.selection, 'dropped too early');
   assert.equal(body.page_context.url, 'https://docs.example.org/guide');
 });
@@ -362,7 +362,7 @@ test('a side question in the side panel branches the conversation before it goes
   const forks = [];
   const harness = await createHarness({
     fetch: (url, init) => {
-      if (String(url).includes('/browser/chat/session/fork')) {
+      if (String(url).includes('/v1/coach/sessions/fork')) {
         forks.push(JSON.parse(init.body));
         return json({ session_id: 'session-branch' });
       }
@@ -387,7 +387,7 @@ test('a side question in the side panel branches the conversation before it goes
     { sessionId: 'session-branch', parentSessionId: 'session-reading', anchorMessageId: 'message-2' },
   );
   // The question went out on the branch.
-  const streams = harness.fetchCalls.filter((call) => call.url.includes('/browser/chat/message/stream'));
+  const streams = harness.fetchCalls.filter((call) => call.url.includes('/v1/coach/messages/stream'));
   const body = JSON.parse(streams.at(-1).init.body);
   assert.equal(body.session_id, 'session-branch');
   assert.equal(body.message, '那这里的默认值呢？');
@@ -395,7 +395,7 @@ test('a side question in the side panel branches the conversation before it goes
 
 test('a side question whose branch cannot open is not sent, and says why', async () => {
   const harness = await createHarness({
-    fetch: (url) => (String(url).includes('/browser/chat/session/fork')
+    fetch: (url) => (String(url).includes('/v1/coach/sessions/fork')
       ? new Response('{}', { status: 409 })
       : undefined),
   });
@@ -408,7 +408,7 @@ test('a side question whose branch cannot open is not sent, and says why', async
   const status = await harness.waitFor((m) => m.type === 'operation/status' && m.payload.tone === 'error', 'the refusal');
   assert.match(status.payload.message, /支线/);
   assert.equal(
-    harness.fetchCalls.some((call) => call.url.includes('/browser/chat/message/stream')),
+    harness.fetchCalls.some((call) => call.url.includes('/v1/coach/messages/stream')),
     false,
     'nothing leaves on a conversation that was not branched',
   );
@@ -435,7 +435,7 @@ test('an interjection the running reply cannot take is parked, not used to resta
   const frame = (payload) => new TextEncoder().encode(`data: ${JSON.stringify(payload)}\n\n`);
   const harness = await createHarness({
     fetch: (url, init) => {
-      if (String(url).includes('/browser/chat/message/stream')) {
+      if (String(url).includes('/v1/coach/messages/stream')) {
         return new Response(
           new ReadableStream({
             async start(controller) {
@@ -448,7 +448,7 @@ test('an interjection the running reply cannot take is parked, not used to resta
           { status: 200, headers: { 'content-type': 'text/event-stream' } },
         );
       }
-      if (String(url).includes('/browser/chat/steer')) {
+      if (String(url).includes('/v1/coach/stream/control')) {
         // No boundary left in this reply that would read the text.
         return json({ ok: false, queued: false, reason: 'turn_cannot_take_an_interjection' });
       }
@@ -456,7 +456,7 @@ test('an interjection the running reply cannot take is parked, not used to resta
     },
   });
   await harness.bootstrap();
-  const streamCalls = () => harness.fetchCalls.filter((call) => call.url.includes('/browser/chat/message/stream')).length;
+  const streamCalls = () => harness.fetchCalls.filter((call) => call.url.includes('/v1/coach/messages/stream')).length;
 
   harness.transport.postMessage({ type: 'session/sendStreamMessage', payload: { text: '讲讲这一段', stream: true } });
   await harness.waitFor((m) => m.type === 'stream/chunk', 'the reply in progress');
@@ -518,8 +518,8 @@ test('an interjection with no live reply behind it goes out as an ordinary messa
   harness.transport.postMessage({ type: 'session/steerStreamMessage', payload: { text: '这句不能丢' } });
 
   await harness.waitFor((m) => m.type === 'stream/complete', 'the ordinary send');
-  const call = harness.fetchCalls.find((entry) => entry.url.includes('/browser/chat/message/stream'));
+  const call = harness.fetchCalls.find((entry) => entry.url.includes('/v1/coach/messages/stream'));
   const body = JSON.parse(call.init.body);
   assert.equal(body.text ?? body.message, '这句不能丢');
-  assert.equal(harness.fetchCalls.some((entry) => entry.url.includes('/browser/chat/steer')), false);
+  assert.equal(harness.fetchCalls.some((entry) => entry.url.includes('/v1/coach/stream/control')), false);
 });

@@ -57,7 +57,7 @@ function extensionId(directory) {
 async function waitHealth(port, token) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/health`, {
+      const response = await fetch(`http://127.0.0.1:${port}/v1/coach/health`, {
         headers: { 'x-trainer-token': token },
       });
       if (response.ok) return;
@@ -123,9 +123,9 @@ async function main() {
       workspace_id: 'workspace-b',
       workspace_name: 'Workspace B',
     });
-    await post(portA, tokenA, '/browser/host-focus', { workspace_id: 'workspace-a' });
+    await post(portA, tokenA, '/v1/browser-bridge/action', { op: 'host_focus', workspace_id: 'workspace-a' });
     await sleep(60);
-    await post(portB, tokenB, '/browser/host-focus', { workspace_id: 'workspace-b' });
+    await post(portB, tokenB, '/v1/browser-bridge/action', { op: 'host_focus', workspace_id: 'workspace-b' });
 
     const extId = extensionId(extensionDir);
     const extOrigin = `chrome-extension://${extId}`;
@@ -135,13 +135,14 @@ async function main() {
       [portB, tokenB, 'workspace-b', 'Workspace B'],
     ]) {
       const code = String(crypto.randomInt(100000, 1000000));
-      await post(port, token, '/browser/pair-code', {
+      await post(port, token, '/v1/browser-bridge/action', {
+        op: 'pair_code',
         code,
         workspace_id: workspaceId,
         workspace_name: workspaceName,
         expires_in: 300,
       });
-      const pairRes = await fetch(`http://127.0.0.1:${port}/browser/pair`, {
+      const pairRes = await fetch(`http://127.0.0.1:${port}/v1/browser-bridge/pair`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', Origin: extOrigin },
         body: JSON.stringify({ code }),
@@ -210,7 +211,7 @@ async function main() {
 
     // A normal user capture must leave a dead stored sidecar and land in the
     // live focused window; no manual revoke/clear is involved.
-    await post(portA, tokenA, '/browser/host-focus', { workspace_id: 'workspace-a' });
+    await post(portA, tokenA, '/v1/browser-bridge/action', { op: 'host_focus', workspace_id: 'workspace-a' });
     sidecarB.kill('SIGKILL');
     await sleep(400);
     const capture = await page.evaluate(
@@ -334,13 +335,13 @@ async function main() {
     }
     console.log('[PASS] Side panel is the full chat client; page context reads only on explicit send');
     const pendingDrafts = async (port, token, workspaceId) => {
-      const response = await fetch(`http://127.0.0.1:${port}/browser/pending-drafts?workspace_id=${workspaceId}`, {
+      const response = await fetch(`http://127.0.0.1:${port}/v1/browser-bridge/state?kind=pending_drafts&workspace_id=${workspaceId}`, {
         headers: { 'x-trainer-token': token },
       });
       if (!response.ok) throw new Error(`Could not read pending drafts for ${workspaceId}.`);
       return (await response.json()).drafts;
     };
-    await post(portB, tokenB, '/browser/host-focus', { workspace_id: 'workspace-b' });
+    await post(portB, tokenB, '/v1/browser-bridge/action', { op: 'host_focus', workspace_id: 'workspace-b' });
     await send('trainer:auto-pair');
     await send('trainer:flush-queue');
     if ((await pendingDrafts(portB, tokenB, 'workspace-b')).length !== 0) {
@@ -348,7 +349,7 @@ async function main() {
     }
     sidecarA = await startSidecar(portA, dataA, tokenA);
     await post(portA, tokenA, '/session/start', { workspace_id: 'workspace-a', workspace_name: 'Workspace A' });
-    await post(portA, tokenA, '/browser/host-focus', { workspace_id: 'workspace-a' });
+    await post(portA, tokenA, '/v1/browser-bridge/action', { op: 'host_focus', workspace_id: 'workspace-a' });
     await send('trainer:auto-pair');
     await send('trainer:flush-queue');
     const delivered = await pendingDrafts(portA, tokenA, 'workspace-a');

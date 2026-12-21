@@ -16,6 +16,7 @@ from .browser_bridge import build_browser_bridge_v1_router
 from .coach.router import build_coach_v1_router
 from .learning.router import build_learning_v1_router
 from .library.router import build_library_v1_router
+from .providers.endpoints import build_providers_v1_router
 from .verify.router import build_verify_v1_router
 from .workspace.router import build_workspace_v1_router
 
@@ -50,6 +51,7 @@ def build_v1_router(runtime: TrainerRuntime) -> APIRouter:
         build_library_v1_router(runtime),
         build_verify_v1_router(runtime),
         build_workspace_v1_router(runtime),
+        build_providers_v1_router(runtime),
         build_browser_bridge_v1_router(runtime),
     ):
         sub_http_routes = iter_router_http_routes(sub_router)

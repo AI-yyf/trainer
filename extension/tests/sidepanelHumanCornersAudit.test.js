@@ -116,7 +116,7 @@ test("sidePanelCommandRoutes covers flashcard rating/object blanks, all card/rev
     { cardId: "fc-1", learnerAnswer: "BFS", rating: "good", fillBlankAnswers: { 0: "queue", 1: "O(V+E)" } },
     "s1", "r1", "zh-CN",
   );
-  assert.equal(flash.lanePath, "/training/cards");
+  assert.equal(flash.lanePath, "/v1/learning/training/cards");
   assert.equal(flash.body.op, "flashcard_answer");
   assert.equal(flash.body.rating, "good");
   assert.deepEqual(flash.body.fill_blank_answers, { 0: "queue", 1: "O(V+E)" });
@@ -128,7 +128,8 @@ test("sidePanelCommandRoutes covers flashcard rating/object blanks, all card/rev
   for (const cmd of [trainerCommands.trainingReviewQueueAction, trainerCommands.reviewQueueAction]) {
     assert.equal(isExtendedTrainingCommand(cmd, {}), true);
     const rq = buildExtendedTrainingLaneRequest(cmd, { concept: "closures", action: "start" }, "s1", "r3", "en-US");
-    assert.deepEqual({ op: rq.body.op, action: rq.body.action, concept: rq.body.concept }, { op: "review_queue", action: "accept", concept: "closures" });
+    assert.equal(rq.lanePath, "/v1/learning/reviews/action");
+    assert.deepEqual({ action: rq.body.action, concept: rq.body.concept }, { action: "accept", concept: "closures" });
   }
   assert.equal(buildExtendedTrainingLaneRequest(trainerCommands.trainingCardMarkImportant, { cardId: "c1", important: true }, "s1", "r4", "en-US").body.op, "importance");
   assert.equal(buildExtendedTrainingLaneRequest(trainerCommands.trainingCardSetPriority, { cardId: "c1", priority: 2 }, "s1", "r5", "en-US").body.priority, 2);
@@ -190,7 +191,7 @@ test("chromeSidePanelTransport clears staged selection on switch to chrome:// an
         },
         fetchFn: async (url) => {
           fetchedUrls.push(String(url));
-          if (String(url).includes("/telemetry/status")) return { ok: true, status: 200, json: async () => ({ opt_in: true }) };
+          if (String(url).includes("/v1/learning/state?kind=telemetry_status")) return { ok: true, status: 200, json: async () => ({ opt_in: true }) };
           return { ok: true, status: 200, json: async () => ({ session_id: "sess-1", conversation: [], workspace_provider: { configured: true } }) };
         },
       },
@@ -211,7 +212,7 @@ test("chromeSidePanelTransport clears staged selection on switch to chrome:// an
     emitted.length = 0;
     transport.postMessage({ type: "command/execute", payload: { commandId: trainerCommands.refreshTelemetryStatus } });
     await new Promise((r) => setTimeout(r, 20));
-    assert.ok(fetchedUrls.some((u) => u.includes("/browser/chat/telemetry/status")));
+    assert.ok(fetchedUrls.some((u) => u.includes("/v1/learning/state?kind=telemetry_status")));
     assert.equal(emitted.some((m) => m.type === "operation/status" && m.payload.tone === "error"), false);
     assert.ok(emitted.find((m) => m.type === "state/patch" && m.payload.telemetryOptIn === true));
     unsubscribe();

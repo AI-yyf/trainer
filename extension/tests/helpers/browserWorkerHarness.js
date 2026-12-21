@@ -160,10 +160,10 @@ function fakeTrainerWindows(focus, { needsPairCode = [] } = {}) {
     if (!workspaceId) {
       return undefined;
     }
-    if (url.pathname === '/health') {
+    if (url.pathname === '/v1/coach/health') {
       return { status: 200, body: { ok: true } };
     }
-    if (url.pathname === '/browser/auto-pair/candidates') {
+    if (url.pathname === '/v1/browser-bridge/pair' && request.body?.op === 'auto_pair_candidates') {
       return {
         status: 200,
         body: {
@@ -174,7 +174,7 @@ function fakeTrainerWindows(focus, { needsPairCode = [] } = {}) {
         },
       };
     }
-    if (url.pathname === '/browser/auto-pair') {
+    if (url.pathname === '/v1/browser-bridge/pair' && request.body?.op === 'auto_pair') {
       if (needsPairCode.includes(workspaceId)) {
         return { status: 403, body: { detail: { code: 'extension_not_paired' } } };
       }
@@ -183,7 +183,7 @@ function fakeTrainerWindows(focus, { needsPairCode = [] } = {}) {
         body: { credential: `cred-${workspaceId}`, workspace_id: workspaceId, workspace_name: `${workspaceId} project` }
       };
     }
-    if (url.pathname === '/resources/capture') {
+    if (url.pathname === '/v1/library/resources/action') {
       return { status: 200, body: { resource_id: `res-${workspaceId}`, deep_link: 'vscode://local.trainer-extension/library/x' } };
     }
     return { status: 404, body: {} };

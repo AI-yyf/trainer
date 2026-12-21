@@ -13,7 +13,6 @@ from fastapi import APIRouter
 from .domains.session_snapshot import current_snapshot
 from .domains.state import DomainState
 from .routes.browser import build_browser_router
-from .routes.browser_chat import build_browser_chat_router
 from .routes.core import CoreRouteDeps, build_core_router
 from .routes.learning import build_learning_router
 from .routes.learning_lifecycle import build_learning_lifecycle_router
@@ -49,7 +48,6 @@ def build_router(runtime: TrainerRuntime) -> APIRouter:
     router.include_router(build_learning_lifecycle_router(runtime, domain))
     router.include_router(resources_router)
     router.include_router(build_browser_router(runtime))
-    router.include_router(build_browser_chat_router(runtime))
     router.include_router(build_provider_router(runtime))
     router.include_router(build_sandbox_router(runtime))
     router.include_router(build_plan_router(runtime, domain))

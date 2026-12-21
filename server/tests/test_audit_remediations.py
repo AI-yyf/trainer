@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
-from app.api.routes.browser_chat import _apply_browser_coaching_fields
 from app.core.models import ResourceRecord as ApiResourceRecord
 from app.features.browser_bridge.service import BrowserBridgeService, BrowserPairingError
+from app.features.browser_bridge.v1_bearer_sanitize import apply_browser_message_fields
 from app.features.learning.training.specs import TaskSpec
 from app.features.library.resources import library_downloads
 from app.features.library.resources.pdf_export import markdown_to_export_html
@@ -115,25 +115,28 @@ def test_library_downloads_supports_gitee_and_gitlab_archives(monkeypatch: pytes
 
 
 def test_browser_chat_allows_balanced_safe_intents_and_rejects_oversized_images() -> None:
-    payload: dict[str, Any] = {}
-    _apply_browser_coaching_fields(
+    payload: dict[str, Any] = {"message": "plan this week"}
+    apply_browser_message_fields(
         payload,
         {
             "answer_mode": "balanced",
             "intent": "plan",
         },
+        runtime=None,
+        workspace_id="ws",
+        stream=False,
     )
     assert payload["answer_mode"] == "balanced"
     assert payload["intent"] == "plan"
 
-    review_payload: dict[str, Any] = {}
-    _apply_browser_coaching_fields(review_payload, {"intent": "review"})
+    review_payload: dict[str, Any] = {"message": "review this"}
+    apply_browser_message_fields(review_payload, {"intent": "review"}, runtime=None, workspace_id="ws", stream=False)
     assert "intent" not in review_payload
 
     oversized_b64 = base64.b64encode(b"x" * 180_001).decode("ascii")
     with pytest.raises(HTTPException) as exc_info:
-        _apply_browser_coaching_fields(
-            {},
+        apply_browser_message_fields(
+            {"message": "see image"},
             {
                 "attachments": [
                     {
@@ -143,7 +146,9 @@ def test_browser_chat_allows_balanced_safe_intents_and_rejects_oversized_images(
                     }
                 ]
             },
-            strict_attachments=True,
+            runtime=None,
+            workspace_id="ws",
+            stream=False,
         )
     assert exc_info.value.status_code == 413
 

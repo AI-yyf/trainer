@@ -131,9 +131,9 @@ def test_extension_staged_host_signal_enforces_token_and_pushes_realtime_sse(
 
             # Initial snapshot carries staged metadata.
             snap_resp = await client.get(
-                "/browser/chat/events/stream",
+                "/v1/browser-bridge/events/stream",
                 headers=browser_headers,
-                params={"once": "true"},
+                params={"channel": "chat", "once": "true"},
             )
             assert snap_resp.status_code == 200, snap_resp.text
             snap_frames = _parse_sse_frames(snap_resp.text)
@@ -157,9 +157,9 @@ def test_extension_staged_host_signal_enforces_token_and_pushes_realtime_sse(
             producer = asyncio.create_task(_trigger_host_update())
             async with client.stream(
                 "GET",
-                "/browser/chat/events/stream",
+                "/v1/browser-bridge/events/stream",
                 headers=browser_headers,
-                params={"max_events": 1, "staged_poll_seconds": 5.0},
+                params={"channel": "chat", "max_events": 1, "staged_poll_seconds": 5.0},
             ) as stream_resp:
                 assert stream_resp.status_code == 200
                 raw_sse = (await asyncio.wait_for(stream_resp.aread(), timeout=10.0)).decode("utf-8")
@@ -227,9 +227,9 @@ def test_chat_events_stream_detects_disk_change_without_host_push(
             producer = asyncio.create_task(_swap_disk_only())
             async with client.stream(
                 "GET",
-                "/browser/chat/events/stream",
+                "/v1/browser-bridge/events/stream",
                 headers=browser_headers,
-                params={"max_events": 1, "staged_poll_seconds": 0.05},
+                params={"channel": "chat", "max_events": 1, "staged_poll_seconds": 0.05},
             ) as stream_resp:
                 assert stream_resp.status_code == 200
                 raw_sse = (await asyncio.wait_for(stream_resp.aread(), timeout=10.0)).decode("utf-8")

@@ -82,7 +82,7 @@ export async function handleTrainingCommand(
   }
 
   try {
-    const response = await authClient.fetchSidecarRaw(auth, `/browser/chat${lane.lanePath}`, {
+    const response = await authClient.fetchSidecarRaw(auth, lane.lanePath, {
       method: "POST",
       body: lane.body,
     });

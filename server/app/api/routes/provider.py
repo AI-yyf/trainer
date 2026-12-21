@@ -87,12 +87,12 @@ def build_provider_router(runtime: TrainerRuntime) -> APIRouter:
             raise HTTPException(status_code=422, detail="Describe the skill in 2-2000 characters.")
         provider = provider_config_from_payload(payload)
         api_key = provider_api_key_from_payload(payload)
-        service = runtime.provider_service_for(provider, api_key)
-        if not service.has_usable_credential(provider, api_key):
+        ws = str(payload.get("workspace_id") or "").strip()
+        service = (runtime.workspace_provider_service(ws) if provider is None and ws else None) or runtime.provider_service_for(provider, api_key)
+        if not (service.has_usable_credential() if not provider and not api_key else service.has_usable_credential(provider, api_key)):
             raise HTTPException(status_code=409, detail="Save a provider connection first.")
-        language = str(payload.get("response_language") or "en-US")
         try:
-            return await generate_skill_draft(service, description.strip(), language)
+            return await generate_skill_draft(service, description.strip(), str(payload.get("response_language") or "en-US"))
         except Exception as exc:
             raise HTTPException(status_code=502, detail="Skill generation failed. Try again.") from exc
 

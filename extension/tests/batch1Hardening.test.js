@@ -98,13 +98,13 @@ test('BUG-06: premature SSE close without terminal frame emits stream/error when
         sendRuntimeMessage: async () => ({ ok: true }),
         fetchFn: async (url) => {
           const href = String(url);
-          if (href.includes('/browser/chat/bootstrap')) {
+          if (href.includes('/v1/coach/snapshot')) {
             return jsonResponse({
               session_id: 'sess-drop',
               messages: [{ id: 'u1', role: 'user', body: 'hi', timestamp: '2026-01-01T00:00:00Z' }],
             });
           }
-          if (href.includes('/browser/chat/message/stream')) {
+          if (href.includes('/v1/coach/messages/stream')) {
             return sseResponse(['data: {"type":"chunk","chunk":"partial reply..."}\n\n']);
           }
           return jsonResponse({});
@@ -147,7 +147,7 @@ test('BUG-06: premature SSE close without terminal frame emits stream/error when
         sendRuntimeMessage: async () => ({ ok: true }),
         fetchFn: async (url) => {
           const href = String(url);
-          if (href.includes('/browser/chat/bootstrap')) {
+          if (href.includes('/v1/coach/snapshot')) {
             bootstrapCalls += 1;
             const messages =
               bootstrapCalls === 1
@@ -163,7 +163,7 @@ test('BUG-06: premature SSE close without terminal frame emits stream/error when
                   ];
             return jsonResponse({ session_id: 'sess-recovered', messages });
           }
-          if (href.includes('/browser/chat/message/stream')) {
+          if (href.includes('/v1/coach/messages/stream')) {
             return sseResponse(['data: {"type":"chunk","chunk":"A monad is..."}\n\n']);
           }
           return jsonResponse({});
@@ -202,7 +202,7 @@ test('BUG-06: premature SSE close without terminal frame emits stream/error when
         sendRuntimeMessage: async () => ({ ok: true }),
         fetchFn: async (url) => {
           const href = String(url);
-          if (href.includes('/browser/chat/bootstrap')) {
+          if (href.includes('/v1/coach/snapshot')) {
             bootCount += 1;
             if (bootCount === 1) {
               return jsonResponse({
@@ -224,7 +224,7 @@ test('BUG-06: premature SSE close without terminal frame emits stream/error when
               ],
             });
           }
-          if (href.includes('/browser/chat/message/stream')) {
+          if (href.includes('/v1/coach/messages/stream')) {
             return sseResponse(['data: {"type":"chunk","chunk":"partial"}\n\n']);
           }
           return jsonResponse({});
@@ -261,7 +261,7 @@ test('BUG-06: premature SSE close without terminal frame emits stream/error when
         sendRuntimeMessage: async () => ({ ok: true }),
         fetchFn: async (url) => {
           const href = String(url);
-          if (href.includes('/browser/chat/bootstrap')) {
+          if (href.includes('/v1/coach/snapshot')) {
             return jsonResponse({
               session_id: 'sess-preboot',
               messages: [
@@ -271,7 +271,7 @@ test('BUG-06: premature SSE close without terminal frame emits stream/error when
               ],
             });
           }
-          if (href.includes('/browser/chat/message/stream')) {
+          if (href.includes('/v1/coach/messages/stream')) {
             return sseResponse(['data: {"type":"chunk","chunk":"partial"}\n\n']);
           }
           return jsonResponse({});
@@ -331,7 +331,7 @@ test('BUG-14: completion inline snapshot guarded across await readPassiveActiveT
         sendRuntimeMessage: async () => ({ ok: true }),
         fetchFn: async (url) => {
           const href = String(url);
-          if (href.includes('/browser/chat/bootstrap')) {
+          if (href.includes('/v1/coach/snapshot')) {
             const parsedUrl = new URL(href);
             const sid = parsedUrl.searchParams.get('session_id') || 'sess-1';
             return jsonResponse({
@@ -339,7 +339,7 @@ test('BUG-14: completion inline snapshot guarded across await readPassiveActiveT
               messages: [{ id: `m-${sid}`, role: 'assistant', body: `State for ${sid}`, timestamp: '2026-01-01T00:00:00Z' }],
             });
           }
-          if (href.includes('/browser/chat/message/stream')) {
+          if (href.includes('/v1/coach/messages/stream')) {
             holdTabRead = true;
             const completeFrame = JSON.stringify({
               type: 'complete',
@@ -429,13 +429,13 @@ test('BUG-14: completion inline snapshot guarded across await readPassiveActiveT
         },
         fetchFn: async (url) => {
           const href = String(url);
-          if (href.includes('/browser/chat/bootstrap')) {
+          if (href.includes('/v1/coach/snapshot')) {
             return jsonResponse({
               session_id: authStore['trainerCapture.workspaceId'] === 'ws-beta' ? 'sess-beta' : 'sess-alpha',
               messages: [],
             });
           }
-          if (href.includes('/browser/chat/message/stream')) {
+          if (href.includes('/v1/coach/messages/stream')) {
             holdTabRead = true;
             const completeFrame = JSON.stringify({
               type: 'complete',
@@ -513,10 +513,10 @@ test('BUG-14: completion inline snapshot guarded across await readPassiveActiveT
         sendRuntimeMessage: async () => ({ ok: true }),
         fetchFn: async (url) => {
           const href = String(url);
-          if (href.includes('/browser/chat/bootstrap')) {
+          if (href.includes('/v1/coach/snapshot')) {
             return jsonResponse({ session_id: 'sess-c', messages: [] });
           }
-          if (href.includes('/browser/chat/message/stream')) {
+          if (href.includes('/v1/coach/messages/stream')) {
             holdTabRead = true;
             const completeFrame = JSON.stringify({
               type: 'complete',
@@ -596,14 +596,14 @@ test('BUG-14: completion inline snapshot guarded across await readPassiveActiveT
         sendRuntimeMessage: async () => ({ ok: true }),
         fetchFn: async (url) => {
           const href = String(url);
-          if (href.includes('/browser/chat/bootstrap')) {
+          if (href.includes('/v1/coach/snapshot')) {
             const sid = new URL(href).searchParams.get('session_id') || 'sess-1';
             return jsonResponse({
               session_id: sid,
               messages: [{ id: `m-${sid}`, role: 'assistant', body: `State for ${sid}`, timestamp: '2026-01-01T00:00:00Z' }],
             });
           }
-          if (href.includes('/browser/chat/message/stream')) {
+          if (href.includes('/v1/coach/messages/stream')) {
             holdTabRead = true;
             const completeFrame = JSON.stringify({
               type: 'complete',

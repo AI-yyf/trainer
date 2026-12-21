@@ -81,10 +81,10 @@ test("a new conversation advances the sync generation, so the webview applies it
   );
   const { transport, events } = await createHarness({
     respond: (url) => {
-      if (url.includes("/browser/chat/session/new")) {
+      if (url.includes("/v1/coach/sessions/action")) {
         return jsonResponse(200, { session_id: "session-B", messages: [], contextId: "ws-sidepanel" });
       }
-      if (url.includes("/browser/chat/bootstrap")) {
+      if (url.includes("/v1/coach/snapshot")) {
         return jsonResponse(200, { session_id: "session-A", messages: [], contextId: "ws-sidepanel" });
       }
       return jsonResponse(200, {});
@@ -124,7 +124,7 @@ test("opening another conversation from the history moves the panel onto it", as
       if (url.includes("session_id=session-A")) {
         return jsonResponse(200, { session_id: "session-A", messages: [], contextId: "ws-sidepanel" });
       }
-      if (url.includes("/browser/chat/bootstrap")) {
+      if (url.includes("/v1/coach/snapshot")) {
         return jsonResponse(200, { session_id: "session-B", messages: [], contextId: "ws-sidepanel" });
       }
       return jsonResponse(200, {});

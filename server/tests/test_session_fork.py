@@ -1,6 +1,6 @@
 """A side question is asked on a branch of the conversation.
 
-``POST /session/fork`` (and ``/browser/chat/session/fork`` for the side panel)
+``POST /session/fork`` (and ``/v1/coach/sessions/fork`` for the side panel)
 creates a session of its own that carries the named conversation's history up
 to one message. The main line is never rewritten, the branch says which
 conversation and message it came from, and it is continued like any other
@@ -228,7 +228,7 @@ def test_the_side_panel_lane_branches_the_paired_workspaces_conversation(
         headers = {"Authorization": f"Bearer {paired.json()['credential']}"}
 
         response = client.post(
-            "/browser/chat/session/fork",
+            "/v1/coach/sessions/fork",
             json={"session_id": main, "anchor_message_id": ids[1]},
             headers=headers,
         )
@@ -239,7 +239,7 @@ def test_the_side_panel_lane_branches_the_paired_workspaces_conversation(
 
         # The lane carries no workspace of its own: the credential names it.
         foreign = client.post(
-            "/browser/chat/session/fork",
+            "/v1/coach/sessions/fork",
             json={"session_id": main, "anchor_message_id": ids[1], "workspace_id": "ws-other"},
             headers=headers,
         )
@@ -312,11 +312,11 @@ def test_the_side_panel_branch_carries_the_model_readiness_like_a_new_conversati
         headers = {"Authorization": f"Bearer {paired.json()['credential']}"}
 
         branched = client.post(
-            "/browser/chat/session/fork",
+            "/v1/coach/sessions/fork",
             json={"session_id": main, "anchor_message_id": ids[1]},
             headers=headers,
         ).json()
-        fresh = client.post("/browser/chat/session/new", headers=headers).json()
+        fresh = client.post("/v1/coach/sessions/action", headers=headers, json={"op": "new"}).json()
 
         assert "workspace_provider" in branched
         assert branched["workspace_provider"] == fresh["workspace_provider"]

@@ -11,7 +11,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.router_support import _resolve_agent_loop_enabled
-from app.api.routes.browser_chat import _redacted_workspace_provider
 from app.core.config import Settings
 from app.core.models import (
     ActiveCardSelectionResult,
@@ -23,6 +22,9 @@ from app.core.models import (
     TrainingCardCandidateSnapshot,
 )
 from app.features.learning.memory.models import MasteryRecord, WeaknessRecord
+from app.features.v1_provider_meta import (
+    redacted_workspace_provider_summary as _redacted_workspace_provider,
+)
 from app.llm.agent_tool_context import _build_agent_tool_context_extra
 from app.llm.learning_intent_cues import (
     learning_task_action_label,
@@ -153,10 +155,10 @@ def test_screenshot_bug_end_to_end_vscode_and_browser_stream_wipe_state_cleanly(
             lib_note = Path(runtime.sandbox_service.ensure_operation_root(ws_id)).resolve() / "my_note.md"
             if via_browser:
                 headers = {"Authorization": f"Bearer {_pair_browser(client, ws_id)}"}
-                boot = client.get("/browser/chat/bootstrap", headers=headers)
+                boot = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers)
                 assert boot.status_code == 200, boot.text
                 session_id = str(boot.json()["session_id"])
-                with client.stream("POST", "/browser/chat/message/stream", headers=headers, json={"session_id": session_id, "message": prompt, "response_language": "zh-CN"}) as res:
+                with client.stream("POST", "/v1/coach/messages/stream", headers=headers, json={"session_id": session_id, "message": prompt, "response_language": "zh-CN"}) as res:
                     assert res.status_code == 200
                     raw = b"".join(res.iter_bytes()).decode("utf-8", errors="replace")
             else:
@@ -309,35 +311,35 @@ def test_host_and_browser_chat_parity_routes_and_edge_cases(tmp_path: Path) -> N
         runtime.provider_config, runtime.provider_api_key, runtime.provider_service = ollama, "", ProviderService(config=ollama, api_key="")
         assert _redacted_workspace_provider(runtime, ws)["configured"] is True
 
-        ans = client.post("/browser/chat/training/cards", headers=headers, json={"op": "flashcard_answer", "card_id": card_id, "learner_answer": "状态与转移", "rating": "easy"})
+        ans = client.post("/v1/learning/training/cards", headers=headers, json={"op": "flashcard_answer", "card_id": card_id, "learner_answer": "状态与转移", "rating": "easy"})
         assert ans.status_code == 200 and isinstance(ans.json().get("feedback"), dict)
-        adjust = client.post("/browser/chat/training/cards", headers=headers, json={"op": "flashcard_answer", "card_id": card_id, "rating": "hard"})
+        adjust = client.post("/v1/learning/training/cards", headers=headers, json={"op": "flashcard_answer", "card_id": card_id, "rating": "hard"})
         assert adjust.status_code == 200 and (adjust.json().get("rating_adjusted") is True or adjust.json().get("recall_evidence") is not None)
         for body in (
             {"op": "importance", "card_id": card_id, "important": True},
             {"op": "priority", "card_id": card_id, "priority": 2},
-            {"op": "review_queue", "concept": "state-machine", "action": "snooze"},
             {"op": "clear_reviews"},
             {"op": "reset_training", "include_reviews": True},
         ):
-            assert client.post("/browser/chat/training/cards", headers=headers, json=body).status_code == 200
-        clr_plan = client.post("/browser/chat/plan", headers=headers, json={"op": "clear", "reason": "ui_clear"})
+            assert client.post("/v1/learning/training/cards", headers=headers, json=body).status_code == 200
+        assert client.post("/v1/learning/reviews/action", headers=headers, json={"concept": "state-machine", "action": "snooze"}).status_code == 200
+        clr_plan = client.post("/v1/learning/plan/action", headers=headers, json={"op": "clear", "reason": "ui_clear"})
         assert clr_plan.status_code == 200 and clr_plan.json()["snapshot"]["plan"] is None
-        assert client.get("/browser/chat/user/soul", headers=headers).status_code == 200
-        assert client.get("/browser/chat/telemetry/status", headers=headers).status_code == 200
-        assert client.post("/browser/chat/user/skills", headers=headers, json={"id": "sk-audit-1", "title": "反例讲解", "trigger": "counterexample", "instructions": "先给反例"}).status_code == 200
-        assert client.get("/browser/chat/user/skills", headers=headers).status_code == 200
+        assert client.get("/v1/learning/user?section=soul", headers=headers).status_code == 200
+        assert client.get("/v1/learning/state?kind=telemetry_status", headers=headers).status_code == 200
+        assert client.post("/v1/learning/user/action", headers=headers, json={"op": "skills_create", "id": "sk-audit-1", "title": "反例讲解", "trigger": "counterexample", "instructions": "先给反例"}).status_code == 200
+        assert client.get("/v1/learning/user?section=skills", headers=headers).status_code == 200
         runtime.set_workspace_admission_mode(ws, "browse")
-        assert client.post("/browser/chat/cancel", headers=headers, json={"session_id": "s-browse", "stream_id": "st-1"}).status_code == 200
+        assert client.post("/v1/coach/stream/control", headers=headers, json={"op": "cancel", "session_id": "s-browse", "stream_id": "st-1"}).status_code == 200
         for route in ("/plan/clear", "/training/reset", "/training/reviews/clear"):
             r = client.post(route, json={"workspace_id": "ws-empty-host-clear", "response_language": "zh-CN"})
             assert r.status_code == 200 and r.json()["ok"] is True and isinstance(r.json()["snapshot"], dict)
-        from app.api.routes.browser_chat import _apply_browser_coaching_fields
+        from app.features.browser_bridge.v1_bearer_sanitize import apply_browser_message_fields
         plan_payload: dict[str, Any] = {"workspace_id": ws, "message": "重新制定学习计划"}
-        _apply_browser_coaching_fields(plan_payload, {"intent": "plan"}, strict_attachments=True)
+        apply_browser_message_fields(plan_payload, {"intent": "plan"}, runtime=None, workspace_id=ws, stream=False)
         assert plan_payload.get("intent") == "plan" and plan_payload.get("formal_plan_mutation") is True
         review_payload: dict[str, Any] = {"workspace_id": ws, "message": "review"}
-        _apply_browser_coaching_fields(review_payload, {"intent": "review"}, strict_attachments=True)
+        apply_browser_message_fields(review_payload, {"intent": "review"}, runtime=None, workspace_id=ws, stream=False)
         assert "intent" not in review_payload and "formal_plan_mutation" not in review_payload
 
 

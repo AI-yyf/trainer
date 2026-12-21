@@ -1,12 +1,12 @@
 export const API = {
-  health: "/health",
-  pair: "/browser/pair",
-  status: "/browser/status",
-  capture: "/resources/capture",
-  autoPair: "/browser/auto-pair",
-  autoPairCandidates: "/browser/auto-pair/candidates",
-  coachDraft: "/browser/coach-draft",
-  chatEventsStream: "/browser/chat/events/stream",
+  health: "/v1/coach/health",
+  pair: "/v1/browser-bridge/pair",
+  status: "/v1/browser-bridge/status",
+  capture: "/v1/library/resources/action",
+  autoPair: "/v1/browser-bridge/pair",
+  autoPairCandidates: "/v1/browser-bridge/pair",
+  coachDraft: "/v1/browser-bridge/action",
+  chatEventsStream: "/v1/browser-bridge/events/stream?channel=chat",
 } as const;
 
 export const DEEP_LINK_PREFIX = "vscode://local.trainer-extension/library/";

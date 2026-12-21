@@ -9,9 +9,10 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from app.core.workspace_state_projector import resolve_and_apply_workspace_projection
+from app.features.v1_dispatch import redacted_workspace_provider_summary, sidecar_runtime_meta
 from app.features.workspace.runtime_helpers import (
     current_workspace_id,
     summarize_session_list_payload,
@@ -95,7 +96,7 @@ def build_coach_v1_router(runtime: TrainerRuntime) -> APIRouter:
         )
 
     @router.post("/sessions/fork", response_model=CoachSessionForkResponse)
-    async def fork_coach_session(body: CoachSessionForkRequest) -> CoachSessionForkResponse:
+    async def fork_coach_session(request: Request, body: CoachSessionForkRequest) -> CoachSessionForkResponse:
         requested_session_id = str(body.session_id or "").strip()
         if not requested_session_id:
             raise HTTPException(
@@ -138,11 +139,17 @@ def build_coach_v1_router(runtime: TrainerRuntime) -> APIRouter:
             resolved_workspace_id,
             snapshot_dict,
         )
+        extra_meta: dict[str, Any] = {}
+        auth_header = str(request.headers.get("authorization") or "").strip().lower()
+        if auth_header.startswith("bearer "):
+            extra_meta["workspace_provider"] = redacted_workspace_provider_summary(runtime, resolved_workspace_id)
+            extra_meta.update(sidecar_runtime_meta(request.app))
         return CoachSessionForkResponse(
             session_id=state.session_id,
             workspace_id=resolved_workspace_id,
             snapshot=snapshot_dict,
             workspace_projection=projection_dict,
+            **extra_meta,
         )
 
     @router.get("/blobs/{blob_id}", response_model=CoachSessionBlobResponse)
@@ -291,4 +298,7 @@ def build_coach_v1_router(runtime: TrainerRuntime) -> APIRouter:
                 sessions=sessions,
             )
 
+    from .v1_actions import register_coach_action_routes
+
+    register_coach_action_routes(router, runtime)
     return router

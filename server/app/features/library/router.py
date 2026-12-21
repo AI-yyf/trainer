@@ -196,4 +196,7 @@ def build_library_v1_router(runtime: TrainerRuntime) -> APIRouter:
             materialize_library_canonical(runtime, payload)
         )
 
+    from .v1_actions import register_library_action_routes
+
+    register_library_action_routes(router, runtime)
     return router

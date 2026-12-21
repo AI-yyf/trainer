@@ -34,7 +34,7 @@ export async function handleResourceExportCommand(
     }
     const response = await authClient.fetchSidecar(
       auth,
-      `/browser/chat/resource/export?${new URLSearchParams({ resource_id: resourceId, format }).toString()}`,
+      `/v1/library/resources/export?${new URLSearchParams({ resource_id: resourceId, format }).toString()}`,
       { cache: "no-store" },
     );
     if (!response?.ok) {
@@ -71,7 +71,7 @@ export async function handleResourceExportCommand(
       const snapPayload = asRecord(
         await authClient.fetchSidecarJson(
           auth,
-          `/browser/chat/snapshot?${new URLSearchParams({ session_id: sessionId }).toString()}`,
+          `/v1/coach/snapshot?${new URLSearchParams({ view: "snapshot", session_id: sessionId }).toString()}`,
           { cache: "no-store" },
         ),
       );
@@ -109,7 +109,7 @@ export async function handleResourceExportCommand(
       );
       return true;
     }
-    const response = await authClient.fetchSidecar(auth, "/browser/chat/export/render", {
+    const response = await authClient.fetchSidecar(auth, "/v1/library/export/render", {
       method: "POST",
       body: { title, markdown, format: "pdf", filename: fileName },
     });

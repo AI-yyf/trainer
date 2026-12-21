@@ -587,7 +587,7 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
       },
       queryActiveTab: async () => currentTab,
       fetchFn: async (url, init) => {
-        if (String(url).includes('/browser/chat/message/stream')) {
+        if (String(url).includes('/v1/coach/messages/stream')) {
           sentStreamBodies.push(JSON.parse(String(init?.body || '{}')));
           const encoder = new TextEncoder();
           const stream = new ReadableStream({

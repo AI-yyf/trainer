@@ -176,7 +176,18 @@ async def test_an_unread_interjection_does_not_outlive_the_turn(tmp_path: Path) 
         assert runtime.drain_steer_messages(session_id) == []
 
 
-@pytest.mark.parametrize("lane", ["/session/steer", "/browser/chat/steer"])
+def _pair_bearer_headers(client: TestClient, workspace_id: str, session_id: str | None = None) -> dict[str, str]:
+    body: dict[str, object] = {"code": "135790", "expires_in": 600, "workspace_id": workspace_id}
+    if session_id is not None:
+        body["session_id"] = session_id
+    registered = client.post("/browser/pair-code", json=body)
+    assert registered.status_code == 200, registered.text
+    paired = client.post("/browser/pair", json={"code": "135790"})
+    assert paired.status_code == 200, paired.text
+    return {"Authorization": f"Bearer {paired.json()['credential']}"}
+
+
+@pytest.mark.parametrize("lane", ["/session/steer", "/v1/coach/stream/control"])
 def test_an_interjection_turns_the_reply_that_is_running(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lane: str) -> None:
     project = tmp_path / "repo"
     project.mkdir()
@@ -188,17 +199,7 @@ def test_an_interjection_turns_the_reply_that_is_running(tmp_path: Path, monkeyp
         seed_verified_capabilities(runtime, _provider(), "test-only-key", tools=True)
         session_id = _start(client, project)
 
-        headers: dict[str, str] = {}
-        if lane.startswith("/browser/"):
-            code = "135790"
-            registered = client.post(
-                "/browser/pair-code",
-                json={"code": code, "expires_in": 600, "session_id": session_id, "workspace_id": "ws-steer"},
-            )
-            assert registered.status_code == 200, registered.text
-            paired = client.post("/browser/pair", json={"code": code})
-            assert paired.status_code == 200, paired.text
-            headers = {"Authorization": f"Bearer {paired.json()['credential']}"}
+        headers: dict[str, str] = _pair_bearer_headers(client, "ws-steer", session_id) if lane.startswith("/v1/") else {}
 
         chunks: list[str] = []
         failure: list[BaseException] = []
@@ -213,7 +214,8 @@ def test_an_interjection_turns_the_reply_that_is_running(tmp_path: Path, monkeyp
         worker.start()
         assert blocked.wait(15), "the model never started answering"
 
-        steered = client.post(lane, json={"session_id": session_id, "message": STEER_TEXT}, headers=headers)
+        steer_body = {"session_id": session_id, "message": STEER_TEXT, **({"op": "steer"} if lane.startswith("/v1/") else {})}
+        steered = client.post(lane, json=steer_body, headers=headers)
 
         release.set()
         worker.join(30)
@@ -244,10 +246,12 @@ def test_an_interjection_turns_the_reply_that_is_running(tmp_path: Path, monkeyp
     assert runtime.drain_steer_messages(session_id) == []
 
 
-def test_a_browser_steer_without_a_paired_credential_is_refused(tmp_path: Path) -> None:
+def test_a_browser_steer_without_a_paired_credential_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "test-steer-host-token")
     with build_client(tmp_path) as client:
+        client.headers["x-trainer-token"] = "test-steer-host-token"
         session_id = _start(client, tmp_path)
-        response = client.post("/browser/chat/steer", json={"session_id": session_id, "message": STEER_TEXT})
+        response = client.post("/v1/coach/stream/control", headers={"x-trainer-token": ""}, json={"op": "steer", "session_id": session_id, "message": STEER_TEXT})
         assert response.status_code == 401, response.text
 
 
@@ -318,7 +322,7 @@ def test_an_interjection_is_recorded_when_it_is_read_not_when_it_is_queued(
         assert state.snapshot.messages[-1].role == "assistant"
 
 
-@pytest.mark.parametrize("lane", ["/session/steer", "/browser/chat/steer"])
+@pytest.mark.parametrize("lane", ["/session/steer", "/v1/coach/stream/control"])
 def test_a_plain_turn_takes_no_interjection_and_records_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lane: str
 ) -> None:
@@ -344,18 +348,10 @@ def test_a_plain_turn_takes_no_interjection_and_records_none(
         body = dict(_turn_body(session_id, project), use_agent_loop=False)
         worker, _, failure = _run_blocked_turn(client, body, blocked, release)
 
-        headers: dict[str, str] = {}
-        if lane.startswith("/browser/"):
-            code = "135790"
-            registered = client.post(
-                "/browser/pair-code",
-                json={"code": code, "expires_in": 600, "session_id": session_id, "workspace_id": "ws-steer"},
-            )
-            assert registered.status_code == 200, registered.text
-            paired = client.post("/browser/pair", json={"code": code})
-            headers = {"Authorization": f"Bearer {paired.json()['credential']}"}
+        headers: dict[str, str] = _pair_bearer_headers(client, "ws-steer", session_id) if lane.startswith("/v1/") else {}
 
-        steered = client.post(lane, json={"session_id": session_id, "message": STEER_TEXT}, headers=headers)
+        steer_body = {"session_id": session_id, "message": STEER_TEXT, **({"op": "steer"} if lane.startswith("/v1/") else {})}
+        steered = client.post(lane, json=steer_body, headers=headers)
 
         assert runtime.is_turn_in_flight(session_id) is True
         assert steered.status_code == 200, steered.text
@@ -375,7 +371,7 @@ def test_a_plain_turn_takes_no_interjection_and_records_none(
         assert runtime.drain_steer_messages(session_id) == []
 
 
-@pytest.mark.parametrize("lane", ["/session/steer", "/browser/chat/steer"])
+@pytest.mark.parametrize("lane", ["/session/steer", "/v1/coach/stream/control"])
 def test_a_session_of_another_project_is_not_reachable_through_a_steer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lane: str
 ) -> None:
@@ -393,17 +389,10 @@ def test_a_session_of_another_project_is_not_reachable_through_a_steer(
         body = dict(_turn_body(session_b, project), workspace_id="ws-project-b")
         worker, chunks, failure = _run_blocked_turn(client, body, blocked, release)
 
-        if lane.startswith("/browser/"):
+        if lane.startswith("/v1/"):
             # Paired to project A; the lane stamps that workspace on the request.
-            code = "135790"
-            registered = client.post(
-                "/browser/pair-code",
-                json={"code": code, "expires_in": 600, "workspace_id": "ws-project-a"},
-            )
-            assert registered.status_code == 200, registered.text
-            paired = client.post("/browser/pair", json={"code": code})
-            headers = {"Authorization": f"Bearer {paired.json()['credential']}"}
-            injected = client.post(lane, json={"session_id": session_b, "message": STEER_TEXT}, headers=headers)
+            headers = _pair_bearer_headers(client, "ws-project-a")
+            injected = client.post(lane, json={"session_id": session_b, "message": STEER_TEXT, **({"op": "steer"} if lane.startswith("/v1/") else {})}, headers=headers)
         else:
             injected = client.post(
                 lane,

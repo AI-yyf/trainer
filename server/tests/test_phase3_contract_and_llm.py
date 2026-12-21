@@ -78,7 +78,13 @@ def test_v1_router_mounted_non_overlapping_and_under_route_budget(tmp_path: Path
         bridge = client.get("/v1/browser-bridge/status")
         assert bridge.status_code == 200
         # Removal of the cookie vault / headless CDP is a source-tree fact, not runtime state.
-        assert set(bridge.json()) == {"paired", "workspace_id"}
+        assert set(bridge.json()) == {
+            "paired",
+            "workspace_id",
+            "workspace_name",
+            "library_count",
+            "download_target",
+        }
 
 
 def test_learning_memory_isolation_and_reviews_report_real_data(

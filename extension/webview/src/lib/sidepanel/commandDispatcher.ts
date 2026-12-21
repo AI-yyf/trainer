@@ -22,6 +22,7 @@ import type { SidePanelAuthAndClient } from "./authAndClient";
 import { GOAL_CONTROL_ACTIONS } from "./chromeStorage";
 import type { HumanCentricSync } from "./humanCentricSync";
 import type { createResourceCommandHandlers } from "./resourceCommandHandlers";
+import { handleSidePanelNonCodeEvaluation } from "./rubricEvalHandler";
 import type { SidePanelStreamRunner } from "./streamRunner";
 import { handleTrainingCommand } from "./trainingCommandHandler";
 import type { SidePanelCoreServices, SidePanelMutableState } from "./types";
@@ -62,7 +63,7 @@ export function createCommandDispatcher(
       ? buildPlanLaneRequest(commandId, payload, state.activeSessionId, state.latestBootstrap, language)
       : null;
     if (!auth || !planLane) return;
-    const response = await authClient.fetchSidecar(auth, `/browser/chat${planLane.lanePath}`, {
+    const response = await authClient.fetchSidecar(auth, planLane.lanePath, {
       method: "POST",
       body: planLane.body,
     });
@@ -95,7 +96,7 @@ export function createCommandDispatcher(
           services.emitHostMessage({ type: "session/list", payload: { ok: false, sessions: [] } }),
         );
         if (!auth) return;
-        const response = await authClient.fetchSidecar(auth, "/browser/chat/sessions", { cache: "no-store" });
+        const response = await authClient.fetchSidecar(auth, "/v1/coach/sessions", { cache: "no-store" });
         const body = await authClient.readResponseJson<unknown>(response, []);
         const sessions: CoachSessionSummary[] = Array.isArray(body)
           ? body
@@ -128,7 +129,7 @@ export function createCommandDispatcher(
         }
         const response = await authClient.fetchSidecar(
           auth,
-          `/browser/chat/session/${encodeURIComponent(targetSessionId)}`,
+          `/v1/coach/sessions/${encodeURIComponent(targetSessionId)}`,
           { method: "PATCH", body: { title: nextTitle, summary: nextTitle } },
         );
         if (!response?.ok) {
@@ -155,7 +156,7 @@ export function createCommandDispatcher(
           : "";
         const response = await authClient.fetchSidecar(
           auth,
-          `/browser/chat/session/${encodeURIComponent(targetSessionId)}${query}`,
+          `/v1/coach/sessions/${encodeURIComponent(targetSessionId)}${query}`,
           { method: "DELETE" },
         );
         if (!response?.ok) {
@@ -188,7 +189,7 @@ export function createCommandDispatcher(
         const action = rawAction === "clear" ? "complete" : rawAction;
         const auth = await authClient.requirePairedAuth();
         if (!auth) return;
-        const response = await authClient.fetchSidecar(auth, "/browser/chat/goal/action", {
+        const response = await authClient.fetchSidecar(auth, "/v1/learning/goal/action", {
           method: "POST",
           includeSession: true,
           body: omitUndefined({
@@ -209,7 +210,7 @@ export function createCommandDispatcher(
         const res = state.currentAuth
           ? await authClient.fetchSidecarJson<Record<string, unknown>>(
               state.currentAuth,
-              "/browser/chat/telemetry/status",
+              "/v1/learning/state?kind=telemetry_status",
               { cache: "no-store" },
             )
           : undefined;
@@ -252,9 +253,9 @@ export function createCommandDispatcher(
           });
           return;
         }
-        const response = await authClient.fetchSidecar(auth, "/browser/chat/skills/generate-draft", {
+        const response = await authClient.fetchSidecar(auth, "/v1/providers/action", {
           method: "POST",
-          body: { description, response_language: language },
+          body: { op: "skill_draft", description, response_language: language },
         });
         const body = asRecord(await response?.json().catch(() => undefined));
         const trigger = nonEmptyString(body?.trigger);
@@ -301,7 +302,7 @@ export function createCommandDispatcher(
         }
         const response = await authClient.fetchSidecar(
           auth,
-          `/browser/chat/insights/local-usage?window_days=${windowDays}`,
+          `/v1/learning/state?kind=insights_local_usage&window_days=${windowDays}`,
           { cache: "no-store" },
         );
         const insights = asRecord(await authClient.readResponseJson(response));
@@ -332,6 +333,12 @@ export function createCommandDispatcher(
         services.emitOperationStatus("success", "OK");
         return;
       }
+      case trainerCommands.evaluateSelection:
+        if (payload.nonCodeSubmission === true && typeof payload.content === "string") {
+          await handleSidePanelNonCodeEvaluation(payload, { state, services, authClient, fetchBootstrapSnapshot: deps.fetchBootstrapSnapshot });
+          return;
+        }
+        break;
       default:
         break;
     }

@@ -38,10 +38,10 @@ export function createHumanCentricSync(
   ): Promise<Partial<BootstrapData>> => {
     const [profileJson, memoryJson, identityJson, capabilityJson] = await Promise.all(
       [
-        "/browser/chat/user/profile",
-        "/browser/chat/user/memory",
-        "/browser/chat/user/identity-files?include_content=true",
-        "/browser/chat/user/capability",
+        "/v1/learning/user?section=profile",
+        "/v1/learning/user?section=memory",
+        "/v1/learning/user?section=identity_files&include_content=true",
+        "/v1/learning/user?section=capability",
       ].map((path) => authClient.fetchSidecarJson(auth, path, { cache: "no-store" })),
     );
 

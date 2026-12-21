@@ -35,7 +35,7 @@ const TRAINING_LANES = new Map([
   ['trainer.training.return', ['/training/cards', 'return']],
   ['trainer.training.reflect', ['/training/cards', 'reflect']],
   ['trainer.training.generateCard', ['/training/cards', 'generate']],
-  ['trainer.training.reviewQueueAction', ['/training/cards', 'review_queue']],
+  ['trainer.training.reviewQueueAction', ['/reviews/action', undefined]],
   ['trainer.trainingCard.libraryAction', ['/training/cards', 'library']],
   ['trainer.trainingCard.transition', ['/training/cards', 'transition']],
   ['trainer.trainingCard.markImportant', ['/training/cards', 'importance']],
@@ -188,7 +188,7 @@ const trainingLaneFetchesBefore = (harness, message) => {
   assert.ok(replyAt >= 0, 'the reply must be in the event log');
   return harness.events
     .slice(0, replyAt)
-    .filter((event) => event.kind === 'fetch' && event.url.includes('/browser/chat/training/'));
+    .filter((event) => event.kind === 'fetch' && (event.url.includes('/v1/learning/training/') || event.url.includes('/v1/learning/reviews/action')));
 };
 
 const trainingFamilyCommandIds = (trainerCommands) =>
@@ -234,10 +234,10 @@ test('a training/evidence command with no browser lane is acknowledged ok:false 
     const bootstrapUrls = harness.events
       .filter((event) => event.kind === 'fetch')
       .map((event) => event.url);
-    assert.ok(bootstrapUrls.some((url) => url.includes('/browser/chat/user/profile')));
+    assert.ok(bootstrapUrls.some((url) => url.includes('/v1/learning/user?section=profile')));
     assert.ok(
       bootstrapUrls.every(
-        (url) => !url.includes('/browser/chat/training/'),
+        (url) => !url.includes('/v1/learning/training/'),
       ),
       `${commandId} must cause no training sidecar call beyond initial bootstrap + user hydration`,
     );
@@ -289,13 +289,13 @@ test('ok:true is emitted for a training/evidence command only after the sidecar 
     {
       name: 'sidecar rejects',
       paired: true,
-      respond: (url) => (url.includes('/browser/chat/training/') ? jsonResponse(500, { detail: 'rejected' }) : jsonResponse(200, {})),
+      respond: (url) => ((url.includes('/v1/learning/training/') || url.includes('/v1/learning/reviews/action')) ? jsonResponse(500, { detail: 'rejected' }) : jsonResponse(200, {})),
     },
     {
       name: 'request fails',
       paired: true,
       respond: (url) => {
-        if (url.includes('/browser/chat/training/')) {
+        if (url.includes('/v1/learning/training/') || url.includes('/v1/learning/reviews/action')) {
           throw new Error('socket hang up');
         }
         return jsonResponse(200, {});
@@ -349,10 +349,12 @@ test('ok:true is emitted for a training/evidence command only after the sidecar 
       assert.equal(laneCalls.length, 1, `${commandId}: ok:true must follow exactly one lane call`);
       const [lanePath, laneOp] = TRAINING_LANES.get(commandId);
       assert.ok(
-        laneCalls[0].url.endsWith(`/browser/chat${lanePath}`),
+        laneCalls[0].url.endsWith(`/v1/learning${lanePath}`),
         `${commandId}: the lane call must target its sidecar route`,
       );
-      assert.equal(laneCalls[0].body?.op, laneOp, `${commandId}: the lane call must name its op`);
+      if (laneOp !== undefined) {
+        assert.equal(laneCalls[0].body?.op, laneOp, `${commandId}: the lane call must name its op`);
+      }
     }
   }
   assert.equal(acknowledgedSaved, TRAINING_LANES.size, 'exactly the lane-backed commands can be acknowledged as saved');
@@ -470,7 +472,7 @@ test('a resource search that does not run settles as a failed search for its own
       name: 'request fails',
       paired: true,
       respond: (url) => {
-        if (url.endsWith('/browser/chat/resource/search')) {
+        if (url.endsWith('/v1/library/search')) {
           throw new Error('socket hang up');
         }
         return jsonResponse(200, {});
@@ -480,7 +482,7 @@ test('a resource search that does not run settles as a failed search for its own
     {
       name: 'sidecar rejects',
       paired: true,
-      respond: (url) => (url.endsWith('/browser/chat/resource/search') ? jsonResponse(503, { detail: 'unavailable' }) : jsonResponse(200, {})),
+      respond: (url) => (url.endsWith('/v1/library/search') ? jsonResponse(503, { detail: 'unavailable' }) : jsonResponse(200, {})),
       payload: { query: 'idempotency', requestId: 'resource-search-rejected' },
     },
   ];
@@ -517,7 +519,7 @@ test('a successful resource search still publishes its results and a success sta
   const { trainerCommands } = await loadOnce('../../shared/src/commands.ts');
   const hit = { id: 'res-1', title: 'Idempotent retries' };
   const harness = await createHarness({
-    respond: (url) => (url.endsWith('/browser/chat/resource/search') ? jsonResponse(200, { hits: [hit], total: 1 }) : jsonResponse(200, {})),
+    respond: (url) => (url.endsWith('/v1/library/search') ? jsonResponse(200, { hits: [hit], total: 1 }) : jsonResponse(200, {})),
   });
   await connect(harness);
 
@@ -567,19 +569,19 @@ test('zh-CN side panel emits localized VS Code guidance without leaking internal
   assert.ok(!status.payload.message.includes('plan/generate'));
 });
 
-test('side panel settings/saveCoach updates /browser/chat/user/profile and fails honestly if profile save fails', async () => {
+test('side panel settings/saveCoach updates /v1/learning/user/action and fails honestly if profile save fails', async () => {
   const seenCalls = [];
   let profileOk = true;
   const harness = await createHarness({
     respond: (url) => {
       seenCalls.push(url);
-      if (url.endsWith('/browser/chat/user/profile') && !profileOk) {
+      if (url.endsWith('/v1/learning/user/action') && !profileOk) {
         return jsonResponse(500, { detail: 'profile backend failure' });
       }
-      if (url.endsWith('/browser/chat/user/profile')) {
+      if (url.endsWith('/v1/learning/user/action')) {
         return jsonResponse(200, { profile: { ownerId: 'local-trainer', teachingStyle: 'hands-on' } });
       }
-      if (url.endsWith('/browser/chat/memory/settings')) {
+      if (url.endsWith('/v1/learning/memory/action')) {
         return jsonResponse(200, { memory: { workspace: { teaching_style: 'hands-on' } } });
       }
       return jsonResponse(200, {});
@@ -598,8 +600,8 @@ test('side panel settings/saveCoach updates /browser/chat/user/profile and fails
   });
   const okReply = await okStatus;
   assert.equal(okReply.payload.message, 'OK');
-  assert.ok(seenCalls.some((url) => url.endsWith('/browser/chat/user/profile')));
-  assert.ok(seenCalls.some((url) => url.endsWith('/browser/chat/memory/settings')));
+  assert.ok(seenCalls.some((url) => url.endsWith('/v1/learning/user/action')));
+  assert.ok(seenCalls.some((url) => url.endsWith('/v1/learning/memory/action')));
 
   profileOk = false;
   const errStatus = nextMessage(

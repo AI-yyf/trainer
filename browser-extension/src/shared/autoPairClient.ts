@@ -35,7 +35,7 @@ export async function fetchAutoPairCandidate(
     method: "POST",
     credential,
     bindingSecret,
-    body: {},
+    body: { op: "auto_pair_candidates" },
     timeoutMs: SIDECAR.probeTimeoutMs,
   });
   if (!result.ok || !result.body || typeof result.body !== "object") return null;
@@ -114,7 +114,7 @@ export async function autoPairSidecar(
     method: "POST",
     credential: existingCredential,
     bindingSecret,
-    body: {},
+    body: { op: "auto_pair" },
     timeoutMs: PAIR_TIMEOUT_MS,
   });
   if (!result.ok) {

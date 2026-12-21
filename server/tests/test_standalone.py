@@ -114,7 +114,7 @@ def test_the_browser_pairs_with_the_printed_code_and_reads_the_study(tmp_path: P
         # One code, one redemption.
         assert client.post("/browser/pair", json={"code": code}).status_code != 200
 
-        bootstrapped = client.get("/browser/chat/bootstrap", headers=auth)
+        bootstrapped = client.get("/v1/coach/snapshot?view=bootstrap", headers=auth)
         assert bootstrapped.status_code == 200, bootstrapped.text
         assert bootstrapped.json()["memory"]["workspace"]["workspace_id"] == str(root.resolve())
         status = client.get("/browser/status", headers=auth)
@@ -146,7 +146,7 @@ def test_with_a_model_the_browser_can_be_coached_with_no_editor(tmp_path: Path, 
     with TestClient(app) as client:
         auth = _pair(client, app.state.standalone["pair_code"])
         # The model says it is ready for this browser, with no key on show.
-        provider = client.get("/browser/chat/bootstrap", headers=auth).json()["workspace_provider"]
+        provider = client.get("/v1/coach/snapshot?view=bootstrap", headers=auth).json()["workspace_provider"]
         assert provider["configured"] is True
         assert provider["model"] == "study-model"
         # The key itself is never on show; only the fact that there is one.
@@ -154,7 +154,7 @@ def test_with_a_model_the_browser_can_be_coached_with_no_editor(tmp_path: Path, 
         assert "api_key" not in provider
 
         said = client.post(
-            "/browser/chat/message",
+            "/v1/coach/messages",
             json={"message": "这篇论文的主张是什么？", "response_language": "zh-CN"},
             headers=auth,
         )
@@ -254,7 +254,7 @@ def test_personal_browser_uses_its_private_connection_and_its_own_library(tmp_pa
     assert key not in descriptor.read_text()
     assert seed["workspaceId"] == PERSONAL_WORKSPACE_ID
     with TestClient(app) as client:
-        bootstrap = client.get("/browser/chat/bootstrap", headers=_pair(client, seed["code"]))
+        bootstrap = client.get("/v1/coach/snapshot?view=bootstrap", headers=_pair(client, seed["code"]))
         assert bootstrap.status_code == 200
         assert bootstrap.json()["workspace_provider"]["model"] == "personal"
         assert key not in bootstrap.text

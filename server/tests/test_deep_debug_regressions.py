@@ -13,9 +13,9 @@ from unittest.mock import patch
 import pytest
 from PIL import Image
 
-from app.api.routes.browser_chat import _TRAINING_CARD_OPS
 from app.core.model_domains.resources_and_training import TrainingCardCandidateSnapshot
 from app.features.browser_bridge.service import BrowserBridgeService
+from app.features.browser_bridge.v1_bearer_tables import CARD_ACTION_FIELDS as _TRAINING_CARD_OPS
 from app.features.learning.memory.personal_memory import PersonalMemoryService
 from app.features.learning.training.card_generator_core import CardGenerationContext
 from app.features.learning.training.card_generator_parse_llm_json import _model_card_from_fields
@@ -113,7 +113,7 @@ def test_browser_bridge_allows_repair_after_origin_revocation(tmp_path: Path) ->
 
 
 def test_browser_chat_forwards_rating_on_flashcard_answer() -> None:
-    _path, fields = _TRAINING_CARD_OPS["flashcard_answer"]
+    fields = _TRAINING_CARD_OPS["flashcard_answer"]
     assert "rating" in fields
 
 

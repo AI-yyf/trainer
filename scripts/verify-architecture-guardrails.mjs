@@ -92,6 +92,8 @@ const forbiddenLegacyFiles = [
   'server/app/llm/provider/pydantic_ai_lane.py',
   'server/app/llm/provider/pydantic_ai_dispatch.py',
   'server/app/api/routes/session_branch.py',
+  'server/app/api/routes/browser_chat.py',
+  'server/app/api/routes/browser_chat_ops.py',
   'server/app/api/_singleflight.py',
   'server/app/api/_helpers.py',
   'server/app/api/training_skill_evidence.py',

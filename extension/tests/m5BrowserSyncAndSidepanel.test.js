@@ -75,7 +75,7 @@ test('chromeSidePanelTransport isolates session_id and persisted drafts across w
   await new Promise((r) => setTimeout(r, 20));
 
   // Beta bootstrap request must NOT carry Alpha's session_id
-  const bootstrapUrl = fetchUrls.find((u) => u.includes('/browser/chat/bootstrap'));
+  const bootstrapUrl = fetchUrls.find((u) => u.includes('/v1/coach/snapshot'));
   assert.ok(bootstrapUrl, 'Expected bootstrap fetch after workspace switch');
   assert.equal(bootstrapUrl.includes('sess-a'), false, `Leaked sess-a into Beta: ${bootstrapUrl}`);
 

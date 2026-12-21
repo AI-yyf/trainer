@@ -46,7 +46,7 @@ export function createStreamRunner(
     const forkEpoch = state.sessionSwitchEpoch;
     const forked = await authClient.fetchSidecarJson<{ session_id?: unknown }>(
       auth,
-      "/browser/chat/session/fork",
+      "/v1/coach/sessions/fork",
       {
         method: "POST",
         cache: "no-store",
@@ -152,7 +152,7 @@ export function createStreamRunner(
     const body = buildStreamRequestBody(cleanRequest, messageId, pageCtx as Record<string, unknown> | undefined);
 
     try {
-      const response = await authClient.fetchSidecarRaw(auth, "/browser/chat/message/stream", {
+      const response = await authClient.fetchSidecarRaw(auth, "/v1/coach/messages/stream", {
         method: "POST",
         accept: "text/event-stream",
         body,
@@ -257,10 +257,10 @@ export function createStreamRunner(
     state.activeStreamId = "";
     if (state.currentAuth && streamToCancel) {
       await Promise.race([
-        authClient.fetchSidecar(state.currentAuth, "/browser/chat/cancel", {
+        authClient.fetchSidecar(state.currentAuth, "/v1/coach/stream/control", {
           method: "POST",
           includeSession: true,
-          body: { stream_id: streamToCancel },
+          body: { op: "cancel", stream_id: streamToCancel },
         }),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
       ]);
@@ -278,11 +278,11 @@ export function createStreamRunner(
       state.currentAuth && streamId
         ? await authClient.fetchSidecarJson<{ queued?: unknown; reason?: unknown }>(
             state.currentAuth,
-            "/browser/chat/steer",
+            "/v1/coach/stream/control",
             {
               method: "POST",
               includeSession: true,
-              body: { stream_id: streamId, message: text },
+              body: { op: "steer", stream_id: streamId, message: text },
             },
           )
         : undefined;

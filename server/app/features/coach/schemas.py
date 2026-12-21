@@ -66,10 +66,13 @@ class CoachSessionForkRequest(BaseModel):
 
 
 class CoachSessionForkResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     session_id: str
     workspace_id: str
     snapshot: dict[str, Any]
     workspace_projection: dict[str, Any] | None = None
+    workspace_provider: dict[str, Any] | None = None
 
 
 class CoachSessionBlobResponse(BaseModel):

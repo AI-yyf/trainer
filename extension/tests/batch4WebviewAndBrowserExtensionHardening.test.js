@@ -54,7 +54,7 @@ test('Bug 1: Side Panel 401 forces forceRePair and stops immediately if credenti
         return { ok: true };
       },
       fetchFn: async (url) => {
-        if (String(url).includes('/browser/chat/bootstrap')) {
+        if (String(url).includes('/v1/coach/snapshot')) {
           bootstrapFetches += 1;
           return jsonResponse({ detail: 'unauthorized' }, 401);
         }
@@ -105,7 +105,7 @@ test('Bug 1: Side Panel 401 retries at most once even if rotated credential also
         return { ok: true };
       },
       fetchFn: async (url) => {
-        if (String(url).includes('/browser/chat/bootstrap')) {
+        if (String(url).includes('/v1/coach/snapshot')) {
           bootstrapFetches += 1;
           return jsonResponse({ detail: 'still unauthorized' }, 401);
         }
@@ -152,7 +152,7 @@ test('Bug 1: Side Panel 401 succeeds cleanly when forceRePair mints a fresh cred
         return { ok: true };
       },
       fetchFn: async (url, init) => {
-        if (String(url).includes('/browser/chat/bootstrap')) {
+        if (String(url).includes('/v1/coach/snapshot')) {
           const auth = init?.headers?.Authorization;
           authHeaders.push(auth);
           if (auth === 'Bearer stale-token-1') {
@@ -196,7 +196,7 @@ test('Bug 1: background.js trainer:auto-pair with forceRePair rotates stale cred
       'trainerCapture.pinnedWorkspaceId': 'alpha',
     },
     respond: (req) => {
-      if (new URL(req.url).pathname === '/browser/auto-pair') {
+      if (new URL(req.url).pathname === '/v1/browser-bridge/pair' && req.body?.op === 'auto_pair') {
         mintCounter += 1;
         return {
           status: 200,
@@ -481,7 +481,7 @@ test('Bug 4: Chrome Side Panel shares Chrome listeners across subscribers and ke
         queryActiveTab: async () => null,
         sendRuntimeMessage: async () => ({ workspaceName: 'Alpha Project' }),
         fetchFn: async (url, init) => {
-          if (String(url).includes('/browser/chat/events/stream')) {
+          if (String(url).includes('/v1/browser-bridge/events/stream')) {
             sseSignal = init?.signal;
             sseSignal?.addEventListener('abort', () => { sseAborted = true; });
             return new Response(
@@ -493,7 +493,7 @@ test('Bug 4: Chrome Side Panel shares Chrome listeners across subscribers and ke
               { status: 200, headers: { 'content-type': 'text/event-stream' } },
             );
           }
-          if (String(url).includes('/browser/chat/bootstrap')) {
+          if (String(url).includes('/v1/coach/snapshot')) {
             return jsonResponse({ session_id: 'sess-1', workspace_id: 'ws-alpha', messages: [] });
           }
           return jsonResponse({}, 200);
@@ -622,11 +622,11 @@ test('Bug 5: unpaired queued captures & drafts can be explicitly bound & deliver
     },
     respond: (req) => {
       const pathname = new URL(req.url).pathname;
-      if (pathname === '/resources/capture') {
+      if (pathname === '/v1/library/resources/action') {
         capturedBodies.push(req.body);
         return { status: 200, body: { resource_id: 'res-gitee-1' } };
       }
-      if (pathname === '/browser/coach-draft') {
+      if (pathname === '/v1/browser-bridge/action') {
         draftBodies.push(req.body);
         return { status: 200, body: { ok: true } };
       }
@@ -698,7 +698,7 @@ test('Bug 6: Side Panel handles resourceHandoff, remoteCompanion.state, skills.g
       fetchFn: async (url, init) => {
         const parsed = new URL(String(url));
         fetchedPaths.push(`${parsed.pathname}${parsed.search}`);
-        if (parsed.pathname === '/browser/chat/bootstrap') {
+        if (parsed.pathname === '/v1/coach/snapshot') {
           return jsonResponse({
             session_id: 'sess-1',
             workspace_id: 'ws-alpha',
@@ -706,7 +706,7 @@ test('Bug 6: Side Panel handles resourceHandoff, remoteCompanion.state, skills.g
             workspace_training_state: { selectedCardId: 'card-res-1' },
           });
         }
-        if (parsed.pathname === '/browser/chat/training/cards') {
+        if (parsed.pathname === '/v1/learning/training/cards') {
           // One path per lane family plus an `op` discriminator: the retired
           // /browser/chat/training/generate-card must not come back.
           assert.equal(JSON.parse(String(init?.body ?? '{}')).op, 'generate');
@@ -716,7 +716,7 @@ test('Bug 6: Side Panel handles resourceHandoff, remoteCompanion.state, skills.g
             active_routing: { selected_card_id: 'card-res-1' },
           });
         }
-        if (parsed.pathname === '/browser/chat/skills/generate-draft') {
+        if (parsed.pathname === '/v1/providers/action') {
           return jsonResponse({
             trigger: '$debug-loop',
             title: 'Debug Loop',
@@ -725,7 +725,7 @@ test('Bug 6: Side Panel handles resourceHandoff, remoteCompanion.state, skills.g
             source: 'model',
           });
         }
-        if (parsed.pathname === '/browser/chat/insights/local-usage') {
+        if (parsed.pathname === '/v1/learning/state') {
           return jsonResponse({
             window_days: 7,
             window_start: '2026-11-26',
@@ -812,7 +812,7 @@ test('Bug 6: Side Panel handles resourceHandoff, remoteCompanion.state, skills.g
     assert.equal(insightsMsg.payload.requestId, 'ins-req-1');
     assert.equal(insightsMsg.payload.ok, true);
     assert.equal(insightsMsg.payload.insights.window_days, 7);
-    assert.ok(fetchedPaths.includes('/browser/chat/insights/local-usage?window_days=7'));
+    assert.ok(fetchedPaths.includes('/v1/learning/state?kind=insights_local_usage&window_days=7'));
   } finally {
     unsub();
   }
@@ -916,7 +916,7 @@ test('Bug 7: App.tsx goal.onClear persists completion to server and Side Panel n
   assert.match(onClearMatch[1], /clearGoal\(\)/);
   assert.match(onClearMatch[1], /requestGoalControl\("complete"\)/);
 
-  // Verify Side Panel forwards goalControl complete (and maps legacy clear -> complete) to /browser/chat/goal/action.
+  // Verify Side Panel forwards goalControl complete (and maps legacy clear -> complete) to /v1/learning/goal/action.
   const { createChromeSidePanelTransport } = await loadTransportModule();
   const storage = { ...AUTH_BASE, 'trainerCapture.credential': 'tok-live' };
   const goalBodies = [];
@@ -930,11 +930,11 @@ test('Bug 7: App.tsx goal.onClear persists completion to server and Side Panel n
       sendRuntimeMessage: async () => ({ workspaceName: 'Alpha Project' }),
       fetchFn: async (url, init) => {
         const pathname = new URL(String(url)).pathname;
-        if (pathname === '/browser/chat/goal/action') {
+        if (pathname === '/v1/learning/goal/action') {
           goalBodies.push(JSON.parse(init.body));
           return jsonResponse({ ok: true, goal: null });
         }
-        if (pathname === '/browser/chat/bootstrap') {
+        if (pathname === '/v1/coach/snapshot') {
           return jsonResponse({ session_id: 'sess-1', workspace_id: 'ws-alpha', goal: null, messages: [] });
         }
         return jsonResponse({}, 200);
@@ -1021,7 +1021,7 @@ test('Bug 1 hardening: async chrome.storage.onChanged echo and follow-focus cann
           return { ok: true };
         },
         fetchFn: async (url) => {
-          if (String(url).includes('/browser/chat/bootstrap')) {
+          if (String(url).includes('/v1/coach/snapshot')) {
             bootstrapFetches += 1;
             return jsonResponse({ detail: 'unauthorized' }, 401);
           }
@@ -1062,7 +1062,7 @@ test('Bug 1 hardening: background.js pinned forceRePair reports needsPairing whe
     },
     respond: (req) => {
       // Real server/app/api/routes/browser.py gates /browser/auto-pair/candidates with 403 too.
-      if (new URL(req.url).pathname === '/browser/auto-pair/candidates') {
+      if (new URL(req.url).pathname === '/v1/browser-bridge/pair' && req.body?.op === 'auto_pair_candidates') {
         return {
           status: 403,
           body: { detail: { code: 'extension_not_paired', message: 'pair first' } },
@@ -1090,7 +1090,7 @@ test('Bug 1 hardening: concurrent forceRePair calls with same staleCredential co
       'trainerCapture.workspaceId': 'alpha',
     },
     respond: (req) => {
-      if (new URL(req.url).pathname === '/browser/auto-pair') {
+      if (new URL(req.url).pathname === '/v1/browser-bridge/pair' && req.body?.op === 'auto_pair') {
         mintCounter += 1;
         return {
           status: 200,
@@ -1217,7 +1217,7 @@ test('Bug 4 hardening: subscribing the same callback function twice keeps SSE al
         queryActiveTab: async () => null,
         sendRuntimeMessage: async () => ({ workspaceName: 'Alpha Project' }),
         fetchFn: async (url, init) => {
-          if (String(url).includes('/browser/chat/events/stream')) {
+          if (String(url).includes('/v1/browser-bridge/events/stream')) {
             sseSignal = init?.signal;
             sseSignal?.addEventListener('abort', () => { sseAborted = true; });
             return new Response(new ReadableStream({ start() {} }), {
@@ -1225,7 +1225,7 @@ test('Bug 4 hardening: subscribing the same callback function twice keeps SSE al
               headers: { 'content-type': 'text/event-stream' },
             });
           }
-          if (String(url).includes('/browser/chat/bootstrap')) {
+          if (String(url).includes('/v1/coach/snapshot')) {
             return jsonResponse({ session_id: 'sess-1', workspace_id: 'ws-alpha', messages: [] });
           }
           return jsonResponse({}, 200);
@@ -1299,7 +1299,7 @@ test('Bug 6 hardening: resource training handoff loads paired auth lazily before
       sendRuntimeMessage: async () => ({ workspaceName: 'Alpha Project' }),
       fetchFn: async (url, init) => {
         const pathname = new URL(String(url)).pathname;
-        if (pathname === '/browser/chat/training/cards') {
+        if (pathname === '/v1/learning/training/cards') {
           assert.equal(JSON.parse(String(init?.body ?? '{}')).op, 'generate');
           return jsonResponse({
             success: true,
@@ -1307,7 +1307,7 @@ test('Bug 6 hardening: resource training handoff loads paired auth lazily before
             active_routing: { selected_card_id: 'card-lazy-1' },
           });
         }
-        if (pathname === '/browser/chat/bootstrap') {
+        if (pathname === '/v1/coach/snapshot') {
           return jsonResponse({
             session_id: 'sess-1',
             workspace_id: 'ws-alpha',

@@ -97,7 +97,7 @@ export function createEventStreamManager(
     void (async () => {
       let unauthorized = false;
       try {
-        const response = await authClient.fetchSidecarRaw(auth, "/browser/chat/events/stream", {
+        const response = await authClient.fetchSidecarRaw(auth, "/v1/browser-bridge/events/stream?channel=chat", {
           accept: "text/event-stream",
           cache: "no-store",
           signal: controller.signal,

@@ -153,9 +153,11 @@ test('browser-extension manifest omits cookies and hardens sender/file/windowId 
     { id: 'abcdefghijklmnopabcdefghijklmnop', tab: { id: 12, windowId: 9, url: 'https://arxiv.org/pdf/2409.18869', title: 'Real Paper' } },
   );
   assert.equal(pdfCapReply.status, 'ok');
-  const captureCall = env.captureRequests.find((req) => req.url.endsWith('/resources/capture'));
+  const captureCall = env.captureRequests.find((req) => req.url.endsWith('/v1/library/resources/action'));
   assert.ok(captureCall);
-  assert.equal(JSON.parse(captureCall.body).url, 'https://arxiv.org/pdf/2409.18869');
+  const captureBody = JSON.parse(captureCall.body);
+  assert.equal(captureBody.op, 'capture');
+  assert.equal(captureBody.url, 'https://arxiv.org/pdf/2409.18869');
 
   // 5. stageQuestionAndOpenPanel remembers side-panel tab keyed by question.windowId.
   await env.context.askCoach(

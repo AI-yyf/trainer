@@ -46,4 +46,7 @@ def build_workspace_v1_router(runtime: TrainerRuntime) -> APIRouter:
             ]
         )
 
+    from .v1_actions import register_workspace_action_routes
+
+    register_workspace_action_routes(router, runtime)
     return router

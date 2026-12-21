@@ -267,7 +267,7 @@ test('autoPairSidecar reports a sidecar that is waiting for a one-time pairing c
       // The popup offers the pairing form on exactly this flag.
       assert.equal(refused.needsPairing, true);
       assert.deepEqual(calls, [
-        { url: 'http://127.0.0.1:34891/browser/auto-pair', method: 'POST', body: {} }
+        { url: 'http://127.0.0.1:34891/v1/browser-bridge/pair', method: 'POST', body: { op: 'auto_pair' } }
       ]);
     }
   );
@@ -323,7 +323,7 @@ test('pairSidecar redeems a code and returns the workspace it belongs to', async
       assert.equal(paired.workspaceId, 'ws-2');
       assert.equal(paired.workspaceName, 'Focus B');
       assert.deepEqual(calls, [
-        { url: 'http://127.0.0.1:34891/browser/pair', method: 'POST', body: { code: '123456' } }
+        { url: 'http://127.0.0.1:34891/v1/browser-bridge/pair', method: 'POST', body: { op: 'pair', code: '123456' } }
       ]);
     }
   );
@@ -351,7 +351,7 @@ test('discoverSidecar returns every reachable Trainer window, not just the defau
   const originalFetch = global.fetch;
   const reachable = new Set(['http://127.0.0.1:8765', 'http://127.0.0.1:34892']);
   global.fetch = async (url) => {
-    const baseUrl = String(url).replace(/\/health$/, '');
+    const baseUrl = String(url).replace(/\/v1\/coach\/health$/, '');
     if (!reachable.has(baseUrl)) {
       throw new TypeError('connect ECONNREFUSED');
     }
@@ -967,10 +967,10 @@ test('limits keep the popup list short and the queue bounded', () => {
   assert.ok(TrainerCapture.LIMITS.queue >= 1);
   assert.equal(TrainerCapture.SIDECAR.managedPortStart, 34891);
   assert.equal(TrainerCapture.SIDECAR.managedPortEnd, 34911);
-  assert.equal(TrainerCapture.API.pair, '/browser/pair');
-  assert.equal(TrainerCapture.API.status, '/browser/status');
-  assert.equal(TrainerCapture.API.capture, '/resources/capture');
-  assert.equal(TrainerCapture.API.coachDraft, '/browser/coach-draft');
+  assert.equal(TrainerCapture.API.pair, '/v1/browser-bridge/pair');
+  assert.equal(TrainerCapture.API.status, '/v1/browser-bridge/status');
+  assert.equal(TrainerCapture.API.capture, '/v1/library/resources/action');
+  assert.equal(TrainerCapture.API.coachDraft, '/v1/browser-bridge/action');
 });
 
 

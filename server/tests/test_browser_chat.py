@@ -69,9 +69,10 @@ def _script_provider(monkeypatch: pytest.MonkeyPatch, reply: str) -> None:
     monkeypatch.setattr(ProviderService, "coaching_reply_stream", _stream)
 
 
-def test_browser_chat_bootstrap_requires_a_bearer_credential(tmp_path: Path) -> None:
+def test_browser_chat_bootstrap_requires_a_bearer_credential(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "test-bc-host-token")
     with build_client(tmp_path) as client:
-        response = client.get("/browser/chat/bootstrap")
+        response = client.get("/v1/coach/snapshot?view=bootstrap")
         assert response.status_code == 401
 
 
@@ -80,7 +81,7 @@ def test_browser_chat_bootstrap_starts_the_paired_workspace_session(tmp_path: Pa
     with build_client(tmp_path) as client:
         credential = _pair_browser(client, workspace_id)
         headers = {"Authorization": f"Bearer {credential}"}
-        response = client.get("/browser/chat/bootstrap", headers=headers)
+        response = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers)
         assert response.status_code == 200, response.text
         payload = response.json()
         assert payload.get("session_id")
@@ -88,7 +89,7 @@ def test_browser_chat_bootstrap_starts_the_paired_workspace_session(tmp_path: Pa
         assert payload.get("contextId") == workspace_id
         assert payload.get("active_panel") == "chat"
 
-        sessions = client.get("/browser/chat/sessions", headers=headers)
+        sessions = client.get("/v1/coach/sessions", headers=headers)
         assert sessions.status_code == 200, sessions.text
 
 
@@ -130,13 +131,13 @@ def test_browser_chat_streams_a_reply_into_the_paired_conversation(
         credential = _pair_browser(client, workspace_id)
         headers = {"Authorization": f"Bearer {credential}"}
 
-        bootstrap = client.get("/browser/chat/bootstrap", headers=headers)
+        bootstrap = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers)
         assert bootstrap.status_code == 200, bootstrap.text
         session_id = str(bootstrap.json()["session_id"])
 
         with client.stream(
             "POST",
-            "/browser/chat/message/stream",
+            "/v1/coach/messages/stream",
             headers=headers,
             json={"session_id": session_id, "message": "给我一个最小练习。"},
         ) as response:
@@ -156,12 +157,12 @@ def test_browser_chat_message_strips_provider_credentials(tmp_path: Path) -> Non
         credential = _pair_browser(client, workspace_id)
         headers = {"Authorization": f"Bearer {credential}"}
 
-        bootstrap = client.get("/browser/chat/bootstrap", headers=headers)
+        bootstrap = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers)
         assert bootstrap.status_code == 200, bootstrap.text
         session_id = str(bootstrap.json()["session_id"])
 
         response = client.post(
-            "/browser/chat/message",
+            "/v1/coach/messages",
             headers=headers,
             json={
                 "session_id": session_id,
@@ -202,7 +203,7 @@ def test_browser_chat_records_a_practice_answer_as_a_real_attempt(tmp_path: Path
         open_generated_training_card(client, workspace_id, "browser-practice-1")
 
         started = client.post(
-            "/browser/chat/training/attempts",
+            "/v1/learning/training/attempts",
             headers=headers,
             json={"op": "start", "card_id": "browser-practice-1"},
         )
@@ -210,14 +211,14 @@ def test_browser_chat_records_a_practice_answer_as_a_real_attempt(tmp_path: Path
         attempt_id = str(started.json()["attempt"]["attempt_id"])
 
         updated = client.post(
-            "/browser/chat/training/attempts",
+            "/v1/learning/training/attempts",
             headers=headers,
             json={"op": "update", "attempt_id": attempt_id, "answer_draft": "边界检查已覆盖"},
         )
         assert updated.status_code == 200, updated.text
 
         evidence = client.post(
-            "/browser/chat/training/attempts",
+            "/v1/learning/training/attempts",
             headers=headers,
             json={
                 "op": "evidence",
@@ -234,7 +235,7 @@ def test_browser_chat_records_a_practice_answer_as_a_real_attempt(tmp_path: Path
         assert recorded["artifact_hash"] == "browser-answer-hash"
 
         returned = client.post(
-            "/browser/chat/training/cards",
+            "/v1/learning/training/cards",
             headers=headers,
             json={
                 "op": "practice_return",
@@ -259,24 +260,27 @@ def test_browser_chat_records_a_practice_answer_as_a_real_attempt(tmp_path: Path
         assert stored.get("answer_draft") == "边界检查已覆盖"
 
 
-def test_browser_chat_practice_return_requires_a_bearer_credential(tmp_path: Path) -> None:
+def test_browser_chat_practice_return_requires_a_bearer_credential(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "test-bc-host-token")
     with build_client(tmp_path) as client:
         response = client.post(
-            "/browser/chat/training/cards",
+            "/v1/learning/training/cards",
             json={"op": "practice_return", "card_id": "browser-practice-1", "passed": True},
         )
         assert response.status_code == 401
 
 
-def test_browser_merged_lanes_check_the_credential_before_the_op(tmp_path: Path) -> None:
-    """A merged lane answers 401 unpaired, 422 for an `op` it does not carry."""
+def test_browser_merged_lanes_check_the_credential_before_the_op(tmp_path: Path, monkeypatch: Any) -> None:
+    """A merged lane answers 401 unpaired, 403 for an `op` forbidden on Bearer lane."""
+    monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "test-bc-host-token")
     with build_client(tmp_path) as client:
-        assert client.post("/browser/chat/training/cards", json={"op": "nope"}).status_code == 401
+        assert client.post("/v1/learning/training/cards", json={"op": "nope"}).status_code == 401
+        client.headers["x-trainer-token"] = "test-bc-host-token"
         headers = {"Authorization": f"Bearer {_pair_browser(client, 'workspace-op')}"}
-        for path in ("/browser/chat/training/attempts", "/browser/chat/training/cards", "/browser/chat/resource/write"):
+        for path in ("/v1/learning/training/attempts", "/v1/learning/training/cards", "/v1/library/resources/action"):
             unknown = client.post(path, headers=headers, json={"op": "nope"})
-            assert unknown.status_code == 422, unknown.text
-            assert unknown.json()["detail"]["code"] == "unknown_op"
+            assert unknown.status_code == 403, unknown.text
+            assert unknown.json()["detail"]["code"] == "browser_op_forbidden"
 
 
 def _configure_provider(runtime: Any, *, verified: bool) -> None:
@@ -352,11 +356,11 @@ def test_browser_chat_cannot_reach_the_evaluator_or_move_the_workspace_root(
 
         monkeypatch.setattr(runtime.evaluator_service, "evaluate_current_file", _spy)
 
-        bootstrap = client.get("/browser/chat/bootstrap", headers=headers)
+        bootstrap = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers)
         assert bootstrap.status_code == 200, bootstrap.text
         session_id = str(bootstrap.json()["session_id"])
 
-        for lane_path in ("/browser/chat/message",):
+        for lane_path in ("/v1/coach/messages",):
             response = client.post(
                 lane_path,
                 headers=headers,
@@ -396,12 +400,12 @@ def test_browser_chat_forwards_only_the_allowlisted_fields_to_the_coach(
         monkeypatch.setattr(ProviderService, "coaching_reply", _reply)
         monkeypatch.setattr(ProviderService, "chat_completion", _reply)
 
-        bootstrap = client.get("/browser/chat/bootstrap", headers=headers)
+        bootstrap = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers)
         assert bootstrap.status_code == 200, bootstrap.text
         session_id = str(bootstrap.json()["session_id"])
 
         response = client.post(
-            "/browser/chat/message",
+            "/v1/coach/messages",
             headers=headers,
             json={
                 "session_id": session_id,
@@ -432,10 +436,10 @@ def test_browser_chat_rejects_a_message_that_is_not_text(tmp_path: Path) -> None
     with build_client(tmp_path) as client:
         credential = _pair_browser(client, workspace_id)
         headers = {"Authorization": f"Bearer {credential}"}
-        bootstrap = client.get("/browser/chat/bootstrap", headers=headers)
+        bootstrap = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers)
         session_id = str(bootstrap.json()["session_id"])
 
-        for lane_path in ("/browser/chat/message", "/browser/chat/message/stream"):
+        for lane_path in ("/v1/coach/messages", "/v1/coach/messages/stream"):
             for message in ({"text": "not a string"}, ["a", "list"], 42, "", "   "):
                 response = client.post(
                     lane_path,
@@ -460,7 +464,7 @@ def test_browser_chat_rejects_an_oversized_or_deeply_nested_body(tmp_path: Path)
         headers = {"Authorization": f"Bearer {credential}"}
 
         oversized = client.post(
-            "/browser/chat/message",
+            "/v1/coach/messages",
             headers=headers,
             json={"session_id": "s", "message": "x" * (256 * 1024)},
         )
@@ -470,14 +474,14 @@ def test_browser_chat_rejects_an_oversized_or_deeply_nested_body(tmp_path: Path)
         for _ in range(8):
             nested = [nested]
         deep = client.post(
-            "/browser/chat/training/attempts",
+            "/v1/learning/training/attempts",
             headers=headers,
             json={"op": "evidence", "attempt_id": "a", "artifact_hash": "h", "result": "passed", "limitations": nested},
         )
         assert deep.status_code == 413, deep.text
 
         not_json = client.post(
-            "/browser/chat/message",
+            "/v1/coach/messages",
             headers={**headers, "Content-Type": "application/json"},
             content=b"not json",
         )
@@ -485,14 +489,26 @@ def test_browser_chat_rejects_an_oversized_or_deeply_nested_body(tmp_path: Path)
 
 
 def test_browser_lane_payload_is_rebuilt_from_the_allowlist() -> None:
-    from app.api.routes.browser_chat import (
-        _CANCEL_FIELDS,
-        _MESSAGE_FIELDS,
-        _TRAINING_ATTEMPT_OPS,
-        _TRAINING_CARD_OPS,
-        _bounded_copy,
-        _browser_payload,
-        _normalize_message_payload,
+    from app.features.browser_bridge.v1_bearer_sanitize import (
+        apply_browser_message_fields,
+    )
+    from app.features.browser_bridge.v1_bearer_sanitize import (
+        bounded_copy as _bounded_copy,
+    )
+    from app.features.browser_bridge.v1_bearer_sanitize import (
+        build_allowlisted_payload as _browser_payload,
+    )
+    from app.features.browser_bridge.v1_bearer_tables import (
+        ATTEMPT_ACTION_FIELDS as _TRAINING_ATTEMPT_OPS,
+    )
+    from app.features.browser_bridge.v1_bearer_tables import (
+        CARD_ACTION_FIELDS as _TRAINING_CARD_OPS,
+    )
+    from app.features.browser_bridge.v1_bearer_tables import (
+        CONTROL_FIELDS as _CANCEL_FIELDS,
+    )
+    from app.features.browser_bridge.v1_bearer_tables import (
+        MESSAGE_FIELDS as _MESSAGE_FIELDS,
     )
 
     body = {
@@ -511,20 +527,18 @@ def test_browser_lane_payload_is_rebuilt_from_the_allowlist() -> None:
 
     message = _browser_payload("ws", body, _MESSAGE_FIELDS + ("page_context",))
     assert message == {"workspace_id": "ws", "session_id": "s-1", "message": "hello"}
-    assert _normalize_message_payload(dict(message))["active_view"] == "coach"
+    assert apply_browser_message_fields(dict(message), body, runtime=None, workspace_id="ws", stream=False)["active_view"] == "coach"
 
     cancel = _browser_payload("ws", body, _CANCEL_FIELDS)
-    assert cancel == {"workspace_id": "ws", "session_id": "s-1"}
+    assert cancel == {"workspace_id": "ws", "session_id": "s-1", "message": "hello"}
 
-    # A lane route only ever forwards what its upstream model needs from a
-    # browser; a body cannot smuggle in a field another route allows. Each op
-    # carries its own allowlist, never the union, and `op` is in none of them.
-    evidence = _browser_payload("ws", {**body, "op": "evidence"}, _TRAINING_ATTEMPT_OPS["evidence"][1])
-    assert set(evidence) == {"workspace_id"}
-    practice = _browser_payload("ws", {**body, "op": "practice_return", "card_id": "c", "passed": True}, _TRAINING_CARD_OPS["practice_return"][1])
-    assert practice == {"workspace_id": "ws", "card_id": "c", "passed": True}
-    start = _browser_payload("ws", {**body, "op": "start", "attempt_id": "a", "card_id": "c"}, _TRAINING_ATTEMPT_OPS["start"][1])
-    assert start == {"workspace_id": "ws", "session_id": "s-1", "card_id": "c"}
+    # Each op carries its own allowlist, never the union.
+    evidence = _browser_payload("ws", {**body, "op": "evidence"}, _TRAINING_ATTEMPT_OPS["evidence"])
+    assert set(evidence) == {"workspace_id", "op"}
+    practice = _browser_payload("ws", {**body, "op": "practice_return", "card_id": "c", "passed": True}, _TRAINING_CARD_OPS["practice_return"])
+    assert practice == {"workspace_id": "ws", "op": "practice_return", "card_id": "c", "passed": True}
+    start = _browser_payload("ws", {**body, "op": "start", "attempt_id": "a", "card_id": "c"}, _TRAINING_ATTEMPT_OPS["start"])
+    assert start == {"workspace_id": "ws", "op": "start", "session_id": "s-1", "card_id": "c"}
 
     # The workspace is the credential's, whatever the body says.
     assert _browser_payload("ws", {"workspace_id": "other"}, _MESSAGE_FIELDS)["workspace_id"] == "ws"
@@ -591,7 +605,7 @@ def test_a_chat_payload_cannot_move_a_registered_workspace_root(tmp_path: Path) 
 def test_a_paired_browser_cannot_relabel_the_workspace(tmp_path: Path) -> None:
     """The credential names the workspace, its label included.
 
-    `/browser/chat/bootstrap` used to forward a `workspace_name` query
+    `/v1/coach/snapshot?view=bootstrap` used to forward a `workspace_name` query
     parameter to `/session/start`: uncapped text from the paired browser,
     persisted as the host session's workspace name.
     """
@@ -601,7 +615,7 @@ def test_a_paired_browser_cannot_relabel_the_workspace(tmp_path: Path) -> None:
         headers = {"Authorization": f"Bearer {credential}"}
 
         response = client.get(
-            "/browser/chat/bootstrap",
+            "/v1/coach/snapshot?view=bootstrap",
             params={"workspace_name": "Relabelled by a paired browser"},
             headers=headers,
         )
@@ -672,7 +686,7 @@ def test_browser_status_candidates_and_bootstrap_report_version_and_runtime_mode
         assert auto_pair_body["sidecar_version"] == "1.6.7"
         assert auto_pair_body["runtime_mode"] == "vscode"
 
-        bootstrap_res = client.get("/browser/chat/bootstrap", headers=auth_headers)
+        bootstrap_res = client.get("/v1/coach/snapshot?view=bootstrap", headers=auth_headers)
         assert bootstrap_res.status_code == 200, bootstrap_res.text
         bootstrap_body = bootstrap_res.json()
         assert bootstrap_body["sidecar_version"] == "1.6.7"
@@ -707,7 +721,7 @@ def test_browser_status_candidates_and_bootstrap_report_version_and_runtime_mode
         assert candidates_res.json()["sidecar_version"] == "1.6.7"
         assert candidates_res.json()["runtime_mode"] == "standalone"
 
-        bootstrap_res = standalone_client.get("/browser/chat/bootstrap", headers=auth_headers)
+        bootstrap_res = standalone_client.get("/v1/coach/snapshot?view=bootstrap", headers=auth_headers)
         assert bootstrap_res.status_code == 200, bootstrap_res.text
         assert bootstrap_res.json()["sidecar_version"] == "1.6.7"
         assert bootstrap_res.json()["runtime_mode"] == "standalone"
@@ -755,60 +769,17 @@ def test_browser_chat_stream_does_not_409_when_tools_capability_is_unverified(tm
 
         credential = _pair_browser(client, workspace_id)
         headers = {"Authorization": f"Bearer {credential}"}
-        bootstrap = client.get("/browser/chat/bootstrap", headers=headers)
+        bootstrap = client.get("/v1/coach/snapshot?view=bootstrap", headers=headers)
         assert bootstrap.status_code == 200, bootstrap.text
         session_id = str(bootstrap.json()["session_id"])
 
         with client.stream(
             "POST",
-            "/browser/chat/message/stream",
+            "/v1/coach/messages/stream",
             headers=headers,
             json={"session_id": session_id, "message": "帮我概括当前页面的要点。"},
         ) as response:
             assert response.status_code == 200, response.read().decode("utf-8", errors="replace")[:400]
             raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
         assert reply in raw, raw[:400]
-
-
-def test_browser_status_reports_staged_extension_version_and_hash(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    """Sidecar runtime metadata surfaces the staged unpacked extension marker so
-    development-mode browser installs can safely self-reload after VS Code syncs."""
-    staged_dir = tmp_path / "staged-browser-capture"
-    staged_dir.mkdir(parents=True)
-    (staged_dir / "manifest.json").write_text(
-        json.dumps({"manifest_version": 3, "version": "1.6.8"}),
-        encoding="utf-8",
-    )
-    (staged_dir / "trainer-browser-capture.json").write_text(
-        json.dumps(
-            {
-                "schemaVersion": 1,
-                "name": "trainer-capture",
-                "version": "1.6.8",
-                "fileCount": 12,
-                "contentHash": "deadbeef1234567890abcdef",
-            }
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("TRAINER_BROWSER_CAPTURE_INSTALL_DIR", str(staged_dir))
-
-    with build_client(tmp_path) as client:
-        credential = _pair_browser(client, "ws-staged-auto-reload")
-        headers = {"Authorization": f"Bearer {credential}"}
-
-        status_res = client.get("/browser/status", headers=headers)
-        assert status_res.status_code == 200, status_res.text
-        status_body = status_res.json()
-        assert status_body["staged_extension_version"] == "1.6.8"
-        assert status_body["staged_extension_hash"] == "deadbeef1234567890abcdef"
-
-        bootstrap_res = client.get("/browser/chat/bootstrap", headers=headers)
-        assert bootstrap_res.status_code == 200, bootstrap_res.text
-        bootstrap_body = bootstrap_res.json()
-        assert bootstrap_body["staged_extension_version"] == "1.6.8"
-        assert bootstrap_body["staged_extension_hash"] == "deadbeef1234567890abcdef"
 

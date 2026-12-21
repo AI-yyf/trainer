@@ -113,15 +113,16 @@ export function createActionDispatcher(
         });
         const wantsUserProfileUpdate = Object.keys(userProfileUpdates).length > 0;
         const userProfileRes = wantsUserProfileUpdate
-          ? await authClient.fetchSidecar(auth, "/browser/chat/user/profile", {
-              method: "PUT",
-              body: userProfileUpdates,
+          ? await authClient.fetchSidecar(auth, "/v1/learning/user/action", {
+              method: "POST",
+              body: { op: "profile_put", ...userProfileUpdates },
             })
           : null;
-        const settingsRes = await authClient.fetchSidecar(auth, "/browser/chat/memory/settings", {
+        const settingsRes = await authClient.fetchSidecar(auth, "/v1/learning/memory/action", {
           method: "POST",
           includeSession: true,
           body: {
+            op: "settings",
             workspace_id: auth.workspaceId,
             response_language: settings?.responseLanguage,
             answer_mode: settings?.answerMode,
