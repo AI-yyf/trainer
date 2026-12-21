@@ -1588,7 +1588,11 @@ async def _handle_remember_personal_memory_tool(
 async def _handle_manage_learning_task_tool(
     context: ToolContext, args: dict[str, Any]
 ) -> dict[str, Any]:
+    from .tool_handlers import learning_lifecycle as _lifecycle
+
     action = str(args.get("action") or "").strip().lower()
+    if action in _lifecycle.LEARNING_LIFECYCLE_ACTIONS:
+        return await _lifecycle.handle_learning_lifecycle_action(context, action, args)
     if action in REVIEW_CARD_ACTION_ALIASES:
         return await _handle_create_review_card(context, args)
     if action in PRACTICE_CARD_ACTION_ALIASES:
@@ -1596,15 +1600,7 @@ async def _handle_manage_learning_task_tool(
     if action in SCHEDULE_REVIEW_ACTION_ALIASES:
         return await _handle_schedule_review(context, args)
     if action not in {"specify_task", "next_task"}:
-        return {
-            "ok": False,
-            "domain": "learning_state",
-            "error": "invalid_action",
-            "detail": (
-                "manage_learning_task action must be one of: specify_task, next_task, "
-                "create_review_card, create_practice_card, schedule_review."
-            ),
-        }
+        return {"ok": False, "domain": "learning_state", "error": "invalid_action", "detail": f"Unsupported manage_learning_task action: {action}."}
     return await _handle_learning_action(context, {**args, "action": action})
 
 

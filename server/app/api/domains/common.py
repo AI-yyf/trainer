@@ -1210,7 +1210,7 @@ def localized_agent_tool_label(
         "learning_action": ("learning state update", "学习动作执行"),
         "save_formal_plan": ("formal plan save", "正式计划保存"),
         "remember_personal_memory": ("personal memory update", "个人记忆更新"),
-        "manage_learning_task": ("practice task setup", "练习任务安排"),
+        "manage_learning_task": ("learning management", "学习管理"),
         "invoke_skill": ("skill run", "教学技能调用"),
         "generate_image": ("diagram generation", "教学配图生成"),
         "search_resources": ("resource search", "资料搜索"),

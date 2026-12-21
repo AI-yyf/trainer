@@ -21,9 +21,7 @@ from ...core.workspace_runtime_records import (
     recovered_resume_turn_succeeded,
 )
 from ...core.workspace_scope_runtime import PLAN_RUNTIME_KEY
-from ...llm.provider_service import (
-    ProviderService,
-)
+from ...llm.provider_service import ProviderService
 from ...llm.reply_continuity import visible_next_step
 from ...llm.turn_grounding import (
     GroundingDecision,
@@ -49,6 +47,7 @@ from .common import (
     build_resume_thread_text,
     normalize_current_file_payload,
 )
+from .learning_cleanup_guard import should_skip_recovered_plan_resume
 from .provider_recovery import provider_transport_is_configured
 from .state import CoachTurnPayload, turn_memory_snapshot
 from .turn_summary import merge_agent_finalize_into_coach_turn
@@ -689,7 +688,7 @@ def persist_recovered_plan_resume_after_turn(runtime: TrainerRuntime,
     coach_context: dict[str, object] | None,
     recovered_status: dict[str, object] | None = None,
 ) -> dict[str, object] | None:
-    if getattr(request, "formal_plan_mutation", False):
+    if should_skip_recovered_plan_resume(request, agent_meta, runtime=runtime, workspace_id=workspace_id):
         return None
     accepted = None
     if isinstance(coach_context, dict):

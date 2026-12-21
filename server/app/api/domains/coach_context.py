@@ -1638,9 +1638,9 @@ def resolve_coach_turn(domain: DomainState,
     if completed_return and current_evaluation is not None and current_evaluation.passed:
         coach_context["completed_training_return_feedback"] = True
         coach_context["next_step_hint"] = current_evaluation.next_step
-    if isinstance(request, TurnRequest) and request.intent == "plan" and request.formal_plan_mutation:
-        coach_context["formal_plan_mutation"] = True
-        coach_context["allow_coach_only_tools"] = True
+    from .learning_cleanup_guard import apply_formal_plan_mutation_policy
+
+    apply_formal_plan_mutation_policy(coach_context, request, domain.runtime, state.workspace_id)
     _stamp_library_sandbox_work(coach_context, request)
     streak_start = trailing_unproductive_streak_start(state.snapshot.messages)
     ledger_attempt, ledger_review = recent_ledger_learning_output(

@@ -49,8 +49,18 @@ class MemoryService(MemoryServiceTraining):
     def bind_explicit_generated_plan(self, workspace_id: str, plan: Any) -> dict[str, Any] | None:
         return self._plan_runtime.bind_explicit_generated_plan(workspace_id, plan)
 
-    def clear_workspace_plan(self, workspace_id: str, *, reason: str = "") -> None:
-        return self._plan_runtime.clear_workspace_plan(workspace_id, reason=reason)
+    def clear_workspace_plan(
+        self,
+        workspace_id: str,
+        *,
+        reason: str = "",
+        delete_persisted: bool = True,
+    ) -> None:
+        return self._plan_runtime.clear_workspace_plan(
+            workspace_id,
+            reason=reason,
+            delete_persisted=delete_persisted,
+        )
 
     def persist_plan_runtime_resume(self, workspace_id: str, **kwargs: Any) -> dict[str, Any] | None:
         return self._plan_runtime.persist_plan_runtime_resume(workspace_id, **kwargs)

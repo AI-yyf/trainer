@@ -11,6 +11,7 @@ from typing import Any
 
 from ..core.models import ProviderConfig
 from ..features.providers.skills.runtime import extract_custom_skills
+from .learning_intent_cues import TOOL_SEEKING_TOKENS as _TOOL_SEEKING_TOKENS
 from .prompts import normalize_answer_policy
 from .provider.redaction import _compact_text
 
@@ -22,25 +23,6 @@ _FORMAL_PLAN_TOOLS = (
 #: A nudge ("然后呢？", "下一步？", "这样对吗？") is at most this many characters. Longer messages
 #: ask for something and keep their tools.
 SHORT_FOLLOW_UP_MAX_CHARS = 24
-
-#: Substrings with which a learner asks for something a tool has to fetch or run. Any hit keeps the
-#: tools mounted: the lane only covers a nudge, and a wrongly tool-free turn costs more than a
-#: needless round trip, so the list errs towards matching.
-_TOOL_SEEKING_TOKENS: frozenset[str] = frozenset(
-    {
-        # Chinese
-        "运行", "跑一", "跑下", "测试", "验证", "检查", "执行", "搜索", "搜一", "查找", "找一", "看看", "看一下",
-        "读一", "读下", "打开", "项目", "工程", "文件夹", "目录", "整个", "所有", "其他", "别的", "另外", "资料",
-        "讲讲", "讲解", "解释", "分析", "原理", "计划", "复习", "卡片", "笔记", "讲稿", "保存", "生成", "创建",
-        "新建", "截图", "图片", "网页", "链接", "对比", "列出", "查",
-        # The Latin product languages (English, Spanish, French, German, Portuguese)
-        "run", "test", "verif", "verifica", "check", "search", "find", "look", "read", "open", "project",
-        "repo", "folder", "file", "explain", "expli", "explique", "erklär", "analy", "analyse", "walk",
-        "overview", "plan", "review", "save", "guarda", "speicher", "enregistre", "note", "card",
-        "generate", "create", "fetch", "url", "link", "list", "liste", "show", "ejecu", "exécute",
-        "ausführen", "prüf", "such", "cherch", "busca",
-    }
-)
 
 #: Coaching-context flags that open another lane (plan, cards, notes, resources, verification).
 #: Any of them keeps the tools.
@@ -324,8 +306,7 @@ def _build_agent_tool_context_extra(
         "subject_family",
         # Local-only cooperative cancellation signal for active SSE turns.
         "stream_cancel_event",
-        "workspace_id",
-        "session_id",
+        "workspace_id", "session_id", "admission_mode", "workspace_read_only",
         "memory_extraction_hook",
     ):
         _add_if_present(key, coach_context.get(key))

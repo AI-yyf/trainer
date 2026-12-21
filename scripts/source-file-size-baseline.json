@@ -161,7 +161,7 @@
     "server/app/api/routes/workspace.py": 719,
     "server/app/api/runtime_provider_cache.py": 517,
     "server/app/api/runtime_resource_organizer.py": 531,
-    "server/app/api/runtime.py": 1932,
+    "server/app/api/runtime.py": 1902,
     "server/app/api/turn_runtime.py": 541,
     "server/app/core/event_ledger.py": 633,
     "server/app/core/identity.py": 565,

@@ -75,6 +75,7 @@ BROWSE_SAFE_POST_PATHS = frozenset(
         "/browser/chat/memory/settings",
         # Ephemeral chat/stream controls that never write project plans, cards, or <ProjectRoot>.
         "/stream/cancel",
+        "/browser/chat/cancel",
         "/session/steer",
         "/browser/chat/steer",
     }

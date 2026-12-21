@@ -182,6 +182,10 @@ class ReviewSchedulerDueSources(ReviewSchedulerDueMastery):
         review_cadence = state.review_cadence
         workspace = state.workspace
         if active_stage and not any(item.source == "plan" for item in due_items):
+            cleared_plan_id = str(workspace.get("review_queue_cleared_plan_id") or "").strip()
+            active_plan_id = str(getattr(plan, "id", "") or "").strip()
+            if cleared_plan_id and active_plan_id and cleared_plan_id == active_plan_id:
+                return
             recovered_runtime = select_plan_runtime_for_scope(
                 workspace.get(PLAN_RUNTIME_KEY) or workspace.get("latestPlanRuntime"),
                 str(workspace.get("workspace_id") or "").strip(),

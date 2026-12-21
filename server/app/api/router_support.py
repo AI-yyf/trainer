@@ -867,16 +867,12 @@ def _message_benefits_from_autonomous_tools(
     has_current_file: bool = False,
 ) -> bool:
     """Enable read-only workspace/web tools for codebase, debugging, verification, and research turns."""
-    from ..features.learning.pedagogy.turn_decision import (
-        is_casual_greeting_or_smalltalk,
-        is_exploratory_or_research_query,
-    )
+    from ..llm.learning_intent_cues import classify_autonomous_tool_gate
 
     cleaned = " ".join(str(message or "").split()).strip()
-    if not cleaned or is_casual_greeting_or_smalltalk(cleaned):
-        return False
-    if is_exploratory_or_research_query(cleaned):
-        return True
+    gate = classify_autonomous_tool_gate(cleaned)
+    if gate is not None:
+        return gate
     if _URL_IN_MESSAGE_RE.search(cleaned):
         return True
     if _CODE_FILE_EXTENSION_RE.search(cleaned):

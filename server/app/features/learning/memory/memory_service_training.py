@@ -85,6 +85,14 @@ class MemoryServiceTraining(MemoryServiceTurn):
     def reset_workspace_training_state(self, workspace_id: str) -> dict[str, Any]:
         return self._cards.reset_workspace_training_state(workspace_id)
 
+    def clear_workspace_due_reviews(
+        self,
+        workspace_id: str,
+        *,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        return self._cards.clear_workspace_due_reviews(workspace_id, reason=reason)
+
     def upsert_card(
         self,
         workspace_id: str,
