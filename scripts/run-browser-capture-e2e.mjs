@@ -331,6 +331,12 @@ async function main() {
 
     const runDraftScopeProbe = async (page) => {
       await page.locator("#coach-composer").waitFor({ state: "visible", timeout: 30000 });
+      const bootstrapDeadline = Date.now() + 15000;
+      while (Date.now() < bootstrapDeadline) {
+        const id = await panelBootstrapIdentity(page);
+        if (id.sessionLabel) break;
+        await sleep(150);
+      }
       await page.locator("#coach-composer").fill("这一轮还没写完的想法");
       const beforeState = await waitForPersistedDraft(page, "这一轮还没写完的想法");
       if (!String(beforeState.composerDraft || "").includes("这一轮还没写完的想法")) {
