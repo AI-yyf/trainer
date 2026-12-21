@@ -1,0 +1,128 @@
+import { asRecord } from "../../../../../shared/src/snapshotMapper";
+import { nonEmptyString } from "../chromeSidePanelHelpers";
+import { isDisplayableBrowserPageUrl, isReadableWebPageUrl } from "../sidePanelPagePolicy";
+import type { BrowserTabLiveSummary } from "../sidecarSnapshotMapper";
+import { getChromeApi } from "./chromeStorage";
+import type { SidePanelCoreServices, SidePanelMutableState } from "./types";
+
+export interface SidePanelPageContextManager {
+  effectiveSelection: () => { selection: string; url?: string; title?: string; anchor?: string } | null;
+  readPassiveActiveTab: () => Promise<{ id?: number; windowId?: number; url: string; title: string } | null>;
+  extractTabContextOnDemand: () => Promise<BrowserTabLiveSummary | undefined>;
+  emitPageContext: (extra?: { includePage?: boolean }) => void;
+  urlWithoutHash: (raw: string | undefined | null) => string;
+  takeStagedSelection: () => Promise<{ autoIncludePage: boolean; url?: string }>;
+}
+
+export function createSidePanelPageContextManager(
+  state: SidePanelMutableState,
+  services: SidePanelCoreServices,
+): SidePanelPageContextManager {
+  const effectiveSelection = () => state.stagedSelection ?? state.liveSelection;
+
+  const readPassiveActiveTab = async (): Promise<{ id?: number; windowId?: number; url: string; title: string } | null> => {
+    try {
+      const tab = services.platform?.queryActiveTab
+        ? await services.platform.queryActiveTab()
+        : (await getChromeApi()?.tabs?.query?.({ active: true, currentWindow: true }))?.[0];
+      if (!tab || !isDisplayableBrowserPageUrl(tab.url)) {
+        state.activeTabMeta = null;
+        return null;
+      }
+      state.activeTabMeta = {
+        id: typeof tab.id === "number" ? tab.id : undefined,
+        windowId: typeof tab.windowId === "number" ? tab.windowId : undefined,
+        url: tab.url,
+        title: typeof tab.title === "string" ? tab.title : tab.url,
+      };
+      return state.activeTabMeta;
+    } catch {
+      state.activeTabMeta = null;
+      return null;
+    }
+  };
+
+  const extractTabContextOnDemand = async (): Promise<BrowserTabLiveSummary | undefined> => {
+    const tab = await readPassiveActiveTab();
+    if (!tab || !isReadableWebPageUrl(tab.url)) return undefined;
+    if (typeof tab.id !== "number") return { url: tab.url, title: tab.title };
+    const extracted = await services.sendToRuntime({
+      type: "trainer:extract-tab-context",
+      tabId: tab.id,
+      url: tab.url,
+    });
+    const pageContext = asRecord(extracted.pageContext);
+    const selection = nonEmptyString(pageContext?.selection);
+    const content = nonEmptyString(pageContext?.content);
+    const anchor = nonEmptyString(pageContext?.anchor);
+    return {
+      url:
+        typeof pageContext?.url === "string" && isReadableWebPageUrl(pageContext.url)
+          ? pageContext.url
+          : tab.url,
+      title: nonEmptyString(pageContext?.title) ?? tab.title,
+      ...(selection ? { selection } : {}),
+      ...(content ? { content } : {}),
+      ...(anchor ? { anchor } : {}),
+    };
+  };
+
+  const emitPageContext = (extra?: { includePage?: boolean }): void => {
+    const activeSel = effectiveSelection();
+    services.emitHostMessage({
+      type: "ui/pageContext",
+      payload: {
+        ...(activeSel ? { selection: activeSel.selection } : {}),
+        ...(typeof extra?.includePage === "boolean" ? { includePage: extra.includePage } : {}),
+        title: state.activeTabMeta?.title ?? "",
+        url: state.activeTabMeta?.url ?? "",
+      },
+    });
+  };
+
+  const urlWithoutHash = (raw: string | undefined | null): string => {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed) return "";
+    const hashIdx = trimmed.indexOf("#");
+    return hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+  };
+
+  const takeStagedSelection = async (): Promise<{ autoIncludePage: boolean; url?: string }> => {
+    try {
+      // The staged question belongs to this panel's tab: another window's
+      // question must not land here.
+      const taken = (await services.sendToRuntime({
+        type: "trainer:take-pending-question",
+        tabId: state.activeTabMeta?.id,
+      })) as
+        | { question?: { selection?: unknown; url?: unknown; title?: unknown; autoIncludePage?: unknown } }
+        | undefined;
+      const questionObj = taken?.question && typeof taken.question === "object" ? taken.question : undefined;
+      const selection = nonEmptyString(questionObj?.selection);
+      const questionUrl = nonEmptyString(questionObj?.url);
+      if (selection) {
+        state.stagedSelection = {
+          selection,
+          ...(questionUrl ? { url: questionUrl } : {}),
+          ...(typeof questionObj?.title === "string" ? { title: questionObj.title } : {}),
+        };
+      }
+      return {
+        autoIncludePage: Boolean(questionObj && questionObj.autoIncludePage === true && !selection),
+        ...(questionUrl ? { url: questionUrl } : {}),
+      };
+    } catch {
+      // Without a runtime the panel reads the page on demand.
+      return { autoIncludePage: false };
+    }
+  };
+
+  return {
+    effectiveSelection,
+    readPassiveActiveTab,
+    extractTabContextOnDemand,
+    emitPageContext,
+    urlWithoutHash,
+    takeStagedSelection,
+  };
+}

@@ -87,7 +87,6 @@
     "extension/webview/src/components/settings/useCoachSettingsSheetController.tsx": 2828,
     "extension/webview/src/components/settings/useCoachSettingsViewState.ts": 537,
     "extension/webview/src/components/training/TrainingWorkbenchView.tsx": 1348,
-    "extension/webview/src/lib/chromeSidePanelTransport.ts": 2651,
     "extension/webview/src/lib/i18n/appUiCopy.ts": 2319,
     "extension/webview/src/lib/i18n/copyTypes.ts": 413,
     "extension/webview/src/lib/i18n/locales/de-DE.ts": 403,

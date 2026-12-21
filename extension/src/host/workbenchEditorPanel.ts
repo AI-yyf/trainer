@@ -23,10 +23,8 @@ import { toBootstrapPayload } from '../core/workbenchData';
 import { WebviewStateTransport } from '../core/webviewStateTransport';
 import { getRuntimeWorkspaceContext } from '../commands/workspaceContext';
 import { SidebarOperationScope } from './sidebarOperationScope';
-import {
-  dispatchEditorPanelMessage,
-  type EditorPanelDispatchHost,
-} from './editorPanelMessageRouter';
+import { dispatchSurfaceMessage } from './commandBus';
+import type { SurfaceAdapter } from './surfaceAdapter';
 
 /** The six internal routes can all surface in the editor panel. */
 const WORKBENCH_PANEL_VIEWS = [
@@ -295,13 +293,15 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
     await this.postMessage({ type: 'ui/restoreView', payload: { activeView: view } });
   }
 
-  private dispatchHost(): EditorPanelDispatchHost {
+  private surfaceAdapter(): SurfaceAdapter {
     return {
+      surfaceId: 'editor',
+      logPrefix: '[workbench-panel]',
       outputChannel: this.outputChannel,
       commandRegistry: this.commandRegistry,
       operationScope: this.operationScope,
-      hasPanel: () => Boolean(this.panel),
-      markReadyAndFlush: async () => {
+      isAttached: () => Boolean(this.panel),
+      onReady: async () => {
         this.ready = true;
         const pending = this.pendingFocusView ?? this.focusedView;
         this.pendingFocusView = undefined;
@@ -339,11 +339,12 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
         await this.onCommandComplete?.();
       },
       postMessage: (message) => this.postMessage(message),
+      deliverMessage: (message) => this.postMessage(message),
     };
   }
 
   private async handleMessage(message: TrainerWebviewMessage): Promise<void> {
-    await dispatchEditorPanelMessage(this.dispatchHost(), message);
+    await dispatchSurfaceMessage(this.surfaceAdapter(), message);
   }
 
   private async deliverStateMessage(message: HostMessage): Promise<boolean> {

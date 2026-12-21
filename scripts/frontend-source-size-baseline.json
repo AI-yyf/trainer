@@ -4,7 +4,6 @@
     "extension/webview/src/app/appHelpers.tsx": 3281,
     "extension/webview/src/components/resources/ResourcesWorkbenchView.tsx": 3038,
     "extension/webview/src/components/settings/useCoachSettingsSheetController.tsx": 2829,
-    "extension/webview/src/lib/chromeSidePanelTransport.ts": 2651,
     "extension/webview/src/styles/sections/composer.css": 2733,
     "extension/webview/src/styles/sections/settings-sheet.css": 2786,
     "shared/src/snapshotMapper.ts": 3160

@@ -710,7 +710,7 @@ test('operation identity deduplicates execution and prevents a late result resto
   controller.dispose();
 });
 
-test('plan freeze messages route through the registry and emit status then patch', async () => {
+test('plan freeze messages route through the registry and emit patch then status', async () => {
   const extensionPath = await createExtensionFixtureDir();
   const harness = createViewHarness();
   const commandCalls = [];
@@ -747,9 +747,9 @@ test('plan freeze messages route through the registry and emit status then patch
       payload: { frozen: true },
     },
   ]);
-  assert.equal(harness.postedMessages[0].type, 'operation/status');
-  assert.equal(harness.postedMessages[0].payload.message, 'Plan frozen.');
-  assert.equal(harness.postedMessages[1].type, 'state/patch');
+  assert.equal(harness.postedMessages[0].type, 'state/patch');
+  assert.equal(harness.postedMessages[1].type, 'operation/status');
+  assert.equal(harness.postedMessages[1].payload.message, 'Plan frozen.');
 });
 
 test('webview template setup syncs state before restoring Settings focus to the API key', async () => {

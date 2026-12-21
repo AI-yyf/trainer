@@ -66,7 +66,8 @@ const LOCALE_KEYED_TABLES = [
   [path.join(WEBVIEW_SRC, "components", "composer", "CoachComposer.tsx"), "PAGE_CONTEXT_COPY"],
   [path.join(WEBVIEW_SRC, "components", "composer", "CoachComposer.tsx"), "COMPOSER_CLOSED_BOOK_COPY"],
   [path.join(WEBVIEW_SRC, "components", "composer", "CoachComposer.tsx"), "COMPOSER_STEER_HINT_COPY"],
-  [path.join(WEBVIEW_SRC, "lib", "chromeSidePanelTransport.ts"), "SIDEPANEL_BRIDGE_COPY"],
+  [path.join(WEBVIEW_SRC, "lib", "sidepanel", "bridgeCopy.ts"), "SIDEPANEL_BRIDGE_COPY"],
+  [path.join(WEBVIEW_SRC, "lib", "i18n", "segments", "errorBoundaryCopy.ts"), "ERROR_BOUNDARY_COPY"],
   [path.join(WEBVIEW_SRC, "lib", "i18n", "segments", "coachMessageBubbleCopy.ts"), "MESSAGE_TOOL_LABELS"],
   // Rich-content and resource-operation copy tables.
   [path.join(WEBVIEW_SRC, "lib", "i18n", "segments", "messageRichContentCopy.ts"), "CALLOUT_LABELS"],

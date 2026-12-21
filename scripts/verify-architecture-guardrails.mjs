@@ -106,6 +106,8 @@ const forbiddenLegacyFiles = [
   'extension/webview/src/app/useWorkbenchState.ts',
   'extension/webview/src/app/hooks/useAppRuntimeHooks.tsx',
   'extension/webview/src/features/coach/coachUiStore.ts',
+  'extension/src/host/sidebarCommandDispatch.ts',
+  'extension/src/host/editorPanelMessageRouter.ts',
 ];
 for (const rel of forbiddenLegacyFiles) {
   if (fs.existsSync(path.join(repoRoot, rel))) {

@@ -13,7 +13,7 @@
  *   identity the request was issued against.
  * - `./sidebarOutboundLog` — what has been posted, and what must be replayed
  *   once the page is ready.
- * - `./sidebarCommandDispatch` — what a command result owes the webview.
+ * - `./commandBus` — unified command execution, scope validation & receipts.
  *
  * What stays here is the part that is genuinely the surface's own: publishing
  * the ACK-governed state, and rejecting a command whose identity no longer
@@ -21,12 +21,11 @@
  */
 
 import * as vscode from 'vscode';
-import type { WebviewOperationIdentity, WebviewOperationPhase, WebviewSyncCursor } from '../../../shared/src/webviewSync';
+import type { WebviewSyncCursor } from '../../../shared/src/webviewSync';
 import { sanitizeErrorSurfaceText } from '../../../shared/src/errorSurfaceSanitizer';
 
 import type { CommandRegistry } from '../core/commandRegistry';
 import type { HostMessage, TrainerHostState, TrainerWebviewMessage } from '../core/types';
-import { resolveWebviewCommand } from '../core/webviewCommandRouting';
 import {
   recordWebviewSync,
   recordWebviewSyncApplied,
@@ -37,13 +36,12 @@ import {
 import { toBootstrapPayload } from '../core/workbenchData';
 import { WebviewStateTransport } from '../core/webviewStateTransport';
 import { getRuntimeWorkspaceContext } from '../commands/workspaceContext';
-import { outdatedScopeRejectionFrames } from './hostCommandReceipts';
 import { SidebarOperationScope } from './sidebarOperationScope';
 import { SidebarOutboundLog } from './sidebarOutboundLog';
 import { SidebarRenderState } from './sidebarRenderState';
 import { SidebarVisibilityRecovery } from './sidebarVisibilityRecovery';
-import { dispatchSidebarMessage } from './sidebarCommandDispatch';
-import type { SidebarDispatchHost } from './sidebarCommandDispatch';
+import { dispatchSurfaceMessage } from './commandBus';
+import type { SurfaceAdapter } from './surfaceAdapter';
 import {
   isSidebarVisible,
   resolveSidebarView,
@@ -126,19 +124,30 @@ export class WorkbenchSidebarController
    * per message so a handler installed later (draft receipt, refresh handler)
    * is never captured stale.
    */
-  private dispatchHost(): SidebarDispatchHost {
+  private surfaceAdapter(): SurfaceAdapter {
     return {
+      surfaceId: 'sidebar',
+      logPrefix: '[webview]',
       outputChannel: this.outputChannel,
       commandRegistry: this.commandRegistry,
-      render: this.render,
-      outboundLog: this.outboundLog,
       operationScope: this.operationScope,
-      draftPrefillReceiptHandler: this.draftPrefillReceiptHandler,
-      hasView: () => Boolean(this.view),
-      setLiveFollow: (enabled) => { this.liveFollowEnabled = enabled; },
-      resolveCommand: (message) => this.resolveCommand(message),
-      currentScope: () => this.currentScope(),
+      isAttached: () => Boolean(this.view),
+      onReady: async () => {
+        this.render.markLifecycleAcked();
+        this.outputChannel.appendLine('[webview] lifecycle webview/ready');
+        const pendingMessages = this.outboundLog.takePending();
+        await this.syncState({ forceFull: true });
+        for (const pending of pendingMessages) {
+          await this.postMessage(pending);
+        }
+      },
       acknowledgeState: (payload) => this.stateTransport.acknowledge(payload),
+      notifyDraftApplied: (draftId) => this.draftPrefillReceiptHandler?.(draftId),
+      setLiveFollow: (enabled) => { this.liveFollowEnabled = enabled; },
+      recordVisibleFacts: (payload) => this.outboundLog.recordVisibleFacts(payload),
+      currentScope: () => this.currentScope(),
+      transportScope: () => this.stateTransport.scope,
+      transportMaxRevision: () => this.stateTransport.debug.revision,
       syncState: (options) => this.syncState(options),
       refreshHostAndSync: (reason, options) => this.refreshHostAndSync(reason, options),
       synchronizeAppliedState: () => this.synchronizeAppliedState(),
@@ -164,13 +173,9 @@ export class WorkbenchSidebarController
     };
   }
 
-  private resolveCommand(
-    message: TrainerWebviewMessage,
-  ): { commandId: string; payload?: unknown } | undefined {
-    return resolveWebviewCommand(message);
+  private async handleMessage(message: TrainerWebviewMessage): Promise<void> {
+    await dispatchSurfaceMessage(this.surfaceAdapter(), message);
   }
-
-  // --- public surface --------------------------------------------------------------
 
   /** True while the sidebar webview is visible (drives visibility-gated polling). */
   isVisible(): boolean {
@@ -326,46 +331,6 @@ export class WorkbenchSidebarController
 
   adoptOperationScope(): void {
     this.operationScope.adopt(this.currentScope());
-  }
-
-  private async handleMessage(message: TrainerWebviewMessage): Promise<void> {
-    const command = this.resolveCommand(message);
-    const identity = message.operation && command ? { ...message.operation, commandId: command.commandId } : undefined;
-    if (!identity) { await dispatchSidebarMessage(this.dispatchHost(), message); return; }
-    const transportScope = this.stateTransport.scope;
-    const scope =
-      transportScope.generation > 0
-        ? transportScope
-        : this.currentScope();
-    if (!/^[a-z0-9-]{1,128}$/i.test(identity.requestId)) return;
-    const maxKnownRevision = Math.max(scope.revision, this.stateTransport.debug.revision);
-    if (identity.generation !== scope.generation ||
-        identity.workspaceId !== scope.workspaceId || identity.sessionId !== scope.sessionId ||
-        identity.revision > maxKnownRevision) {
-      this.outputChannel.appendLine('[webview] ignored command from an outdated UI scope');
-      // Rejecting before execution still needs a terminal response for the
-      // originating UI. Keep its old identity so a newer session cannot
-      // mistake this rejection for one of its own operation outcomes.
-      await this.postOperationPhase(identity, 'interrupted');
-      for (const frame of outdatedScopeRejectionFrames(identity, command)) {
-        await this.deliverMessage(frame);
-      }
-      await this.syncState({ forceFull: true });
-      return;
-    }
-    if (this.operationScope.has(identity.requestId)) return;
-    await this.operationScope.run(identity, async () => {
-      await this.postOperationPhase(identity, 'pending');
-      await this.postOperationPhase(identity, 'running');
-      await dispatchSidebarMessage(this.dispatchHost(), message);
-      if (this.operationScope.isUnsettled(identity.requestId)) {
-        await this.postOperationPhase(identity, 'succeeded');
-      }
-    });
-  }
-
-  private postOperationPhase(identity: WebviewOperationIdentity, phase: WebviewOperationPhase): Promise<void> {
-    return this.operationScope.postPhase(identity, phase, (frame) => this.postMessage(frame));
   }
 
   private async synchronizeAppliedState(): Promise<boolean> {

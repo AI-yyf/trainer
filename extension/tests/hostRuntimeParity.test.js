@@ -130,9 +130,9 @@ test('createComposedWorkbenchHost routes single-consumer messages to one surface
   assert.equal(runs, 2, 'one active + one coalesced follow-up run');
 });
 
-test('dispatchEditorPanelMessage maintains operation/lifecycle, preferred language, liveFollow, and error persistence settlement', async () => {
+test('dispatchSurfaceMessage maintains operation/lifecycle, preferred language, liveFollow, and error persistence settlement', async () => {
   const routerMod = loadWithVscodeMock(
-    path.join(distSrc, 'host', 'editorPanelMessageRouter.js'),
+    path.join(distSrc, 'host', 'commandBus.js'),
     { env: { language: 'en-US' } },
   );
   // Require sibling modules from the SAME cache populated by loadWithVscodeMock above.
@@ -151,11 +151,13 @@ test('dispatchEditorPanelMessage maintains operation/lifecycle, preferred langua
 
   const scope = { generation: 2, workspaceId: 'ws-1', sessionId: 's-1', revision: 4 };
   const host = {
+    surfaceId: 'editor',
+    logPrefix: '[workbench-panel]',
     outputChannel: { appendLine() {} },
     commandRegistry: { execute: async (id, payload) => commandBehavior(id, payload) },
     operationScope: new SidebarOperationScope(() => scope),
-    hasPanel: () => true,
-    markReadyAndFlush: async () => undefined,
+    isAttached: () => true,
+    onReady: async () => undefined,
     acknowledgeState: () => undefined,
     notifyDraftApplied: () => undefined,
     setLiveFollow: (enabled) => { liveFollow = enabled; },
@@ -164,27 +166,29 @@ test('dispatchEditorPanelMessage maintains operation/lifecycle, preferred langua
     transportScope: () => scope,
     transportMaxRevision: () => 4,
     syncState: async () => { syncCalls += 1; },
+    refreshHostAndSync: async () => { syncCalls += 1; },
     synchronizeAppliedState: async () => true,
     onCommandComplete: async () => undefined,
     postMessage: async (msg) => { posted.push(msg); return true; },
+    deliverMessage: async (msg) => { posted.push(msg); return true; },
   };
 
   // webview/ready propagates preferred language; ui/liveFollow toggles liveFollow.
-  await routerMod.dispatchEditorPanelMessage(host, {
+  await routerMod.dispatchSurfaceMessage(host, {
     type: 'webview/ready',
     payload: { language: 'ja-JP' },
   });
   assert.equal(langState.getWebviewPreferredLanguage(), 'ja-JP');
   langState.setWebviewPreferredLanguage(undefined);
 
-  await routerMod.dispatchEditorPanelMessage(host, {
+  await routerMod.dispatchSurfaceMessage(host, {
     type: 'ui/liveFollow',
     payload: { enabled: false },
   });
   assert.equal(liveFollow, false);
 
   // Command with operation identity emits pending -> running -> succeeded + focusProviderApiKey restoreView.
-  await routerMod.dispatchEditorPanelMessage(host, {
+  await routerMod.dispatchSurfaceMessage(host, {
     type: 'command/execute',
     payload: { commandId: COMMAND_IDS.openWorkbench },
     operation: { requestId: 'req-1', generation: 2, workspaceId: 'ws-1', sessionId: 's-1', revision: 4 },
@@ -198,7 +202,7 @@ test('dispatchEditorPanelMessage maintains operation/lifecycle, preferred langua
   // Outdated UI scope is rejected with interrupted + forceFull resync.
   posted.length = 0;
   const beforeSync = syncCalls;
-  await routerMod.dispatchEditorPanelMessage(host, {
+  await routerMod.dispatchSurfaceMessage(host, {
     type: 'command/execute',
     payload: { commandId: COMMAND_IDS.openWorkbench },
     operation: { requestId: 'req-stale', generation: 1, workspaceId: 'ws-1', sessionId: 's-1', revision: 4 },
@@ -209,7 +213,7 @@ test('dispatchEditorPanelMessage maintains operation/lifecycle, preferred langua
   // Thrown training persistence command settles training/persistenceAck with ok:false + operation failed.
   posted.length = 0;
   commandBehavior = async () => { throw new Error('network boom'); };
-  await routerMod.dispatchEditorPanelMessage(host, {
+  await routerMod.dispatchSurfaceMessage(host, {
     type: 'command/execute',
     payload: {
       commandId: COMMAND_IDS.trainingCardStatusTransition,

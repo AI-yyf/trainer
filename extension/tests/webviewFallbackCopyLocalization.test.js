@@ -194,7 +194,11 @@ test('the local-usage failure lines are localized and rendered safely', () => {
 });
 
 test('the side-panel stream errors come from the eight-language bridge copy', () => {
-  const source = readSource('extension/webview/src/lib/chromeSidePanelTransport.ts');
+  const copySource = readSource('extension/webview/src/lib/sidepanel/bridgeCopy.ts');
+  const source = [
+    readSource('extension/webview/src/lib/sidepanel/streamRunner.ts'),
+    readSource('extension/webview/src/lib/sidepanel/streamFrameDispatcher.ts'),
+  ].join('\n');
 
   // The English text legitimately lives in the eight-language table; what must
   // be gone is the hardcoded use site.
@@ -207,8 +211,8 @@ test('the side-panel stream errors come from the eight-language bridge copy', ()
   assert.match(source, /activeBridgeCopy\(\)\.streamFailed/);
   assert.match(source, /activeBridgeCopy\(\)\.streamInterrupted/);
 
-  const failed = source.match(/^ {4}streamFailed: "/gm) ?? [];
-  const interrupted = source.match(/^ {4}streamInterrupted: "/gm) ?? [];
+  const failed = copySource.match(/^ {4}streamFailed: "/gm) ?? [];
+  const interrupted = copySource.match(/^ {4}streamInterrupted: "/gm) ?? [];
   assert.equal(failed.length, 8, 'every locale carries streamFailed');
   assert.equal(interrupted.length, 8, 'every locale carries streamInterrupted');
 });

@@ -56,12 +56,16 @@ test('sidecarProcessManager, chromeSidePanelTransport, autoSync, and UI polish c
     /mkdirSync/,
   );
 
-  const transport = fs.readFileSync(
-    path.join(REPO, 'extension/webview/src/lib/chromeSidePanelTransport.ts'),
+  const bootstrapSrc = fs.readFileSync(
+    path.join(REPO, 'extension/webview/src/lib/sidepanel/bootstrapAndEvents.ts'),
     'utf8',
   );
-  assert.equal((transport.match(/sessionSwitchEpoch !== owningEpoch/g) || []).length, 2);
-  assert.match(transport, /if \(sessionSwitchEpoch !== forkEpoch\) return false;/);
+  const streamRunnerSrc = fs.readFileSync(
+    path.join(REPO, 'extension/webview/src/lib/sidepanel/streamRunner.ts'),
+    'utf8',
+  );
+  assert.equal((bootstrapSrc.match(/state\.sessionSwitchEpoch !== owningEpoch/g) || []).length, 2);
+  assert.match(streamRunnerSrc, /if \(state\.sessionSwitchEpoch !== forkEpoch\) return false;/);
 
   const autoSync = fs.readFileSync(
     path.join(REPO, 'browser-extension/background/autoSync.js'),

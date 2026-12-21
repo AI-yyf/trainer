@@ -1219,13 +1219,21 @@ test('Wave 7 post-audit fixes: 1-line fenced code, c++ language tags, PDF citati
   assert.match(selectionSrc, /isEditableTarget\(document\.activeElement\)/);
   assert.match(selectionSrc, /isContentEditable/);
 
-  const transportSrc = fs.readFileSync(
-    path.join(repoRoot, 'extension', 'webview', 'src', 'lib', 'chromeSidePanelTransport.ts'),
+  const sidePanelTypesSrc = fs.readFileSync(
+    path.join(repoRoot, 'extension', 'webview', 'src', 'lib', 'sidepanel', 'types.ts'),
     'utf8',
   );
-  assert.match(transportSrc, /let autoIncludePageUrl:\s*string\s*\|\s*null\s*=\s*null/);
-  assert.match(transportSrc, /emitPageContext\(resetAutoInclude\s*\?\s*\{\s*includePage:\s*false\s*\}\s*:\s*undefined\)/);
-  assert.match(transportSrc, /#page=\$\{requestedPage\}/);
+  const sidePanelListenersSrc = fs.readFileSync(
+    path.join(repoRoot, 'extension', 'webview', 'src', 'lib', 'sidepanel', 'chromeListeners.ts'),
+    'utf8',
+  );
+  const sidePanelActionsSrc = fs.readFileSync(
+    path.join(repoRoot, 'extension', 'webview', 'src', 'lib', 'sidepanel', 'actionDispatcher.ts'),
+    'utf8',
+  );
+  assert.match(sidePanelTypesSrc, /autoIncludePageUrl:\s*string\s*\|\s*null;/);
+  assert.match(sidePanelListenersSrc, /emitPageContext\(resetAutoInclude\s*\?\s*\{\s*includePage:\s*false\s*\}\s*:\s*undefined\)/);
+  assert.match(sidePanelActionsSrc, /#page=\$\{requestedPage\}/);
 
   // Real runtime verification: remote-extension verificationSessions race & capped cancel offset guards
   {
