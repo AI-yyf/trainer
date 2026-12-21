@@ -20,178 +20,126 @@ const typescript = require('typescript');
 const { loadWebviewModule, loadWebviewModuleAsync } = require('./helpers/loadWebviewModule');
 const realProtocol = loadWebviewModule('shared/src/protocol.ts');
 
-const stateSourcePath = path.resolve(
-  __dirname,
-  '..',
-  'webview',
-  'src',
-  'app',
-  'useWorkbenchState.ts',
-);
-const neutralBootstrapSourcePath = path.resolve(
-  __dirname,
-  '..',
-  'webview',
-  'src',
-  'lib',
-  'neutralBootstrap.ts',
-);
+const webviewRoot = path.resolve(__dirname, '..', 'webview');
+const webviewRequire = Module.createRequire(path.join(webviewRoot, 'package.json'));
+const { build } = webviewRequire('esbuild');
+const storesEntry = path.join(webviewRoot, 'src', 'stores', 'index.ts');
 
-function compileTypeScript(sourcePath) {
-  return typescript.transpileModule(fs.readFileSync(sourcePath, 'utf8'), {
-    compilerOptions: {
-      module: typescript.ModuleKind.CommonJS,
-      target: typescript.ScriptTarget.ES2022,
-      esModuleInterop: true,
-    },
-    fileName: sourcePath,
-  }).outputText;
-}
-
-function createZustandShim() {
-  return {
-    create(initializer) {
-      let state;
-      const store = () => state;
-      store.getState = () => state;
-      const set = (nextState) => {
-        const patch = typeof nextState === 'function' ? nextState(state) : nextState;
-        state = { ...state, ...patch };
-      };
-      state = initializer(set, () => state, {
-        getState: () => state,
-        setState: set,
-      });
-      return store;
-    },
-  };
-}
-
-function createProtocolShim() {
-  const emptyStreamingState = () => ({
-    isStreaming: false,
-    streamedContent: '',
-    streamMessageId: undefined,
-    streamError: undefined,
-    agentActivity: [],
+let compiledStoresCode;
+test.before(async () => {
+  const { outputFiles } = await build({
+    entryPoints: [storesEntry],
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    write: false,
+    logLevel: 'silent',
+    tsconfig: path.join(webviewRoot, 'tsconfig.json'),
+    plugins: [
+      {
+        name: 'vscode-state-mock',
+        setup(pluginBuild) {
+          pluginBuild.onResolve({ filter: /lib\/vscode$/ }, () => ({
+            path: 'vscode-state-mock',
+            namespace: 'vscode-state-mock',
+          }));
+          pluginBuild.onLoad({ filter: /.*/, namespace: 'vscode-state-mock' }, () => ({
+            loader: 'js',
+            contents: 'module.exports = globalThis.__TRAINER_RESTORED_VSCODE__;',
+          }));
+        },
+      },
+    ],
   });
-  return {
-    normalizeTurnMemoryUpdates: realProtocol.normalizeTurnMemoryUpdates,
-    createEmptyTrainerStreamingState: emptyStreamingState,
-    toolResultWasSkipped(result) {
-      return typeof result === 'object' && result !== null && result.skipped === true;
-    },
-    normalizeTrainerStreamingState(value) {
-      return {
-        ...emptyStreamingState(),
-        ...(value ?? {}),
-      };
-    },
-    deriveTrainerStreamingOperationMessage() {
-      return undefined;
-    },
-    upsertTrainerToolActivity(items, update) {
-      const activities = [...(items ?? [])];
-      const index = activities.findIndex((activity) => activity.id === update.id);
-      const current = index >= 0 ? activities[index] : undefined;
-      const next = {
-        id: update.id,
-        name: update.name ?? current?.name ?? update.id,
-        status: update.status,
-        args: update.args ?? current?.args,
-        result: update.result ?? current?.result,
-        step: update.step ?? current?.step,
-      };
-      if (index >= 0) {
-        activities[index] = next;
-      } else {
-        activities.push(next);
-      }
-      return activities;
-    },
-  };
-}
+  compiledStoresCode = outputFiles[0].text;
+});
 
 function loadWorkbenchState({ injectedBootstrap, persisted, sidePanelTransport } = {}) {
   const postedMessages = [];
   const persistedWrites = [];
-  const originalLoad = Module._load;
-  const previousTsLoader = Module._extensions['.ts'];
-  const target = new Module(stateSourcePath, module);
-  target.filename = stateSourcePath;
-  target.paths = Module._nodeModulePaths(path.dirname(stateSourcePath));
-
-  delete require.cache[neutralBootstrapSourcePath];
-  Module._extensions['.ts'] = (loadedModule, filename) => {
-    loadedModule._compile(compileTypeScript(filename), filename);
+  const previousMock = globalThis.__TRAINER_RESTORED_VSCODE__;
+  globalThis.__TRAINER_RESTORED_VSCODE__ = {
+    getInjectedBootstrapState: () => injectedBootstrap,
+    getPersistedState: () => persisted,
+    inVsCodeWebview: () => true,
+    setPersistedState(state) {
+      persistedWrites.push(state);
+      if (sidePanelTransport) sidePanelTransport.setState(state);
+    },
+    adoptHostSyncScope() {},
+    postMessage(message) {
+      postedMessages.push(message);
+    },
   };
-
-  Module._load = function loadWithStateMocks(request, parent, isMain) {
-    if (parent?.filename === stateSourcePath) {
-      if (request === 'zustand') {
-        return createZustandShim();
-      }
-      if (request === '../../../../shared/src/protocol') {
-        return createProtocolShim();
-      }
-      if (request === '../lib/vscode') {
-        return {
-          getInjectedBootstrapState: () => injectedBootstrap,
-          getPersistedState: () => persisted,
-          inVsCodeWebview: () => true,
-          setPersistedState(state) {
-            persistedWrites.push(state);
-            // A test that supplies the real side-panel transport sees the write
-            // land in chrome.storage.local, not just in this harness's log.
-            if (sidePanelTransport) sidePanelTransport.setState(state);
-          },
-          adoptHostSyncScope() {},
-          postMessage(message) { postedMessages.push(message); },
-        };
-      }
-      if (request === '../lib/hostTransport' && sidePanelTransport) {
-        // Unreachable today: the store imports only ../lib/vscode. This stays as a
-        // tripwire for a reintroduced surface branch — if the store ever asks which
-        // surface it runs on again, the answer must be the side panel (the surface
-        // that used to batch drafts) and the draft must still be written per keystroke.
-        // A check routed through ../lib/vscode's re-export is not stubbed here, so it
-        // would fail loudly rather than pass silently.
-        return { resolveWorkbenchHostTransport: () => sidePanelTransport };
-      }
-      if (request === '../lib/types') {
-        return {
-          normalizeLearningSection: (view) =>
-            view === 'plan' ? 'goal'
-              : view === 'training' || view === 'practice' ? 'practice'
-                : view === 'progress' ? 'progress'
-                  : null,
-          normalizeSidebarView: (view) =>
-            view === 'resources' || view === 'settings' ? view : 'coach',
-          normalizeTeachingStyle: (style) => style ?? 'auto',
-        };
-      }
-    }
-    return originalLoad.call(this, request, parent, isMain);
-  };
-
+  let stores;
   try {
-    target._compile(compileTypeScript(stateSourcePath), stateSourcePath);
-    const store = target.exports.useWorkbenchState;
-    return {
-      ...store.getState(),
-      getState: store.getState,
-      postedMessages,
-      persistedWrites,
-    };
+    const target = new Module(storesEntry, module);
+    target.filename = storesEntry;
+    target.paths = Module._nodeModulePaths(path.dirname(storesEntry));
+    target._compile(compiledStoresCode, storesEntry);
+    stores = target.exports;
+    stores.hydrateWorkbenchStores();
   } finally {
-    Module._load = originalLoad;
-    if (previousTsLoader === undefined) {
-      delete Module._extensions['.ts'];
-    } else {
-      Module._extensions['.ts'] = previousTsLoader;
-    }
-    delete require.cache[neutralBootstrapSourcePath];
+    if (previousMock === undefined) delete globalThis.__TRAINER_RESTORED_VSCODE__;
+    else globalThis.__TRAINER_RESTORED_VSCODE__ = previousMock;
   }
+
+  let cachedLayoutRefs;
+  let cachedLayout;
+  const readLayout = () => {
+    const refs = [
+      stores.useWorkspaceStore.getState(),
+      stores.useCoachStore.getState(),
+      stores.useLibraryStore.getState(),
+      stores.useSettingsStore.getState(),
+    ];
+    if (cachedLayout && cachedLayoutRefs && refs.every((ref, i) => ref === cachedLayoutRefs[i])) {
+      return cachedLayout;
+    }
+    cachedLayoutRefs = refs;
+    cachedLayout = stores.composePersistedLayout();
+    return cachedLayout;
+  };
+  const getState = () => {
+    const ws = stores.useWorkspaceStore.getState();
+    const coach = stores.useCoachStore.getState();
+    const training = stores.useTrainingStore.getState();
+    const library = stores.useLibraryStore.getState();
+    const settings = stores.useSettingsStore.getState();
+    return {
+      data: stores.composeBootstrapData(),
+      layout: readLayout(),
+      streaming: coach.streaming,
+      pendingComposerLanguage: settings.pendingComposerLanguage,
+      operationMessage: ws.operationMessage,
+      syncStatus: ws.syncStatus,
+      syncCursor: ws.syncCursor,
+      dockStaySendSurface: ws.dockStaySendSurface,
+      dockReturnNotice: ws.dockReturnNotice,
+      resourceRestoreContext: library.resourceRestoreContext,
+      trainingRestoreContext: training.trainingRestoreContext,
+      trainingReviewQueueRequested: training.trainingReviewQueueRequested,
+      stageMaterials: training.stageMaterials,
+      applyHostMessage: (message, options) => stores.applyHostMessageToStores(message, options),
+      selectComposerDraftScope: (scope) => coach.selectComposerDraftScope(scope),
+      setComposerDraft: (draft, scope) => coach.setComposerDraft(draft, scope),
+      setComposerLanguage: (language) => settings.setComposerLanguage(language),
+      setActiveView: (view) => stores.navigateWorkbenchView(view),
+      setResourceRestoreContext: (ctx) => library.setResourceRestoreContext(ctx),
+      openTrainingReviewQueue: () => stores.openWorkbenchReviewQueue(),
+      beginTrainingReview: () => stores.beginWorkbenchReview(),
+      markDockStaySend: (surface) => ws.markDockStaySend(surface),
+      clearDockReturnNotice: () => ws.clearDockReturnNotice(),
+      setOperationMessage: (msg, surface) => ws.setOperationMessage(msg, surface),
+      clearOperationMessage: (expected) => ws.clearOperationMessage(expected),
+    };
+  };
+  return {
+    ...getState(),
+    getState,
+    postedMessages,
+    persistedWrites,
+  };
 }
 
 test('a composer keystroke is persisted immediately, with nothing left for a page exit', () => {

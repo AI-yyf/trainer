@@ -25,12 +25,10 @@ import {
 import { useComposerHistoryNavigation } from "./useComposerHistoryNavigation";
 import { type PlanComposerDraftReplacement } from "./composerHooks";
 import { useTrainingCommands } from "./useTrainingCommands";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { patchWorkbenchData, useCoachStore, useLibraryStore } from "../stores";
 
 // ContextMenu type imported from useMenuState
-import {
-  type WorkbenchCtxAfterK0
-} from "./App";
+import type { FoundationStage } from "./runtime/types";
 import {
   OPEN_RESOURCE_SYNC_TIMEOUT_MS,
   focusComposerInput,
@@ -85,7 +83,7 @@ function submitPrefilledDraft(
   window.setTimeout(attempt, 0);
 }
 
-export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
+export function useWorkbenchHostMessageHandler(ctx: FoundationStage) {
   const {
     data,
     handleSubmitRef,
@@ -227,9 +225,9 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
       if (resolvedMessage.type === "ui/openResource") {
         const deepLinkResourceId = String(resolvedMessage.resourceId ?? "").trim();
         const alreadySynced = deepLinkResourceId
-          ? useWorkbenchState
+          ? useLibraryStore
               .getState()
-              .data.resources.some((resource) => resource.id === deepLinkResourceId)
+              .resources.some((resource) => resource.id === deepLinkResourceId)
           : false;
         if (deepLinkResourceId && !alreadySynced) {
           postMessage({ type: "request/bootstrap" });
@@ -254,8 +252,8 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
       if (
         resolvedMessage.type === "operation/status" &&
         resolvedMessage.payload.tone === "error" &&
-        useWorkbenchState.getState().streaming.isStreaming &&
-        !useWorkbenchState.getState().streaming.streamMessageId
+        useCoachStore.getState().streaming.isStreaming &&
+        !useCoachStore.getState().streaming.streamMessageId
       ) {
         clearOptimisticTurns();
       }
@@ -372,7 +370,7 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
   };
   useEffect(() => {
     if (hasReceivedHostState && (data.sessionLabel || (syncIdentity?.sessionId && syncIdentity.sessionId !== "offline"))) {
-      useWorkbenchState.getState().selectComposerDraftScope(composerDraftScope);
+      useCoachStore.getState().selectComposerDraftScope(composerDraftScope);
     }
   }, [composerDraftScope, data.sessionLabel, hasReceivedHostState, syncIdentity?.sessionId]);
   const normalizedDraft = draft.trim();
@@ -471,7 +469,7 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
           "providerConfig" in message.payload
         ) {
           const providerConfig = message.payload.providerConfig;
-          useWorkbenchState.getState().patchData({ providerConfig });
+          patchWorkbenchData({ providerConfig });
           persistBrowserPreviewProviderConfig(providerConfig);
         }
       }

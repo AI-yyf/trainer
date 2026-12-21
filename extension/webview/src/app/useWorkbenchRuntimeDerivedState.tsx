@@ -54,13 +54,11 @@ import { resolveTurnNextStepRequiresConfirmation } from "../lib/nextStepConfirma
 import {
   postMessage
 } from "../lib/vscode";
-import { lastTranscriptAssistant, useWorkbenchState } from "./useWorkbenchState";
+import { lastTranscriptAssistant, useCoachStore } from "../stores";
 import { type PlanComposerMode } from "./composerHooks";
 
 // ContextMenu type imported from useMenuState
-import {
-  type WorkbenchCtxAfterE2
-} from "./App";
+import type { AfterLifecycleStage } from "./runtime/types";
 import {
   WorkbenchDataSnapshot,
   compactCoachLine,
@@ -73,7 +71,7 @@ import {
   triggerResourceUpload
 } from "./appHelpers";
 
-export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
+export function useWorkbenchRuntimeDerivedState(ctx: AfterLifecycleStage) {
   const {
     planComposerMode,
     data,
@@ -151,7 +149,7 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
     () => liveConversation.map((message) => localizeConversationMessage(message, t, layout.composerLanguage)),
     [layout.composerLanguage, liveConversation, t],
   );
-  const previousAssistantId = useWorkbenchState((state) => state.streaming.previousAssistantId);
+  const previousAssistantId = useCoachStore((state) => state.streaming.previousAssistantId);
   const coachRenderConversation = useMemo(() => {
     let list = localizedConversation;
     // The host can commit its assistant row while the live slot still owns

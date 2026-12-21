@@ -6,7 +6,7 @@ import {
   readWorkspaceTrustStateFromCapabilitySummary,
   type WorkspaceTrustState,
 } from "../../../../../shared/src/workspaceTrustState";
-import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { navigateWorkbenchView, useCoachStore, useSettingsStore, useTrainingStore, useWorkspaceStore } from "../../stores";
 import { requireBrowserPreviewAdapter } from "../../lib/browserPreviewAdapter";
 import { appUiCopy } from "../../lib/i18n/appUiCopy";
 import {
@@ -132,44 +132,44 @@ export function useCoachSettingsViewState({
   onCoachSettingsMutated,
 }: CoachSettingsViewStateOptions): CoachSettingsViewState {
   // §selector reads — one atomic selector per store field this view consumes.
-  const provider = useWorkbenchState((state) => state.data.providerConfig);
-  const backendConnectionState = useWorkbenchState((state) => state.data.connection.state);
-  const memoryWorkspace = useWorkbenchState((state) => state.data.memory.workspace);
-  const telemetryOptIn = useWorkbenchState((state) => state.data.telemetryOptIn);
-  const workspace = useWorkbenchState((state) => state.data.workspace);
-  const profile = useWorkbenchState((state) => state.data.profile);
-  const conversation = useWorkbenchState((state) => state.data.conversation);
-  const themePreference = useWorkbenchState((state) => state.layout.themePreference);
-  const learningSurfaceAlignment = useWorkbenchState(
-    (state) => state.layout.learningSurfaceAlignment,
+  const provider = useSettingsStore((state) => state.providerConfig);
+  const backendConnectionState = useWorkspaceStore((state) => state.connection.state);
+  const memoryWorkspace = useWorkspaceStore((state) => state.memory.workspace);
+  const telemetryOptIn = useWorkspaceStore((state) => state.telemetryOptIn);
+  const workspace = useWorkspaceStore((state) => state.workspace);
+  const profile = useWorkspaceStore((state) => state.profile);
+  const conversation = useCoachStore((state) => state.conversation);
+  const themePreference = useSettingsStore((state) => state.themePreference);
+  const learningSurfaceAlignment = useWorkspaceStore(
+    (state) => state.learningSurfaceAlignment,
   );
-  const language = useWorkbenchState((state) => state.layout.composerLanguage);
-  const answerMode = useWorkbenchState((state) => state.layout.composerAnswerMode);
-  const teachingStyle = useWorkbenchState((state) => state.layout.teachingStyle);
-  const layoutCoachDefaults = useWorkbenchState((state) => state.layout.coachDefaults);
-  const followCurrentFile = useWorkbenchState((state) => state.layout.followCurrentFile);
-  const contextDetail = useWorkbenchState((state) => state.layout.contextDetail);
-  const includeCurrentFile = useWorkbenchState((state) => state.layout.includeCurrentFile);
-  const includeSelection = useWorkbenchState((state) => state.layout.includeSelection);
-  const includeDiagnostics = useWorkbenchState((state) => state.layout.includeDiagnostics);
-  const includeRelatedFiles = useWorkbenchState((state) => state.layout.includeRelatedFiles);
+  const language = useSettingsStore((state) => state.composerLanguage);
+  const answerMode = useSettingsStore((state) => state.composerAnswerMode);
+  const teachingStyle = useSettingsStore((state) => state.teachingStyle);
+  const layoutCoachDefaults = useSettingsStore((state) => state.coachDefaults);
+  const followCurrentFile = useSettingsStore((state) => state.followCurrentFile);
+  const contextDetail = useSettingsStore((state) => state.contextDetail);
+  const includeCurrentFile = useSettingsStore((state) => state.includeCurrentFile);
+  const includeSelection = useSettingsStore((state) => state.includeSelection);
+  const includeDiagnostics = useSettingsStore((state) => state.includeDiagnostics);
+  const includeRelatedFiles = useSettingsStore((state) => state.includeRelatedFiles);
 
   // §actions — store actions are stable identities.
-  const setThemePreference = useWorkbenchState((state) => state.setThemePreference);
-  const setLearningSurfaceAlignment = useWorkbenchState(
+  const setThemePreference = useSettingsStore((state) => state.setThemePreference);
+  const setLearningSurfaceAlignment = useWorkspaceStore(
     (state) => state.setLearningSurfaceAlignment,
   );
-  const setComposerLanguage = useWorkbenchState((state) => state.setComposerLanguage);
-  const setComposerAnswerMode = useWorkbenchState((state) => state.setComposerAnswerMode);
-  const setTeachingStyle = useWorkbenchState((state) => state.setTeachingStyle);
-  const setFollowCurrentFile = useWorkbenchState((state) => state.setFollowCurrentFile);
-  const setCoachDefaults = useWorkbenchState((state) => state.setCoachDefaults);
-  const setContextDetail = useWorkbenchState((state) => state.setContextDetail);
-  const setIncludeCurrentFile = useWorkbenchState((state) => state.setIncludeCurrentFile);
-  const setIncludeSelection = useWorkbenchState((state) => state.setIncludeSelection);
-  const setIncludeDiagnostics = useWorkbenchState((state) => state.setIncludeDiagnostics);
-  const setIncludeRelatedFiles = useWorkbenchState((state) => state.setIncludeRelatedFiles);
-  const setActiveView = useWorkbenchState((state) => state.setActiveView);
+  const setComposerLanguage = useSettingsStore((state) => state.setComposerLanguage);
+  const setComposerAnswerMode = useSettingsStore((state) => state.setComposerAnswerMode);
+  const setTeachingStyle = useSettingsStore((state) => state.setTeachingStyle);
+  const setFollowCurrentFile = useSettingsStore((state) => state.setFollowCurrentFile);
+  const setCoachDefaults = useSettingsStore((state) => state.setCoachDefaults);
+  const setContextDetail = useSettingsStore((state) => state.setContextDetail);
+  const setIncludeCurrentFile = useSettingsStore((state) => state.setIncludeCurrentFile);
+  const setIncludeSelection = useSettingsStore((state) => state.setIncludeSelection);
+  const setIncludeDiagnostics = useSettingsStore((state) => state.setIncludeDiagnostics);
+  const setIncludeRelatedFiles = useSettingsStore((state) => state.setIncludeRelatedFiles);
+  const setActiveView = navigateWorkbenchView;
 
   const isBrowserPreview = inBrowserPreviewEnvironment();
 
@@ -181,7 +181,7 @@ export function useCoachSettingsViewState({
     surface?: OperationMessageSurface,
   ): void => {
     const resolvedSurface = resolveOperationMessageSurface(message, surface ?? "settings");
-    useWorkbenchState.getState().setOperationMessage(
+    useWorkspaceStore.getState().setOperationMessage(
       message ? sanitizeOperationFailureMessage(message, language) : undefined,
       resolvedSurface,
     );
@@ -432,7 +432,7 @@ export function useCoachSettingsViewState({
  * drift). No copy changed — only the home of the two helpers.
  */
 function learnerSignalLabel(
-  value: NonNullable<ReturnType<typeof useWorkbenchState.getState>["data"]["coachingState"]>["learnerSignal"] | undefined,
+  value: NonNullable<ReturnType<typeof useWorkspaceStore.getState>["coachingState"]>["learnerSignal"] | undefined,
   language: ComposerLanguage,
 ): string {
   if (value === "blocked") {
@@ -496,18 +496,18 @@ interface CoachSettingsHostFacts {
 }
 
 export function useCoachSettingsHostFacts(): CoachSettingsHostFacts {
-  const memoryWorkspace = useWorkbenchState((state) => state.data.memory.workspace);
-  const sandboxState = useWorkbenchState((state) => state.data.memory.sandboxState);
-  const workspaceTrainingState = useWorkbenchState(
-    (state) => state.data.workspaceTrainingState,
+  const memoryWorkspace = useWorkspaceStore((state) => state.memory.workspace);
+  const sandboxState = useWorkspaceStore((state) => state.memory.sandboxState);
+  const workspaceTrainingState = useTrainingStore(
+    (state) => state.workspaceTrainingState,
   );
-  const providerConfig = useWorkbenchState((state) => state.data.providerConfig);
-  const coachTurnSignal = useWorkbenchState((state) => state.data.coachTurn?.learnerSignal);
-  const coachingStateSignal = useWorkbenchState(
-    (state) => state.data.coachingState?.learnerSignal,
+  const providerConfig = useSettingsStore((state) => state.providerConfig);
+  const coachTurnSignal = useWorkspaceStore((state) => state.coachTurn?.learnerSignal);
+  const coachingStateSignal = useWorkspaceStore(
+    (state) => state.coachingState?.learnerSignal,
   );
-  const nextReviewDueRaw = useWorkbenchState((state) => state.data.nextReviewDue);
-  const language = useWorkbenchState((state) => state.layout.composerLanguage);
+  const nextReviewDueRaw = useTrainingStore((state) => state.nextReviewDue);
+  const language = useSettingsStore((state) => state.composerLanguage);
 
   const liveSandboxState = sandboxState;
   // App parity: first runs have no capability summary yet; the host window

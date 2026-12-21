@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { useTrainingStore } from "../../stores";
 import type { ComposerLanguage } from "../../lib/types";
 import { postMessage } from "../../lib/vscode";
 
@@ -184,7 +184,7 @@ export function LearningResetAction({
 
 /** Reactive wrapper so `useLearningDrawerSections` stays hook-free and pure. */
 export function LearningDrawerPlanReset({ language }: { language: ComposerLanguage }) {
-  const hasFormalPlan = useWorkbenchState((state) => Boolean(state.data.hasFormalPlan));
+  const hasFormalPlan = useTrainingStore((state) => Boolean(state.hasFormalPlan));
   return hasFormalPlan ? <LearningResetAction language={language} kind="plan" /> : null;
 }
 
@@ -195,8 +195,8 @@ export function LearningDrawerPracticeReset({
   language: ComposerLanguage;
   dueCount: number;
 }) {
-  const hasResettablePractice = useWorkbenchState((state) => {
-    const training = state.data.workspaceTrainingState;
+  const hasResettablePractice = useTrainingStore((state) => {
+    const training = state.workspaceTrainingState;
     return Boolean(
       training?.selectedCardId ||
       (Array.isArray(training?.trainingCardCandidates) && training.trainingCardCandidates.length > 0),

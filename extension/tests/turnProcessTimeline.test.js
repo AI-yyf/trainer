@@ -163,27 +163,27 @@ test('TurnProcessTimeline Option A expands live steps, auto-folds on reply/settl
       }
     }
 
-    const { useWorkbenchState, CoachMessageBubble } = loadCombinedWebviewExports(`
-      export { useWorkbenchState } from "./app/useWorkbenchState";
+    const { applyHostMessageToStores, resetAllWorkbenchStores, useCoachStore, CoachMessageBubble } = loadCombinedWebviewExports(`
+      export { applyHostMessageToStores, resetAllWorkbenchStores, useCoachStore } from "./stores";
       export { CoachMessageBubble } from "./components/coach/CoachMessageBubble";
     `);
+    resetAllWorkbenchStores();
 
     // 1. Live reducer handles per-step reasoning, process_note, tool_call, and tool_result durationMs.
-    const store = useWorkbenchState;
-    store.getState().applyHostMessage({ type: 'stream/start', payload: { messageId: 'msg-tl-1' } });
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({ type: 'stream/start', payload: { messageId: 'msg-tl-1' } });
+    applyHostMessageToStores({
       type: 'stream/reasoning',
       payload: { messageId: 'msg-tl-1', step: 0, delta: 'Check app.py first.', durationMs: 320 },
     });
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'stream/process_note',
       payload: { messageId: 'msg-tl-1', step: 0, text: '先查看 app.py 的实现细节。' },
     });
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'stream/tool_call',
       payload: { messageId: 'msg-tl-1', id: 'c1', name: 'project_read', arguments: { path: 'app.py' }, step: 0 },
     });
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'stream/tool_result',
       payload: {
         messageId: 'msg-tl-1',
@@ -195,7 +195,7 @@ test('TurnProcessTimeline Option A expands live steps, auto-folds on reply/settl
         result: { ok: true, path: 'app.py', line_count: 24, content: 'def greet(name):\n    return name\n' },
       },
     });
-    const liveState = store.getState().streaming;
+    const liveState = useCoachStore.getState().streaming;
     assert.equal(liveState.reasoningSegments.length, 1);
     assert.equal(liveState.reasoningSegments[0].step, 0);
     assert.equal(liveState.processNotes.length, 1);
@@ -288,9 +288,11 @@ test('TurnProcessTimeline Option A expands live steps, auto-folds on reply/settl
 test('TurnProcessTimeline Option A stays expanded live while running and auto-folds once answer text arrives', () => {
   withFakeWindow(
     () => {
-      const { CoachMessageBubble } = loadCombinedWebviewExports(`
+      const { CoachMessageBubble, hydrateWorkbenchStores } = loadCombinedWebviewExports(`
         export { CoachMessageBubble } from "./components/coach/CoachMessageBubble";
+        export { hydrateWorkbenchStores } from "./stores";
       `);
+      hydrateWorkbenchStores();
       const liveRunningHtml = renderToStaticMarkup(
         React.createElement(CoachMessageBubble, {
           language: 'zh-CN',
@@ -328,9 +330,11 @@ test('TurnProcessTimeline Option A stays expanded live while running and auto-fo
   // Once tools settle and visible reply text begins streaming, Option A folds automatically.
   withFakeWindow(
     () => {
-      const { CoachMessageBubble } = loadCombinedWebviewExports(`
+      const { CoachMessageBubble, hydrateWorkbenchStores } = loadCombinedWebviewExports(`
         export { CoachMessageBubble } from "./components/coach/CoachMessageBubble";
+        export { hydrateWorkbenchStores } from "./stores";
       `);
+      hydrateWorkbenchStores();
       const liveReplyingHtml = renderToStaticMarkup(
         React.createElement(CoachMessageBubble, {
           language: 'zh-CN',
@@ -375,10 +379,12 @@ test('TurnProcessTimeline Option A stays expanded live while running and auto-fo
 test('Pre-token stages and live plain-turn reasoning stream open immediately without blank skeleton bars', () => {
   withFakeWindow(
     () => {
-      const { CoachMessageBubble, currentTrainerStage } = loadCombinedWebviewExports(`
+      const { CoachMessageBubble, currentTrainerStage, hydrateWorkbenchStores } = loadCombinedWebviewExports(`
         export { CoachMessageBubble } from "./components/coach/CoachMessageBubble";
         export { currentTrainerStage } from "./lib/trainerStage";
+        export { hydrateWorkbenchStores } from "./stores";
       `);
+      hydrateWorkbenchStores();
 
       assert.equal(currentTrainerStage([], 'zh-CN', 'starting').label, '正在启动本地服务');
       assert.equal(currentTrainerStage([], 'zh-CN', 'prepare').label, '正在整理上下文');
@@ -418,9 +424,11 @@ test('Pre-token stages and live plain-turn reasoning stream open immediately wit
   // The moment the first plain-turn reasoning_delta arrives, CoachThinkingBlock opens live and hides skeleton bars.
   withFakeWindow(
     () => {
-      const { CoachMessageBubble } = loadCombinedWebviewExports(`
+      const { CoachMessageBubble, hydrateWorkbenchStores } = loadCombinedWebviewExports(`
         export { CoachMessageBubble } from "./components/coach/CoachMessageBubble";
+        export { hydrateWorkbenchStores } from "./stores";
       `);
+      hydrateWorkbenchStores();
       const liveReasoningHtml = renderToStaticMarkup(
         React.createElement(CoachMessageBubble, {
           language: 'zh-CN',
@@ -458,9 +466,11 @@ test('Pre-token stages and live plain-turn reasoning stream open immediately wit
   // the thinking block settles and the live tool-drafting stage immediately appears without prose skeletons.
   withFakeWindow(
     () => {
-      const { CoachMessageBubble } = loadCombinedWebviewExports(`
+      const { CoachMessageBubble, hydrateWorkbenchStores } = loadCombinedWebviewExports(`
         export { CoachMessageBubble } from "./components/coach/CoachMessageBubble";
+        export { hydrateWorkbenchStores } from "./stores";
       `);
+      hydrateWorkbenchStores();
       const draftingToolHtml = renderToStaticMarkup(
         React.createElement(CoachMessageBubble, {
           language: 'zh-CN',
@@ -574,17 +584,17 @@ test('live stringified tool_call args show URL targets, localize tls_failed/404,
   //    thinking while Step 8 is executing/reasoning.
   withFakeWindow(
     () => {
-      const { useWorkbenchState, TurnProcessTimeline } = loadCombinedWebviewExports(`
-        export { useWorkbenchState } from "./app/useWorkbenchState";
+      const { applyHostMessageToStores, resetAllWorkbenchStores, useCoachStore, TurnProcessTimeline } = loadCombinedWebviewExports(`
+        export { applyHostMessageToStores, resetAllWorkbenchStores, useCoachStore } from "./stores";
         export { TurnProcessTimeline } from "./components/coach/TurnProcessTimeline";
       `);
-      const store = useWorkbenchState;
-      store.getState().applyHostMessage({ type: 'stream/start', payload: { messageId: 'msg-multi-url' } });
-      store.getState().applyHostMessage({
+      resetAllWorkbenchStores();
+      applyHostMessageToStores({ type: 'stream/start', payload: { messageId: 'msg-multi-url' } });
+      applyHostMessageToStores({
         type: 'stream/reasoning',
         payload: { messageId: 'msg-multi-url', step: 7, delta: 'Step 7 thinking completed.', durationMs: 1200 },
       });
-      store.getState().applyHostMessage({
+      applyHostMessageToStores({
         type: 'stream/tool_call',
         payload: {
           messageId: 'msg-multi-url',
@@ -594,7 +604,7 @@ test('live stringified tool_call args show URL targets, localize tls_failed/404,
           step: 7,
         },
       });
-      store.getState().applyHostMessage({
+      applyHostMessageToStores({
         type: 'stream/tool_result',
         payload: {
           messageId: 'msg-multi-url',
@@ -606,7 +616,7 @@ test('live stringified tool_call args show URL targets, localize tls_failed/404,
           result: { ok: true, url: 'https://raw.githubusercontent.com/autonomousvision/navsim/main/docs/metrics.md', line_count: 72 },
         },
       });
-      store.getState().applyHostMessage({
+      applyHostMessageToStores({
         type: 'stream/tool_call',
         payload: {
           messageId: 'msg-multi-url',
@@ -616,7 +626,7 @@ test('live stringified tool_call args show URL targets, localize tls_failed/404,
           step: 8,
         },
       });
-      store.getState().applyHostMessage({
+      applyHostMessageToStores({
         type: 'stream/tool_result',
         payload: {
           messageId: 'msg-multi-url',
@@ -629,12 +639,12 @@ test('live stringified tool_call args show URL targets, localize tls_failed/404,
         },
       });
       // Step 8 enters reasoning stage with no Step 8 reasoning text yet: Step 7 MUST stay collapsed!
-      store.getState().applyHostMessage({
+      applyHostMessageToStores({
         type: 'stream/stage',
         payload: { messageId: 'msg-multi-url', kind: 'reason' },
       });
 
-      const streaming = store.getState().streaming;
+      const streaming = useCoachStore.getState().streaming;
       assert.equal(
         streaming.agentActivity[0].args?.url,
         'https://raw.githubusercontent.com/autonomousvision/navsim/main/docs/metrics.md',
@@ -816,24 +826,24 @@ test('Audit wave 3: snapshotMapper truncation, stream/complete truncated, model 
 
   // 3. stream/complete propagates truncated=true into Zustand store immediately.
   withFakeWindow(() => {
-    const { useWorkbenchState, CoachHistoryDrawer } = loadCombinedWebviewExports(`
-      export { useWorkbenchState } from "./app/useWorkbenchState";
+    const { applyHostMessageToStores, resetAllWorkbenchStores, useCoachStore, CoachHistoryDrawer } = loadCombinedWebviewExports(`
+      export { applyHostMessageToStores, resetAllWorkbenchStores, useCoachStore } from "./stores";
       export { CoachHistoryDrawer } from "./components/coach/CoachHistoryDrawer";
     `);
-    const store = useWorkbenchState;
-    store.getState().applyHostMessage({
+    resetAllWorkbenchStores();
+    applyHostMessageToStores({
       type: 'stream/start',
       payload: { messageId: 'm-trunc', mode: 'learn' },
     });
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'stream/chunk',
       payload: { messageId: 'm-trunc', text: 'Truncated body' },
     });
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'stream/complete',
       payload: { messageId: 'm-trunc', truncated: true },
     });
-    assert.equal(store.getState().streaming.completionTruncated, true);
+    assert.equal(useCoachStore.getState().streaming.completionTruncated, true);
 
     // 4. History drawer nests child branch directly beneath its parent in the freshest bucket.
     const nowIso = new Date().toISOString();

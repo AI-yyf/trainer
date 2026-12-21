@@ -74,6 +74,7 @@ import type {
   ConversationMessage,
   HostMessage,
   HostProviderTestSummary,
+  PersistedWorkbenchState,
   PlanStage,
   ProviderConfigView,
   ResourceTrainingHandoffResult,
@@ -94,7 +95,7 @@ import { isBrowserSidePanelSurface } from "../lib/hostTransport";
 import {
   providerRecoverySummary
 } from "./providerRecoveryCopy";
-import { useWorkbenchState,type TrainingRestoreContext } from "./useWorkbenchState";
+import { useLibraryStore, type TrainingRestoreContext, type WorkbenchBootstrapState } from "../stores";
 
 // ContextMenu type imported from useMenuState
 
@@ -102,10 +103,8 @@ export const COMPOSER_MODEL_PICKER_INITIAL_OPTION_LIMIT = 6;
 export const COACH_SETTINGS_AUTOSAVE_DELAY_MS = 250;
 export const RESOURCE_UPLOAD_LIMIT = 100;
 export const RESOURCE_COMPOSER_MAX_IDS = 12;
-export type WorkbenchDataSnapshot = ReturnType<typeof useWorkbenchState.getState>["data"];
-type WorkspaceSettingsSnapshot = NonNullable<
-  ReturnType<typeof useWorkbenchState.getState>["data"]["memory"]["workspace"]
->;
+export type WorkbenchDataSnapshot = WorkbenchBootstrapState;
+type WorkspaceSettingsSnapshot = NonNullable<WorkbenchBootstrapState["memory"]["workspace"]>;
 export type DockedView = "plan" | "resources" | "training" | "progress" | "settings";
 export type OperationMessage = TrainerOperationMessage;
 type ResourceOperationKind = TrainerResourceOperationKind;
@@ -2275,8 +2274,8 @@ export function compactCoachLine(
 }
 
 function sendContextSummary(
-  data: ReturnType<typeof useWorkbenchState.getState>["data"],
-  layout: ReturnType<typeof useWorkbenchState.getState>["layout"],
+  data: WorkbenchBootstrapState,
+  layout: PersistedWorkbenchState,
   t: Copy,
   includeCurrentFile = layout.includeCurrentFile,
 ): string {
@@ -2305,8 +2304,8 @@ function sendContextSummary(
 }
 
 export function sendContextShortSummary(
-  data: ReturnType<typeof useWorkbenchState.getState>["data"],
-  layout: ReturnType<typeof useWorkbenchState.getState>["layout"],
+  data: WorkbenchBootstrapState,
+  layout: PersistedWorkbenchState,
   t: Copy,
   includeCurrentFile = layout.includeCurrentFile,
 ): string {
@@ -2338,8 +2337,8 @@ export function activeStageObjectiveText(stage: PlanStage | undefined, fallback:
 
 export function sendStatuslineText(
   analysis: ReturnType<typeof analyzeSendIntent>,
-  data: ReturnType<typeof useWorkbenchState.getState>["data"],
-  layout: ReturnType<typeof useWorkbenchState.getState>["layout"],
+  data: WorkbenchBootstrapState,
+  layout: PersistedWorkbenchState,
   t: Copy,
 ): string {
   if (analysis.isEmpty) {
@@ -2379,8 +2378,8 @@ export function sendStatuslineText(
 
 export function composerHintText(
   analysis: ReturnType<typeof analyzeSendIntent>,
-  data: ReturnType<typeof useWorkbenchState.getState>["data"],
-  layout: ReturnType<typeof useWorkbenchState.getState>["layout"],
+  data: WorkbenchBootstrapState,
+  layout: PersistedWorkbenchState,
   t: Copy,
 ): string {
   if (analysis.target === "local_command") {
@@ -2905,7 +2904,7 @@ export async function waitForResourceInSnapshot(
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    if (useWorkbenchState.getState().data.resources.some((resource) => resource.id === resourceId)) {
+    if (useLibraryStore.getState().resources.some((resource) => resource.id === resourceId)) {
       return true;
     }
     if (Date.now() >= deadline) {
@@ -2935,7 +2934,7 @@ export async function waitForCapturedResource(
   const tag = `captured-from:${url}`;
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const resources = useWorkbenchState.getState().data.resources;
+    const resources = useLibraryStore.getState().resources;
     const match = resources.find(
       (resource) =>
         (resource.tags ?? []).includes(tag) ||
@@ -3012,9 +3011,9 @@ export async function waitForOrganizedResource(
 ): Promise<boolean> {
   const deadline = Date.now() + ORGANIZE_CONFIRMATION_TIMEOUT_MS;
   for (;;) {
-    const resource = useWorkbenchState
+    const resource = useLibraryStore
       .getState()
-      .data.resources.find((item) => item.id === resourceId);
+      .resources.find((item) => item.id === resourceId);
     if (resource && organizeOutcomeMatches(resource, request, beforeCollectionPath)) {
       return true;
     }

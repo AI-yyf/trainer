@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 
 const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const STORE = 'features/coach/coachUiStore.ts';
+const STORE = 'stores/coachStore.ts';
 
 /**
  * The store is a module-level singleton, and `loadWebviewModule` caches one
@@ -13,7 +13,7 @@ const STORE = 'features/coach/coachUiStore.ts';
  * one test's override can never leak into the next one's assertions.
  */
 function freshStore() {
-  return loadWebviewModule(STORE, { cache: false }).useCoachUiStore;
+  return loadWebviewModule(STORE, { cache: false }).useCoachStore;
 }
 
 function overrideOf(store, sessionKey) {
@@ -78,7 +78,7 @@ test('overrides are scoped per session and can be cleared on their own', () => {
   store.getState().setClosedBookOverride('session-a', true);
   store.getState().setClosedBookOverride('session-b', false);
 
-  store.getState().clearSessionUi('session-a');
+  store.getState().clearSessionClosedBook('session-a');
 
   assert.equal(hasOverride(store, 'session-a'), false);
   assert.equal(overrideOf(store, 'session-b'), false);

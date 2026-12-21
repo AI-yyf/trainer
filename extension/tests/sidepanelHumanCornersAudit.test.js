@@ -220,24 +220,31 @@ test("chromeSidePanelTransport clears staged selection on switch to chrome:// an
   }
 });
 
-test("useWorkbenchState never resurrects ghost training card when bootstrap clears training state", async () => {
-  const { useWorkbenchState } = await loadWebview("src/app/useWorkbenchState.ts");
-  useWorkbenchState.setState((state) => ({
-    ...state,
-    layout: { ...state.layout, activeView: "coach", learningDrawerOpen: true, learningSection: "practice" },
+test("applyHostMessageToStores never resurrects ghost training card when bootstrap clears training state", async () => {
+  const {
+    applyHostMessageToStores,
+    composeBootstrapData,
+    resetAllWorkbenchStores,
+    useTrainingStore,
+    useWorkspaceStore,
+  } = await loadWebview("src/stores/index.ts");
+  resetAllWorkbenchStores();
+  useWorkspaceStore.setState({
+    activeView: "coach",
+    learningDrawerOpen: true,
+    learningSection: "practice",
+  });
+  useTrainingStore.setState({
     trainingRestoreContext: { target: "next_hop", cardId: "ghost-card" },
     trainingReviewQueueRequested: true,
-    data: {
-      ...state.data,
-      workspaceTrainingState: {
-        selectedCardId: "ghost-card",
-        selectedCardTitle: "Old Ghost Practice",
-        latestTrainingNextHop: { targetId: "ghost-card", cardTitle: "Old Ghost Practice", cardType: "practice" },
-      },
+    workspaceTrainingState: {
+      selectedCardId: "ghost-card",
+      selectedCardTitle: "Old Ghost Practice",
+      latestTrainingNextHop: { targetId: "ghost-card", cardTitle: "Old Ghost Practice", cardType: "practice" },
     },
-  }));
+  });
 
-  useWorkbenchState.getState().applyHostMessage({
+  applyHostMessageToStores({
     type: "bootstrap",
     payload: {
       workspaceId: "ws-1",
@@ -251,10 +258,11 @@ test("useWorkbenchState never resurrects ghost training card when bootstrap clea
     },
   });
 
-  const next = useWorkbenchState.getState();
-  assert.equal(next.data.workspaceTrainingState?.selectedCardId, undefined, "cleared training state must not resurrect ghost card");
-  assert.equal(next.trainingRestoreContext, undefined, "cleared training state must retire stale restore context");
-  assert.equal(next.trainingReviewQueueRequested, false, "empty due reviews must dismiss review queue");
+  const data = composeBootstrapData();
+  const training = useTrainingStore.getState();
+  assert.equal(data.workspaceTrainingState?.selectedCardId, undefined, "cleared training state must not resurrect ghost card");
+  assert.equal(training.trainingRestoreContext, undefined, "cleared training state must retire stale restore context");
+  assert.equal(training.trainingReviewQueueRequested, false, "empty due reviews must dismiss review queue");
 });
 
 test("browser extension content-selection redacts editable editors and pdf-float supports dismiss + error reset", () => {

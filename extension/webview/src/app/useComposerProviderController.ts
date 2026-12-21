@@ -26,7 +26,7 @@ import type {
 import { postMessage } from "../lib/vscode";
 import { providerSettingsLocale,requireBrowserPreviewAdapter } from "./appHelpers";
 import { type ContextMenu, useComposerModelQuery } from "./composerHooks";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { patchWorkbenchData, useSettingsStore, useWorkspaceStore } from "../stores";
 
 export type ComposerThinkingEffort = "low" | "medium" | "high" | "xhigh";
 export type ComposerThinkingPreset = "auto" | "disabled" | ComposerThinkingEffort;
@@ -66,7 +66,7 @@ export function useComposerProviderController({
   setOperationMessage,
 }: UseComposerProviderControllerParams) {
   const composerOwnerSurface = useCallback((): OperationMessageSurface => {
-    const view = useWorkbenchState.getState().layout.activeView;
+    const view = useWorkspaceStore.getState().activeView;
     if (view === "resources" || view === "settings" || view === "plan" || view === "training") {
       return view;
     }
@@ -168,7 +168,7 @@ export function useComposerProviderController({
   const openComposerModelSettings = useCallback(() => {
     setOpenMenu(undefined);
     setComposerModelQuery("");
-    useWorkbenchState.getState().requestSettingsCategory("connection");
+    useSettingsStore.getState().requestSettingsCategory("connection");
     setActiveView("settings");
   }, [setActiveView, setComposerModelQuery, setOpenMenu]);
 
@@ -382,7 +382,7 @@ export function useComposerProviderController({
                 applyPreviewHostMessages(messages, true);
               });
             }
-            useWorkbenchState.getState().patchData({
+            patchWorkbenchData({
               providerConfig: {
                 ...providerConfig,
                 thinkingConfig: config as ProviderConfigView["thinkingConfig"],

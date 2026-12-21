@@ -8,7 +8,7 @@ import {
   deriveTrainingExecutionState,
   type TrainingExecutionState,
 } from "../../../../../shared/src/trainingExecutionGovernance";
-import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { useCoachStore, useTrainingStore, useWorkspaceStore } from "../../stores";
 import { resolveCopy as resolveWorkbenchCopy } from "../../lib/i18n/copy";
 import {
   manualPracticeFallbackCopy,
@@ -614,8 +614,8 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
   onReviewQueueAction,
   reviewSummary,
 }: TrainingWorkbenchViewProps) {
-  const remoteName = useWorkbenchState((state) => state.data.workspace?.remoteName);
-  const reviewQueueOpenRequest = useWorkbenchState((state) => state.trainingReviewQueueRequested);
+  const remoteName = useWorkspaceStore((state) => state.workspace?.remoteName);
+  const reviewQueueOpenRequest = useTrainingStore((state) => state.trainingReviewQueueRequested);
   const {
     title,
     currentStep,
@@ -691,10 +691,10 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
     return groups;
   }, [reviewFocusGroups, showAllReviews]);
   const t = resolveWorkbenchCopy(language);
-  const operationMessage = useWorkbenchState((state) => state.operationMessage);
-  const cardGenerationPending = useWorkbenchState((state) => state.streaming.isStreaming);
-  const handoffOwnerCardId = useWorkbenchState(
-    (state) => state.data.workspaceTrainingState?.latestTrainingHandoff?.candidateId,
+  const operationMessage = useWorkspaceStore((state) => state.operationMessage);
+  const cardGenerationPending = useCoachStore((state) => state.streaming.isStreaming);
+  const handoffOwnerCardId = useTrainingStore(
+    (state) => state.workspaceTrainingState?.latestTrainingHandoff?.candidateId,
   );
   const mismatchRecovery = resolveTrainingCardMismatchRecovery({
     operationMessage,
@@ -704,7 +704,7 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
   // Focus mode: the card may live mounted in a background view, so the
   // per-card scroll jump only runs while training is the active view and
   // per-surface scroll restoration stays in charge everywhere else.
-  const activeWorkbenchView = useWorkbenchState((state) => state.layout.activeView);
+  const activeWorkbenchView = useWorkspaceStore((state) => state.activeView);
   const isFlashCard = cardType === "flash";
   const currentCardRef = useRef<HTMLElement>(null);
   useEffect(() => {

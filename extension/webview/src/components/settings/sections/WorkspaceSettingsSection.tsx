@@ -7,7 +7,7 @@ import { resolveCopy as resolveWorkbenchCopy } from "../../../lib/i18n/copy";
 import { REMOTE_SUPPORT_COPY,remoteSupportStateView } from "../../../lib/i18n/segments/remoteSupportCopy";
 import { isBrowserSidePanelSurface, postMessage as postWebviewMessage } from "../../../lib/vscode";
 import { browserSyncStatusCopy } from "../useBrowserCompanionStatus";
-import { useWorkbenchState } from "../../../app/useWorkbenchState";
+import { useWorkspaceStore } from "../../../stores";
 import { WorkspaceAuthoritySummary } from "../../coach/parts/WorkspaceAuthoritySummary";
 import { ActionButton } from "../../common/ActionButton";
 import { FileIcon, RefreshIcon, RemoteIcon, UploadIcon } from "../../icons";
@@ -61,8 +61,8 @@ export function WorkspaceSettingsSection({ controller }: WorkspaceSettingsSectio
     managedDataUnderRoot,
     addedProjectRows,
   } = controller;
-  const workspaceName = useWorkbenchState((state) => state.data.workspaceName);
-  const capabilitySummary = useWorkbenchState((state) => state.data.memory.sandboxState?.capabilitySummary);
+  const workspaceName = useWorkspaceStore((state) => state.workspaceName);
+  const capabilitySummary = useWorkspaceStore((state) => state.memory.sandboxState?.capabilitySummary);
   if (isBrowserSidePanelSurface()) {
     const sidePanelCopy = browserSyncStatusCopy(language);
     return (

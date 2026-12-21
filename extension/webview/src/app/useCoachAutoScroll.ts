@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import type { ActiveWorkbenchView } from "../lib/types";
 import { getSurfaceScrollElement, resolveCoachBottomScrollTop } from "./useSurfaceScroll";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { useCoachStore } from "../stores/coachStore";
 
 function prefersReducedMotion(): boolean {
   return (
@@ -43,7 +43,7 @@ export function useCoachAutoScroll({
       return;
     }
     coachAutoScrollPinnedRef.current = true;
-    useWorkbenchState.getState().setCoachScrolledUp(false);
+    useCoachStore.getState().setCoachScrolledUp(false);
     const targetTop = resolveCoachBottomScrollTop(container);
     const animate = typeof container.scrollTo === "function" && !prefersReducedMotion();
     programmaticScrollUntilRef.current = Date.now() + (animate ? 480 : 80);
@@ -62,7 +62,7 @@ export function useCoachAutoScroll({
       coachViewIdentityRef.current !== null && coachViewIdentityRef.current !== activeView;
     coachViewIdentityRef.current = activeView;
     if (activeView !== "coach") {
-      useWorkbenchState.getState().setCoachScrolledUp(false);
+      useCoachStore.getState().setCoachScrolledUp(false);
       return;
     }
 
@@ -78,7 +78,7 @@ export function useCoachAutoScroll({
     const isPinnedToBottom = () => distanceFromBottom() < 120;
     const syncScrolledUp = () => {
       const scrollable = container.scrollHeight - container.clientHeight > 140;
-      useWorkbenchState.getState().setCoachScrolledUp(scrollable && distanceFromBottom() > 140);
+      useCoachStore.getState().setCoachScrolledUp(scrollable && distanceFromBottom() > 140);
     };
 
     let lastScrollTop = container.scrollTop;
@@ -194,7 +194,7 @@ export function useCoachAutoScroll({
       lastScrollTop = container.scrollTop;
       highWaterScrollTop = container.scrollTop;
       lastScrollHeight = container.scrollHeight;
-      useWorkbenchState.getState().setCoachScrolledUp(false);
+      useCoachStore.getState().setCoachScrolledUp(false);
     };
     if (coachAutoScrollPinnedRef.current && (streamingStarted || learnerTurn || conversationGrew || streamingEnded)) {
       scrollToBottom(learnerTurn && !previouslyPinned);
@@ -238,7 +238,7 @@ export function useCoachAutoScroll({
   // transition, tool call, thinking chunk, and reply chunk re-sticks without an App re-render.
   useEffect(() => {
     let rafHandle: number | undefined;
-    const unsubscribe = useWorkbenchState.subscribe((state, previous) => {
+    const unsubscribe = useCoachStore.subscribe((state, previous) => {
       if (state.coachScrollToBottomNonce !== previous.coachScrollToBottomNonce) {
         if (activeViewRef.current === "coach") {
           smoothScrollToBottom();
@@ -267,7 +267,7 @@ export function useCoachAutoScroll({
       if (!coachAutoScrollPinnedRef.current) {
         const dist = Math.max(0, resolveCoachBottomScrollTop(container) - container.scrollTop);
         if (dist > 140) {
-          useWorkbenchState.getState().setCoachScrolledUp(true);
+          useCoachStore.getState().setCoachScrolledUp(true);
         }
         return;
       }

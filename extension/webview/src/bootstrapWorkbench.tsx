@@ -366,11 +366,14 @@ export async function mountWorkbenchApp(): Promise<void> {
   lastRenderedFatalMessage = "";
   startupUiMounted = false;
 
-  const [{ App }, { applyWorkbenchTheme, installWorkbenchHostThemeBridge }] = await Promise.all([
-    import("./app/App"),
-    import("./lib/theme"),
-  ]);
+  const [{ App }, { hydrateWorkbenchStores }, { applyWorkbenchTheme, installWorkbenchHostThemeBridge }] =
+    await Promise.all([
+      import("./app/App"),
+      import("./stores"),
+      import("./lib/theme"),
+    ]);
 
+  hydrateWorkbenchStores();
   applyWorkbenchTheme(preferredTheme());
   installWorkbenchHostThemeBridge();
   // Remote images in sanitized HTML previews load on click, never on their own.

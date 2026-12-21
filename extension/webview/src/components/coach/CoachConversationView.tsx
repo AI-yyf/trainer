@@ -2,8 +2,7 @@ import { memo, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { buildSettledStreamingParts } from "../../app/streamingTimelineReducer";
-import type { AgentToolActivity, WorkbenchTurnMemoryUpdate } from "../../app/useWorkbenchState";
-import { lastTranscriptAssistant, useWorkbenchState } from "../../app/useWorkbenchState";
+import { lastTranscriptAssistant, useCoachStore, type AgentToolActivity, type WorkbenchTurnMemoryUpdate } from "../../stores";
 import { appUiCopy } from "../../lib/i18n/appUiCopy";
 import { COACH_WORKING_LABELS } from "../../lib/i18n/segments/coachInlineText";
 import { SCROLL_TO_BOTTOM_COPY } from "../../lib/i18n/segments/coachMessageBubbleCopy";
@@ -118,7 +117,7 @@ function CoachConversationViewImpl({
     settledBody, settledReasoning, settledReasoningSegments, settledReasoningDurationMs,
     settledProcessNotes, settledAgentActivity, previousAssistantId, storeCompletionStopReason,
     storeCompletionTruncated, storeStreamMessageId, storeMemoryUpdates, coachScrolledUp, isStoreStreaming,
-  } = useWorkbenchState(
+  } = useCoachStore(
     useShallow((state) => {
       const atRest = !state.streaming.isStreaming && liveContentFromStore &&
         !state.streaming.streamMessageId?.startsWith("training_") &&
@@ -380,7 +379,7 @@ function CoachConversationViewImpl({
           title={scrollToBottomLabel}
           aria-hidden={!coachScrolledUp}
           tabIndex={coachScrolledUp ? 0 : -1}
-          onClick={() => useWorkbenchState.getState().requestCoachScrollToBottom()}
+          onClick={() => useCoachStore.getState().requestCoachScrollToBottom()}
         >
           {(Boolean(streamingMessage) || isStoreStreaming) && coachScrolledUp ? (
             <span className="coach-scroll-fab__live-dot" aria-hidden="true" />

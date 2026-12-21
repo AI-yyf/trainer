@@ -3,6 +3,7 @@ import {
   useCallback,
   useMemo,
 } from "react";
+import { ErrorBoundary } from "../components/common/ErrorBoundary";
 import { SidePanelProjectChip } from "../components/common/SidePanelProjectChip";
 import { LearningDrawer } from "../components/learning/LearningDrawer";
 import { useLearningDrawerSections } from "../components/learning/useLearningDrawerSections";
@@ -57,7 +58,12 @@ import { GlobalOperationBanner } from "./GlobalOperationBanner";
 import { templateCopy } from "../lib/i18n/appUiCopy";
 import { WorkbenchSurfaces } from "./WorkbenchSurfaces";
 import { ProviderConnectionContext } from "./useProviderConnectionController";
-import { useWorkbenchState } from "./useWorkbenchState";
+import {
+  openWorkbenchReviewQueue,
+  useCoachStore,
+  useSettingsStore,
+  useWorkspaceStore,
+} from "../stores";
 
 // ContextMenu type imported from useMenuState
 import {
@@ -71,37 +77,11 @@ import {
 
 import { RESOURCE_VERSION_CHECK_TIMEOUT_MS } from "./hooks/useAppFoundation";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
-import {
-  useWorkbenchAppRuntime,
-  type WorkbenchCtxAfterE1,
-  type WorkbenchCtxAfterE2,
-  type WorkbenchCtxAfterE3,
-  type WorkbenchCtxAfterE4,
-  type WorkbenchCtxAfterE5a,
-  type WorkbenchCtxAfterE6,
-  type WorkbenchCtxAfterE7,
-  type WorkbenchCtxAfterK0,
-  type WorkbenchCtxAfterK1,
-  type WorkbenchCtxAfterK2,
-  type WorkbenchCtxAfterK3,
-} from "./hooks/useAppRuntimeHooks";
+import { useWorkbenchRuntime } from "./runtime/useWorkbenchRuntime";
 
 const injectedBootstrapAvailable = Boolean(getInjectedBootstrapState());
 
-export {
-  RESOURCE_VERSION_CHECK_TIMEOUT_MS,
-  type WorkbenchCtxAfterE1,
-  type WorkbenchCtxAfterE2,
-  type WorkbenchCtxAfterE3,
-  type WorkbenchCtxAfterE4,
-  type WorkbenchCtxAfterE5a,
-  type WorkbenchCtxAfterE6,
-  type WorkbenchCtxAfterE7,
-  type WorkbenchCtxAfterK0,
-  type WorkbenchCtxAfterK1,
-  type WorkbenchCtxAfterK2,
-  type WorkbenchCtxAfterK3,
-};
+export { RESOURCE_VERSION_CHECK_TIMEOUT_MS };
 
 const QUEUED_BANNER_COPY: Record<
   ComposerLanguage,
@@ -183,16 +163,16 @@ const QUEUED_BANNER_COPY: Record<
 
 export function App() {
   // Browser side panel: the page and staged selection the next message can carry.
-  const pageContext = useWorkbenchState((state) => state.pageContext);
+  const pageContext = useWorkspaceStore((state) => state.pageContext);
   // Top level, like every selector: a hook called only from the composer's
   // JSX would change the hook count whenever another view replaces it.
-  const branchDraft = useWorkbenchState((state) => state.branchDraft);
-  const cancelBranch = useWorkbenchState((state) => state.cancelBranch);
+  const branchDraft = useCoachStore((state) => state.branchDraft);
+  const cancelBranch = useCoachStore((state) => state.cancelBranch);
   // Browser side panel only; null on every other surface.
-  const sidePanelProjects = useWorkbenchState((state) => state.sidePanelProjects);
-  const requestSidePanelProjects = useWorkbenchState((state) => state.requestSidePanelProjects);
-  const pinSidePanelProject = useWorkbenchState((state) => state.pinSidePanelProject);
-  const rt = useWorkbenchAppRuntime();
+  const sidePanelProjects = useWorkspaceStore((state) => state.sidePanelProjects);
+  const requestSidePanelProjects = useWorkspaceStore((state) => state.requestSidePanelProjects);
+  const pinSidePanelProject = useWorkspaceStore((state) => state.pinSidePanelProject);
+  const rt = useWorkbenchRuntime();
   const {
     composerActionPreview,
     setComposerActionPreview,
@@ -652,7 +632,7 @@ export function App() {
     dueReviews: data.memory.dueReviews,
     onReviewQueueStart: handleReviewQueueAction,
     onOpenReviewQueue: () => {
-      useWorkbenchState.getState().openTrainingReviewQueue();
+      openWorkbenchReviewQueue();
       closeLearningDrawer();
     },
   });
@@ -740,7 +720,9 @@ export function App() {
         closeLabel={appUiCopy(layout.composerLanguage, "关闭")}
         onClose={() => setOpenMenu(undefined)}
       >
-        <CoachHistoryDrawer {...historyDrawerProps} />
+        <ErrorBoundary surfaceName="history-drawer">
+          <CoachHistoryDrawer {...historyDrawerProps} />
+        </ErrorBoundary>
       </UtilityOverlay>
 
       <GlobalOperationBanner
@@ -797,19 +779,21 @@ export function App() {
           panelClassName="learning-drawer-panel"
           onClose={closeLearningDrawer}
         >
-          <LearningDrawer
-            language={layout.composerLanguage}
-            section={layout.learningSection ?? "goal"}
-            onSectionChange={setLearningSection}
-            onAdjustInChat={() => {
-              closeLearningDrawer();
-              setActiveView("coach");
-              requestCoachComposerFocus();
-            }}
-            goal={learningDrawerSections.goal}
-            practice={learningDrawerSections.practice}
-            progress={learningDrawerSections.progress}
-          />
+          <ErrorBoundary surfaceName="learning-drawer">
+            <LearningDrawer
+              language={layout.composerLanguage}
+              section={layout.learningSection ?? "goal"}
+              onSectionChange={setLearningSection}
+              onAdjustInChat={() => {
+                closeLearningDrawer();
+                setActiveView("coach");
+                requestCoachComposerFocus();
+              }}
+              goal={learningDrawerSections.goal}
+              practice={learningDrawerSections.practice}
+              progress={learningDrawerSections.progress}
+            />
+          </ErrorBoundary>
         </UtilityOverlay>
       </main>
 
@@ -838,7 +822,7 @@ export function App() {
                       if (workspaceSessionBlocked) {
                         openWorkspaceAdmission();
                       } else {
-                        useWorkbenchState.getState().requestSettingsCategory("connection");
+                        useSettingsStore.getState().requestSettingsCategory("connection");
                         setActiveView("settings");
                       }
                     }}
@@ -982,7 +966,7 @@ export function App() {
                               const next = pinnedIds.filter((id: string) => id !== res.id);
                               rt.setSelectedResourceContextIds(next);
                               rt.setResourceConversationContextIds(next);
-                              useWorkbenchState.getState().writeComposerResourceRefs(
+                              useCoachStore.getState().writeComposerResourceRefs(
                                 composerDockDraftScope("resources", composerSessionKey),
                                 next,
                                 "replace",
@@ -1018,10 +1002,10 @@ export function App() {
                       selection: pageContext?.selection, pageTitle: pageContext?.title || data.liveContext.activeFile, url: pageContext?.url,
                       includePage: pageContext?.includePage === true,
                       onTogglePage: () =>
-                        useWorkbenchState.setState((state) => ({
+                        useWorkspaceStore.setState((state) => ({
                           pageContext: { ...(state.pageContext ?? {}), includePage: !(state.pageContext?.includePage ?? false) },
                         })),
-                      onDismissSelection: () => useWorkbenchState.getState().clearPageSelection(),
+                      onDismissSelection: () => useWorkspaceStore.getState().clearPageSelection(),
                       onCapturePdf: () => postMessage({ type: "command/execute", payload: { commandId: "trainer.browserCapture.captureActiveTab", payload: { url: pageContext?.url, title: pageContext?.title } } }),
                     }
                   : undefined

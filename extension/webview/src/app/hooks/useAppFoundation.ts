@@ -7,7 +7,6 @@ import {
 } from "react";
 import { researchBriefResourceIds,upsertResearchBrief } from "../../../../../shared/src/researchBrief";
 
-import { useShallow } from "zustand/react/shallow";
 import { trainerCommands } from "../../../../../shared/src/commands";
 import {
   sanitizeErrorSurfaceText
@@ -55,7 +54,7 @@ import { useLibraryResourceController } from "../useLibraryResourceController";
 import { useOperationStatusController } from "../useOperationStatusController";
 import { useProviderConnectionController } from "../useProviderConnectionController";
 import { useTrainingCardController } from "../useTrainingCardController";
-import { composerSessionKeyFor,useWorkbenchState } from "../useWorkbenchState";
+import { composerSessionKeyFor, patchWorkbenchData, useCoachStore, useFoundationStoreBindings, useSettingsStore, useWorkspaceStore } from "../../stores";
 import {
   useWorkspaceAdmissionState,
 } from "../useWorkspaceAdmissionController";
@@ -106,87 +105,21 @@ export function useAppFoundation() {
   // subscribes to it itself — so a streaming reply no longer re-renders the
   // whole workbench on every chunk.
   const {
-    data,
-    layout,
-    resourceOrganizationPending,
-    resourceRestoreContext,
-    trainingRestoreContext,
-    trainingReviewQueueRequested,
-    beginTrainingReview,
-    hasReceivedHostState,
-    syncStatus,
-    syncCursor,
-    setActiveView,
-    openLearningDrawer,
-    closeLearningDrawer,
-    setLearningSection,
-    setResourceRestoreContext,
-    setComposerDraft,
-    clearDockReturnNotice,
-    setComposerLanguage,
-    setComposerAnswerMode,
-    setContextDetail,
-    setIncludeCurrentFile,
-    setIncludeSelection,
-    setIncludeDiagnostics,
-    setIncludeRelatedFiles,
-    setFollowCurrentFile,
-    setCoachDefaults,
-    applyHostMessage: applyRawHostMessage,
-    streamingIsStreaming,
-    streamingStreamMessageId,
-    streamingStreamError,
-    streamingCompletionStopReason,
-    streamingReliabilityPhase,
-    streamingReliabilityOutcome,
-    streamingCompletionNextStepRequiresConfirmation,
+    data, layout, resourceOrganizationPending, resourceRestoreContext,
+    trainingRestoreContext, trainingReviewQueueRequested, beginTrainingReview,
+    hasReceivedHostState, syncStatus, syncCursor, setActiveView,
+    openLearningDrawer, closeLearningDrawer, setLearningSection,
+    setResourceRestoreContext, setComposerDraft, clearDockReturnNotice,
+    setComposerLanguage, setComposerAnswerMode, setContextDetail,
+    setIncludeCurrentFile, setIncludeSelection, setIncludeDiagnostics,
+    setIncludeRelatedFiles, setFollowCurrentFile, setCoachDefaults,
+    applyRawHostMessage, goalMode, goalText, goalPaused, startGoal, pauseGoal,
+    resumeGoal, clearGoal, restoreGoalForSession, applyServerGoal,
+    streamingIsStreaming, streamingStreamMessageId, streamingStreamError,
+    streamingCompletionStopReason, streamingReliabilityPhase,
+    streamingReliabilityOutcome, streamingCompletionNextStepRequiresConfirmation,
     streamingAgentic,
-  } = useWorkbenchState(
-    useShallow((state) => ({
-      data: state.data,
-      layout: state.layout,
-      resourceOrganizationPending: state.resourceOrganizationPending,
-      resourceRestoreContext: state.resourceRestoreContext,
-      trainingRestoreContext: state.trainingRestoreContext,
-      trainingReviewQueueRequested: state.trainingReviewQueueRequested,
-      beginTrainingReview: state.beginTrainingReview,
-      hasReceivedHostState: state.hasReceivedHostState,
-      syncStatus: state.syncStatus,
-      syncCursor: state.syncCursor,
-      setActiveView: state.setActiveView,
-      openLearningDrawer: state.openLearningDrawer,
-      closeLearningDrawer: state.closeLearningDrawer,
-      setLearningSection: state.setLearningSection,
-      setResourceRestoreContext: state.setResourceRestoreContext,
-      setComposerDraft: state.setComposerDraft,
-      setComposerSendPreference: state.setComposerSendPreference,
-      clearDockReturnNotice: state.clearDockReturnNotice,
-      dockReturnNotice: state.dockReturnNotice,
-      setComposerLanguage: state.setComposerLanguage,
-      setComposerAnswerMode: state.setComposerAnswerMode,
-      setTeachingStyle: state.setTeachingStyle,
-      setContextDetail: state.setContextDetail,
-      setIncludeCurrentFile: state.setIncludeCurrentFile,
-      setIncludeSelection: state.setIncludeSelection,
-      setIncludeDiagnostics: state.setIncludeDiagnostics,
-      setIncludeRelatedFiles: state.setIncludeRelatedFiles,
-      setFollowCurrentFile: state.setFollowCurrentFile,
-      setCoachDefaults: state.setCoachDefaults,
-      setThemePreference: state.setThemePreference,
-      setLearningSurfaceAlignment: state.setLearningSurfaceAlignment,
-      applyHostMessage: state.applyHostMessage,
-      streamingIsStreaming: state.streaming.isStreaming,
-      streamingStreamMessageId: state.streaming.streamMessageId,
-      streamingStreamError: state.streaming.streamError,
-      streamingCompletionStopReason: state.streaming.completionStopReason,
-      streamingReliabilityPhase: state.streaming.reliabilityPhase,
-      streamingReliabilityOutcome: state.streaming.reliabilityOutcome,
-      streamingCompletionNextStepRequiresConfirmation:
-        state.streaming.completionNextStepRequiresConfirmation === true,
-      // True only while the running turn is an agent loop, which can be steered.
-      streamingAgentic: state.streaming.agentic === true,
-    })),
-  );
+  } = useFoundationStoreBindings();
   // App only needs the streaming fields it acts on; content stays out.
   const streaming = useMemo(
     () => ({
@@ -302,15 +235,6 @@ export function useAppFoundation() {
   >(() => undefined);
   // Goal mode: one small goal; the learner attempts first, the coach corrects.
   // Store-backed so a pane remount never drops the mode mid-conversation.
-  const goalMode = useWorkbenchState((state) => state.goalMode);
-  const goalText = useWorkbenchState((state) => state.goalText);
-  const goalPaused = useWorkbenchState((state) => state.goalPaused);
-  const startGoal = useWorkbenchState((state) => state.startGoal);
-  const pauseGoal = useWorkbenchState((state) => state.pauseGoal);
-  const resumeGoal = useWorkbenchState((state) => state.resumeGoal);
-  const clearGoal = useWorkbenchState((state) => state.clearGoal);
-  const restoreGoalForSession = useWorkbenchState((state) => state.restoreGoalForSession);
-  const applyServerGoal = useWorkbenchState((state) => state.applyServerGoal);
   const goalModeCopy = GOAL_MODE_COPY[layout.composerLanguage] ?? GOAL_MODE_COPY["en-US"];
   const [composerModelActionDensity, setComposerModelActionDensity] = useState<"compact" | "default">("default");
   // §三: the provider-connection controller owns the editable draft (derived
@@ -354,7 +278,7 @@ export function useAppFoundation() {
   }, [composerSessionKey]);
   const resourceConversationContextIds = layout.composerResourceRefs?.[composerSessionKey] ?? [];
   const setResourceConversationContextIds = (ids: string[]) => {
-    useWorkbenchState.getState().writeComposerResourceRefs(composerSessionKey, ids, "replace");
+    useCoachStore.getState().writeComposerResourceRefs(composerSessionKey, ids, "replace");
   };
   const hostMessageSequenceRef = useRef(0);
   const handleSubmitRef = useRef<
@@ -369,7 +293,7 @@ export function useAppFoundation() {
   // running closed-book assessment, and the server records the learner's open
   // attempt as demonstrated — it can never be counted as independent work.
   const revealClosedBookAnswer = useCallback(() => {
-    const language = useWorkbenchState.getState().layout.composerLanguage;
+    const language = useSettingsStore.getState().composerLanguage;
     setClosedBookOverride(undefined);
     sendTurnRef.current({
       text: appUiCopy(language, "直接看答案"),
@@ -428,7 +352,7 @@ export function useAppFoundation() {
       // A side thread is opened on one conversation's message. In another
       // conversation that message is not here to branch from, so the next
       // send there is an ordinary turn, not a failed fork.
-      useWorkbenchState.getState().cancelBranch();
+      useCoachStore.getState().cancelBranch();
     }
     coachSessionIdentityRef.current = nextSessionId;
     if (nextSessionId) {
@@ -506,7 +430,7 @@ export function useAppFoundation() {
   const openProviderSetup = useCallback(() => {
     // Deep link: Settings retains its surfaces, so pin the connection category
     // instead of landing on whatever detail was visited last.
-    useWorkbenchState.getState().requestSettingsCategory("connection");
+    useSettingsStore.getState().requestSettingsCategory("connection");
     setActiveView("settings");
     if (!data.providerConfig.apiKeyConfigured) {
       requestProviderApiKeyFocus();
@@ -561,7 +485,7 @@ export function useAppFoundation() {
     async (action: CoachMessageAction, message: ConversationMessage) => {
       if (action === "open-research-brief") {
         if (message.researchPreparation?.status === "saved") {
-          const workspaceId = useWorkbenchState.getState().data.memory.workspace?.workspaceId;
+          const workspaceId = useWorkspaceStore.getState().memory.workspace?.workspaceId;
           setResearchBriefToOpen({ id: message.researchPreparation.assetId, workspaceId });
           setResourceRestoreContext(undefined);
           setActiveView("resources");
@@ -572,7 +496,7 @@ export function useAppFoundation() {
         // The learner's preceding turn is the goal; the assistant reply is the
         // evidence/answer, not the thing to pursue. Fall back to the reply only
         // when the thread has no prior user turn.
-        const conversation = useWorkbenchState.getState().data.conversation;
+        const conversation = useCoachStore.getState().conversation;
         const title = goalTitleFromConversation(conversation, message.id);
         startGoal(title);
         requestGoalControl("start", title);
@@ -586,10 +510,10 @@ export function useAppFoundation() {
           sendTurnRef.current({ text: buildContinueTurnPrompt(layout.composerLanguage), intent: "coach", activeView: message.sourceView ?? "coach", stream: true });
           return;
         }
-        const storeState = useWorkbenchState.getState();
-        const plan = buildRetryTurnPlan(storeState.data.conversation, message.id);
+        const coachState = useCoachStore.getState();
+        const plan = buildRetryTurnPlan(coachState.conversation, message.id);
         if (!plan) return;
-        if (plan.branchAnchor) storeState.startBranchFrom(plan.branchAnchor);
+        if (plan.branchAnchor) coachState.startBranchFrom(plan.branchAnchor);
         const att = plan.attachments.length > 0 ? { attachments: plan.attachments } : {};
         if (handleSubmitRef.current) { void handleSubmitRef.current(undefined, { text: plan.prompt, ...att }, { steer: false }); return; }
         sendTurnRef.current({ text: plan.prompt, intent: "coach", activeView: plan.activeView, stream: true, ...att });
@@ -682,7 +606,7 @@ export function useAppFoundation() {
               previewSessionId,
             );
             setPreviewSessionId(result.sessionId);
-            useWorkbenchState.getState().patchData(result.patch);
+            patchWorkbenchData(result.patch);
             setOperationMessage({
               tone: result.failedUploadCount > 0 ? "error" : "success",
               message:
@@ -708,28 +632,28 @@ export function useAppFoundation() {
         return;
       }
       if (action === "save-research-brief") {
-        const scope = useWorkbenchState.getState();
+        const scopeWs = useWorkspaceStore.getState();
+        const scopeCoach = useCoachStore.getState();
         const currentScope = () => {
-          const current = useWorkbenchState.getState();
-          return current.syncCursor.workspaceId === scope.syncCursor.workspaceId &&
-            current.syncCursor.sessionId === scope.syncCursor.sessionId &&
-            current.data.runtimeDataGeneration === scope.data.runtimeDataGeneration;
+          const current = useWorkspaceStore.getState();
+          return current.syncCursor.workspaceId === scopeWs.syncCursor.workspaceId &&
+            current.syncCursor.sessionId === scopeWs.syncCursor.sessionId &&
+            current.runtimeDataGeneration === scopeWs.runtimeDataGeneration;
         };
         try {
           if (isBrowserPreview) {
             const browserPreview = await requireBrowserPreviewAdapter();
             if (!currentScope()) return;
-            const researchGoal = goalTitleFromConversation(scope.data.conversation, message.id);
+            const researchGoal = goalTitleFromConversation(scopeCoach.conversation, message.id);
             const brief = await browserPreview.saveBrowserPreviewResearchBrief({
               researchGoal: researchGoal.slice(0, 300),
               reply: message.body.slice(0, 12000),
               resourceIds: researchBriefResourceIds(message),
-              contextId: scope.data.memory.workspace?.workspaceId,
+              contextId: scopeWs.memory.workspace?.workspaceId,
             }, previewSessionId);
             if (!currentScope()) return;
-            const current = useWorkbenchState.getState();
-            const memory = current.data.memory;
-            current.patchData({ memory: { ...memory, researchBriefs: upsertResearchBrief(memory.researchBriefs, brief) } });
+            const memory = useWorkspaceStore.getState().memory;
+            patchWorkbenchData({ memory: { ...memory, researchBriefs: upsertResearchBrief(memory.researchBriefs, brief) } });
           } else {
             await requestCoachResearchBrief(message);
           }
@@ -751,7 +675,7 @@ export function useAppFoundation() {
         message.body.trim().length > COACH_REPLY_BODY_MAX_CHARS
           ? `${message.body.trim().slice(0, COACH_REPLY_BODY_MAX_CHARS)}…`
           : message.body.trim();
-      const scope = useWorkbenchState.getState();
+      const scope = useWorkspaceStore.getState();
       // A flash card (闪记) is the same evidence pipeline in a recall shape:
       // the learner answers inside the card, exactly like a practice card.
       const flashCard = action === "flash-card";
@@ -764,10 +688,10 @@ export function useAppFoundation() {
           contextHint: excerpt,
           focusArea: replyDoc.title,
         });
-        const current = useWorkbenchState.getState();
+        const current = useWorkspaceStore.getState();
         if (scope.syncCursor.workspaceId === current.syncCursor.workspaceId &&
           scope.syncCursor.sessionId === current.syncCursor.sessionId &&
-          scope.layout.activeView === current.layout.activeView) {
+          scope.activeView === current.activeView) {
           // The minted card renders inline in the conversation. A legacy
           // training route would open the learning drawer on top of it, so the
           // learner stays on Chat where the card itself is actionable.

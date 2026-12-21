@@ -65,7 +65,7 @@ import {
   type PendingResourceTrainingHandoff,
   type ResourceMutationOperationKind,
 } from "./appHelpers";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { patchWorkbenchData, useCoachStore, useLibraryStore, useTrainingStore, useWorkspaceStore } from "../stores";
 
 interface UseLibraryResourceControllerParams {
   resources: BootstrapData["resources"];
@@ -372,7 +372,7 @@ export function useLibraryResourceController({
           timeoutId,
         });
         try {
-          const conversation = useWorkbenchState.getState().data.conversation;
+          const conversation = useCoachStore.getState().conversation;
           const researchGoal = goalTitleFromConversation(conversation, message.id);
           postMessage({
             type: "command/execute",
@@ -485,18 +485,14 @@ export function useLibraryResourceController({
       },
     ): Promise<ResourceTrainingHandoffResult> => {
       const requestId = `resource-training-${Date.now().toString(36)}-${++resourceTrainingHandoffSequenceRef.current}`;
-      const scope = useWorkbenchState.getState();
-      // The minted card is a candidate the learner has to be able to see. The
-      // host receipt is one way to learn that it exists; the card list is the
-      // authoritative one. A receipt that is lost, delayed, or dropped because
-      // the operation scope moved under the command must never leave a minted
-      // card invisible, so the handoff also settles from the card list itself.
+      const scopeWs = useWorkspaceStore.getState();
+      const scopeTraining = useTrainingStore.getState();
       const knownCardIds = new Set(
-        (scope.data.workspaceTrainingState?.trainingCardCandidates ?? []).map((card) => card.cardId),
+        (scopeTraining.workspaceTrainingState?.trainingCardCandidates ?? []).map((card) => card.cardId),
       );
-      const mintedCandidateAppeared = (state: ReturnType<typeof useWorkbenchState.getState>) =>
-        state.syncCursor.workspaceId === scope.syncCursor.workspaceId &&
-        (state.data.workspaceTrainingState?.trainingCardCandidates ?? []).some(
+      const mintedCandidateAppeared = (trainingState = useTrainingStore.getState()) =>
+        useWorkspaceStore.getState().syncCursor.workspaceId === scopeWs.syncCursor.workspaceId &&
+        (trainingState.workspaceTrainingState?.trainingCardCandidates ?? []).some(
           (card) => !knownCardIds.has(card.cardId),
         );
       return new Promise<ResourceTrainingHandoffResult>((resolve) => {
@@ -509,8 +505,8 @@ export function useLibraryResourceController({
           handoff.cleanup?.();
           handoff.resolve({ requestId, resourceId, outcome: "failed" });
         }, cardType === "practice" ? 135_000 : RESOURCE_TRAINING_HANDOFF_TIMEOUT_MS);
-        const cleanup = useWorkbenchState.subscribe((state) => {
-          if (!mintedCandidateAppeared(state)) {
+        const cleanup = useTrainingStore.subscribe((trainingState) => {
+          if (!mintedCandidateAppeared(trainingState)) {
             return;
           }
           const handoff = resourceTrainingHandoffResolversRef.current.get(requestId);
@@ -559,18 +555,14 @@ export function useLibraryResourceController({
           resolve({ requestId, resourceId, outcome: "failed" });
         }
       }).then((result) => {
-        const current = useWorkbenchState.getState();
-        // A card the learner can already see is the outcome, whatever the
-        // receipt said: reporting "the practice was not generated" for a card
-        // that is sitting in the list would be a false statement about the
-        // learner's own request.
-        const outcome = result.outcome === "ready" || !mintedCandidateAppeared(current)
+        const current = useWorkspaceStore.getState();
+        const outcome = result.outcome === "ready" || !mintedCandidateAppeared()
           ? result.outcome
           : "ready";
         if (
           outcome === "ready" &&
-          scope.layout.activeView === current.layout.activeView &&
-          scope.syncCursor.workspaceId === current.syncCursor.workspaceId
+          scopeWs.activeView === current.activeView &&
+          scopeWs.syncCursor.workspaceId === current.syncCursor.workspaceId
         ) {
           // The minted card is a candidate: the learner still has to accept it
           // before it becomes a practice. Starting it for them would skip a
@@ -626,7 +618,7 @@ export function useLibraryResourceController({
           truncated: uploadTruncated,
         } = await browserPreview.uploadBrowserPreviewResources(uploads, previewSessionId);
         setPreviewSessionId(sessionId);
-        useWorkbenchState.getState().patchData(patch);
+        patchWorkbenchData(patch);
         const limitedCount = uploads.length;
         const finalTruncated = truncated || uploadTruncated;
         const skippedText =
@@ -742,7 +734,7 @@ export function useLibraryResourceController({
         previewSessionId,
       );
       setPreviewSessionId(result.sessionId);
-      useWorkbenchState.getState().patchData(result.patch);
+      patchWorkbenchData(result.patch);
       setOperationMessage(
         {
           tone: result.failedIndexCount > 0 || result.failedUploadCount > 0 ? "info" : "success",
@@ -958,7 +950,7 @@ export function useLibraryResourceController({
       }
 
       const beforeIds = new Set(
-        useWorkbenchState.getState().data.resources.map((resource) => resource.id),
+        useLibraryStore.getState().resources.map((resource) => resource.id),
       );
       const captureWait = beginResourceOperationStatusWait(
         "capture",
@@ -1322,9 +1314,9 @@ export function useLibraryResourceController({
         }
       }
 
-      const before = useWorkbenchState
+      const before = useLibraryStore
         .getState()
-        .data.resources.find((item) => item.id === resourceId);
+        .resources.find((item) => item.id === resourceId);
       const beforeCollectionPath = (before?.collectionPath ?? "").trim();
       const organizeWait = beginResourceOperationStatusWait(
         "organize",

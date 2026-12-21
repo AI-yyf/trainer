@@ -2,7 +2,7 @@
 
 /**
  * Wave 5 frontend & host regression tests:
- *  - useWorkbenchState: preserves live streamedReasoning & merges agentActivity by id
+ *  - stores: preserves live streamedReasoning & merges agentActivity by id
  *    (terminal status beats `running` even when array lengths match) across mid-stream
  *    `state/patch` generation bumps on the same workspaceId + sessionId; adopts messageId
  *    on optimistic streams before `stream/start`.
@@ -69,7 +69,7 @@ function loadCombinedWebviewExports(entrySource, vscodeMock = {}) {
 
 test('mergeAgentActivities merges by id so terminal status beats running even at equal lengths', () => {
   withFakeWindow(() => {
-    const { mergeAgentActivities } = loadWebviewModule('app/useWorkbenchState.ts', { cache: false });
+    const { mergeAgentActivities } = loadWebviewModule('stores/index.ts', { cache: false });
 
     // Current has terminal succeeded; lagging incoming has equal-length running -> keep succeeded + result.
     const keptSucceeded = mergeAgentActivities(
@@ -145,13 +145,18 @@ test('mergeAgentActivities merges by id so terminal status beats running even at
   });
 });
 
-test('useWorkbenchState preserves live streamedReasoning and terminal agentActivity across same-session generation bumps', () => {
+test('stores preserve live streamedReasoning and terminal agentActivity across same-session generation bumps', () => {
   withFakeWindow(() => {
-    const { useWorkbenchState } = loadWebviewModule('app/useWorkbenchState.ts', { cache: false });
-    const store = useWorkbenchState;
+    const {
+      applyHostMessageToStores,
+      resetAllWorkbenchStores,
+      useCoachStore,
+      useWorkspaceStore,
+    } = loadWebviewModule('stores/index.ts', { cache: false });
+    resetAllWorkbenchStores();
 
     // 1. Hydrate initial versioned scope (generation=1, revision=1).
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'bootstrap',
       sync: {
         generation: 1,
@@ -171,20 +176,20 @@ test('useWorkbenchState preserves live streamedReasoning and terminal agentActiv
     });
 
     // 2. Optimistic stream starts and receives stream/reasoning before stream/start arrives.
-    store.getState().beginOptimisticStream();
-    store.getState().applyHostMessage({
+    useCoachStore.getState().beginOptimisticStream();
+    applyHostMessageToStores({
       type: 'stream/reasoning',
       payload: { messageId: 'msg-w5-1', delta: 'Step 1: inspect tokenizer boundaries.' },
     });
-    assert.equal(store.getState().streaming.isStreaming, true);
-    assert.equal(store.getState().streaming.streamMessageId, 'msg-w5-1');
+    assert.equal(useCoachStore.getState().streaming.isStreaming, true);
+    assert.equal(useCoachStore.getState().streaming.streamMessageId, 'msg-w5-1');
     assert.equal(
-      store.getState().streaming.streamedReasoning,
+      useCoachStore.getState().streaming.streamedReasoning,
       'Step 1: inspect tokenizer boundaries.',
     );
 
     // 3. Tool call starts and settles as succeeded via live SSE.
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'stream/tool_call',
       payload: {
         messageId: 'msg-w5-1',
@@ -194,7 +199,7 @@ test('useWorkbenchState preserves live streamedReasoning and terminal agentActiv
         step: 1,
       },
     });
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'stream/tool_result',
       payload: {
         messageId: 'msg-w5-1',
@@ -205,12 +210,12 @@ test('useWorkbenchState preserves live streamedReasoning and terminal agentActiv
         step: 1,
       },
     });
-    assert.equal(store.getState().streaming.agentActivity.length, 1);
-    assert.equal(store.getState().streaming.agentActivity[0].status, 'succeeded');
+    assert.equal(useCoachStore.getState().streaming.agentActivity.length, 1);
+    assert.equal(useCoachStore.getState().streaming.agentActivity[0].status, 'succeeded');
 
     // 4. Mid-stream state/patch bumps generation (1 -> 2) on the SAME workspaceId + sessionId
     //    while carrying an older/lagging streamingState snapshot (empty reasoning, running tool).
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'state/patch',
       sync: {
         generation: 2,
@@ -240,35 +245,35 @@ test('useWorkbenchState preserves live streamedReasoning and terminal agentActiv
       },
     });
 
-    const afterBump = store.getState();
-    assert.equal(afterBump.syncCursor.generation, 2);
-    assert.equal(afterBump.streaming.isStreaming, true);
-    assert.equal(afterBump.streaming.streamMessageId, 'msg-w5-1');
+    const afterBumpCoach = useCoachStore.getState();
+    assert.equal(useWorkspaceStore.getState().syncCursor.generation, 2);
+    assert.equal(afterBumpCoach.streaming.isStreaming, true);
+    assert.equal(afterBumpCoach.streaming.streamMessageId, 'msg-w5-1');
     assert.equal(
-      afterBump.streaming.streamedReasoning,
+      afterBumpCoach.streaming.streamedReasoning,
       'Step 1: inspect tokenizer boundaries.',
       'same-session generation bump must preserve live streamedReasoning',
     );
-    assert.equal(afterBump.streaming.agentActivity.length, 1);
+    assert.equal(afterBumpCoach.streaming.agentActivity.length, 1);
     assert.equal(
-      afterBump.streaming.agentActivity[0].status,
+      afterBumpCoach.streaming.agentActivity[0].status,
       'succeeded',
       'terminal status must beat running even when incoming activity array has the same length',
     );
-    assert.deepEqual(afterBump.streaming.agentActivity[0].result, { ok: true, line_count: 140 });
+    assert.deepEqual(afterBumpCoach.streaming.agentActivity[0].result, { ok: true, line_count: 140 });
 
     // 5. Step 2 reasoning still appends cleanly onto the preserved live stream.
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'stream/reasoning',
       payload: { messageId: 'msg-w5-1', delta: '\n\nStep 2: synthesize final answer.' },
     });
     assert.equal(
-      store.getState().streaming.streamedReasoning,
+      useCoachStore.getState().streaming.streamedReasoning,
       'Step 1: inspect tokenizer boundaries.\n\nStep 2: synthesize final answer.',
     );
 
     // 6. Switching to a DIFFERENT sessionId DOES reset live streaming scope cleanly.
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'state/patch',
       sync: {
         generation: 3,
@@ -282,15 +287,14 @@ test('useWorkbenchState preserves live streamedReasoning and terminal agentActiv
         streamingState: { isStreaming: false },
       },
     });
-    assert.equal(store.getState().streaming.isStreaming, false);
-    assert.equal(store.getState().streaming.streamedReasoning, '');
+    assert.equal(useCoachStore.getState().streaming.isStreaming, false);
+    assert.equal(useCoachStore.getState().streaming.streamedReasoning, '');
   });
 });
 
 test('CoachMessageBubble hides raw citation parts and renders live post-tools working indicator', () => {
   withFakeWindow(() => {
-    const { useWorkbenchState, CoachMessageBubble } = loadCombinedWebviewExports(`
-      export { useWorkbenchState } from "./app/useWorkbenchState";
+    const { CoachMessageBubble } = loadCombinedWebviewExports(`
       export { CoachMessageBubble } from "./components/coach/CoachMessageBubble";
     `);
 
@@ -339,9 +343,11 @@ test('CoachMessageBubble hides raw citation parts and renders live post-tools wo
     // so React SSR (useSyncExternalStore -> getInitialState) renders the live state.
     withFakeWindow(
       () => {
-        const { CoachMessageBubble: LiveBubble } = loadCombinedWebviewExports(`
+        const { CoachMessageBubble: LiveBubble, hydrateWorkbenchStores } = loadCombinedWebviewExports(`
           export { CoachMessageBubble } from "./components/coach/CoachMessageBubble";
+          export { hydrateWorkbenchStores } from "./stores";
         `);
+        hydrateWorkbenchStores();
         const streamingHtml = renderToStaticMarkup(
           React.createElement(LiveBubble, {
             language: 'zh-CN',

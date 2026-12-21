@@ -32,7 +32,7 @@ import type {
 } from "../lib/types";
 import { isBrowserSidePanelSurface, postMessage } from "../lib/vscode";
 import { requireBrowserPreviewAdapter,type SettingsActionState } from "./appHelpers";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { useCoachStore, useSettingsStore, useWorkspaceStore } from "../stores";
 
 type ComposerDraftScopeKey = ReturnType<typeof composerDockDraftScope>;
 
@@ -122,7 +122,7 @@ export function useWorkspaceAdmissionState({
 
   const openWorkspaceAdmission = useCallback(() => {
     if (trainerWorkspaceAdmission?.status === "root-missing") {
-      useWorkbenchState.getState().requestSettingsCategory("workspace");
+      useSettingsStore.getState().requestSettingsCategory("workspace");
       setActiveView("settings");
       return;
     }
@@ -135,7 +135,7 @@ export function useWorkspaceAdmissionState({
     if (trainerWorkspaceAdmission?.status !== "managed" || !pendingAdmissionBannerRef.current) {
       return;
     }
-    const state = useWorkbenchState.getState();
+    const state = useWorkspaceStore.getState();
     if (state.operationMessage?.message === pendingAdmissionBannerRef.current) {
       state.setOperationMessage(undefined);
     }
@@ -144,7 +144,7 @@ export function useWorkspaceAdmissionState({
 
   const runWorkspaceAdmissionCommand = useCallback((commandId: string, payload?: unknown) => {
     if (commandId === trainerCommands.adoptWorkspaceProject) {
-      const lang = useWorkbenchState.getState().layout.composerLanguage;
+      const lang = useSettingsStore.getState().composerLanguage;
       const pendingByLocale: Record<ComposerLanguage, string> = {
         "zh-CN": "正在将当前项目关联到 Trainer…",
         "en-US": "Connecting the current project to Trainer…",
@@ -157,7 +157,7 @@ export function useWorkspaceAdmissionState({
       };
       const pendingMsg = pendingByLocale[lang] ?? pendingByLocale["en-US"];
       pendingAdmissionBannerRef.current = pendingMsg;
-      useWorkbenchState.getState().setOperationMessage({
+      useWorkspaceStore.getState().setOperationMessage({
         tone: "info",
         message: pendingMsg,
       });
@@ -281,7 +281,7 @@ export function useWorkspaceAdmissionFlow({
     if (!providerCanCoachNow || providerBlockReason || capabilitySendBlocked) {
       return;
     }
-    const { layout: currentLayout } = useWorkbenchState.getState();
+    const currentLayout = useCoachStore.getState();
     const currentDraft =
       currentLayout.composerDraftScope === pending.draftScope
         ? currentLayout.composerDraft
@@ -358,8 +358,8 @@ export function useWorkspaceAdmissionFlow({
           unsubscribe();
           resolve(models);
         };
-        const unsubscribe = useWorkbenchState.subscribe((state) => {
-          const listing = state.data.providerConfig.modelListing as
+        const unsubscribe = useSettingsStore.subscribe((state) => {
+          const listing = state.providerConfig.modelListing as
             | { source?: string; baseUrl?: string; status?: string; availableModels?: unknown }
             | undefined;
           if (!listing || listing.source !== "draft" || listing.status === "loading") {

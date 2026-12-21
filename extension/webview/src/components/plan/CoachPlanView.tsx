@@ -20,7 +20,7 @@ import { LearningHome } from "./LearningHome";
 import { NextAction, type NextActionProps, SystemState, type SystemStateKind } from "../common/WorkbenchStateBlocks";
 import { templateCopy } from "../../lib/i18n/appUiCopy";
 
-import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { openWorkbenchReviewQueue, useTrainingStore } from "../../stores";
 import { resolveLearningTodayCopy, resolvePlanViewCopy } from "../../lib/i18n/planViewCopy";
 import {
   PLAN_COPY,
@@ -1069,7 +1069,7 @@ export const CoachPlanView = memo(function CoachPlanView(props: CoachPlanViewPro
             focusArea: first?.focusArea,
             taskHint: first?.taskHint,
           });
-          useWorkbenchState.getState().openTrainingReviewQueue();
+          openWorkbenchReviewQueue();
         }}>{templateCopy[language].startReview}</button>
         {evidenceDebtCount > 0 ? evidenceDisclosure : null}
       </> } : undefined}
@@ -1165,10 +1165,10 @@ function planStaggerDelay(index: number): string {
  */
 function StageMaterialGenerateButton({ planId, stageId }: { planId: string; stageId: string }) {
   const { t } = useTranslation();
-  const generating = useWorkbenchState((state) =>
+  const generating = useTrainingStore((state) =>
     Boolean(state.stageMaterialGenerating[stageId]),
   );
-  const requestStageMaterialGeneration = useWorkbenchState(
+  const requestStageMaterialGeneration = useTrainingStore(
     (state) => state.requestStageMaterialGeneration,
   );
   const label = generating ? t("planStageMaterialsGenerating") : t("planStageMaterialsGenerate");
@@ -1261,8 +1261,8 @@ function PlanStageSection({
  */
 function StageMaterialsSection({ stageId }: { stageId: string }) {
   const { t, language } = useTranslation();
-  const materials = useWorkbenchState((state) => state.stageMaterials[stageId]);
-  const generating = useWorkbenchState((state) =>
+  const materials = useTrainingStore((state) => state.stageMaterials[stageId]);
+  const generating = useTrainingStore((state) =>
     Boolean(state.stageMaterialGenerating[stageId]),
   );
   const [expandedId, setExpandedId] = useState<string | null>(null);

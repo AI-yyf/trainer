@@ -16,19 +16,17 @@ import {
 } from "../lib/vscode";
 import { useCoachAutoScroll } from "./useCoachAutoScroll";
 import { useSurfaceScroll } from "./useSurfaceScroll";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { useCoachStore } from "../stores/coachStore";
 
 // ContextMenu type imported from useMenuState
-import {
-  type WorkbenchCtxAfterK1
-} from "./App";
+import type { AfterProviderStage } from "./runtime/types";
 import {
   requestBootstrapOnce,
   requireBrowserPreviewAdapter,
   syncBootstrapLifecycleOnVisible
 } from "./appHelpers";
 
-export function useWorkbenchLifecycleEffects(ctx: WorkbenchCtxAfterK1) {
+export function useWorkbenchLifecycleEffects(ctx: AfterProviderStage) {
   const {
     data,
     layout,
@@ -71,7 +69,7 @@ export function useWorkbenchLifecycleEffects(ctx: WorkbenchCtxAfterK1) {
     }
     pendingLivePlanTaskMintRef.current = undefined;
     if (operationMessage.tone === "success" && pending.scope) {
-      const current = useWorkbenchState.getState().layout;
+      const current = useCoachStore.getState();
       const text = current.composerDraftScope === pending.scope ? current.composerDraft : current.composerDrafts?.[pending.scope];
       if (text === pending.draft) setComposerDraft("", pending.scope);
       setDismissedComposerDeck(undefined);

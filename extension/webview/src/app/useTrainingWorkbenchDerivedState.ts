@@ -43,12 +43,10 @@ import type {
 import {
   postDebugVisibleFacts
 } from "../lib/vscode";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { useCoachStore } from "../stores/coachStore";
 
 // ContextMenu type imported from useMenuState
-import {
-  type WorkbenchCtxAfterE3
-} from "./App";
+import type { AfterRuntimeDerivedStage } from "./runtime/types";
 import {
   joinInlineMeta,
   pickFirstText,
@@ -62,7 +60,7 @@ import {
   trainingHandoffStatusLabel
 } from "./appHelpers";
 
-export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
+export function useTrainingWorkbenchDerivedState(ctx: AfterRuntimeDerivedStage) {
   const {
     data,
     layout,
@@ -202,7 +200,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     setActivityAttachmentBank((bank) => ({ ...bank, [activityDraftKey]: attachments }));
   };
   const setActivityDraft = useCallback((value: string) => {
-    useWorkbenchState.getState().setActivityDraft(activityDraftKey, value);
+    useCoachStore.getState().setActivityDraft(activityDraftKey, value);
   }, [activityDraftKey]);
   const trainingRestoreReplacesSelectedCard = Boolean(
     trainingRestoreForeground &&
@@ -390,7 +388,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
   const activeComposerResourceIds = composerResourceIdsFor(activeView);
   const handleComposerMentionSelect = (item: ComposerMentionItem) => {
     if (item.resourceId) {
-      useWorkbenchState.getState().writeComposerResourceRefs(composerResourceScopeFor(activeView), [item.resourceId]);
+      useCoachStore.getState().writeComposerResourceRefs(composerResourceScopeFor(activeView), [item.resourceId]);
     }
   };
   const trainingHintLadder = pickLanguageAlignedTrainingList(layout.composerLanguage, [

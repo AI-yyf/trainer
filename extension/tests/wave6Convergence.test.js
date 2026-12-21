@@ -599,11 +599,14 @@ test('PdfStudyEditorProvider renders local pdfjs-dist study reader webview witho
   assert.equal(fakePanel.webview.html.includes('/resource/pdf/page'), false);
 });
 
-test('useWorkbenchState protects live agentActivity & streamedReasoning across same-scope state/patch user-append races', () => {
+test('applyHostMessageToStores protects live agentActivity & streamedReasoning across same-scope state/patch user-append races', () => {
   withFakeWindow(() => {
-    const { useWorkbenchState } = loadWebviewModule('app/useWorkbenchState.ts', { cache: false });
-    const store = useWorkbenchState;
-    store.getState().resetAllForTests?.();
+    const {
+      applyHostMessageToStores,
+      resetAllWorkbenchStores,
+      useCoachStore,
+    } = loadWebviewModule('stores/index.ts', { cache: false });
+    resetAllWorkbenchStores();
 
     const baseBootstrap = {
       workspaceId: 'ws-stream-race',
@@ -616,7 +619,7 @@ test('useWorkbenchState protects live agentActivity & streamedReasoning across s
       evaluation: null,
       memory: { owner: {}, workspace: {}, profile: {} },
     };
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'bootstrap',
       sync: {
         generation: 1,
@@ -628,25 +631,25 @@ test('useWorkbenchState protects live agentActivity & streamedReasoning across s
       },
       payload: baseBootstrap,
     });
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'stream/start',
       payload: { messageId: 'msg-race-1' },
     });
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'stream/stage',
       payload: { messageId: 'msg-race-1', kind: 'reason' },
     });
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'stream/reasoning',
       payload: { messageId: 'msg-race-1', delta: 'Inspecting action functional...' },
     });
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'stream/tool_call',
       payload: { messageId: 'msg-race-1', id: 'tc-1', name: 'library_read', arguments: { action: 'search' }, step: 1 },
     });
 
     // Lagging host state/patch appends user message on same scope with { isStreaming: false }.
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'state/patch',
       sync: {
         generation: 1,
@@ -665,7 +668,7 @@ test('useWorkbenchState protects live agentActivity & streamedReasoning across s
       },
     });
 
-    const liveAfterRace = store.getState().streaming;
+    const liveAfterRace = useCoachStore.getState().streaming;
     assert.equal(liveAfterRace.isStreaming, true, 'must not wipe active stream on same-scope user-append state/patch');
     assert.equal(liveAfterRace.streamMessageId, 'msg-race-1');
     assert.equal(liveAfterRace.liveStageKind, 'retrieve');
@@ -674,7 +677,7 @@ test('useWorkbenchState protects live agentActivity & streamedReasoning across s
     assert.equal(liveAfterRace.agentActivity[0].id, 'tc-1');
 
     // Terminal outcome settles cleanly.
-    store.getState().applyHostMessage({
+    applyHostMessageToStores({
       type: 'state/patch',
       sync: {
         generation: 1,
@@ -692,8 +695,8 @@ test('useWorkbenchState protects live agentActivity & streamedReasoning across s
         },
       },
     });
-    assert.equal(store.getState().streaming.isStreaming, false);
-    assert.equal(store.getState().streaming.completionStopReason, 'end_turn');
+    assert.equal(useCoachStore.getState().streaming.isStreaming, false);
+    assert.equal(useCoachStore.getState().streaming.completionStopReason, 'end_turn');
   });
 });
 
@@ -919,11 +922,14 @@ test('CoachWorkingIndicator & CoachMessageBubble render 3-phase HUD, multi-step 
         CoachWorkingIndicator,
         CoachMessageBubble,
         INLINE_EDIT_COPY,
+        hydrateWorkbenchStores,
       } = loadCombinedWebviewModules(`
         export { CoachWorkingIndicator } from "./components/coach/CoachWorkingIndicator";
         export { CoachMessageBubble } from "./components/coach/CoachMessageBubble";
         export { INLINE_EDIT_COPY } from "./lib/i18n/segments/coachMessageBubbleCopy";
+        export { hydrateWorkbenchStores } from "./stores";
       `);
+      hydrateWorkbenchStores();
       const hudHtml = renderToStaticMarkup(
         React.createElement(CoachWorkingIndicator, {
           language: 'en-US',

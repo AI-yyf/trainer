@@ -1,6 +1,10 @@
 import { useLayoutEffect,useRef,type RefObject } from "react";
 import type { ActiveWorkbenchView } from "../lib/types";
-import { getPersistedSurfaceScrollPositions,useWorkbenchState } from "./useWorkbenchState";
+import {
+  getPersistedSurfaceScrollPositions,
+  rememberSurfaceScrollPosition,
+  useCoachStore,
+} from "../stores";
 
 const READING_SURFACES: Record<ActiveWorkbenchView, string> = {
   coach: ".coach-conversation-view__list",
@@ -78,7 +82,7 @@ export function useSurfaceScroll(containerRef: RefObject<HTMLElement>, activeVie
     let previousOverflowAnchor = "";
     const remember = () => { if (pane && !restoring) positions.current.set(key, pane.scrollTop); };
     const persist = () => {
-      if (pane) useWorkbenchState.getState().rememberSurfaceScroll(key, positions.current.get(key) ?? pane.scrollTop);
+      if (pane) rememberSurfaceScrollPosition(key, positions.current.get(key) ?? pane.scrollTop);
     };
     const finishRestore = () => {
       if (!restoring) return;
@@ -90,7 +94,7 @@ export function useSurfaceScroll(containerRef: RefObject<HTMLElement>, activeVie
     };
     const restore = () => {
       if (!pane || !restoring) return;
-      if (activeView === "coach" && useWorkbenchState.getState().streaming.isStreaming) {
+      if (activeView === "coach" && useCoachStore.getState().streaming.isStreaming) {
         finishRestore();
         return;
       }
@@ -121,7 +125,7 @@ export function useSurfaceScroll(containerRef: RefObject<HTMLElement>, activeVie
     mutations.observe(root, { childList: true, subtree: true });
     connect();
     const frame = window.requestAnimationFrame(restore);
-    const unsubscribeStore = useWorkbenchState.subscribe((state, previous) => {
+    const unsubscribeStore = useCoachStore.subscribe((state, previous) => {
       if (activeView === "coach" && state.streaming.isStreaming && !previous.streaming.isStreaming) {
         finishRestore();
       }

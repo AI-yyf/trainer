@@ -6,7 +6,7 @@ import {
   type FileReference,
 } from "../../../../../shared/src/fileReference";
 import { describeTrainerStopReason } from "../../../../../shared/src/protocol";
-import type { AgentToolActivity } from "../../app/useWorkbenchState";
+import type { AgentToolActivity } from "../../stores";
 import {
   agentActivityStripCopy,
   resolveToolActivityLabel,

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { trainerCommands } from "../../../../../shared/src/commands";
-import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { useWorkspaceStore } from "../../stores";
 import type {
   PersonalMemoryItem,
   PersonalMemoryKind,
@@ -46,14 +46,14 @@ export function IdentityAndMemoryPanel({
     personalMemories,
     identityFiles,
     globalMemory,
-  } = useWorkbenchState(
+  } = useWorkspaceStore(
     useShallow((state) => ({
-      profileData: state.data.profile,
-      globalProfile: state.data.memory.globalUserProfile ?? state.data.globalUserProfile,
-      maturity: state.data.memory.userRelationshipMaturity ?? state.data.userRelationshipMaturity,
-      personalMemories: state.data.memory.personalMemoryItems ?? EMPTY_PERSONAL_MEMORIES,
-      identityFiles: state.data.memory.identityFiles,
-      globalMemory: state.data.memory.globalMemory,
+      profileData: state.profile,
+      globalProfile: state.memory.globalUserProfile ?? state.globalUserProfile,
+      maturity: state.memory.userRelationshipMaturity ?? state.userRelationshipMaturity,
+      personalMemories: state.memory.personalMemoryItems ?? EMPTY_PERSONAL_MEMORIES,
+      identityFiles: state.memory.identityFiles,
+      globalMemory: state.memory.globalMemory,
     })),
   );
 

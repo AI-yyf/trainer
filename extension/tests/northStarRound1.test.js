@@ -427,22 +427,26 @@ test('rememberSurfaceScroll persists scroll offsets without mutating Zustand lay
 
   try {
     const {
-      useWorkbenchState,
+      useWorkspaceStore,
+      navigateWorkbenchView,
+      rememberSurfaceScrollPosition,
+      hydrateWorkbenchStores,
       getPersistedSurfaceScrollPositions,
-    } = loadWebviewModule('app/useWorkbenchState.ts');
+    } = loadWebviewModule('stores/index.ts');
+    hydrateWorkbenchStores();
 
-    const layoutBefore = useWorkbenchState.getState().layout;
+    const stateBefore = useWorkspaceStore.getState();
     let subscriberNotifications = 0;
-    const unsubscribe = useWorkbenchState.subscribe(() => {
+    const unsubscribe = useWorkspaceStore.subscribe(() => {
       subscriberNotifications += 1;
     });
 
-    useWorkbenchState.getState().rememberSurfaceScroll('coach:session-alpha', 384);
-    assert.equal(subscriberNotifications, 0, 'rememberSurfaceScroll must not trigger React store subscribers');
+    rememberSurfaceScrollPosition('coach:session-alpha', 384);
+    assert.equal(subscriberNotifications, 0, 'rememberSurfaceScrollPosition must not trigger React store subscribers');
     assert.equal(
-      useWorkbenchState.getState().layout,
-      layoutBefore,
-      'rememberSurfaceScroll must preserve layout object identity',
+      useWorkspaceStore.getState(),
+      stateBefore,
+      'rememberSurfaceScrollPosition must preserve workspace store state identity',
     );
     assert.equal(getPersistedSurfaceScrollPositions()['coach:session-alpha'], 384);
     assert.equal(
@@ -452,7 +456,7 @@ test('rememberSurfaceScroll persists scroll offsets without mutating Zustand lay
 
     unsubscribe();
 
-    useWorkbenchState.getState().setActiveView('resources');
+    navigateWorkbenchView('resources');
     assert.equal(
       persistedStates.at(-1)?.surfaceScrollPositions?.['coach:session-alpha'],
       384,
@@ -475,7 +479,10 @@ test('App.tsx delegates composer provider and library resource domains to dedica
   const combinedAppSource = [
     appSource,
     fs.readFileSync(path.join(webviewSrcRoot, 'app', 'hooks', 'useAppFoundation.ts'), 'utf8'),
-    fs.readFileSync(path.join(webviewSrcRoot, 'app', 'hooks', 'useAppRuntimeHooks.tsx'), 'utf8'),
+    fs.readFileSync(path.join(webviewSrcRoot, 'app', 'runtime', 'useWorkbenchRuntime.ts'), 'utf8'),
+    fs.readFileSync(path.join(webviewSrcRoot, 'app', 'runtime', 'useProviderComposerSetup.ts'), 'utf8'),
+    fs.readFileSync(path.join(webviewSrcRoot, 'app', 'runtime', 'useSettingsAndArbitration.ts'), 'utf8'),
+    fs.readFileSync(path.join(webviewSrcRoot, 'app', 'runtime', 'useAdmissionAndSkillSharing.tsx'), 'utf8'),
   ].join('\n');
   const lineCount = appSource.split('\n').length;
   assert.ok(combinedAppSource.includes('useComposerProviderController('));

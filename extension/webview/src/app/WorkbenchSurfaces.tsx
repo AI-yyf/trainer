@@ -1,4 +1,5 @@
 import { memo, Profiler, useEffect, useState, type ProfilerOnRenderCallback, type ReactNode } from "react";
+import { ErrorBoundary } from "../components/common/ErrorBoundary";
 import type { ActiveWorkbenchView } from "../lib/types";
 import { primaryDestinationForRoute } from "../lib/composerDock";
 
@@ -98,7 +99,9 @@ export function WorkbenchSurfaces({ activeView, render }: {
   return <>{visited.map((view) => {
     const route = view === surface ? activeView : view;
     return <div key={view} className="template-surface" data-surface={route} data-primary-surface={view} hidden={view !== surface}>
-      <SurfaceContent view={route} hidden={view !== surface} render={render} />
+      <ErrorBoundary surfaceName={route}>
+        <SurfaceContent view={route} hidden={view !== surface} render={render} />
+      </ErrorBoundary>
     </div>;
   })}</>;
 }

@@ -1,7 +1,7 @@
 import { memo } from "react";
 
 import type { TrainerMessagePart, TrainerToolActivity } from "../../../../../shared/src/protocol";
-import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { useTrainingStore, useWorkspaceStore } from "../../stores";
 import type { ComposerLanguage } from "../../lib/types";
 
 export interface CoachInlineCardSummary {
@@ -302,9 +302,9 @@ export function cardIdFromToolActivity(activity: TrainerToolActivity): string | 
  * the Practice drawer as a fallback).
  */
 export function openCoachTrainingCard(cardId?: string): void {
-  const store = useWorkbenchState.getState();
+  const store = useWorkspaceStore.getState();
   if (cardId) {
-    useWorkbenchState.setState({ requestedTrainingCardId: cardId });
+    useTrainingStore.setState({ requestedTrainingCardId: cardId });
   }
   if (typeof document === "undefined") {
     store.openLearningDrawer("practice");

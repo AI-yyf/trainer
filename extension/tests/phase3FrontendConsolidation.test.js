@@ -194,7 +194,10 @@ test("App.tsx (< 1,600 lines) and CoachSettingsView.tsx (< 2,500 lines) converge
   const combinedAppSource = [
     appSource,
     fs.readFileSync(path.join(webviewSrcRoot, "app/hooks/useAppFoundation.ts"), "utf8"),
-    fs.readFileSync(path.join(webviewSrcRoot, "app/hooks/useAppRuntimeHooks.tsx"), "utf8"),
+    fs.readFileSync(path.join(webviewSrcRoot, "app/runtime/useWorkbenchRuntime.ts"), "utf8"),
+    fs.readFileSync(path.join(webviewSrcRoot, "app/runtime/useProviderComposerSetup.ts"), "utf8"),
+    fs.readFileSync(path.join(webviewSrcRoot, "app/runtime/useSettingsAndArbitration.ts"), "utf8"),
+    fs.readFileSync(path.join(webviewSrcRoot, "app/runtime/useAdmissionAndSkillSharing.tsx"), "utf8"),
   ].join("\n");
   for (const requiredModule of [
     "useWorkbenchHostMessageHandler(",

@@ -19,7 +19,7 @@ import type {
   ComposerThinkingConfig,
   ComposerThinkingPreset,
 } from "../../app/useComposerProviderController";
-import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { patchWorkbenchData, useTrainingStore, useWorkspaceStore } from "../../stores";
 import { composerPanelAttributes,type ComposerPanelProps } from "../../lib/composerPanel";
 import type { ComposerProviderMenuItem } from "../../lib/composerModelHelpers";
 import { composerModelPolicyHint } from "../../lib/composerModelHelpers";
@@ -278,9 +278,8 @@ export function ComposerModelMenu({
     copy.chatModel;
   const visionLabel = VISION_LABEL[composerLanguage];
   const activeModelName = (providerConfig.resolvedModel || providerConfig.model || "").trim();
-  const wsData = useWorkbenchState.getState().data;
   const scopedLastTest = selectScopedSettingsLastTest(providerConfig.lastTestResult, {
-    workspaceId: wsData.memory.workspace?.workspaceId ?? wsData.workspaceTrainingState?.workspaceId ?? providerConfig.lastTestResult?.workspaceId,
+    workspaceId: useWorkspaceStore.getState().memory.workspace?.workspaceId ?? useTrainingStore.getState().workspaceTrainingState?.workspaceId ?? providerConfig.lastTestResult?.workspaceId,
     providerProfileId: providerConfig.profileId, baseUrl: providerConfig.baseUrl, protocol: providerConfig.protocol,
   });
   const modelHasVision = (model: string): boolean => {
@@ -351,7 +350,7 @@ export function ComposerModelMenu({
         },
       });
     } else {
-      useWorkbenchState.getState().patchData({
+      patchWorkbenchData({
         providerConfig: {
           ...providerConfig,
           thinkingConfig: nextConfig as ProviderConfigView["thinkingConfig"],

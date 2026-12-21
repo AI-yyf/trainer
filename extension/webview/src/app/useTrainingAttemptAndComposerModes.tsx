@@ -37,12 +37,10 @@ import {
 } from "../lib/vscode";
 import { type PlanComposerMode, useComposerDockAnchor } from "./composerHooks";
 import { useTrainingAttemptLifecycle } from "./useTrainingCommands";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { useCoachStore } from "../stores/coachStore";
 
 // ContextMenu type imported from useMenuState
-import {
-  type WorkbenchCtxAfterE5a
-} from "./App";
+import type { AfterTurnSenderStage } from "./runtime/types";
 import {
   COMPOSER_MODEL_PICKER_INITIAL_OPTION_LIMIT,
   RESOURCE_UPLOAD_LIMIT,
@@ -54,7 +52,7 @@ import {
   truncateInlineText
 } from "./appHelpers";
 
-export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
+export function useTrainingAttemptAndComposerModes(ctx: AfterTurnSenderStage) {
   const {
     planIsFrozen,
     resolvedPlanComposerMode,
@@ -600,7 +598,7 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     planComposerModes[0];
 
   const handleCancelStream = useCallback((options?: { restoreDraft?: boolean }) => {
-    const liveStreaming = useWorkbenchState.getState().streaming;
+    const liveStreaming = useCoachStore.getState().streaming;
     if (!streaming.isStreaming && !liveStreaming.isStreaming) return;
     const shouldRestoreDraft = options && typeof options === "object" && "restoreDraft" in options ? options.restoreDraft !== false : true;
     const resumeDraft = streamResumeDraftRef.current;
@@ -679,7 +677,7 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
       const attached = ctx.activeComposerResourceIds;
       const toggleResource = (resourceId: string) => {
         const next = attached.includes(resourceId) ? attached.filter((id) => id !== resourceId) : [...attached, resourceId];
-        useWorkbenchState.getState().writeComposerResourceRefs(composerDraftScope, next, "replace");
+        useCoachStore.getState().writeComposerResourceRefs(composerDraftScope, next, "replace");
       };
       return (
         <ComposerResourcesMenu copy={t} panel={panel} composerLanguage={layout.composerLanguage} localize={appUiCopy}

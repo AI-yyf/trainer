@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { trainerCommands } from "../../../../../shared/src/commands";
-import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { useTrainingStore } from "../../stores";
 import type { ComposerLanguage, TrainingCardCandidate } from "../../lib/types";
 import { postMessage } from "../../lib/vscode";
 import {
@@ -102,8 +102,8 @@ export function InteractiveFlashcardPanel({
   onRetryCard,
 }: InteractiveFlashcardPanelProps) {
   const copy = interactiveFlashcardCopy(language);
-  const storeCard = useWorkbenchState((state) => {
-    const training = state.data.workspaceTrainingState;
+  const storeCard = useTrainingStore((state) => {
+    const training = state.workspaceTrainingState;
     if (!training || !cardId) return undefined;
     const candidate = training.trainingCardCandidates?.find((item) => item.cardId === cardId);
     if (candidate) return candidate;

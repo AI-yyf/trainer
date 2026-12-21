@@ -1356,26 +1356,23 @@ test('every field in the identity and memory panel is named, in the list and in 
   // carry their own store and the seed below would reach neither.
   const { modules } = loadWebviewModules([
     'components/settings/IdentityAndMemoryPanel.tsx',
-    'app/useWorkbenchState.ts',
+    'stores/index.ts',
   ]);
-  const [panel, store] = modules;
+  const [panel, stores] = modules;
 
-  store.useWorkbenchState.setState((state) => ({
-    data: {
-      ...state.data,
-      memory: {
-        ...state.data.memory,
-        personalMemoryItems: [
-          {
-            id: 'mem-1',
-            kind: 'preference',
-            content: 'Prefers short answers.',
-            provenance: 'user_stated',
-            status: 'active',
-          },
-        ],
-        identityFiles: { soul: { content: 'I am the learner.', path: '/x/SOUL.md' } },
-      },
+  stores.useWorkspaceStore.setState((state) => ({
+    memory: {
+      ...state.memory,
+      personalMemoryItems: [
+        {
+          id: 'mem-1',
+          kind: 'preference',
+          content: 'Prefers short answers.',
+          provenance: 'user_stated',
+          status: 'active',
+        },
+      ],
+      identityFiles: { soul: { content: 'I am the learner.', path: '/x/SOUL.md' } },
     },
   }));
 

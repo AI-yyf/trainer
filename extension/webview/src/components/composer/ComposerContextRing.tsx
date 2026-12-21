@@ -2,10 +2,10 @@ import { memo, useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { resolveEffectiveTokenBudgetProfile } from "../../../../../shared/src/smartTokenBudget";
-import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { useCoachStore, useSettingsStore, useWorkspaceStore } from "../../stores";
 import { appUiCopy } from "../../lib/i18n/appUiCopy";
 import { CONTEXT_RING_COPY } from "../../lib/i18n/segments/coachInlineText";
-import type { ComposerLanguage } from "../../lib/types";
+import type { ComposerLanguage, ConversationMessage } from "../../lib/types";
 import { ComposerIconButton } from "./ComposerIconButton";
 
 const RING_CIRCUMFERENCE = 2 * Math.PI * 7;
@@ -22,7 +22,7 @@ function formatTokenCount(value: number | undefined): string {
 }
 
 interface TallyCache {
-  conversation: ReturnType<typeof useWorkbenchState.getState>["data"]["conversation"] | undefined;
+  conversation: ConversationMessage[] | undefined;
   conversationCjk: number;
   conversationOther: number;
   streamMessageId: string | undefined;
@@ -81,17 +81,16 @@ export const ComposerModelSwitchButton = memo(function ComposerModelSwitchButton
   controlsId,
   onClick,
 }: ComposerModelSwitchButtonProps) {
-  const { conversation, providerConfig, latestTokenUsage, isStreaming, streamMessageId, streamBucket } =
-    useWorkbenchState(
-      useShallow((state) => ({
-        conversation: state.data.conversation,
-        providerConfig: state.data.providerConfig,
-        latestTokenUsage: state.data.latestTokenUsage,
-        isStreaming: state.streaming.isStreaming,
-        streamMessageId: state.streaming.streamMessageId,
-        streamBucket: Math.floor((state.streaming.streamedContent?.length ?? 0) / 256),
-      })),
-    );
+  const { conversation, isStreaming, streamMessageId, streamBucket } = useCoachStore(
+    useShallow((state) => ({
+      conversation: state.conversation,
+      isStreaming: state.streaming.isStreaming,
+      streamMessageId: state.streaming.streamMessageId,
+      streamBucket: Math.floor((state.streaming.streamedContent?.length ?? 0) / 256),
+    })),
+  );
+  const providerConfig = useSettingsStore((state) => state.providerConfig);
+  const latestTokenUsage = useWorkspaceStore((state) => state.latestTokenUsage);
 
   const tallyRef = useRef<TallyCache>({
     conversation: undefined,
@@ -158,7 +157,7 @@ export const ComposerModelSwitchButton = memo(function ComposerModelSwitchButton
       cache.conversationCjk = cjk;
       cache.conversationOther = other;
     }
-    const streamed = useWorkbenchState.getState().streaming.streamedContent ?? "";
+    const streamed = useCoachStore.getState().streaming.streamedContent ?? "";
     if (streamMessageId !== cache.streamMessageId || streamed.length < cache.streamConsumedChars) {
       const full = tallyText(streamed);
       cache.streamMessageId = streamMessageId;

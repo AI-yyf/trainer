@@ -7,7 +7,10 @@ import {
   type OperationMessageSurface,
 } from "../lib/operationMessageGovernance";
 import { normalizeSidebarView } from "../lib/types";
-import { useWorkbenchState } from "./useWorkbenchState";
+import {
+  useSettingsStore,
+  useWorkspaceStore,
+} from "../stores";
 
 /**
  * Operation-status controller (DESIGN.md §3, round 2).
@@ -43,16 +46,16 @@ interface OperationStatusController {
 }
 
 export function useOperationStatusController(): OperationStatusController {
-  const operationMessage = useWorkbenchState((state) => state.operationMessage);
-  const operationMessageSurface = useWorkbenchState((state) => state.operationMessageSurface);
-  const activeView = useWorkbenchState((state) => normalizeSidebarView(state.layout.activeView));
-  const composerLanguage = useWorkbenchState((state) => state.layout.composerLanguage);
+  const operationMessage = useWorkspaceStore((state) => state.operationMessage);
+  const operationMessageSurface = useWorkspaceStore((state) => state.operationMessageSurface);
+  const activeView = useWorkspaceStore((state) => normalizeSidebarView(state.activeView));
+  const composerLanguage = useSettingsStore((state) => state.composerLanguage);
   const operationMessageDismissTimerRef = useRef<number>();
 
   const setOperationMessage = useCallback(
     (message?: OperationMessage, surface?: OperationMessageSurface) => {
       const resolvedSurface = resolveOperationMessageSurface(message, surface);
-      useWorkbenchState.getState().setOperationMessage(
+      useWorkspaceStore.getState().setOperationMessage(
         message ? sanitizeOperationFailureMessage(message, composerLanguage) : undefined,
         resolvedSurface,
       );
@@ -63,12 +66,12 @@ export function useOperationStatusController(): OperationStatusController {
   // Success/info notices self-dismiss; errors stay until explicitly closed.
   // Both paths wait out the exit beat before the message is removed.
   const dismissOperationMessage = useCallback(() => {
-    const expected = useWorkbenchState.getState().operationMessage;
+    const expected = useWorkspaceStore.getState().operationMessage;
     if (!expected) return;
     window.clearTimeout(operationMessageDismissTimerRef.current);
     operationMessageDismissTimerRef.current = window.setTimeout(() => {
       operationMessageDismissTimerRef.current = undefined;
-      useWorkbenchState.getState().clearOperationMessage(expected);
+      useWorkspaceStore.getState().clearOperationMessage(expected);
     }, 180);
   }, []);
 

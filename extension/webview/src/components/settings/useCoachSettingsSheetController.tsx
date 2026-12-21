@@ -55,7 +55,7 @@ import {
   normalizeWorkspaceTrustState
 } from "../../../../../shared/src/workspaceTrustState";
 import { providerRecoveryLocale } from "../../app/providerRecoveryCopy";
-import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { useSettingsStore } from "../../stores";
 import {
   providerFailureCopy,
   providerModelCardCopy,
@@ -371,17 +371,17 @@ function useCoachSettingsCoreState({
     if (sectionRequest.skillTrigger) setCustomSkillDraft((draft) => ({ ...draft, trigger: sectionRequest.skillTrigger ?? "" }));
   }, [sectionRequest]);
   // Deep-link contract: another surface calls
-  // `useWorkbenchState.getState().requestSettingsCategory(category)` right
+  // `useSettingsStore.getState().requestSettingsCategory(category)` right
   // before `setActiveView("settings")`. Open the requested section once (the
   // four SettingsSectionId values; anything unknown falls back to the index),
   // then consume the request so it never re-fires.
-  const settingsCategoryRequest = useWorkbenchState((state) => state.settingsCategoryRequest);
+  const settingsCategoryRequest = useSettingsStore((state) => state.settingsCategoryRequest);
   useEffect(() => {
     if (!settingsCategoryRequest) {
       return;
     }
     const category = settingsCategoryRequest;
-    useWorkbenchState.getState().consumeSettingsCategoryRequest();
+    useSettingsStore.getState().consumeSettingsCategoryRequest();
     if (
       category === "connection" ||
       category === "workspace" ||

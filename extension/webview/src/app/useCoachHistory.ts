@@ -5,7 +5,7 @@ import type { CoachSessionSummary } from "../lib/types";
 import { postMessage } from "../lib/vscode";
 import type { ContextMenu } from "./composerHooks";
 import type { OperationMessageSurface } from "../lib/operationMessageGovernance";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { useCoachStore } from "../stores/coachStore";
 
 type CoachHistoryStatus = "idle" | "loading" | "ready" | "error";
 
@@ -228,7 +228,7 @@ export function useCoachHistory(input: UseCoachHistoryInput): CoachHistoryContro
   // The list is the record of which main line each branch was asked from, so
   // the thread can say where a branch came from and the main line can point at it.
   useEffect(() => {
-    useWorkbenchState.getState().recordBranchLinks(coachSessions);
+    useCoachStore.getState().recordBranchLinks(coachSessions);
   }, [coachSessions]);
 
   // Reset hydrated cache and prefetch guard whenever the active workspace scope
@@ -287,14 +287,14 @@ export function useCoachHistory(input: UseCoachHistoryInput): CoachHistoryContro
         return;
       }
       setOpenMenu(undefined);
-      const liveStream = useWorkbenchState.getState().streaming;
+      const liveStream = useCoachStore.getState().streaming;
       if (!isBrowserPreview && liveStream.isStreaming) {
         postMessage({
           type: "session/cancelStreamMessage",
           payload: liveStream.streamMessageId ? { messageId: liveStream.streamMessageId } : undefined,
         });
       }
-      useWorkbenchState.getState().resetStream();
+      useCoachStore.getState().resetStream();
       if (isBrowserPreview) {
         return;
       }
@@ -311,7 +311,7 @@ export function useCoachHistory(input: UseCoachHistoryInput): CoachHistoryContro
 
   const startNewCoachChat = useCallback(() => {
     setOpenMenu(undefined);
-    const liveStream = useWorkbenchState.getState().streaming;
+    const liveStream = useCoachStore.getState().streaming;
     if (!isBrowserPreview && liveStream.isStreaming) {
       postMessage({
         type: "session/cancelStreamMessage",

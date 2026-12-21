@@ -180,7 +180,10 @@ test("App.tsx delegates workspace admission & coach settings controllers and dro
   const source = [
     appSource,
     fs.readFileSync(path.join(webviewRoot, "src/app/hooks/useAppFoundation.ts"), "utf8"),
-    fs.readFileSync(path.join(webviewRoot, "src/app/hooks/useAppRuntimeHooks.tsx"), "utf8"),
+    fs.readFileSync(path.join(webviewRoot, "src/app/runtime/useWorkbenchRuntime.ts"), "utf8"),
+    fs.readFileSync(path.join(webviewRoot, "src/app/runtime/useProviderComposerSetup.ts"), "utf8"),
+    fs.readFileSync(path.join(webviewRoot, "src/app/runtime/useSettingsAndArbitration.ts"), "utf8"),
+    fs.readFileSync(path.join(webviewRoot, "src/app/runtime/useAdmissionAndSkillSharing.tsx"), "utf8"),
   ].join("\n");
 
   for (const hookName of [

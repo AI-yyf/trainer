@@ -92,10 +92,11 @@ import {
 } from "./providerRecoveryCopy";
 import { buildProviderSettingsActions } from "./providerSettingsActions";
 import type { ContextMenu } from "./composerHooks";
-import { useWorkbenchState } from "./useWorkbenchState";
+import type { PersistedWorkbenchState } from "../lib/types";
+import type { WebviewSyncCursor } from "../../../../shared/src/webviewSync";
 
-type SyncCursorState = ReturnType<typeof useWorkbenchState.getState>["syncCursor"];
-type WorkbenchLayoutState = ReturnType<typeof useWorkbenchState.getState>["layout"];
+type SyncCursorState = WebviewSyncCursor;
+type WorkbenchLayoutState = PersistedWorkbenchState;
 
 type ProviderSavePayload = Parameters<
   BrowserPreviewAdapter["saveBrowserPreviewProviderProfile"]

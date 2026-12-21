@@ -59,12 +59,10 @@ import {
   providerRecoveryLocale,
   providerRecoverySummary,
 } from "./providerRecoveryCopy";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { openWorkbenchReviewQueue, useCoachStore, useSettingsStore, useTrainingStore } from "../stores";
 
 // ContextMenu type imported from useMenuState
-import {
-  type WorkbenchCtxAfterK3
-} from "./App";
+import type { AfterAdmissionStage } from "./runtime/types";
 import {
   CoachPlanView,
   DockedView,
@@ -88,7 +86,7 @@ import {
   truncateInlineText
 } from "./appHelpers";
 
-export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
+export function useWorkbenchSurfaceRenderers(ctx: AfterAdmissionStage) {
   const {
     data,
     layout,
@@ -447,7 +445,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
   // A side question is asked on a branch. The conversation on screen is either
   // a branch (it says which main line it came from) or a main line with
   // branches opened from some of its messages (each points into its branch).
-  const branchLinks = useWorkbenchState((state) => state.branchLinks);
+  const branchLinks = useCoachStore((state) => state.branchLinks);
   const currentSessionId = data.sessionLabel;
   const parentBranch = currentSessionId ? branchLinks[currentSessionId] : undefined;
   const branchAnchors = useMemo(() => {
@@ -462,7 +460,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
   const handleBranchFrom = useCallback(
     (message: ConversationMessage) => {
       const excerpt = message.body.replace(/\s+/g, " ").trim().slice(0, 40);
-      useWorkbenchState.getState().startBranchFrom({ anchorMessageId: message.id, excerpt });
+      useCoachStore.getState().startBranchFrom({ anchorMessageId: message.id, excerpt });
       requestCoachComposerFocus();
     },
     [requestCoachComposerFocus],
@@ -473,18 +471,18 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       // conversation before it becomes a branch, the words go back into the
       // composer, and the main line keeps what it had. A first message has
       // nothing before it to branch from, so it simply goes back as a draft.
-      const { data, setComposerDraft, startBranchFrom } = useWorkbenchState.getState();
-      const index = data.conversation.findIndex((item) => item.id === message.id);
+      const { conversation, setComposerDraft, startBranchFrom } = useCoachStore.getState();
+      const index = conversation.findIndex((item) => item.id === message.id);
       const before =
         index > 0
-          ? data.conversation.slice(0, index).reverse().find((item) => item.role !== "system")
+          ? conversation.slice(0, index).reverse().find((item) => item.role !== "system")
           : undefined;
       if (before) {
         startBranchFrom({
           anchorMessageId: before.id,
           excerpt: before.body.replace(/\s+/g, " ").trim().slice(0, 40),
         });
-      } else if (index >= 0 && data.conversation.length > 0) {
+      } else if (index >= 0 && conversation.length > 0) {
         startBranchFrom({
           anchorMessageId: "__root__",
           excerpt: message.body.replace(/\s+/g, " ").trim().slice(0, 40),
@@ -501,18 +499,18 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       if (!trimmed) {
         return;
       }
-      const { data: currentData, startBranchFrom, cancelBranch } = useWorkbenchState.getState();
-      const index = currentData.conversation.findIndex((item) => item.id === message.id);
+      const { conversation, startBranchFrom, cancelBranch } = useCoachStore.getState();
+      const index = conversation.findIndex((item) => item.id === message.id);
       const before =
         index > 0
-          ? currentData.conversation.slice(0, index).reverse().find((item) => item.role !== "system")
+          ? conversation.slice(0, index).reverse().find((item) => item.role !== "system")
           : undefined;
       if (before) {
         startBranchFrom({
           anchorMessageId: before.id,
           excerpt: before.body.replace(/\s+/g, " ").trim().slice(0, 40),
         });
-      } else if (index >= 0 && currentData.conversation.length > 0) {
+      } else if (index >= 0 && conversation.length > 0) {
         startBranchFrom({
           anchorMessageId: "__root__",
           excerpt: message.body.replace(/\s+/g, " ").trim().slice(0, 40),
@@ -525,19 +523,19 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     [ctx.handleSubmitRef],
   );
   const handleOpenBranch = useCallback((sessionId: string) => {
-    useWorkbenchState.getState().resetStream();
+    useCoachStore.getState().resetStream();
     postMessage({
       type: "command/execute",
       payload: { commandId: trainerCommands.activateCoachSession, payload: { sessionId } },
     });
   }, []);
   // Deep link (`vscode://…/training?cardId=`) switches once to the named card.
-  const requestedTrainingCardId = useWorkbenchState((state) => state.requestedTrainingCardId);
+  const requestedTrainingCardId = useTrainingStore((state) => state.requestedTrainingCardId);
   useEffect(() => {
     if (!requestedTrainingCardId) {
       return;
     }
-    useWorkbenchState.setState({ requestedTrainingCardId: null });
+    useTrainingStore.setState({ requestedTrainingCardId: null });
     if (requestedTrainingCardId !== activeTrainingCardId) {
       handleTrainingCardStatusTransition(requestedTrainingCardId, "active", "continue_in_vs_code");
     }
@@ -558,7 +556,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
   ) : undefined;
 
   const handleOpenMemorySettings = useCallback(() => {
-    useWorkbenchState.getState().requestSettingsCategory("teaching");
+    useSettingsStore.getState().requestSettingsCategory("teaching");
     setActiveView("settings");
   }, [setActiveView]);
 
@@ -735,7 +733,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     const liveValue = streaming.isStreaming
       ? truncateInlineText(streaming.streamMessageId?.startsWith("training_")
           ? ""
-          : useWorkbenchState.getState().streaming.streamedContent || "", textLimit)
+          : useCoachStore.getState().streaming.streamedContent || "", textLimit)
       : undefined;
     const activitySource = liveValue ?? blockerValue ?? resultValue;
     const activityValue =
@@ -1390,12 +1388,12 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           onAskCoach={(resourceIds) => {
             setSelectedResourceContextIds(resourceIds);
             setResourceConversationContextIds(resourceIds);
-            useWorkbenchState.getState().writeComposerResourceRefs(resourcesDockScope, resourceIds, "replace");
+            useCoachStore.getState().writeComposerResourceRefs(resourcesDockScope, resourceIds, "replace");
             requestCoachComposerFocus();
           }}
           onJoinLearning={(resourceIds) => {
             const scope = composerDockDraftScope("plan", composerSessionKey);
-            useWorkbenchState.getState().writeComposerResourceRefs(scope, resourceIds);
+            useCoachStore.getState().writeComposerResourceRefs(scope, resourceIds);
             setCoachPlanContext("explain");
             setActiveView("plan");
             requestCoachComposerFocus();
@@ -1405,7 +1403,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           onAnchoredResourceIdsChange={(resourceIds) => {
             setSelectedResourceContextIds(resourceIds);
             setResourceConversationContextIds(resourceIds);
-            useWorkbenchState.getState().writeComposerResourceRefs(resourcesDockScope, resourceIds, "replace");
+            useCoachStore.getState().writeComposerResourceRefs(resourcesDockScope, resourceIds, "replace");
           }}
           conversationSlot={renderCoachConversationPane(
             "coach-pane resources-conversation-pane",
@@ -1959,7 +1957,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
         handlePlanOrientationAction("continue_without_plan");
       },
       startReview: () => {
-        useWorkbenchState.getState().openTrainingReviewQueue();
+        openWorkbenchReviewQueue();
         closeLearningDrawer();
       },
       returnToCoach: () => {

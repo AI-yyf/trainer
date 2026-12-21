@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from "react";
 
-import { useCoachUiStore } from "../../features/coach/coachUiStore";
+import { useCoachStore } from "../../stores/coachStore";
 
 export interface ClosedBookOverride {
   closedBookOverride: boolean | undefined;
@@ -24,12 +24,12 @@ export function useClosedBookOverride(
   composerSessionKey: string,
   serverClosedBookAssessment: boolean | undefined,
 ): ClosedBookOverride {
-  const closedBookOverride = useCoachUiStore(
+  const closedBookOverride = useCoachStore(
     (state) => state.closedBookOverrideBySession[composerSessionKey],
   );
   const setClosedBookOverride = useCallback(
     (next: boolean | undefined) => {
-      useCoachUiStore.getState().setClosedBookOverride(composerSessionKey, next);
+      useCoachStore.getState().setClosedBookOverride(composerSessionKey, next);
     },
     [composerSessionKey],
   );
@@ -37,7 +37,7 @@ export function useClosedBookOverride(
     if (typeof serverClosedBookAssessment !== "boolean") {
       return;
     }
-    useCoachUiStore
+    useCoachStore
       .getState()
       .reconcileServerClosedBook(composerSessionKey, serverClosedBookAssessment);
   }, [composerSessionKey, serverClosedBookAssessment]);

@@ -2,7 +2,6 @@
   "legacyCeilings": {
     "browser-extension/shared.js": 3088,
     "extension/webview/src/app/appHelpers.tsx": 3281,
-    "extension/webview/src/app/useWorkbenchState.ts": 2901,
     "extension/webview/src/components/resources/ResourcesWorkbenchView.tsx": 3038,
     "extension/webview/src/components/settings/useCoachSettingsSheetController.tsx": 2829,
     "extension/webview/src/lib/chromeSidePanelTransport.ts": 2651,

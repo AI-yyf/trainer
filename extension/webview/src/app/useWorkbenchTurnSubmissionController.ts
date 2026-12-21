@@ -63,14 +63,11 @@ import {
 import { templateCopy } from "../lib/i18n/appUiCopy";
 import { useCoachHistory } from "./useCoachHistory";
 import { useComposerActionPreview, useComposerQueue } from "./composerHooks";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { openWorkbenchReviewQueue, useCoachStore, useSettingsStore, useTrainingStore, useWorkspaceStore } from "../stores";
 
 // ContextMenu type imported from useMenuState
-import {
-  RESOURCE_VERSION_CHECK_TIMEOUT_MS,
-  type WorkbenchCtxAfterE7,
-  type WorkbenchCtxAfterK2
-} from "./App";
+import { RESOURCE_VERSION_CHECK_TIMEOUT_MS } from "./hooks/useAppFoundation";
+import type { AfterSettingsStage, AfterSurfacesStage } from "./runtime/types";
 import {
   CAPTURE_CONFIRMATION_TIMEOUT_MS,
   LocalCommandSuggestion,
@@ -89,7 +86,7 @@ import {
   trainingPersistenceFailureMessage
 } from "./appHelpers";
 
-export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
+export function useWorkbenchTurnSenderAndHistory(ctx: AfterSettingsStage) {
   const {
     resolvedPlanComposerMode,
     data,
@@ -199,7 +196,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     }
 
     if (!providerCanCoachNow || providerBlockReason || capabilitySendBlocked) {
-      useWorkbenchState.getState().requestSettingsCategory("connection");
+      useSettingsStore.getState().requestSettingsCategory("connection");
       setActiveView("settings");
       setOperationMessage({
         tone: "info",
@@ -256,8 +253,8 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     // message, and the page rides along only while the learner has it on.
     // A side question is asked on a branch of the conversation: the host
     // branches it at the anchored message before this message goes out.
-    const branchDraft = useWorkbenchState.getState().branchDraft;
-    const pageContext = useWorkbenchState.getState().pageContext;
+    const branchDraft = useCoachStore.getState().branchDraft;
+    const pageContext = useWorkspaceStore.getState().pageContext;
     const stagedSelection = pageContext?.selection?.trim() || "";
     const includePageEnabled = pageContext?.includePage === true;
     const payload = {
@@ -322,14 +319,14 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     // Every reply belongs to the one conversation: the surface only decides
     // where the learner reads it.
     appendOptimisticTurn(text, "coach", buildOptimisticImagePreviews(payload.attachments));
-    useWorkbenchState.getState().beginOptimisticStream();
+    useCoachStore.getState().beginOptimisticStream();
     if (stagedSelection) {
       // One question, one attachment: the reference is consumed by this turn.
-      useWorkbenchState.getState().clearPageSelection();
+      useWorkspaceStore.getState().clearPageSelection();
     }
     if (branchDraft) {
       // One send, one branch: the banner is consumed by the turn that opened it.
-      useWorkbenchState.getState().cancelBranch();
+      useCoachStore.getState().cancelBranch();
     }
 
     if (isBrowserPreview) {
@@ -347,7 +344,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
           }),
         ).catch(() => {
           clearOptimisticTurns();
-          useWorkbenchState.getState().resetStream();
+          useCoachStore.getState().resetStream();
           setOperationMessage({
             tone: "error",
             message: recoverableFailureMessage("send", layout.composerLanguage),
@@ -361,11 +358,11 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
         .then(({ sessionId, message }) => {
           setPreviewSessionId(sessionId);
           applyHostMessage(message);
-          useWorkbenchState.getState().endStream();
+          useCoachStore.getState().endStream();
         })
         .catch(() => {
           clearOptimisticTurns();
-          useWorkbenchState.getState().resetStream();
+          useCoachStore.getState().resetStream();
           setOperationMessage({
             tone: "error",
             message: recoverableFailureMessage("send", layout.composerLanguage),
@@ -494,12 +491,12 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     trainingPersistencePending || Boolean(composerActionPreview), handleSubmitRef);
   // An interjection the running reply could not take is not lost and does not
   // cancel the reply: it waits here and goes out as the next message after it.
-  const rejectedSteers = useWorkbenchState((state) => state.rejectedSteers);
+  const rejectedSteers = useCoachStore((state) => state.rejectedSteers);
   useEffect(() => {
     if (rejectedSteers.length === 0) {
       return;
     }
-    useWorkbenchState.setState({ rejectedSteers: [] });
+    useCoachStore.setState({ rejectedSteers: [] });
     setQueuedFollowUps((current) => [
       ...current,
       ...rejectedSteers.map((text) => ({
@@ -572,8 +569,8 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     clearOptimisticTurns();
     // A side thread is opened on a message of the conversation being left:
     // it does not carry into the new one.
-    useWorkbenchState.getState().cancelBranch();
-    useWorkbenchState.getState().resetStream();
+    useCoachStore.getState().cancelBranch();
+    useCoachStore.getState().resetStream();
   }, [clearOptimisticTurns]);
 
   const {
@@ -623,7 +620,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
   };
 }
 
-export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
+export function createWorkbenchSubmitHandler(ctx: AfterSurfacesStage) {
   const {
     composerActionPreview,
     setComposerActionPreview,
@@ -752,7 +749,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     // A question sent from the editor (`steer: false`) is a turn of its own,
     // code and all: while a reply runs it waits for it, as every message did
     // before steering, instead of being poured into the running reply.
-    const liveStreaming = useWorkbenchState.getState().streaming;
+    const liveStreaming = useCoachStore.getState().streaming;
     const inFlight =
       streaming.isStreaming ||
       liveStreaming.isStreaming ||
@@ -782,7 +779,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         const steerText = draft.trim();
         if (maySteer && steerText && streaming.isStreaming && streaming.agentic === true && composerAttachments.length === 0) {
           appendOptimisticTurn(steerText, "coach", undefined, { untilReplyEnds: true });
-          const { layout: current } = useWorkbenchState.getState();
+          const current = useCoachStore.getState();
           const currentDraft = current.composerDraftScope === composerDraftScope
             ? current.composerDraft
             : current.composerDrafts?.[composerDraftScope];
@@ -832,7 +829,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       if (overrideSubmission) {
         return;
       }
-      const { layout: current } = useWorkbenchState.getState();
+      const current = useCoachStore.getState();
       if (composerUsesTrainingFlow) {
         if ((current.activityDrafts?.[activityDraftKey] ?? "") === activityDraft) setActivityDraft("");
         setActivityAttachments([]);
@@ -1057,16 +1054,16 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       return;
     }
 
-    const submissionScope = useWorkbenchState.getState().syncCursor;
+    const submissionScope = useWorkspaceStore.getState().syncCursor;
     const inOriginalScope = (view: ActiveWorkbenchView) => {
-      const current = useWorkbenchState.getState();
-      return current.layout.activeView === view && current.syncCursor.generation === submissionScope.generation &&
-        current.syncCursor.workspaceId === submissionScope.workspaceId && current.syncCursor.sessionId === submissionScope.sessionId;
+      const ws = useWorkspaceStore.getState();
+      return ws.activeView === view && ws.syncCursor.generation === submissionScope.generation &&
+        ws.syncCursor.workspaceId === submissionScope.workspaceId && ws.syncCursor.sessionId === submissionScope.sessionId;
     };
     const startLinkedPractice = async (
       source: { resourceId: string; versionId?: string; contentHash?: string }, stageId: string, planId: string,
     ) => {
-      const currentPlan = useWorkbenchState.getState().data.plan;
+      const currentPlan = useTrainingStore.getState().plan;
       const step = recoveredDisplayFacts.currentStep?.trim();
       const { resourceId, versionId, contentHash } = source;
       const result = versionId && contentHash && step && currentPlan.id === planId &&
@@ -1135,8 +1132,8 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         const target = stage ? "plan" : "resources";
         const scope = composerDockDraftScope(target, composerSessionKey);
         const resourceId = outcome.resourceId;
-        useWorkbenchState.getState().writeComposerResourceRefs(scope, [resourceId]);
-        useWorkbenchState.getState().clearComposerBrowserSource(composerDraftScope, browserComposerSource.id);
+        useCoachStore.getState().writeComposerResourceRefs(scope, [resourceId]);
+        useCoachStore.getState().clearComposerBrowserSource(composerDraftScope, browserComposerSource.id);
         clearSubmission();
         // A practice is coming: the minted card is a candidate the learner has
         // to see and act on in the conversation. Switching to the legacy plan
@@ -1214,7 +1211,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         }
         if (!inOriginalScope(activeView)) return;
         clearSubmission();
-        useWorkbenchState.getState().writeComposerResourceRefs(composerDockDraftScope("plan", composerSessionKey), targets.map((resource) => resource.id));
+        useCoachStore.getState().writeComposerResourceRefs(composerDockDraftScope("plan", composerSessionKey), targets.map((resource) => resource.id));
         // Same rule as the browser-capture lane: a card is about to be minted
         // into this conversation, so the modal drawer must not open over it.
         setActiveView(practiceAfterLink ? "coach" : "plan");
@@ -1258,12 +1255,12 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
           await requestResourceMutation("delete", ids);
         } else {
           for (const target of targets) {
-            if (useWorkbenchState.getState().syncCursor.workspaceId !== workspaceBefore) return;
+            if (useWorkspaceStore.getState().syncCursor.workspaceId !== workspaceBefore) return;
             const outcome = await organizeLibraryResource(target.id, { action: "set_group", group: unified.group });
             if (!outcome.ok) throw new Error(outcome.message || recoverableFailureMessage("send", layout.composerLanguage));
           }
         }
-        if (useWorkbenchState.getState().syncCursor.workspaceId === workspaceBefore) clearSubmission();
+        if (useWorkspaceStore.getState().syncCursor.workspaceId === workspaceBefore) clearSubmission();
       } catch (error) {
         setOperationMessage({ tone: "error", message: sanitizeErrorSurfaceText(error instanceof Error ? error.message : String(error), layout.composerLanguage) }, "resources");
       }
@@ -1370,7 +1367,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         return;
       }
       const requestedCardType = /闪记?卡|flash\s*card/iu.test(instruction) ? "flash" : "practice";
-      useWorkbenchState.getState().closeLearningDrawer();
+      useWorkspaceStore.getState().closeLearningDrawer();
       setOperationMessage({ tone: "info", message: trainingGenerateCardPendingMessage(layout.composerLanguage) });
       void requestTrainingPersistence(trainerCommands.trainingGenerateCard, {
         cardType: requestedCardType, prompt: instruction, contextHint: instruction, responseLanguage: layout.composerLanguage,
@@ -1403,7 +1400,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     }
 
     if (!hasImageAttachments && unified.kind === "review") {
-      useWorkbenchState.getState().openTrainingReviewQueue();
+      openWorkbenchReviewQueue();
       clearSubmission();
       return;
     }
@@ -1428,7 +1425,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
             if (inOriginalScope(activeView) && result && typeof result === "object" &&
                 "passed" in result && typeof result.passed === "boolean") {
               setLearningFileVerification({ scope: attachmentScope,
-                report: useWorkbenchState.getState().data.evaluation, passed: result.passed });
+                report: useTrainingStore.getState().evaluation, passed: result.passed });
             }
           } catch (error) {
             if (inOriginalScope(activeView)) {

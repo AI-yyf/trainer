@@ -140,10 +140,7 @@ import { branchCopy } from "../../lib/i18n/segments/branchCopy";
 import { currentTrainerStage } from "../../lib/trainerStage";
 import type { ComposerLanguage,ConversationMessage,ResourceRecord } from "../../lib/types";
 import { useShallow } from "zustand/react/shallow";
-import {
-  useWorkbenchState,
-  type WorkbenchTurnMemoryUpdate,
-} from "../../app/useWorkbenchState";
+import { navigateWorkbenchView, useCoachStore, useSettingsStore, type WorkbenchTurnMemoryUpdate } from "../../stores";
 import { postMessage } from "../../lib/vscode";
 import { CoachArtifactBlock,type CoachArtifactBlockData } from "./CoachArtifactBlock";
 import { CoachInlineCardStrip, extractCoachInlineCards } from "./CoachInlineCardStrip";
@@ -363,7 +360,7 @@ const LiveStreamingHeadNote = memo(function LiveStreamingHeadNote({
     processNotes,
     liveStageKind,
     hasStreamedBody,
-  } = useWorkbenchState(
+  } = useCoachStore(
     useShallow((state) => ({
       agentActivity: state.streaming.agentActivity,
       streamedReasoning: state.streaming.streamedReasoning,
@@ -416,7 +413,7 @@ const ReplyBody = memo(function ReplyBody({
   explicitChildren?: ReactNode;
   explicitHeadNote?: ReactNode;
 }) {
-  const liveState = useWorkbenchState((state) => live ? state.streaming : undefined);
+  const liveState = useCoachStore((state) => live ? state.streaming : undefined);
   const body = liveState && !explicitBody.trim()
     ? liveState.streamMessageId?.startsWith("training_") ? "" : liveState.streamedContent
     : explicitBody;
@@ -720,9 +717,8 @@ function CoachMessageBubbleImpl({
       onOpenMemorySettings();
       return;
     }
-    const store = useWorkbenchState.getState();
-    store.requestSettingsCategory("teaching");
-    store.setActiveView("settings");
+    useSettingsStore.getState().requestSettingsCategory("teaching");
+    navigateWorkbenchView("settings");
   };
   const handleUndoMemory = (id: string) => {
     if (onUndoMemoryUpdate) {
@@ -733,14 +729,14 @@ function CoachMessageBubbleImpl({
         payload: { commandId: trainerCommands.userMemoryDelete, payload: { id } },
       });
     }
-    useWorkbenchState.getState().dismissMemoryUpdates(id);
+    useCoachStore.getState().dismissMemoryUpdates(id);
     if ((activeMemoryUpdates?.length ?? 0) <= 1) {
       setMemoryPillDismissed(true);
     }
   };
   const handleDismissMemory = () => {
     setMemoryPillDismissed(true);
-    useWorkbenchState.getState().dismissMemoryUpdates();
+    useCoachStore.getState().dismissMemoryUpdates();
   };
 
   return (

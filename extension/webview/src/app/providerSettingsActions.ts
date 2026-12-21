@@ -16,7 +16,10 @@ import {
   type BrowserPreviewAdapter,
   type SettingsActionState,
 } from "./appHelpers";
-import { useWorkbenchState } from "./useWorkbenchState";
+import {
+  useSettingsStore,
+  useWorkspaceStore,
+} from "../stores";
 
 type ProviderSavePayload = Parameters<
   BrowserPreviewAdapter["saveBrowserPreviewProviderProfile"]
@@ -82,7 +85,7 @@ export function buildProviderSettingsActions(deps: ProviderSettingsActionsDeps) 
       setPreviewSessionId(result.sessionId);
       applyPreviewHostMessages(result.messages, true);
     } catch {
-      useWorkbenchState.getState().setOperationMessage({
+      useWorkspaceStore.getState().setOperationMessage({
         tone: "error",
         message: previewFailure(),
       }, "settings");
@@ -224,7 +227,7 @@ export function buildProviderSettingsActions(deps: ProviderSettingsActionsDeps) 
         targets: ["provider"],
       });
       if (isBrowserPreview) {
-        useWorkbenchState.getState().setOperationMessage({
+        useWorkspaceStore.getState().setOperationMessage({
           tone: "info",
           message: appUiCopy(
             language,
@@ -247,18 +250,18 @@ export function buildProviderSettingsActions(deps: ProviderSettingsActionsDeps) 
         kind: "reset-defaults",
         targets: ["coachDefaults", "workspaceControl"],
       });
-      const store = useWorkbenchState.getState();
-      store.setThemePreference("system");
-      store.setComposerLanguage(defaultLanguage);
-      store.setComposerAnswerMode(DEFAULT_ANSWER_MODE);
-      store.setTeachingStyle(DEFAULT_TEACHING_STYLE);
-      store.setFollowCurrentFile(true);
-      store.setContextDetail("balanced");
-      store.setIncludeCurrentFile(true);
-      store.setIncludeSelection(true);
-      store.setIncludeDiagnostics(true);
-      store.setIncludeRelatedFiles(true);
-      store.setCoachDefaults(defaultCoachDefaults);
+      const settingsStore = useSettingsStore.getState();
+      settingsStore.setThemePreference("system");
+      settingsStore.setComposerLanguage(defaultLanguage);
+      settingsStore.setComposerAnswerMode(DEFAULT_ANSWER_MODE);
+      settingsStore.setTeachingStyle(DEFAULT_TEACHING_STYLE);
+      settingsStore.setFollowCurrentFile(true);
+      settingsStore.setContextDetail("balanced");
+      settingsStore.setIncludeCurrentFile(true);
+      settingsStore.setIncludeSelection(true);
+      settingsStore.setIncludeDiagnostics(true);
+      settingsStore.setIncludeRelatedFiles(true);
+      settingsStore.setCoachDefaults(defaultCoachDefaults);
       persistCoachSettings({
         responseLanguage: defaultLanguage,
         answerMode: DEFAULT_ANSWER_MODE,

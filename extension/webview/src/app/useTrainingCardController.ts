@@ -7,7 +7,7 @@ import type { FlashVerificationMode } from "../components/training/TrainingWorkb
 import { remoteVerificationEventMatchesDisplayedCard } from "../components/training/RemoteVerificationPanel";
 import type { HostMessage } from "../lib/types";
 import { postMessage } from "../lib/vscode";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { useWorkspaceStore } from "../stores/workspaceStore";
 
 /**
  * Training-card controller (pilot for the App.tsx controller split, DESIGN.md
@@ -155,7 +155,7 @@ export function useTrainingCardController(): TrainingCardController {
     ) {
       return false;
     }
-    const cursor = useWorkbenchState.getState().syncCursor;
+    const cursor = useWorkspaceStore.getState().syncCursor;
     const pending = remoteVerificationRequestRef.current;
     if (!remoteVerificationEventMatchesDisplayedCard(message.payload.cardId, displayedTrainingCardIdRef.current) ||
         (message.scope && cursor.generation > 0 &&
@@ -199,7 +199,7 @@ export function useTrainingCardController(): TrainingCardController {
       if (!remoteCommandFailure) {
         return "none";
       }
-      const cursor = useWorkbenchState.getState().syncCursor;
+      const cursor = useWorkspaceStore.getState().syncCursor;
       const matchesPending = pending?.cardId === displayedTrainingCardIdRef.current &&
         (message.operation
           ? pending?.operation?.requestId === message.operation.requestId &&
