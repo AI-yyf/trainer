@@ -27,7 +27,19 @@ import { stripHostLastTestSecrets } from "../../../shared/src/hostLastTestGovern
 import { normalizeAssistanceLevel } from "../../../shared/src/assistanceLevel";
 import { hostCommandCopy, resolveHostCommandLanguage } from "./hostCommandCopy";
 import { trainingHostCopy, type TrainingHostCopyKey } from "./trainingHostCopy";
-import { sidecarStatusMessage } from "../core/sidecarStatusCopy"; import { v1Post } from "../core/v1Contract"; import { ensureReadySidecarStatus, resolveUsableTextEditor } from "../core/editorContextHelpers"; import { looksLikeBinaryText, MAX_CONTEXT_FILE_CHARS, MAX_CONTEXT_SELECTION_CHARS, readBoundedDocumentHead, readBoundedSelectionText } from "../core/documentContextSafety";
+import { sidecarStatusMessage } from "../core/sidecarStatusCopy";
+import { v1Post } from "../core/v1Contract";
+import {
+  ensureReadySidecarStatus,
+  resolveUsableTextEditor,
+} from "../core/editorContextHelpers";
+import {
+  looksLikeBinaryText,
+  MAX_CONTEXT_FILE_CHARS,
+  MAX_CONTEXT_SELECTION_CHARS,
+  readBoundedDocumentHead,
+  readBoundedSelectionText,
+} from "../core/documentContextSafety";
 
 type ActiveTrainingCardStream = {
   messageId: string;

@@ -13,11 +13,11 @@ import {
   mapProjectIdeas as mapCanonicalProjectIdeas,
   mergeCanonicalUserProfile,
 } from "../../../../shared/src/snapshotMapper";
-import { selectPlanRuntimeForScope, planRuntimeStatusFromRecovery, selectNextStepHintForScope, selectCoachingAdaptationForScope, isCurrentForWorkspace, trainingRecordMatchesWorkspace } from "../../../../shared/src/workspaceRecoveryGovernance";
+import * as recoveryGov from "../../../../shared/src/workspaceRecoveryGovernance";
 import type { ComposerLanguage } from "../../../../shared/src/types";
 import type { AffectStateView, BootstrapData, EvaluationReportView, GlobalPlanProjectLinkView, GlobalPlanView, LearnerStateView, LearningPlanView, NextStepHintView, PlanRuntimeStatusView, ProjectSourceSuggestion, SubPlanView, TaskSpecView, TeachingDecisionView, ToneDecisionView, UserProfileView } from "../types";
-import { asRecord, asString, asNumber, asBoolean, asStringArray, asRecordArray, formatTimestamp, pickBool, pickEnum, pickNum, pickRawStr, pickRawStrArr, pickStr, toAnswerPolicy, toTeachingMode, toLearnerSignal, toToneProfile, toTone, toVerbosityBias, toUrgencyLevel, type UnknownRecord } from "./coercion";
-import { coachSurfaceText, workspaceIdsChanged, emptyLivePlan, emptyLiveCoachingState, emptyLiveEvaluation, emptyLiveLearnerState, emptyLiveTeachingDecision, emptyLiveAffectState, emptyLiveToneDecision, emptyLiveImplementationGuide, emptyLiveAdaptationGuide, emptyLivePrincipleNotes, emptyLiveCoachTurn, emptyLiveCoachFocus, emptyLiveTask, emptyLiveNextStepHint, emptyLiveCoachingAdaptation } from "./defaults";
+import * as coercion from "./coercion";
+import * as defaults from "./defaults";
 import { recoveredPlanRuntimeFromSnapshot } from "./recovery";
 import { workbenchFallbackCopy } from "./fallbackCopy";
 
@@ -27,10 +27,10 @@ function resolveScopedRecord<T>(
   empty: () => T,
   incomingWorkspaceId: string | undefined,
   previousWorkspaceId: string | undefined,
-): { record: UnknownRecord; useFallback: boolean } | { result: T } {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const record = asRecord(value);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
+): { record: coercion.UnknownRecord; useFallback: boolean } | { result: T } {
+  const workspaceChanged = defaults.workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
+  const record = coercion.asRecord(value);
+  if (!record || (incomingWorkspaceId && !recoveryGov.trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
     return { result: workspaceChanged ? empty() : fallback };
   }
   return { record, useFallback: !workspaceChanged };
@@ -41,8 +41,8 @@ export function mapProfile(
   fallback: UserProfileView,
   workspaceChanged = false,
 ): UserProfileView {
-  const record = asRecord(value);
-  const workspaceRecord = asRecord(record?.workspace);
+  const record = coercion.asRecord(value);
+  const workspaceRecord = coercion.asRecord(record?.workspace);
   const scopedFallback = workspaceChanged
     ? {
         ...fallback,
@@ -55,19 +55,19 @@ export function mapProfile(
       }
     : fallback;
   if (!record) return scopedFallback;
-  const longTermGoal = asString(record.long_term_goal);
-  const projectContext = pickRawStr(workspaceRecord, 'projectContext', scopedFallback.projectContext);
+  const longTermGoal = coercion.asString(record.long_term_goal);
+  const projectContext = coercion.pickRawStr(workspaceRecord, 'projectContext', scopedFallback.projectContext);
   return {
-    learnerName: pickRawStr(workspaceRecord, 'learnerName', scopedFallback.learnerName) ?? '',
-    goals: asStringArray(record.long_term_goals) ?? (longTermGoal ? [longTermGoal] : scopedFallback.goals),
-    weeklyHours: asNumber(record.weekly_hours) ?? scopedFallback.weeklyHours,
-    preferredStyle: asString(record.teaching_style) ?? scopedFallback.preferredStyle,
-    answerPolicy: toAnswerPolicy(asString(record.answer_policy), scopedFallback.answerPolicy),
-    focusAreas: asStringArray(record.preferred_libraries) ?? scopedFallback.focusAreas,
-    targetProject: asString(record.target_project) ?? projectContext ?? scopedFallback.targetProject,
-    preferredRhythm: pickRawStr(workspaceRecord, 'preferredRhythm', scopedFallback.preferredRhythm),
-    preferredLearningMode: pickRawStr(workspaceRecord, 'preferredLearningMode', scopedFallback.preferredLearningMode),
-    onboardingRequest: pickRawStr(workspaceRecord, 'onboardingRequest', scopedFallback.onboardingRequest),
+    learnerName: coercion.pickRawStr(workspaceRecord, 'learnerName', scopedFallback.learnerName) ?? '',
+    goals: coercion.asStringArray(record.long_term_goals) ?? (longTermGoal ? [longTermGoal] : scopedFallback.goals),
+    weeklyHours: coercion.asNumber(record.weekly_hours) ?? scopedFallback.weeklyHours,
+    preferredStyle: coercion.asString(record.teaching_style) ?? scopedFallback.preferredStyle,
+    answerPolicy: coercion.toAnswerPolicy(coercion.asString(record.answer_policy), scopedFallback.answerPolicy),
+    focusAreas: coercion.asStringArray(record.preferred_libraries) ?? scopedFallback.focusAreas,
+    targetProject: coercion.asString(record.target_project) ?? projectContext ?? scopedFallback.targetProject,
+    preferredRhythm: coercion.pickRawStr(workspaceRecord, 'preferredRhythm', scopedFallback.preferredRhythm),
+    preferredLearningMode: coercion.pickRawStr(workspaceRecord, 'preferredLearningMode', scopedFallback.preferredLearningMode),
+    onboardingRequest: coercion.pickRawStr(workspaceRecord, 'onboardingRequest', scopedFallback.onboardingRequest),
     projectContext,
   };
 }
@@ -95,11 +95,11 @@ export function mapStageMaterials(
   currentWorkspaceId?: string,
 ): NonNullable<BootstrapData['stageMaterials']> {
   if (snapshot?.plan === null) return {};
-  const plan = asRecord(snapshot?.plan);
-  const planId = asString(plan?.id ?? plan?.plan_id);
+  const plan = coercion.asRecord(snapshot?.plan);
+  const planId = coercion.asString(plan?.id ?? plan?.plan_id);
   const materials = snapshot?.stage_materials ?? snapshot?.stageMaterials;
   if (materials !== undefined) return normalizeStageMaterials(materials);
-  return workspaceIdsChanged(incomingWorkspaceId, currentWorkspaceId)
+  return defaults.workspaceIdsChanged(incomingWorkspaceId, currentWorkspaceId)
     || (planId && planId !== current.plan.id) ? {} : current.stageMaterials ?? {};
 }
 
@@ -111,8 +111,8 @@ export function mapPlan(
   language: ComposerLanguage = 'zh-CN',
 ): LearningPlanView {
   // Fail-closed: explicit null means no live plan (leftover may stay stored server-side).
-  if (value === null) return emptyLivePlan();
-  const scoped = resolveScopedRecord(value, fallback, emptyLivePlan, incomingWorkspaceId, previousWorkspaceId);
+  if (value === null) return defaults.emptyLivePlan();
+  const scoped = resolveScopedRecord(value, fallback, defaults.emptyLivePlan, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
   const { record, useFallback } = scoped;
   const stages = Array.isArray(record.stages)
@@ -122,18 +122,18 @@ export function mapPlan(
       : [];
   const fb = useFallback ? fallback : undefined;
   return {
-    id: asString(record.id) ?? asString(record.plan_id) ?? fb?.id ?? '',
-    title: asString(record.title) ?? fb?.title ?? '',
-    frozen: asBoolean(record.frozen) ?? fb?.frozen ?? false,
-    cadence: asString(record.cadence) ?? asString(record.weekly_cadence) ?? fb?.cadence ?? '',
-    summary: asString(record.summary) ?? asString(record.objective) ?? fb?.summary ?? '',
-    currentStageId: asString(record.current_stage_id) ?? fb?.currentStageId,
-    currentStep: asString(record.current_step) ?? fb?.currentStep,
-    whyNow: asString(record.why_now) ?? fb?.whyNow,
-    verifyMethod: asStringArray(record.verify_method) ?? fb?.verifyMethod,
-    blockedReason: asString(record.blocked_reason) ?? fb?.blockedReason,
-    nextAfterCurrent: asString(record.next_after_current) ?? fb?.nextAfterCurrent,
-    revision: asNumber(record._plan_revision) ?? asNumber(record.revision) ?? fb?.revision,
+    id: coercion.asString(record.id) ?? coercion.asString(record.plan_id) ?? fb?.id ?? '',
+    title: coercion.asString(record.title) ?? fb?.title ?? '',
+    frozen: coercion.asBoolean(record.frozen) ?? fb?.frozen ?? false,
+    cadence: coercion.asString(record.cadence) ?? coercion.asString(record.weekly_cadence) ?? fb?.cadence ?? '',
+    summary: coercion.asString(record.summary) ?? coercion.asString(record.objective) ?? fb?.summary ?? '',
+    currentStageId: coercion.asString(record.current_stage_id) ?? fb?.currentStageId,
+    currentStep: coercion.asString(record.current_step) ?? fb?.currentStep,
+    whyNow: coercion.asString(record.why_now) ?? fb?.whyNow,
+    verifyMethod: coercion.asStringArray(record.verify_method) ?? fb?.verifyMethod,
+    blockedReason: coercion.asString(record.blocked_reason) ?? fb?.blockedReason,
+    nextAfterCurrent: coercion.asString(record.next_after_current) ?? fb?.nextAfterCurrent,
+    revision: coercion.asNumber(record._plan_revision) ?? coercion.asNumber(record.revision) ?? fb?.revision,
     stages: stages.map((stage, index) => mapPlanStage(stage, index, language)),
   };
 }
@@ -143,23 +143,23 @@ export function mapCurrentFocus(
   fallback: string,
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
-  memoryRecord?: UnknownRecord,
+  memoryRecord?: coercion.UnknownRecord,
 ): string {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const incomingFocus = asString(value);
+  const workspaceChanged = defaults.workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
+  const incomingFocus = coercion.asString(value);
   if (incomingFocus) return incomingFocus;
-  const workspace = asRecord(memoryRecord?.workspace);
+  const workspace = coercion.asRecord(memoryRecord?.workspace);
   const stored = workspace?.latest_coaching_focus ?? workspace?.latestCoachingFocus;
-  if (incomingWorkspaceId && stored && trainingRecordMatchesWorkspace(stored, incomingWorkspaceId)) {
-    const storedRec = asRecord(stored);
-    return pickRawStr(storedRec, 'focusArea') ?? asString(storedRec?.current_focus) ?? '';
+  if (incomingWorkspaceId && stored && recoveryGov.trainingRecordMatchesWorkspace(stored, incomingWorkspaceId)) {
+    const storedRec = coercion.asRecord(stored);
+    return coercion.pickRawStr(storedRec, 'focusArea') ?? coercion.asString(storedRec?.current_focus) ?? '';
   }
   return workspaceChanged ? '' : fallback;
 }
 
 export function resolveCurrentTaskPayload(
-  snapshot: UnknownRecord | undefined,
-  memoryRecord?: UnknownRecord,
+  snapshot: coercion.UnknownRecord | undefined,
+  memoryRecord?: coercion.UnknownRecord,
 ): unknown {
   if (!snapshot) return undefined;
   // Explicit null from start/hydrate: do not fall back to leftover workspace task chrome.
@@ -169,7 +169,7 @@ export function resolveCurrentTaskPayload(
     }
   }
   const workspace =
-    asRecord(memoryRecord?.workspace) ?? asRecord(asRecord(snapshot?.memory)?.workspace);
+    coercion.asRecord(memoryRecord?.workspace) ?? coercion.asRecord(coercion.asRecord(snapshot?.memory)?.workspace);
   const candidates = [
     snapshot.current_task,
     snapshot.currentTask,
@@ -178,47 +178,47 @@ export function resolveCurrentTaskPayload(
     workspace?.current_task,
     workspace?.currentTask,
   ];
-  return candidates.find((candidate) => Boolean(asRecord(candidate)));
+  return candidates.find((candidate) => Boolean(coercion.asRecord(candidate)));
 }
 
 export function mapPlanRuntimeStatus(
   value: unknown,
-  snapshot: UnknownRecord | undefined,
+  snapshot: coercion.UnknownRecord | undefined,
   fallback: BootstrapData['planRuntimeStatus'],
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['planRuntimeStatus'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
+  const workspaceChanged = defaults.workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
   const scopedFallback = workspaceChanged ? undefined : fallback;
-  let incomingRecord = asRecord(value);
+  let incomingRecord = coercion.asRecord(value);
   if (incomingWorkspaceId && incomingRecord) {
-    const incomingWorkspaceStamp = pickRawStr(incomingRecord, 'workspaceId');
+    const incomingWorkspaceStamp = coercion.pickRawStr(incomingRecord, 'workspaceId');
     if (workspaceChanged) {
-      if (!isCurrentForWorkspace({ workspaceId: incomingWorkspaceStamp || undefined }, incomingWorkspaceId)) {
+      if (!recoveryGov.isCurrentForWorkspace({ workspaceId: incomingWorkspaceStamp || undefined }, incomingWorkspaceId)) {
         incomingRecord = undefined;
       }
-    } else if (!trainingRecordMatchesWorkspace(incomingRecord, incomingWorkspaceId)) {
+    } else if (!recoveryGov.trainingRecordMatchesWorkspace(incomingRecord, incomingWorkspaceId)) {
       incomingRecord = undefined;
     }
   }
   const latestRuntime = recoveredPlanRuntimeFromSnapshot(snapshot);
-  const latestOverlay = incomingWorkspaceId ? planRuntimeStatusFromRecovery(latestRuntime, incomingWorkspaceId) : undefined;
+  const latestOverlay = incomingWorkspaceId ? recoveryGov.planRuntimeStatusFromRecovery(latestRuntime, incomingWorkspaceId) : undefined;
   const incomingOverlay = incomingWorkspaceId && incomingRecord
-    ? planRuntimeStatusFromRecovery(incomingRecord, incomingWorkspaceId)
+    ? recoveryGov.planRuntimeStatusFromRecovery(incomingRecord, incomingWorkspaceId)
     : incomingRecord?.recovered === true
-      ? planRuntimeStatusFromRecovery(incomingRecord, pickRawStr(incomingRecord, 'workspaceId') ?? '')
+      ? recoveryGov.planRuntimeStatusFromRecovery(incomingRecord, coercion.pickRawStr(incomingRecord, 'workspaceId') ?? '')
       : undefined;
   const overlay = latestOverlay ?? incomingOverlay;
-  const recovered = incomingWorkspaceId ? selectPlanRuntimeForScope(latestRuntime, { workspaceId: incomingWorkspaceId }) : latestRuntime;
-  const record = incomingRecord ?? asRecord(recovered);
+  const recovered = incomingWorkspaceId ? recoveryGov.selectPlanRuntimeForScope(latestRuntime, { workspaceId: incomingWorkspaceId }) : latestRuntime;
+  const record = incomingRecord ?? coercion.asRecord(recovered);
   if (!record) {
     if (!snapshot) return scopedFallback;
     if (snapshot.plan_runtime_status === null || snapshot.planRuntimeStatus === null) return undefined;
     const derivedCurrentStage = deriveCurrentStageFromSnapshot(snapshot);
     const clearSummary = snapshot.review_queue_summary === null || snapshot.review_queue_summary === '';
     const clearDue = snapshot.next_review_due === null || snapshot.next_review_due === '';
-    const reviewQueueSummary = asString(snapshot.review_queue_summary) ?? (clearSummary ? '' : scopedFallback?.reviewQueueSummary);
-    const nextReviewDue = asString(snapshot.next_review_due) ?? (clearDue ? undefined : scopedFallback?.nextReviewDue);
+    const reviewQueueSummary = coercion.asString(snapshot.review_queue_summary) ?? (clearSummary ? '' : scopedFallback?.reviewQueueSummary);
+    const nextReviewDue = coercion.asString(snapshot.next_review_due) ?? (clearDue ? undefined : scopedFallback?.nextReviewDue);
     if (!derivedCurrentStage && !reviewQueueSummary && !nextReviewDue && !clearSummary && !clearDue) return scopedFallback;
     const keepPlan = snapshot.plan !== null;
     return {
@@ -231,13 +231,13 @@ export function mapPlanRuntimeStatus(
     };
   }
 
-  const mapped = mapCanonicalPlanRuntimeStatus(record, asString, {
+  const mapped = mapCanonicalPlanRuntimeStatus(record, coercion.asString, {
     defaultReviewSeverityLow: true,
     splitLinkedContextPipe: false,
     requireReviewPointConcept: false,
-    normalizeJudgmentSummary: asString,
-    normalizeInterventionStrategy: coachSurfaceText,
-    normalizeNextReviewDue: asString,
+    normalizeJudgmentSummary: coercion.asString,
+    normalizeInterventionStrategy: defaults.coachSurfaceText,
+    normalizeNextReviewDue: coercion.asString,
   })!;
   const allowFb = !overlay && record.recovered !== true;
   const hasReviewPoints = Array.isArray(record.review_points ?? record.reviewPoints);
@@ -264,10 +264,10 @@ export function mapPlanRuntimeStatus(
     coachJudgment: mapped.coachJudgment
       ? {
           summary: mapped.coachJudgment.summary,
-          teachingGoal: coachSurfaceText(mapped.coachJudgment.teachingGoal),
+          teachingGoal: defaults.coachSurfaceText(mapped.coachJudgment.teachingGoal),
           interventionStrategy: mapped.coachJudgment.interventionStrategy,
-          supportStrategy: coachSurfaceText(mapped.coachJudgment.supportStrategy),
-          resumeThread: coachSurfaceText(mapped.coachJudgment.resumeThread),
+          supportStrategy: defaults.coachSurfaceText(mapped.coachJudgment.supportStrategy),
+          resumeThread: defaults.coachSurfaceText(mapped.coachJudgment.resumeThread),
         }
       : scopedFallback?.coachJudgment,
     nextTrainingAction:
@@ -275,11 +275,11 @@ export function mapPlanRuntimeStatus(
         ? undefined
         : mapped.nextTrainingAction ?? (overlay ? undefined : scopedFallback?.nextTrainingAction),
     reviewQueueSummary:
-      coachSurfaceText(mapped.reviewQueueSummary) ??
-      coachSurfaceText(snapshot?.review_queue_summary) ??
+      defaults.coachSurfaceText(mapped.reviewQueueSummary) ??
+      defaults.coachSurfaceText(snapshot?.review_queue_summary) ??
       scopedFallback?.reviewQueueSummary,
     nextReviewDue:
-      mapped.nextReviewDue ?? asString(snapshot?.next_review_due) ?? scopedFallback?.nextReviewDue,
+      mapped.nextReviewDue ?? coercion.asString(snapshot?.next_review_due) ?? scopedFallback?.nextReviewDue,
     currentStep: overlay ? overlay.currentStep : mapped.currentStep ?? (allowFb ? scopedFallback?.currentStep : undefined),
     whyNow: overlay ? overlay.whyNow : mapped.whyNow ?? (allowFb ? scopedFallback?.whyNow : undefined),
     verifyMethod: overlay ? overlay.verifyMethod : mapped.verifyMethod ?? (allowFb ? scopedFallback?.verifyMethod : undefined),
@@ -307,19 +307,19 @@ export function mapNextStepHint(
   previousWorkspaceId?: string,
   turnRequiresConfirmation?: boolean,
 ): BootstrapData['nextStepHint'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
+  const workspaceChanged = defaults.workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
   if (workspaceChanged) {
     const scoped = incomingWorkspaceId
-      ? selectNextStepHintForScope(value, { workspaceId: incomingWorkspaceId })
+      ? recoveryGov.selectNextStepHintForScope(value, { workspaceId: incomingWorkspaceId })
       : undefined;
-    if (!scoped) return emptyLiveNextStepHint();
+    if (!scoped) return defaults.emptyLiveNextStepHint();
   }
-  const record = asRecord(value);
-  if (incomingWorkspaceId && record && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId)) {
-    return workspaceChanged ? emptyLiveNextStepHint() : fallback;
+  const record = coercion.asRecord(value);
+  if (incomingWorkspaceId && record && !recoveryGov.trainingRecordMatchesWorkspace(record, incomingWorkspaceId)) {
+    return workspaceChanged ? defaults.emptyLiveNextStepHint() : fallback;
   }
   const normalized = normalizeNextStepHint(value);
-  if (!normalized) return workspaceChanged ? emptyLiveNextStepHint() : fallback;
+  if (!normalized) return workspaceChanged ? defaults.emptyLiveNextStepHint() : fallback;
   const fb = workspaceChanged ? undefined : fallback;
   return {
     title: normalized.title,
@@ -341,29 +341,29 @@ export function mapNextStepHint(
  * downgraded turn shows the marker however the hint is populated.
  */
 export function turnRequiresConfirmationFrom(
-  record: UnknownRecord | undefined,
-  snapshot: UnknownRecord | undefined,
+  record: coercion.UnknownRecord | undefined,
+  snapshot: coercion.UnknownRecord | undefined,
 ): boolean | undefined {
   const coachTurnRecord =
-    asRecord(record?.coach_turn ?? record?.coachTurn ?? snapshot?.coach_turn ?? snapshot?.coachTurn);
-  const agentMeta = asRecord(record?.agent_meta ?? record?.agentMeta ?? record?.agent);
+    coercion.asRecord(record?.coach_turn ?? record?.coachTurn ?? snapshot?.coach_turn ?? snapshot?.coachTurn);
+  const agentMeta = coercion.asRecord(record?.agent_meta ?? record?.agentMeta ?? record?.agent);
   return (
-    pickBool(coachTurnRecord, 'requiresConfirmation') ??
-    pickBool(agentMeta, 'nextStepRequiresConfirmation')
+    coercion.pickBool(coachTurnRecord, 'requiresConfirmation') ??
+    coercion.pickBool(agentMeta, 'nextStepRequiresConfirmation')
   );
 }
 
-function deriveCurrentStageFromSnapshot(snapshot: UnknownRecord | undefined) {
-  const plan = asRecord(snapshot?.plan);
+function deriveCurrentStageFromSnapshot(snapshot: coercion.UnknownRecord | undefined) {
+  const plan = coercion.asRecord(snapshot?.plan);
   const stages = Array.isArray(plan?.stages) ? plan.stages : [];
-  const currentStageId = asString(plan?.current_stage_id);
+  const currentStageId = coercion.asString(plan?.current_stage_id);
   const activeStage = stages.find((stage) => {
-    const record = asRecord(stage);
-    return asString(record?.id) === currentStageId || asString(record?.status) === 'active';
+    const record = coercion.asRecord(stage);
+    return coercion.asString(record?.id) === currentStageId || coercion.asString(record?.status) === 'active';
   });
-  const record = asRecord(activeStage);
+  const record = coercion.asRecord(activeStage);
   return record
-    ? { id: asString(record.id), title: asString(record.title), goal: asString(record.goal), status: asString(record.status) }
+    ? { id: coercion.asString(record.id), title: coercion.asString(record.title), goal: coercion.asString(record.goal), status: coercion.asString(record.status) }
     : undefined;
 }
 
@@ -386,18 +386,18 @@ export function mapTask(
   previousWorkspaceId?: string,
   language: ComposerLanguage = 'zh-CN',
 ): TaskSpecView {
-  if (value === null) return emptyLiveTask();
-  const scoped = resolveScopedRecord(value, fallback, emptyLiveTask, incomingWorkspaceId, previousWorkspaceId);
+  if (value === null) return defaults.emptyLiveTask();
+  const scoped = resolveScopedRecord(value, fallback, defaults.emptyLiveTask, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
   const { record, useFallback } = scoped;
   const fb = useFallback ? fallback : undefined;
   return {
-    id: asString(record.id) ?? fb?.id ?? '',
-    title: asString(record.title) ?? fb?.title ?? '',
-    description: pickRawStr(record, 'naturalLanguageGoal') ?? asString(record.description) ?? fb?.description ?? '',
-    constraints: asStringArray(record.constraints) ?? fb?.constraints ?? [],
+    id: coercion.asString(record.id) ?? fb?.id ?? '',
+    title: coercion.asString(record.title) ?? fb?.title ?? '',
+    description: coercion.pickRawStr(record, 'naturalLanguageGoal') ?? coercion.asString(record.description) ?? fb?.description ?? '',
+    constraints: coercion.asStringArray(record.constraints) ?? fb?.constraints ?? [],
     acceptanceCriteria:
-      asStringArray(record.outputs) ?? asStringArray(record.verification_strategy) ?? fb?.acceptanceCriteria ?? [],
+      coercion.asStringArray(record.outputs) ?? coercion.asStringArray(record.verification_strategy) ?? fb?.acceptanceCriteria ?? [],
     nextActionLabel: useFallback
       ? fallback.nextActionLabel || workbenchFallbackCopy(language, 'taskNextActionLabel')
       : '',
@@ -411,7 +411,7 @@ export function mapEvaluation(
   previousWorkspaceId?: string,
   language: ComposerLanguage = 'zh-CN',
 ): EvaluationReportView {
-  const scoped = resolveScopedRecord(value, fallback, emptyLiveEvaluation, incomingWorkspaceId, previousWorkspaceId);
+  const scoped = resolveScopedRecord(value, fallback, defaults.emptyLiveEvaluation, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
   const { record, useFallback } = scoped;
   const checks = [
@@ -424,11 +424,11 @@ export function mapEvaluation(
     headline: checks.length
       ? workbenchFallbackCopy(language, 'evaluationChecksPassedHeadline', { passed: passCount, total: checks.length })
       : useFallback ? fallback.headline : '',
-    summary: asString(record.summary) ?? (useFallback ? fallback.summary : ''),
+    summary: coercion.asString(record.summary) ?? (useFallback ? fallback.summary : ''),
     passRate: checks.length === 0 ? 0 : passCount / checks.length,
-    updatedAt: formatTimestamp(new Date().toISOString()),
+    updatedAt: coercion.formatTimestamp(new Date().toISOString()),
     checks,
-    nextStep: asString(record.next_step) ?? (useFallback ? fallback.nextStep : ''),
+    nextStep: coercion.asString(record.next_step) ?? (useFallback ? fallback.nextStep : ''),
   };
 }
 
@@ -438,11 +438,11 @@ function mapEvaluationChecks(
 ): EvaluationReportView['checks'] {
   if (!Array.isArray(value)) return [];
   return value.map((item, index) => {
-    const record = asRecord(item);
-    const rawStatus = asString(record?.status);
+    const record = coercion.asRecord(item);
+    const rawStatus = coercion.asString(record?.status);
     return {
-      id: asString(record?.id) ?? `check-${index + 1}`,
-      label: asString(record?.label) ?? workbenchFallbackCopy(language, 'evaluationCheckLabel', { index: index + 1 }),
+      id: coercion.asString(record?.id) ?? `check-${index + 1}`,
+      label: coercion.asString(record?.label) ?? workbenchFallbackCopy(language, 'evaluationCheckLabel', { index: index + 1 }),
       status:
         rawStatus === 'passed'
           ? 'pass'
@@ -451,7 +451,7 @@ function mapEvaluationChecks(
             : rawStatus === 'warning'
               ? 'warn'
               : 'pending',
-      detail: asString(record?.detail) ?? '',
+      detail: coercion.asString(record?.detail) ?? '',
     } as const;
   });
 }
@@ -462,20 +462,20 @@ export function mapCoachingAdaptation(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['memory']['coachingAdaptation'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
+  const workspaceChanged = defaults.workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
   if (workspaceChanged) {
     const scoped = incomingWorkspaceId
-      ? selectCoachingAdaptationForScope(value, { workspaceId: incomingWorkspaceId })
+      ? recoveryGov.selectCoachingAdaptationForScope(value, { workspaceId: incomingWorkspaceId })
       : undefined;
-    if (!scoped) return emptyLiveCoachingAdaptation();
+    if (!scoped) return defaults.emptyLiveCoachingAdaptation();
   }
-  const scoped = resolveScopedRecord(value, fallback, emptyLiveCoachingAdaptation, incomingWorkspaceId, previousWorkspaceId);
+  const scoped = resolveScopedRecord(value, fallback, defaults.emptyLiveCoachingAdaptation, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
   const { record, useFallback } = scoped;
   const fb = useFallback ? fallback : undefined;
   const enumField = <T extends string>(camel: string, allowed: readonly T[], fbVal?: T) =>
-    pickEnum(pickStr(record, camel), allowed, fbVal);
-  const trueFlag = (camel: string, fbVal?: boolean) => (pickBool(record, camel) === true ? true : fbVal);
+    coercion.pickEnum(coercion.pickStr(record, camel), allowed, fbVal);
+  const trueFlag = (camel: string, fbVal?: boolean) => (coercion.pickBool(record, camel) === true ? true : fbVal);
 
   return {
     challengeLevel: enumField('challengeLevel', ['lower', 'raise', 'steady'] as const, fb?.challengeLevel),
@@ -483,21 +483,21 @@ export function mapCoachingAdaptation(
     reviewUrgency: enumField('reviewUrgency', ['high', 'normal', 'low'] as const, fb?.reviewUrgency),
     explanationMode: enumField('explanationMode', ['rebuild', 'grounded', 'transfer'] as const, fb?.explanationMode),
     nextStepBias: enumField('nextStepBias', ['shrink', 'steady', 'widen'] as const, fb?.nextStepBias),
-    summary: asString(record.summary) ?? fb?.summary ?? '',
-    evidence: asStringArray(record.evidence) ?? fb?.evidence ?? [],
+    summary: coercion.asString(record.summary) ?? fb?.summary ?? '',
+    evidence: coercion.asStringArray(record.evidence) ?? fb?.evidence ?? [],
     difficulty: enumField('difficulty', ['easy', 'medium', 'hard'] as const, fb?.difficulty),
-    hintCount: pickNum(record, 'hintCount', fb?.hintCount),
+    hintCount: coercion.pickNum(record, 'hintCount', fb?.hintCount),
     explanationDepth: enumField('explanationDepth', ['rebuild', 'grounded', 'transfer'] as const, fb?.explanationDepth),
     codeReveal: enumField('codeReveal', ['full', 'scaffold', 'withhold'] as const, fb?.codeReveal),
     practiceType: enumField('practiceType', ['recover', 'focused', 'stretch'] as const, fb?.practiceType),
     reviewFrequency: enumField('reviewFrequency', ['sooner', 'normal', 'later'] as const, fb?.reviewFrequency),
     materialRecommendation: enumField('materialRecommendation', ['simpler', 'current', 'transfer'] as const, fb?.materialRecommendation),
     nextPlanStep: enumField('nextPlanStep', ['shrink', 'hold', 'widen'] as const, fb?.nextPlanStep),
-    shouldRevealCode: pickBool(record, 'shouldRevealCode', fb?.shouldRevealCode),
-    successStreak: pickNum(record, 'successStreak', fb?.successStreak),
-    failureStreak: pickNum(record, 'failureStreak', fb?.failureStreak),
+    shouldRevealCode: coercion.pickBool(record, 'shouldRevealCode', fb?.shouldRevealCode),
+    successStreak: coercion.pickNum(record, 'successStreak', fb?.successStreak),
+    failureStreak: coercion.pickNum(record, 'failureStreak', fb?.failureStreak),
     pedagogyMode: enumField('pedagogyMode', ['socratic', 'direct', 'debug_guide'] as const, fb?.pedagogyMode),
-    transferSceneCount: pickNum(record, 'transferSceneCount', fb?.transferSceneCount),
+    transferSceneCount: coercion.pickNum(record, 'transferSceneCount', fb?.transferSceneCount),
     timeBudget: enumField('timeBudget', ['tight', 'normal', 'ample'] as const, fb?.timeBudget),
     projectComplexity: enumField('projectComplexity', ['simple', 'moderate', 'complex'] as const, fb?.projectComplexity),
     taskUrgency: enumField('taskUrgency', ['low', 'medium', 'high'] as const, fb?.taskUrgency),
@@ -513,21 +513,21 @@ export function mapGlobalPlan(
   language: ComposerLanguage = 'zh-CN',
 ): GlobalPlanView | undefined {
   if (value === null) return undefined;
-  const record = asRecord(value);
+  const record = coercion.asRecord(value);
   if (!record) return fallback;
   const stages = Array.isArray(record.stages) ? record.stages : [];
   return {
-    id: asString(record.id) ?? fallback?.id ?? '',
-    title: asString(record.title) ?? fallback?.title ?? '',
-    summary: asString(record.summary) ?? fallback?.summary ?? '',
-    goals: asStringArray(record.goals) ?? fallback?.goals ?? [],
+    id: coercion.asString(record.id) ?? fallback?.id ?? '',
+    title: coercion.asString(record.title) ?? fallback?.title ?? '',
+    summary: coercion.asString(record.summary) ?? fallback?.summary ?? '',
+    goals: coercion.asStringArray(record.goals) ?? fallback?.goals ?? [],
     stages: stages.map((stage, index) => mapPlanStage(stage, index, language)),
-    frozen: asBoolean(record.frozen) ?? fallback?.frozen ?? false,
-    currentProjectPlanId: pickRawStr(record, 'currentProjectPlanId', fallback?.currentProjectPlanId),
-    currentStageId: pickRawStr(record, 'currentStageId', fallback?.currentStageId),
-    currentStep: pickRawStr(record, 'currentStep', fallback?.currentStep),
-    whyNow: pickRawStr(record, 'whyNow', fallback?.whyNow),
-    verifyMethod: pickRawStrArr(record, 'verifyMethod', fallback?.verifyMethod),
+    frozen: coercion.asBoolean(record.frozen) ?? fallback?.frozen ?? false,
+    currentProjectPlanId: coercion.pickRawStr(record, 'currentProjectPlanId', fallback?.currentProjectPlanId),
+    currentStageId: coercion.pickRawStr(record, 'currentStageId', fallback?.currentStageId),
+    currentStep: coercion.pickRawStr(record, 'currentStep', fallback?.currentStep),
+    whyNow: coercion.pickRawStr(record, 'whyNow', fallback?.whyNow),
+    verifyMethod: coercion.pickRawStrArr(record, 'verifyMethod', fallback?.verifyMethod),
   };
 }
 
@@ -536,14 +536,14 @@ export function mapGlobalPlanProjectLink(
   fallback: BootstrapData['projectPlanLink'],
 ): GlobalPlanProjectLinkView | undefined {
   if (value === null) return undefined;
-  const record = asRecord(value);
+  const record = coercion.asRecord(value);
   if (!record) return fallback;
   return {
-    globalPlanId: pickRawStr(record, 'globalPlanId') ?? '',
-    workspaceId: pickRawStr(record, 'workspaceId') ?? '',
-    projectPlanId: pickRawStr(record, 'projectPlanId') ?? '',
-    linkedAt: pickRawStr(record, 'linkedAt') ?? '',
-    updatedAt: pickRawStr(record, 'updatedAt') ?? '',
+    globalPlanId: coercion.pickRawStr(record, 'globalPlanId') ?? '',
+    workspaceId: coercion.pickRawStr(record, 'workspaceId') ?? '',
+    projectPlanId: coercion.pickRawStr(record, 'projectPlanId') ?? '',
+    linkedAt: coercion.pickRawStr(record, 'linkedAt') ?? '',
+    updatedAt: coercion.pickRawStr(record, 'updatedAt') ?? '',
   };
 }
 
@@ -552,22 +552,22 @@ export function mapSubplans(
   fallback: BootstrapData['memory']['subplans'],
   language: ComposerLanguage = 'zh-CN',
 ): SubPlanView[] | undefined {
-  const records = asRecordArray(value);
+  const records = coercion.asRecordArray(value);
   if (!records) return fallback;
   return records.map((record, index) => {
-    const progressPercent = pickNum(record, 'progressPercent') ?? 0;
+    const progressPercent = coercion.pickNum(record, 'progressPercent') ?? 0;
     return {
-      id: asString(record.id) ?? `subplan-${index + 1}`,
-      parentPlanId: pickRawStr(record, 'parentPlanId') ?? '',
-      title: asString(record.title) ?? workbenchFallbackCopy(language, 'subplanTitle', { index: index + 1 }),
-      description: asString(record.description) ?? '',
+      id: coercion.asString(record.id) ?? `subplan-${index + 1}`,
+      parentPlanId: coercion.pickRawStr(record, 'parentPlanId') ?? '',
+      title: coercion.asString(record.title) ?? workbenchFallbackCopy(language, 'subplanTitle', { index: index + 1 }),
+      description: coercion.asString(record.description) ?? '',
       stages: Array.isArray(record.stages)
         ? record.stages.map((stage, stageIndex) => mapPlanStage(stage, stageIndex, language))
         : [],
-      status: pickEnum(asString(record.status), ['active', 'completed', 'archived'] as const) ?? 'draft',
+      status: coercion.pickEnum(coercion.asString(record.status), ['active', 'completed', 'archived'] as const) ?? 'draft',
       progressPercent: Math.max(0, Math.min(100, progressPercent)),
-      createdAt: pickRawStr(record, 'createdAt') ?? '',
-      updatedAt: pickRawStr(record, 'updatedAt') ?? '',
+      createdAt: coercion.pickRawStr(record, 'createdAt') ?? '',
+      updatedAt: coercion.pickRawStr(record, 'updatedAt') ?? '',
     };
   });
 }
@@ -578,9 +578,9 @@ export function mapCoachingState(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['coachingState'] {
-  const scoped = resolveScopedRecord(value, fallback, emptyLiveCoachingState, incomingWorkspaceId, previousWorkspaceId);
+  const scoped = resolveScopedRecord(value, fallback, defaults.emptyLiveCoachingState, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
-  return mapCanonicalCoachingState(scoped.record, coachSurfaceText, scoped.useFallback ? fallback : undefined, {
+  return mapCanonicalCoachingState(scoped.record, defaults.coachSurfaceText, scoped.useFallback ? fallback : undefined, {
     strictScenario: true,
   });
 }
@@ -591,20 +591,20 @@ export function mapLearnerState(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['learnerState'] {
-  const scoped = resolveScopedRecord(value, fallback, emptyLiveLearnerState, incomingWorkspaceId, previousWorkspaceId);
+  const scoped = resolveScopedRecord(value, fallback, defaults.emptyLiveLearnerState, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
   const { record, useFallback } = scoped;
   const fb = useFallback ? fallback : undefined;
   return {
-    currentConfidence: asNumber(record.current_confidence) ?? fb?.currentConfidence ?? 0,
-    frustrationLevel: asNumber(record.frustration_level) ?? fb?.frustrationLevel ?? 0,
-    attemptCountRecent: asNumber(record.attempt_count_recent) ?? fb?.attemptCountRecent ?? 0,
-    needsRescue: asBoolean(record.needs_rescue) ?? fb?.needsRescue ?? false,
-    needsReview: asBoolean(record.needs_review) ?? fb?.needsReview ?? false,
-    preferredHintDepth: asString(record.preferred_hint_depth) ?? fb?.preferredHintDepth ?? 'guided',
-    learnerSignal: toLearnerSignal(asString(record.learner_signal)),
-    activeFocus: asString(record.active_focus) ?? fb?.activeFocus ?? '',
-    evidence: asStringArray(record.evidence) ?? fb?.evidence ?? [],
+    currentConfidence: coercion.asNumber(record.current_confidence) ?? fb?.currentConfidence ?? 0,
+    frustrationLevel: coercion.asNumber(record.frustration_level) ?? fb?.frustrationLevel ?? 0,
+    attemptCountRecent: coercion.asNumber(record.attempt_count_recent) ?? fb?.attemptCountRecent ?? 0,
+    needsRescue: coercion.asBoolean(record.needs_rescue) ?? fb?.needsRescue ?? false,
+    needsReview: coercion.asBoolean(record.needs_review) ?? fb?.needsReview ?? false,
+    preferredHintDepth: coercion.asString(record.preferred_hint_depth) ?? fb?.preferredHintDepth ?? 'guided',
+    learnerSignal: coercion.toLearnerSignal(coercion.asString(record.learner_signal)),
+    activeFocus: coercion.asString(record.active_focus) ?? fb?.activeFocus ?? '',
+    evidence: coercion.asStringArray(record.evidence) ?? fb?.evidence ?? [],
   } satisfies LearnerStateView;
 }
 
@@ -614,16 +614,16 @@ export function mapAffectState(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['affectState'] {
-  const scoped = resolveScopedRecord(value, fallback, emptyLiveAffectState, incomingWorkspaceId, previousWorkspaceId);
+  const scoped = resolveScopedRecord(value, fallback, defaults.emptyLiveAffectState, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
   const { record, useFallback } = scoped;
   const fb = useFallback ? fallback : undefined;
   return {
-    frustrationLevel: asNumber(record.frustration_level) ?? fb?.frustrationLevel ?? 0,
-    confidenceLevel: asNumber(record.confidence_level) ?? fb?.confidenceLevel ?? 0.5,
-    momentumLevel: asNumber(record.momentum_level) ?? fb?.momentumLevel ?? 0.5,
-    needsReassurance: asBoolean(record.needs_reassurance) ?? fb?.needsReassurance ?? false,
-    urgencyLevel: toUrgencyLevel(asString(record.urgency_level) ?? fb?.urgencyLevel),
+    frustrationLevel: coercion.asNumber(record.frustration_level) ?? fb?.frustrationLevel ?? 0,
+    confidenceLevel: coercion.asNumber(record.confidence_level) ?? fb?.confidenceLevel ?? 0.5,
+    momentumLevel: coercion.asNumber(record.momentum_level) ?? fb?.momentumLevel ?? 0.5,
+    needsReassurance: coercion.asBoolean(record.needs_reassurance) ?? fb?.needsReassurance ?? false,
+    urgencyLevel: coercion.toUrgencyLevel(coercion.asString(record.urgency_level) ?? fb?.urgencyLevel),
   } satisfies AffectStateView;
 }
 
@@ -633,31 +633,31 @@ export function mapTeachingDecision(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['teachingDecision'] {
-  const scoped = resolveScopedRecord(value, fallback, emptyLiveTeachingDecision, incomingWorkspaceId, previousWorkspaceId);
+  const scoped = resolveScopedRecord(value, fallback, defaults.emptyLiveTeachingDecision, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
   const { record, useFallback } = scoped;
   const fb = useFallback ? fallback : undefined;
   return {
-    mode: toTeachingMode(asString(record.mode)),
-    reason: asString(record.reason) ?? fb?.reason ?? '',
-    primaryGoal: asString(record.primary_goal) ?? fb?.primaryGoal ?? '',
-    lessonShape: asString(record.lesson_shape) ?? fb?.lessonShape ?? '',
-    exerciseShape: asString(record.exercise_shape) ?? fb?.exerciseShape ?? '',
-    teachingStrategy: asString(record.teaching_strategy) ?? fb?.teachingStrategy ?? '',
-    closingMove: asString(record.closing_move) ?? fb?.closingMove ?? '',
-    artifactPriority: asStringArray(record.artifact_priority) ?? fb?.artifactPriority ?? [],
-    shouldEndWithQuestion: asBoolean(record.should_end_with_question) ?? fb?.shouldEndWithQuestion ?? false,
-    shouldGenerateExercise: asBoolean(record.should_generate_exercise) ?? fb?.shouldGenerateExercise ?? false,
-    shouldRevealCode: asBoolean(record.should_reveal_code) ?? fb?.shouldRevealCode ?? false,
-    shouldProducePlanArtifact: asBoolean(record.should_produce_plan_artifact) ?? fb?.shouldProducePlanArtifact ?? false,
-    shouldTriggerDeepAnalysis: asBoolean(record.should_trigger_deep_analysis) ?? fb?.shouldTriggerDeepAnalysis ?? false,
+    mode: coercion.toTeachingMode(coercion.asString(record.mode)),
+    reason: coercion.asString(record.reason) ?? fb?.reason ?? '',
+    primaryGoal: coercion.asString(record.primary_goal) ?? fb?.primaryGoal ?? '',
+    lessonShape: coercion.asString(record.lesson_shape) ?? fb?.lessonShape ?? '',
+    exerciseShape: coercion.asString(record.exercise_shape) ?? fb?.exerciseShape ?? '',
+    teachingStrategy: coercion.asString(record.teaching_strategy) ?? fb?.teachingStrategy ?? '',
+    closingMove: coercion.asString(record.closing_move) ?? fb?.closingMove ?? '',
+    artifactPriority: coercion.asStringArray(record.artifact_priority) ?? fb?.artifactPriority ?? [],
+    shouldEndWithQuestion: coercion.asBoolean(record.should_end_with_question) ?? fb?.shouldEndWithQuestion ?? false,
+    shouldGenerateExercise: coercion.asBoolean(record.should_generate_exercise) ?? fb?.shouldGenerateExercise ?? false,
+    shouldRevealCode: coercion.asBoolean(record.should_reveal_code) ?? fb?.shouldRevealCode ?? false,
+    shouldProducePlanArtifact: coercion.asBoolean(record.should_produce_plan_artifact) ?? fb?.shouldProducePlanArtifact ?? false,
+    shouldTriggerDeepAnalysis: coercion.asBoolean(record.should_trigger_deep_analysis) ?? fb?.shouldTriggerDeepAnalysis ?? false,
     shouldFocusOnImplementationSteps:
-      asBoolean(record.should_focus_on_implementation_steps) ?? fb?.shouldFocusOnImplementationSteps ?? false,
-    toneProfile: toToneProfile(asString(record.tone_profile)),
-    focusArea: pickRawStr(record, 'focusArea', fb?.focusArea) ?? '',
+      coercion.asBoolean(record.should_focus_on_implementation_steps) ?? fb?.shouldFocusOnImplementationSteps ?? false,
+    toneProfile: coercion.toToneProfile(coercion.asString(record.tone_profile)),
+    focusArea: coercion.pickRawStr(record, 'focusArea', fb?.focusArea) ?? '',
     // A new turn always states its own assessment flags; an older value is never carried over.
-    closedBookAssessment: asBoolean(record.closed_book_assessment) ?? false,
-    assessmentRevealedAnswer: asBoolean(record.assessment_revealed_answer) ?? false,
+    closedBookAssessment: coercion.asBoolean(record.closed_book_assessment) ?? false,
+    assessmentRevealedAnswer: coercion.asBoolean(record.assessment_revealed_answer) ?? false,
   } satisfies TeachingDecisionView;
 }
 
@@ -667,15 +667,15 @@ export function mapToneDecision(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['toneDecision'] {
-  const scoped = resolveScopedRecord(value, fallback, emptyLiveToneDecision, incomingWorkspaceId, previousWorkspaceId);
+  const scoped = resolveScopedRecord(value, fallback, defaults.emptyLiveToneDecision, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
   const { record, useFallback } = scoped;
   const fb = useFallback ? fallback : undefined;
   return {
-    tone: toTone(asString(record.tone)),
-    verbosityBias: toVerbosityBias(asString(record.verbosity_bias)),
-    acknowledgeProgress: asBoolean(record.acknowledge_progress) ?? fb?.acknowledgeProgress ?? false,
-    avoidOverwhelm: asBoolean(record.avoid_overwhelm) ?? fb?.avoidOverwhelm ?? false,
+    tone: coercion.toTone(coercion.asString(record.tone)),
+    verbosityBias: coercion.toVerbosityBias(coercion.asString(record.verbosity_bias)),
+    acknowledgeProgress: coercion.asBoolean(record.acknowledge_progress) ?? fb?.acknowledgeProgress ?? false,
+    avoidOverwhelm: coercion.asBoolean(record.avoid_overwhelm) ?? fb?.avoidOverwhelm ?? false,
   } satisfies ToneDecisionView;
 }
 
@@ -685,9 +685,9 @@ export function mapImplementationGuide(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['implementationGuide'] {
-  const scoped = resolveScopedRecord(value, fallback, emptyLiveImplementationGuide, incomingWorkspaceId, previousWorkspaceId);
+  const scoped = resolveScopedRecord(value, fallback, defaults.emptyLiveImplementationGuide, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
-  return mapCanonicalImplementationGuide(scoped.record, asString, scoped.useFallback ? fallback : undefined, false);
+  return mapCanonicalImplementationGuide(scoped.record, coercion.asString, scoped.useFallback ? fallback : undefined, false);
 }
 
 export function mapProjectIdeas(
@@ -697,10 +697,10 @@ export function mapProjectIdeas(
   previousWorkspaceId?: string,
   language: ComposerLanguage = 'zh-CN',
 ): BootstrapData['projectIdeas'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
+  const workspaceChanged = defaults.workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
   if (!Array.isArray(value)) return workspaceChanged ? [] : fallback;
   return (
-    mapCanonicalProjectIdeas(value, asString, {
+    mapCanonicalProjectIdeas(value, coercion.asString, {
       defaultTitle: workbenchFallbackCopy(language, 'projectIdeaTitle'),
       requireTitle: false,
       emptyAsUndefined: false,
@@ -714,7 +714,7 @@ export function mapProjectAdaptationGuide(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['projectAdaptationGuide'] {
-  const scoped = resolveScopedRecord(value, fallback, emptyLiveAdaptationGuide, incomingWorkspaceId, previousWorkspaceId);
+  const scoped = resolveScopedRecord(value, fallback, defaults.emptyLiveAdaptationGuide, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
   return mapCanonicalProjectAdaptationGuide(scoped.record, scoped.useFallback ? fallback : undefined);
 }
@@ -725,7 +725,7 @@ export function mapPrincipleNote(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['principleNotes'] {
-  const scoped = resolveScopedRecord(value, fallback, emptyLivePrincipleNotes, incomingWorkspaceId, previousWorkspaceId);
+  const scoped = resolveScopedRecord(value, fallback, defaults.emptyLivePrincipleNotes, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
   return mapCanonicalPrincipleNote(scoped.record, scoped.useFallback ? fallback : undefined, {
     defaultOptionalToEmpty: false,
@@ -734,15 +734,15 @@ export function mapPrincipleNote(
 
 export function mapCoachTurn(
   value: unknown,
-  reply: UnknownRecord | undefined,
+  reply: coercion.UnknownRecord | undefined,
   fallback: BootstrapData['coachTurn'],
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['coachTurn'] {
-  const raw = asRecord(value) ?? asRecord(asRecord(reply?.metadata)?.coach_turn);
-  const scoped = resolveScopedRecord(raw, fallback, emptyLiveCoachTurn, incomingWorkspaceId, previousWorkspaceId);
+  const raw = coercion.asRecord(value) ?? coercion.asRecord(coercion.asRecord(reply?.metadata)?.coach_turn);
+  const scoped = resolveScopedRecord(raw, fallback, defaults.emptyLiveCoachTurn, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
-  return mapCanonicalCoachTurn(scoped.record, coachSurfaceText, scoped.useFallback ? fallback : undefined, {
+  return mapCanonicalCoachTurn(scoped.record, defaults.coachSurfaceText, scoped.useFallback ? fallback : undefined, {
     strictScenario: true,
     requireSummaryOrNextStep: false,
     defaultBackgroundMode: undefined,
@@ -756,13 +756,13 @@ export function mapProjectSources(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['projectSources'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const envelope = asRecord(value);
+  const workspaceChanged = defaults.workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
+  const envelope = coercion.asRecord(value);
   if (
     envelope &&
     !Array.isArray(value) &&
     incomingWorkspaceId &&
-    !trainingRecordMatchesWorkspace(envelope, incomingWorkspaceId)
+    !recoveryGov.trainingRecordMatchesWorkspace(envelope, incomingWorkspaceId)
   ) {
     return workspaceChanged ? [] : fallback;
   }
@@ -770,27 +770,27 @@ export function mapProjectSources(
   if (!Array.isArray(items)) return workspaceChanged ? [] : fallback;
   return items
     .map((item) => {
-      const record = asRecord(item);
-      if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
+      const record = coercion.asRecord(item);
+      if (!record || (incomingWorkspaceId && !recoveryGov.trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
         return undefined;
       }
-      const title = asString(record.title);
+      const title = coercion.asString(record.title);
       if (!title) return undefined;
-      const sourceKind = pickEnum(asString(record.source_kind), ['reference_impl', 'training_repo'] as const) ?? 'reference_repo';
+      const sourceKind = coercion.pickEnum(coercion.asString(record.source_kind), ['reference_impl', 'training_repo'] as const) ?? 'reference_repo';
       return {
         title,
         sourceKind,
-        repoHint: asString(record.repo_hint) ?? '',
-        fitReason: asString(record.fit_reason) ?? '',
-        trainingValue: asString(record.training_value) ?? '',
-        firstFilter: asString(record.first_filter) ?? '',
-        firstTask: asString(record.first_task) ?? '',
-        caution: asString(record.caution) ?? '',
-        tags: asStringArray(record.tags) ?? [],
-        sourceUrl: asString(record.source_url) ?? '',
-        retrievedAt: asString(record.retrieved_at) ?? '',
-        trustScore: asNumber(record.trust_score) ?? 0,
-        qualityFlags: asStringArray(record.quality_flags) ?? [],
+        repoHint: coercion.asString(record.repo_hint) ?? '',
+        fitReason: coercion.asString(record.fit_reason) ?? '',
+        trainingValue: coercion.asString(record.training_value) ?? '',
+        firstFilter: coercion.asString(record.first_filter) ?? '',
+        firstTask: coercion.asString(record.first_task) ?? '',
+        caution: coercion.asString(record.caution) ?? '',
+        tags: coercion.asStringArray(record.tags) ?? [],
+        sourceUrl: coercion.asString(record.source_url) ?? '',
+        retrievedAt: coercion.asString(record.retrieved_at) ?? '',
+        trustScore: coercion.asNumber(record.trust_score) ?? 0,
+        qualityFlags: coercion.asStringArray(record.quality_flags) ?? [],
       } satisfies ProjectSourceSuggestion;
     })
     .filter((item): item is ProjectSourceSuggestion => item !== undefined);
@@ -800,7 +800,7 @@ export function mapCoachOrientation(
   value: unknown,
   fallback: BootstrapData['coachOrientation'],
 ): BootstrapData['coachOrientation'] {
-  const record = asRecord(value);
+  const record = coercion.asRecord(value);
   return (
     normalizeCoachOrientationRecord(value) ??
     normalizeCoachOrientationRecord(record?.coach_orientation) ??
@@ -813,15 +813,15 @@ export function mapCoachOrientation(
 
 export function mapCoachFocus(
   value: unknown,
-  reply: UnknownRecord | undefined,
+  reply: coercion.UnknownRecord | undefined,
   fallback: BootstrapData['coachFocus'],
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['coachFocus'] {
-  const raw = asRecord(value) ?? asRecord(asRecord(reply?.metadata)?.coach_focus);
-  const scoped = resolveScopedRecord(raw, fallback, emptyLiveCoachFocus, incomingWorkspaceId, previousWorkspaceId);
+  const raw = coercion.asRecord(value) ?? coercion.asRecord(coercion.asRecord(reply?.metadata)?.coach_focus);
+  const scoped = resolveScopedRecord(raw, fallback, defaults.emptyLiveCoachFocus, incomingWorkspaceId, previousWorkspaceId);
   if ('result' in scoped) return scoped.result;
-  return mapCanonicalCoachFocus(scoped.record, asString, scoped.useFallback ? fallback : undefined, {
+  return mapCanonicalCoachFocus(scoped.record, coercion.asString, scoped.useFallback ? fallback : undefined, {
     strictScenario: true,
     defaultEmptyArrays: false,
     includeMintGuards: true,

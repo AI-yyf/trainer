@@ -4,9 +4,9 @@ import type { ComposerLanguage } from "../../../shared/src/types";
 import type { UnknownRecord } from "./workbenchData/coercion";
 import { asRecord, asString, asNumber, asStringArray, firstPresentRecordValue, toComposerLanguage } from "./workbenchData/coercion";
 import { createDefaultBootstrapData, recoveryScopeFromProvider, workspaceIdsChanged, emptyLiveCoachingAdaptation } from "./workbenchData/defaults";
-import { mapRecoveredStreamingState, lastTestForRecoveryScope, mapReviewQueueChrome, applyRecoveryScopeToWorkspace, applyLeftoverBoundPlanFiveViewOmit, applyLeftoverNotLiveTaskGuideFocus, leftoverLibraryFallbackIsNotLiveForBoundPlan, applyAuthoritativeWorkspaceProjection } from "./workbenchData/recovery";
+import * as wdRecovery from "./workbenchData/recovery";
 import { mapWorkspaceTrainingState, normalizeGoalSession, normalizeLatestTokenUsage } from "../../../shared/src/snapshotMapper";
-import { mapProfile, applyWorkspaceProfileHints, mapStageMaterials, mapPlan, mapPlanRuntimeStatus, mapNextStepHint, turnRequiresConfirmationFrom, mapTask, mapEvaluation, mapGlobalPlan, mapGlobalPlanProjectLink, mapCoachingState, mapLearnerState, mapAffectState, mapTeachingDecision, mapToneDecision, mapImplementationGuide, mapProjectIdeas, mapProjectAdaptationGuide, mapPrincipleNote, mapCoachTurn, mapProjectSources, mapCoachOrientation, mapCoachFocus, resolveCurrentTaskPayload } from "./workbenchData/planAndCoachingMappers";
+import * as planMappers from "./workbenchData/planAndCoachingMappers";
 import { mapMemory, mapActiveThread, mapResources, mapResource, mergeDefinedResourceFields, mapConversation, mapSuggestedActions, ensureLiveTurnBodies, createConversationMessage } from "./workbenchData/memoryAndResourceMappers";
 
 /**
@@ -97,8 +97,8 @@ export function mergeSessionMessage(
       : mappedMemory;
   const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, currentWorkspaceId);
   const mappedProfile = snapshot
-    ? applyWorkspaceProfileHints(
-        mapProfile(snapshot.profile, current.profile, workspaceChanged),
+    ? planMappers.applyWorkspaceProfileHints(
+        planMappers.mapProfile(snapshot.profile, current.profile, workspaceChanged),
         memoryWithPressureStamp.workspace,
         memoryWithPressureStamp,
         workspaceChanged,
@@ -163,9 +163,9 @@ export function mergeSessionMessage(
     ...(memoryWithPressureStamp.userRelationshipMaturity
       ? { userRelationshipMaturity: memoryWithPressureStamp.userRelationshipMaturity }
       : {}),
-    stageMaterials: mapStageMaterials(snapshot, current, incomingWorkspaceId, currentWorkspaceId),
+    stageMaterials: planMappers.mapStageMaterials(snapshot, current, incomingWorkspaceId, currentWorkspaceId),
     plan: snapshot
-      ? mapPlan(snapshot.plan, current.plan, incomingWorkspaceId, currentWorkspaceId, language)
+      ? planMappers.mapPlan(snapshot.plan, current.plan, incomingWorkspaceId, currentWorkspaceId, language)
       : current.plan,
     goal: snapshot
       ? Object.prototype.hasOwnProperty.call(snapshot, 'goal')
@@ -175,21 +175,21 @@ export function mergeSessionMessage(
           : current.goal
       : current.goal,
     globalPlan: snapshot
-      ? mapGlobalPlan(
+      ? planMappers.mapGlobalPlan(
           firstPresentRecordValue(snapshot, ['global_plan', 'globalPlan']),
           current.globalPlan,
           language,
         )
       : current.globalPlan,
     projectPlanLink: snapshot
-      ? mapGlobalPlanProjectLink(
+      ? planMappers.mapGlobalPlanProjectLink(
           firstPresentRecordValue(snapshot, ['project_plan_link', 'projectPlanLink']),
           current.projectPlanLink,
         )
       : current.projectPlanLink,
     task: snapshot
-      ? mapTask(
-          resolveCurrentTaskPayload(snapshot, asRecord(snapshot.memory)),
+      ? planMappers.mapTask(
+          planMappers.resolveCurrentTaskPayload(snapshot, asRecord(snapshot.memory)),
           current.task,
           incomingWorkspaceId,
           currentWorkspaceId,
@@ -199,7 +199,7 @@ export function mergeSessionMessage(
     resources: snapshot
       ? mapResources(
           asRecord(snapshot.memory)?.resources ?? snapshot.resources,
-          leftoverLibraryFallbackIsNotLiveForBoundPlan(
+          wdRecovery.leftoverLibraryFallbackIsNotLiveForBoundPlan(
             current.resources,
             asRecord(asRecord(snapshot.memory)?.workspace),
           )
@@ -211,41 +211,41 @@ export function mergeSessionMessage(
         )
       : current.resources,
     evaluation: snapshot
-      ? mapEvaluation(snapshot.evaluation, current.evaluation, incomingWorkspaceId, currentWorkspaceId, language)
+      ? planMappers.mapEvaluation(snapshot.evaluation, current.evaluation, incomingWorkspaceId, currentWorkspaceId, language)
       : current.evaluation,
     coachingState: snapshot
-      ? mapCoachingState(
+      ? planMappers.mapCoachingState(
           snapshot.coaching_state,
           current.coachingState,
           incomingWorkspaceId,
           currentWorkspaceId,
         )
       : current.coachingState,
-    learnerState: mapLearnerState(
+    learnerState: planMappers.mapLearnerState(
       record?.learner_state ?? snapshot?.learner_state,
       current.learnerState,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    affectState: mapAffectState(
+    affectState: planMappers.mapAffectState(
       record?.affect_state ?? snapshot?.affect_state,
       current.affectState,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    teachingDecision: mapTeachingDecision(
+    teachingDecision: planMappers.mapTeachingDecision(
       record?.teaching_decision ?? snapshot?.teaching_decision,
       current.teachingDecision,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    toneDecision: mapToneDecision(
+    toneDecision: planMappers.mapToneDecision(
       record?.tone_decision ?? snapshot?.tone_decision,
       current.toneDecision,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    implementationGuide: mapImplementationGuide(
+    implementationGuide: planMappers.mapImplementationGuide(
       record?.implementation_guide ??
         snapshot?.implementation_guide ??
         asRecord(record?.pedagogy)?.implementation_guide,
@@ -253,7 +253,7 @@ export function mergeSessionMessage(
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    projectIdeas: mapProjectIdeas(
+    projectIdeas: planMappers.mapProjectIdeas(
       record?.project_ideas ??
         snapshot?.project_ideas ??
         asRecord(record?.pedagogy)?.project_ideas,
@@ -262,7 +262,7 @@ export function mergeSessionMessage(
       currentWorkspaceId,
       language,
     ),
-    projectAdaptationGuide: mapProjectAdaptationGuide(
+    projectAdaptationGuide: planMappers.mapProjectAdaptationGuide(
       record?.project_adaptation_guide ??
         record?.adaptation_guide ??
         snapshot?.project_adaptation_guide ??
@@ -273,7 +273,7 @@ export function mergeSessionMessage(
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    projectSources: mapProjectSources(
+    projectSources: planMappers.mapProjectSources(
       record?.project_sources ??
         snapshot?.project_sources ??
         asRecord(record?.pedagogy)?.project_sources,
@@ -281,7 +281,7 @@ export function mergeSessionMessage(
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    principleNotes: mapPrincipleNote(
+    principleNotes: planMappers.mapPrincipleNote(
       record?.principle_notes ??
         record?.principle_note ??
         snapshot?.principle_notes ??
@@ -292,42 +292,42 @@ export function mergeSessionMessage(
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    coachTurn: mapCoachTurn(
+    coachTurn: planMappers.mapCoachTurn(
       record?.coach_turn,
       reply,
       current.coachTurn,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    coachFocus: mapCoachFocus(
+    coachFocus: planMappers.mapCoachFocus(
       record?.coach_focus ?? snapshot?.coach_focus,
       reply,
       current.coachFocus,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    coachOrientation: mapCoachOrientation(
+    coachOrientation: planMappers.mapCoachOrientation(
       record?.coach_orientation ??
         snapshot?.coach_orientation ??
         snapshot?.coachOrientation ??
         asRecord(snapshot?.memory)?.workspace,
       workspaceIdsChanged(incomingWorkspaceId, currentWorkspaceId) ? undefined : current.coachOrientation,
     ),
-    planRuntimeStatus: mapPlanRuntimeStatus(
+    planRuntimeStatus: planMappers.mapPlanRuntimeStatus(
       record?.plan_runtime_status ?? snapshotPlanRuntimeStatus,
       snapshot,
       current.planRuntimeStatus,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    nextStepHint: mapNextStepHint(
+    nextStepHint: planMappers.mapNextStepHint(
       nextStepHintValue,
       current.nextStepHint,
       incomingWorkspaceId,
       currentWorkspaceId,
-      turnRequiresConfirmationFrom(record, snapshot),
+      planMappers.turnRequiresConfirmationFrom(record, snapshot),
     ),
-    ...mapReviewQueueChrome(
+    ...wdRecovery.mapReviewQueueChrome(
       snapshot?.review_queue_summary ?? snapshot?.reviewQueueSummary,
       snapshot?.next_review_due ?? snapshot?.nextReviewDue,
       workspaceIdsChanged(incomingWorkspaceId, currentWorkspaceId) ? undefined : current.reviewQueueSummary,
@@ -347,7 +347,7 @@ export function mergeSessionMessage(
     (!workspaceIdsChanged(incomingWorkspaceId, currentWorkspaceId) && current.sessionHistoryRestored === true);
   patch.sessionHistoryRestored = preserveHistory;
   patch.liveResourceFocus = current.liveResourceFocus === true;
-  const projectedPatch = applyAuthoritativeWorkspaceProjection(
+  const projectedPatch = wdRecovery.applyAuthoritativeWorkspaceProjection(
     current,
     patch,
     record?.workspace_projection ??
@@ -357,8 +357,8 @@ export function mergeSessionMessage(
     incomingWorkspaceId,
     currentWorkspaceId,
   );
-  return { sessionId, patch: applyLeftoverBoundPlanFiveViewOmit(current,
-    applyLeftoverNotLiveTaskGuideFocus(projectedPatch, preserveHistory)) };
+  return { sessionId, patch: wdRecovery.applyLeftoverBoundPlanFiveViewOmit(current,
+    wdRecovery.applyLeftoverNotLiveTaskGuideFocus(projectedPatch, preserveHistory)) };
 }
 
 export function mergePlanResult(
@@ -384,21 +384,21 @@ export function mergePlanResult(
   ]);
   const language = learnerResponseLanguage(current);
   return {
-    plan: mapPlan(planPayload, current.plan, undefined, undefined, language),
-    globalPlan: mapGlobalPlan(
+    plan: planMappers.mapPlan(planPayload, current.plan, undefined, undefined, language),
+    globalPlan: planMappers.mapGlobalPlan(
       globalPlanValue === undefined
         ? firstPresentRecordValue(snapshot, ['global_plan', 'globalPlan'])
         : globalPlanValue,
       current.globalPlan,
       language,
     ),
-    projectPlanLink: mapGlobalPlanProjectLink(
+    projectPlanLink: planMappers.mapGlobalPlanProjectLink(
       projectPlanLinkValue === undefined
         ? firstPresentRecordValue(snapshot, ['project_plan_link', 'projectPlanLink'])
         : projectPlanLinkValue,
       current.projectPlanLink,
     ),
-    planRuntimeStatus: mapPlanRuntimeStatus(
+    planRuntimeStatus: planMappers.mapPlanRuntimeStatus(
       // Slim stream frames carry the runtime status only inside the refetched
       // snapshot; reading the top-level record alone kept the previous
       // first-look runtime and made a freshly committed plan look leftover.
@@ -410,23 +410,23 @@ export function mergePlanResult(
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    coachOrientation: mapCoachOrientation(
+    coachOrientation: planMappers.mapCoachOrientation(
       record?.coach_orientation ?? snapshot?.coach_orientation ?? snapshot?.coachOrientation,
       current.coachOrientation,
     ),
-    coachTurn: mapCoachTurn(
+    coachTurn: planMappers.mapCoachTurn(
       record?.coach_turn,
       undefined,
       current.coachTurn,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    nextStepHint: mapNextStepHint(
+    nextStepHint: planMappers.mapNextStepHint(
       record?.next_step_hint ?? asRecord(record?.plan_runtime_status)?.next_step_hint,
       current.nextStepHint,
       incomingWorkspaceId,
       currentWorkspaceId,
-      turnRequiresConfirmationFrom(record, snapshot),
+      planMappers.turnRequiresConfirmationFrom(record, snapshot),
     ),
     suggestedActions: mapSuggestedActions(
       firstPresentRecordValue(record, ['suggested_actions', 'suggestedActions']) ??
@@ -535,7 +535,7 @@ export function mergePlanResultSnapshot(
       suggested_actions: record.suggested_actions ?? record.suggestedActions,
       memory: record.memory,
     });
-    return applyLeftoverBoundPlanFiveViewOmit(current, {
+    return wdRecovery.applyLeftoverBoundPlanFiveViewOmit(current, {
       ...summaryPatch,
       ...next,
       plan: livePlan,
@@ -546,9 +546,9 @@ export function mergePlanResultSnapshot(
     return next;
   }
   const liveStep = next.planRuntimeStatus?.currentStep ?? livePlan.currentStep;
-  return applyLeftoverBoundPlanFiveViewOmit(
+  return wdRecovery.applyLeftoverBoundPlanFiveViewOmit(
     current,
-    applyLeftoverNotLiveTaskGuideFocus({
+    wdRecovery.applyLeftoverNotLiveTaskGuideFocus({
       ...current,
       ...next,
       plan: livePlan,
@@ -610,7 +610,7 @@ export function mergeEvaluationResultSnapshot(
   const currentWorkspaceId =
     current.workspaceTrainingState?.workspaceId ?? current.memory.workspace?.workspaceId;
   return {
-    evaluation: mapEvaluation(
+    evaluation: planMappers.mapEvaluation(
       scopedPayload,
       current.evaluation,
       incomingId,
@@ -642,7 +642,7 @@ export function mergeMemorySummary(
     snapshot,
     language,
   );
-  const scopedWorkspaceFacts = applyRecoveryScopeToWorkspace(
+  const scopedWorkspaceFacts = wdRecovery.applyRecoveryScopeToWorkspace(
     mappedMemory.workspace,
     recoveryScopeFromProvider(incomingWorkspaceId, current.providerConfig),
   );
@@ -654,8 +654,8 @@ export function mergeMemorySummary(
       asRecord(payload)?.planRuntimeStatus,
   );
   const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, currentWorkspaceId);
-  const mappedProfile = applyWorkspaceProfileHints(
-    mapProfile(snapshot?.profile, current.profile, workspaceChanged),
+  const mappedProfile = planMappers.applyWorkspaceProfileHints(
+    planMappers.mapProfile(snapshot?.profile, current.profile, workspaceChanged),
     mappedMemory.workspace,
     mappedMemory,
     workspaceChanged,
@@ -670,8 +670,8 @@ export function mergeMemorySummary(
       current.plan.currentStep?.trim() ||
       (current.plan.stages?.length ?? 0) > 0,
   );
-  const mappedPlan = mapPlan(snapshot?.plan, current.plan, incomingWorkspaceId, currentWorkspaceId, language);
-  let mappedPlanRuntimeStatus = mapPlanRuntimeStatus(
+  const mappedPlan = planMappers.mapPlan(snapshot?.plan, current.plan, incomingWorkspaceId, currentWorkspaceId, language);
+  let mappedPlanRuntimeStatus = planMappers.mapPlanRuntimeStatus(
     planRuntimeStatus,
     snapshot,
     current.planRuntimeStatus,
@@ -726,24 +726,24 @@ export function mergeMemorySummary(
       ? { userRelationshipMaturity: mappedMemory.userRelationshipMaturity }
       : {}),
     plan: mappedPlan,
-    stageMaterials: mapStageMaterials(snapshot, current, incomingWorkspaceId, currentWorkspaceId),
-    globalPlan: mapGlobalPlan(
+    stageMaterials: planMappers.mapStageMaterials(snapshot, current, incomingWorkspaceId, currentWorkspaceId),
+    globalPlan: planMappers.mapGlobalPlan(
       firstPresentRecordValue(snapshot, ['global_plan', 'globalPlan']),
       current.globalPlan,
       language,
     ),
-    projectPlanLink: mapGlobalPlanProjectLink(
+    projectPlanLink: planMappers.mapGlobalPlanProjectLink(
       firstPresentRecordValue(snapshot, ['project_plan_link', 'projectPlanLink']),
       current.projectPlanLink,
     ),
-    task: mapTask(
-      resolveCurrentTaskPayload(snapshot, memoryRecord),
+    task: planMappers.mapTask(
+      planMappers.resolveCurrentTaskPayload(snapshot, memoryRecord),
       current.task,
       incomingWorkspaceId,
       currentWorkspaceId,
       language,
     ),
-    evaluation: mapEvaluation(
+    evaluation: planMappers.mapEvaluation(
       snapshot?.evaluation,
       current.evaluation,
       incomingWorkspaceId,
@@ -768,50 +768,50 @@ export function mergeMemorySummary(
         asStringArray(memoryRecord?.memory_evidence) ?? mappedMemory.memoryEvidence,
     },
     workspaceTrainingState: mapWorkspaceTrainingState(memoryRecord, current.workspaceTrainingState),
-    coachingState: mapCoachingState(
+    coachingState: planMappers.mapCoachingState(
       snapshot?.coaching_state,
       current.coachingState,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    learnerState: mapLearnerState(
+    learnerState: planMappers.mapLearnerState(
       snapshot?.learner_state ?? asRecord(payload)?.learner_state,
       current.learnerState,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    affectState: mapAffectState(
+    affectState: planMappers.mapAffectState(
       snapshot?.affect_state ?? asRecord(payload)?.affect_state,
       current.affectState,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    teachingDecision: mapTeachingDecision(
+    teachingDecision: planMappers.mapTeachingDecision(
       snapshot?.teaching_decision ?? asRecord(payload)?.teaching_decision,
       current.teachingDecision,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    toneDecision: mapToneDecision(
+    toneDecision: planMappers.mapToneDecision(
       snapshot?.tone_decision ?? asRecord(payload)?.tone_decision,
       current.toneDecision,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    implementationGuide: mapImplementationGuide(
+    implementationGuide: planMappers.mapImplementationGuide(
       snapshot?.implementation_guide ?? asRecord(payload)?.implementation_guide,
       current.implementationGuide,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    projectIdeas: mapProjectIdeas(
+    projectIdeas: planMappers.mapProjectIdeas(
       snapshot?.project_ideas ?? asRecord(payload)?.project_ideas,
       current.projectIdeas,
       incomingWorkspaceId,
       currentWorkspaceId,
       language,
     ),
-    projectAdaptationGuide: mapProjectAdaptationGuide(
+    projectAdaptationGuide: planMappers.mapProjectAdaptationGuide(
       snapshot?.project_adaptation_guide ??
         snapshot?.adaptation_guide ??
         asRecord(payload)?.project_adaptation_guide ??
@@ -820,13 +820,13 @@ export function mergeMemorySummary(
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    projectSources: mapProjectSources(
+    projectSources: planMappers.mapProjectSources(
       snapshot?.project_sources ?? asRecord(payload)?.project_sources,
       current.projectSources,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    principleNotes: mapPrincipleNote(
+    principleNotes: planMappers.mapPrincipleNote(
       snapshot?.principle_notes ??
         snapshot?.principle_note ??
         asRecord(payload)?.principle_notes ??
@@ -835,33 +835,33 @@ export function mergeMemorySummary(
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    coachTurn: mapCoachTurn(
+    coachTurn: planMappers.mapCoachTurn(
       asRecord(payload)?.coach_turn,
       undefined,
       current.coachTurn,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    coachFocus: mapCoachFocus(
+    coachFocus: planMappers.mapCoachFocus(
       snapshot?.coach_focus ?? asRecord(payload)?.coach_focus,
       undefined,
       current.coachFocus,
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
-    coachOrientation: mapCoachOrientation(
+    coachOrientation: planMappers.mapCoachOrientation(
       snapshot?.coach_orientation ?? snapshot?.coachOrientation ?? asRecord(snapshot?.memory)?.workspace,
       workspaceIdsChanged(incomingWorkspaceId, currentWorkspaceId) ? undefined : current.coachOrientation,
     ),
     planRuntimeStatus: mappedPlanRuntimeStatus,
-    nextStepHint: mapNextStepHint(
+    nextStepHint: planMappers.mapNextStepHint(
       asRecord(payload)?.next_step_hint ?? planRuntimeStatus?.next_step_hint,
       current.nextStepHint,
       incomingWorkspaceId,
       currentWorkspaceId,
-      turnRequiresConfirmationFrom(asRecord(payload), snapshot),
+      planMappers.turnRequiresConfirmationFrom(asRecord(payload), snapshot),
     ),
-    ...mapReviewQueueChrome(
+    ...wdRecovery.mapReviewQueueChrome(
       snapshot?.review_queue_summary ?? snapshot?.reviewQueueSummary,
       snapshot?.next_review_due ?? snapshot?.nextReviewDue,
       workspaceIdsChanged(incomingWorkspaceId, currentWorkspaceId) ? undefined : current.reviewQueueSummary,
@@ -871,7 +871,7 @@ export function mergeMemorySummary(
     ),
     resources: mapResources(
       snapshot?.memory ? asRecord(snapshot.memory)?.resources : snapshot?.resources,
-      leftoverLibraryFallbackIsNotLiveForBoundPlan(current.resources, asRecord(memoryRecord?.workspace))
+      wdRecovery.leftoverLibraryFallbackIsNotLiveForBoundPlan(current.resources, asRecord(memoryRecord?.workspace))
         ? []
         : current.resources,
       incomingWorkspaceId,
@@ -885,14 +885,14 @@ export function mergeMemorySummary(
     ),
     providerConfig: {
       ...current.providerConfig,
-      lastTestResult: lastTestForRecoveryScope(
+      lastTestResult: wdRecovery.lastTestForRecoveryScope(
         current.providerConfig.lastTestResult,
         mappedMemory.workspace,
         recoveryScopeFromProvider(incomingWorkspaceId, current.providerConfig),
         currentWorkspaceId,
       ),
     },
-    streamingState: mapRecoveredStreamingState(
+    streamingState: wdRecovery.mapRecoveredStreamingState(
       mappedMemory.workspace,
       current.streamingState,
       recoveryScopeFromProvider(incomingWorkspaceId, current.providerConfig),
@@ -906,15 +906,15 @@ export function mergeMemorySummary(
   // A live library focus survives snapshot refreshes; it is content the
   // learner opened, not plan chrome.
   mapped.liveResourceFocus = current.liveResourceFocus === true;
-  const projectedMapped = applyAuthoritativeWorkspaceProjection(
+  const projectedMapped = wdRecovery.applyAuthoritativeWorkspaceProjection(
     current,
     mapped,
     snapshot?.workspace_projection ?? snapshot?.workspaceProjection,
     incomingWorkspaceId,
     currentWorkspaceId,
   );
-  return applyLeftoverBoundPlanFiveViewOmit(current,
-    applyLeftoverNotLiveTaskGuideFocus(projectedMapped, preserveHistory));
+  return wdRecovery.applyLeftoverBoundPlanFiveViewOmit(current,
+    wdRecovery.applyLeftoverNotLiveTaskGuideFocus(projectedMapped, preserveHistory));
 }
 
 const EMPTY_WORKSPACE_TRANSFER_ID = '__trainer_empty_workspace__';

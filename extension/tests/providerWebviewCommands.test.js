@@ -1159,7 +1159,7 @@ test('saveProviderFromWebviewCommand tests the saved model when live discovery i
 
 test('refreshProviderProfilesCommand configured snapshot declares currentView before use', () => {
   const source = require('node:fs').readFileSync(
-    path.resolve(__dirname, '..', 'src', 'commands', 'providerWebviewCommands.ts'),
+    path.resolve(__dirname, '..', 'src', 'commands', 'providerWebview', 'profilesAndWorkspaceConfig.ts'),
     'utf8',
   );
   const fnStart = source.indexOf('export async function refreshProviderProfilesCommand');

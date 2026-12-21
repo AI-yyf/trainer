@@ -14,7 +14,7 @@ import { looksLikeWindowsAbsolutePath, normalizeFsPath } from "../../core/worksp
 import type { ComposerLanguage } from "../../../../shared/src/types";
 import { hostCommandCopy } from "../hostCommandCopy";
 import { sidecarStatusMessage } from "../../core/sidecarStatusCopy";
-import { type ResourceDeletionRequest, type ResourceDeletionFailure, type ResourceDeletionBatchResult, type ResourceRestorationFailure, type ResourceRestorationBatchResult, resourceDeletionQueues, resourceSearchRequestOwners, RESOURCE_SEARCH_REQUEST_ID_PATTERN, resourceMutationAdmissionBlock, resourceResponseLanguage, preservedTrashListMessage, libraryFailure, formatResourceCount, normalizeResourceDetailRecord, normalizeSandboxState, normalizeDeletedResources, normalizeStringRecord, asRecord, asString, asNumber, asBoolean } from "./shared";
+import * as resShared from "./shared";
 
 export async function openResourceCommand(
   context: CommandContext,
@@ -22,7 +22,7 @@ export async function openResourceCommand(
 ): Promise<CommandExecutionResult> {
   const payloadRecord = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : undefined;
   const resourceId = payloadRecord?.resourceId;
-  const researchCitation = asRecord(payloadRecord?.researchCitation);
+  const researchCitation = resShared.asRecord(payloadRecord?.researchCitation);
   const openSource = payloadRecord?.openSource === true;
   const openMarkdown = payloadRecord?.openMarkdown === true;
   const requestedLine =
@@ -33,7 +33,7 @@ export async function openResourceCommand(
     typeof payloadRecord?.page === 'number' && Number.isFinite(payloadRecord.page) && payloadRecord.page >= 1
       ? Math.max(1, Math.floor(payloadRecord.page))
       : undefined;
-  const language = resourceResponseLanguage(context);
+  const language = resShared.resourceResponseLanguage(context);
 
   if (typeof resourceId !== 'string') {
     return { ok: false, message: hostCommandCopy(language, 'noSingleResourceSelected') };
@@ -64,7 +64,7 @@ export async function openResourceCommand(
   const target = resolveResourceOpenTarget(resource, { openMarkdown: preferMarkdown });
   if (target.kind === 'unavailable') {
     if (researchCitation) return unavailablePin();
-    return libraryFailure(
+    return resShared.libraryFailure(
       target.reason === 'missing_source' ? 'openMissingSource' : 'openCaptureRequired',
       language,
     );
@@ -84,7 +84,7 @@ export async function openResourceCommand(
   }
   if (!targetUri) {
     if (researchCitation) return unavailablePin();
-    return libraryFailure('openMissingFile', language);
+    return resShared.libraryFailure('openMissingFile', language);
   }
 
   let line = requestedLine;
@@ -404,12 +404,12 @@ export function deleteResourceCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const previousDeletion = resourceDeletionQueues.get(context) ?? Promise.resolve();
+  const previousDeletion = resShared.resourceDeletionQueues.get(context) ?? Promise.resolve();
   const operation = previousDeletion
     .catch(() => undefined)
     .then(() => executeDeleteResourceCommand(context, payload));
 
-  resourceDeletionQueues.set(
+  resShared.resourceDeletionQueues.set(
     context,
     operation.then(
       () => undefined,
@@ -423,11 +423,11 @@ async function executeDeleteResourceCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const admissionBlock = resourceMutationAdmissionBlock(context);
+  const admissionBlock = resShared.resourceMutationAdmissionBlock(context);
   if (admissionBlock) {
     return admissionBlock;
   }
-  const lang = resourceResponseLanguage(context);
+  const lang = resShared.resourceResponseLanguage(context);
 
   if (!(await context.trustGuard.ensureTrusted('delete training resources'))) {
     return { ok: false, message: hostCommandCopy(lang, 'trustRequiredDeleteResources') };
@@ -446,7 +446,7 @@ async function executeDeleteResourceCommand(
   const deletionSnapshot = context.getHostState().bootstrap;
   const resourcesById = new Map(deletionSnapshot.resources.map((resource) => [resource.id, resource]));
   const deletedResourceIds: string[] = [];
-  const failedDeletions: ResourceDeletionFailure[] = [];
+  const failedDeletions: resShared.ResourceDeletionFailure[] = [];
   const deletionResponses: unknown[] = [];
 
   // Keep trash/checkpoint operations ordered so the server can preserve its workspace ledger.
@@ -551,7 +551,7 @@ async function executeDeleteResourceCommand(
       deletionResponses,
       batchResult,
       trashSnapshotConfirmed,
-      resourceResponseLanguage(context),
+      resShared.resourceResponseLanguage(context),
     ),
     data:
       !deletionRequest.isBatch && fullySucceeded && summaryRefreshed
@@ -564,12 +564,12 @@ export function restoreResourceCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const previousMutation = resourceDeletionQueues.get(context) ?? Promise.resolve();
+  const previousMutation = resShared.resourceDeletionQueues.get(context) ?? Promise.resolve();
   const operation = previousMutation
     .catch(() => undefined)
     .then(() => executeRestoreResourceCommand(context, payload));
 
-  resourceDeletionQueues.set(
+  resShared.resourceDeletionQueues.set(
     context,
     operation.then(
       () => undefined,
@@ -582,12 +582,12 @@ export function restoreResourceCommand(
 export function refreshResourceTrashCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
-  const previousMutation = resourceDeletionQueues.get(context) ?? Promise.resolve();
+  const previousMutation = resShared.resourceDeletionQueues.get(context) ?? Promise.resolve();
   const operation = previousMutation
     .catch(() => undefined)
     .then(() => executeRefreshResourceTrashCommand(context));
 
-  resourceDeletionQueues.set(
+  resShared.resourceDeletionQueues.set(
     context,
     operation.then(
       () => undefined,
@@ -600,12 +600,12 @@ export function refreshResourceTrashCommand(
 async function executeRefreshResourceTrashCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
-  const lang = resourceResponseLanguage(context);
-  const admissionBlock = resourceMutationAdmissionBlock(context);
+  const lang = resShared.resourceResponseLanguage(context);
+  const admissionBlock = resShared.resourceMutationAdmissionBlock(context);
   if (admissionBlock) {
     return {
       ...admissionBlock,
-      message: `${admissionBlock.message ?? hostCommandCopy(lang, 'trashRefreshBlockDefault')} ${preservedTrashListMessage(context)}`,
+      message: `${admissionBlock.message ?? hostCommandCopy(lang, 'trashRefreshBlockDefault')} ${resShared.preservedTrashListMessage(context)}`,
     };
   }
 
@@ -644,11 +644,11 @@ async function executeRestoreResourceCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const admissionBlock = resourceMutationAdmissionBlock(context);
+  const admissionBlock = resShared.resourceMutationAdmissionBlock(context);
   if (admissionBlock) {
     return admissionBlock;
   }
-  const lang = resourceResponseLanguage(context);
+  const lang = resShared.resourceResponseLanguage(context);
 
   if (!(await context.trustGuard.ensureTrusted('restore training resources'))) {
     return { ok: false, message: hostCommandCopy(lang, 'trustRequiredRestoreResources') };
@@ -665,7 +665,7 @@ async function executeRestoreResourceCommand(
   }
 
   const restoredResourceIds: string[] = [];
-  const failedRestorations: ResourceRestorationFailure[] = [];
+  const failedRestorations: resShared.ResourceRestorationFailure[] = [];
   const restorationResponses: unknown[] = [];
 
   for (const resourceId of restorationRequest.resourceIds) {
@@ -717,14 +717,14 @@ async function executeRestoreResourceCommand(
     }
 
     const restoredRecords = restorationResponses
-      .map((response) => asRecord(response)?.resource)
+      .map((response) => resShared.asRecord(response)?.resource)
       .filter((resource): resource is Record<string, unknown> => resource !== undefined);
     const resourcePatch = mergeResourceRecords(
       { ...latestSnapshot, ...summaryPatch } as BootstrapData,
       restoredRecords,
     );
     const latestSandboxState = restorationResponses
-      .map((response) => asRecord(response)?.sandbox_state ?? asRecord(response)?.sandboxState)
+      .map((response) => resShared.asRecord(response)?.sandbox_state ?? resShared.asRecord(response)?.sandboxState)
       .find((value) => value !== undefined);
 
     try {
@@ -736,7 +736,7 @@ async function executeRestoreResourceCommand(
         memory: {
           ...(summaryPatch.memory ?? latestSnapshot.memory),
           sandboxState: latestSandboxState
-            ? normalizeSandboxState(latestSandboxState)
+            ? resShared.normalizeSandboxState(latestSandboxState)
             : latestSnapshot.memory.sandboxState,
           selectedResourceDetail: undefined,
           sandboxPreview: undefined,
@@ -770,7 +770,7 @@ async function executeRestoreResourceCommand(
     message: buildResourceRestorationResultMessage(
       batchResult,
       trashSnapshotConfirmed,
-      resourceResponseLanguage(context),
+      resShared.resourceResponseLanguage(context),
     ),
     data: batchResult,
   };
@@ -780,12 +780,12 @@ export async function searchResourcesCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const lang = resourceResponseLanguage(context);
+  const lang = resShared.resourceResponseLanguage(context);
   const request = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
   const query = typeof request.query === 'string' ? request.query.trim() : '';
   const requestId = normalizeResourceSearchRequestId(request);
   const requestOwner = Symbol('resource-search');
-  resourceSearchRequestOwners.set(context, requestOwner);
+  resShared.resourceSearchRequestOwners.set(context, requestOwner);
   if (!query) {
     return { ok: false, message: hostCommandCopy(lang, 'searchQueryRequired') };
   }
@@ -823,7 +823,7 @@ export async function searchResourcesCommand(
   const response = await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/search', body);
   const normalized = normalizeResourceSearchResult(response, query, requestId);
 
-  if (resourceSearchRequestOwners.get(context) === requestOwner) {
+  if (resShared.resourceSearchRequestOwners.get(context) === requestOwner) {
     await context.patchWorkbenchData({
       resourceSearch: normalized,
     } as Partial<BootstrapData>);
@@ -861,7 +861,7 @@ function normalizeResourceSearchRequestId(request: Record<string, unknown>): str
   const candidates = [request.requestId, request.__trainerResourceOperationId];
   for (const candidate of candidates) {
     const requestId = typeof candidate === 'string' ? candidate.trim() : '';
-    if (RESOURCE_SEARCH_REQUEST_ID_PATTERN.test(requestId)) {
+    if (resShared.RESOURCE_SEARCH_REQUEST_ID_PATTERN.test(requestId)) {
       return requestId;
     }
   }
@@ -873,25 +873,25 @@ function normalizeResourceSearchResult(
   fallbackQuery: string,
   requestId?: string,
 ): BootstrapData['resourceSearch'] {
-  const record = asRecord(value);
+  const record = resShared.asRecord(value);
   const rawHits = Array.isArray(record?.hits)
     ? record.hits
     : Array.isArray(record?.results)
       ? record.results
       : [];
   const hits = rawHits
-    .map((item) => normalizeResourceDetailRecord(item))
+    .map((item) => resShared.normalizeResourceDetailRecord(item))
     .filter((item): item is ResourceDetailRecordView => item !== undefined);
   return {
     ...(requestId ? { requestId } : {}),
     workspaceId:
-      asString(record?.workspace_id) ??
-      asString(record?.workspaceId) ??
+      resShared.asString(record?.workspace_id) ??
+      resShared.asString(record?.workspaceId) ??
       undefined,
-    query: asString(record?.query) ?? fallbackQuery,
-    total: asNumber(record?.total) ?? hits.length,
+    query: resShared.asString(record?.query) ?? fallbackQuery,
+    total: resShared.asNumber(record?.total) ?? hits.length,
     rankingStrategy: 'lexical_first',
-    filters: normalizeStringRecord(record?.filters),
+    filters: resShared.normalizeStringRecord(record?.filters),
     hits,
   };
 }
@@ -904,11 +904,11 @@ async function loadDeletedResources(
     port,
     withWorkspaceQuery('/v1/library/trash', context),
   );
-  return normalizeDeletedResources(response, getRuntimeWorkspaceId(context));
+  return resShared.normalizeDeletedResources(response, getRuntimeWorkspaceId(context));
 }
 
-function extractResourceDeletionRequest(payload: unknown): ResourceDeletionRequest {
-  const record = asRecord(payload);
+function extractResourceDeletionRequest(payload: unknown): resShared.ResourceDeletionRequest {
+  const record = resShared.asRecord(payload);
   const batchPayload = record?.resourceIds;
   const isBatch = Array.isArray(batchPayload);
   const batchResourceIds = isBatch ? uniqueResourceIds(batchPayload) : [];
@@ -934,24 +934,24 @@ function uniqueResourceIds(values: unknown[]): string[] {
 }
 
 function normalizeResourceId(value: unknown): string | undefined {
-  const resourceId = asString(value)?.trim();
+  const resourceId = resShared.asString(value)?.trim();
   return resourceId || undefined;
 }
 
 function wasResourceDeletionConfirmed(value: unknown): boolean {
-  return asBoolean(asRecord(value)?.removed) === true;
+  return resShared.asBoolean(resShared.asRecord(value)?.removed) === true;
 }
 
 function wasResourceRestorationConfirmed(value: unknown): boolean {
-  return asBoolean(asRecord(value)?.restored) === true;
+  return resShared.asBoolean(resShared.asRecord(value)?.restored) === true;
 }
 
 function buildResourceDeletionBatchResult(
   requestedResourceIds: string[],
   deletedResourceIds: string[],
-  failures: ResourceDeletionFailure[],
+  failures: resShared.ResourceDeletionFailure[],
   summaryRefreshed: boolean,
-): ResourceDeletionBatchResult {
+): resShared.ResourceDeletionBatchResult {
   return {
     requestedResourceIds,
     deletedResourceIds,
@@ -962,9 +962,9 @@ function buildResourceDeletionBatchResult(
 }
 
 function buildResourceDeletionResultMessage(
-  request: ResourceDeletionRequest,
+  request: resShared.ResourceDeletionRequest,
   responses: unknown[],
-  result: ResourceDeletionBatchResult,
+  result: resShared.ResourceDeletionBatchResult,
   trashSnapshotConfirmed: boolean,
   language?: ComposerLanguage,
 ): string {
@@ -984,7 +984,7 @@ function buildResourceDeletionResultMessage(
     parts.push(
       hostCommandCopy(lang, 'deleteDeletedCount', {
         count: result.deletedResourceIds.length,
-        resources: formatResourceCount(result.deletedResourceIds.length),
+        resources: resShared.formatResourceCount(result.deletedResourceIds.length),
       }),
     );
   } else {
@@ -994,7 +994,7 @@ function buildResourceDeletionResultMessage(
     parts.push(
       hostCommandCopy(lang, 'deleteFailedCount', {
         count: result.failures.length,
-        resources: formatResourceCount(result.failures.length),
+        resources: resShared.formatResourceCount(result.failures.length),
       }),
     );
   }
@@ -1010,9 +1010,9 @@ function buildResourceDeletionResultMessage(
 function buildResourceRestorationBatchResult(
   requestedResourceIds: string[],
   restoredResourceIds: string[],
-  failures: ResourceRestorationFailure[],
+  failures: resShared.ResourceRestorationFailure[],
   summaryRefreshed: boolean,
-): ResourceRestorationBatchResult {
+): resShared.ResourceRestorationBatchResult {
   return {
     requestedResourceIds,
     restoredResourceIds,
@@ -1023,7 +1023,7 @@ function buildResourceRestorationBatchResult(
 }
 
 function buildResourceRestorationResultMessage(
-  result: ResourceRestorationBatchResult,
+  result: resShared.ResourceRestorationBatchResult,
   trashSnapshotConfirmed: boolean,
   language?: ComposerLanguage,
 ): string {
@@ -1033,7 +1033,7 @@ function buildResourceRestorationResultMessage(
     parts.push(
       hostCommandCopy(lang, 'restoreRestoredCount', {
         count: result.restoredResourceIds.length,
-        resources: formatResourceCount(result.restoredResourceIds.length),
+        resources: resShared.formatResourceCount(result.restoredResourceIds.length),
       }),
     );
   } else {
@@ -1043,7 +1043,7 @@ function buildResourceRestorationResultMessage(
     parts.push(
       hostCommandCopy(lang, 'restoreFailedCount', {
         count: result.failures.length,
-        resources: formatResourceCount(result.failures.length),
+        resources: resShared.formatResourceCount(result.failures.length),
       }),
     );
   }
@@ -1057,10 +1057,10 @@ function buildResourceRestorationResultMessage(
 }
 
 function buildDeleteResourceMessage(value: unknown, lang: ComposerLanguage = 'en-US'): string {
-  const record = asRecord(value) ?? {};
-  const detail = asString(record.detail) ?? hostCommandCopy(lang, 'deleteDefaultDetail');
-  const checkpointId = asString(record.checkpoint_id) ?? asString(record.checkpointId);
-  const ledgerEntryId = asString(record.ledger_entry_id) ?? asString(record.ledgerEntryId);
+  const record = resShared.asRecord(value) ?? {};
+  const detail = resShared.asString(record.detail) ?? hostCommandCopy(lang, 'deleteDefaultDetail');
+  const checkpointId = resShared.asString(record.checkpoint_id) ?? resShared.asString(record.checkpointId);
+  const ledgerEntryId = resShared.asString(record.ledger_entry_id) ?? resShared.asString(record.ledgerEntryId);
   const patchSteps = Array.isArray(record.patch) ? record.patch.length : 0;
   const parts = [detail];
   if (checkpointId) {
@@ -1121,7 +1121,7 @@ export function findResourceDetailByPreviewPath(
   previewPath: string,
 ): ResourceDetailRecordView | undefined {
   return resources
-    .map((item) => normalizeResourceDetailRecord(item))
+    .map((item) => resShared.normalizeResourceDetailRecord(item))
     .find(
       (item) =>
         item !== undefined &&

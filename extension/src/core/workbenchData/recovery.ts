@@ -1,9 +1,9 @@
 import { createEmptyTrainerStreamingState } from "../../../../shared/src/protocol";
 import { resourceRecordIsAcknowledgedUpload } from "../../../../shared/src/resourcesOrientationGovernance";
 import { normalizeProviderProtocol } from "../../../../shared/src/providerProtocols";
-import { preferRecoveredCoachTaskChrome, preferRecoveredCoachTurnChrome, preferRecoveredTrainingFocusChrome, recoveredRuntimeIsNotLive, recoveredHandoffIsNotLive, independentTrainingSelectionIsLive, leftoverMintingSuggestedActionsAreNotLive, leftoverBoundPlanCompetingIdentityLabels, preferRecoveredTransferSkill, preferRecoveredTrainingHandoffChrome } from "../../../../shared/src/planOrientationGovernance";
+import * as planOrient from "../../../../shared/src/planOrientationGovernance";
 import { sanitizeErrorSurfaceText } from "../../../../shared/src/errorSurfaceSanitizer";
-import { normalizeProviderCapabilityRecovery, normalizeWorkspaceProjection, recoverStreamingCheckpointAfterRestart, selectPlanRuntimeForScope, selectProviderCapabilityForScope, selectStreamingCheckpointForScope, preferAuthoritativeProviderLastTest, isCurrentForWorkspace, trainingRecordMatchesWorkspace, type RecoveryScope } from "../../../../shared/src/workspaceRecoveryGovernance";
+import * as recoveryGov from "../../../../shared/src/workspaceRecoveryGovernance";
 import type { BootstrapData, ProviderCapabilityVerificationState, ResourceRecordView } from "../types";
 import { asRecord, asString, asText, type UnknownRecord } from "./coercion";
 import { workspaceIdsChanged, emptyLivePlan, emptyLiveTask } from "./defaults";
@@ -42,7 +42,7 @@ export function applyAuthoritativeWorkspaceProjection(
   currentWorkspaceId?: string,
 ): Partial<BootstrapData> {
   const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, currentWorkspaceId);
-  const normalized = normalizeWorkspaceProjection(rawProjection);
+  const normalized = recoveryGov.normalizeWorkspaceProjection(rawProjection);
   if (!normalized) {
     if (workspaceChanged) {
       return { ...patch, workspaceProjection: undefined };
@@ -127,11 +127,11 @@ function asCapabilityVerificationState(
 
 function mapRecoveredProviderLastTest(
   workspace: BootstrapData['memory']['workspace'],
-  scope?: RecoveryScope,
+  scope?: recoveryGov.RecoveryScope,
 ): BootstrapData['providerConfig']['lastTestResult'] {
   const record = scope
-    ? selectProviderCapabilityForScope(workspace?.latestProviderCapability, scope)
-    : normalizeProviderCapabilityRecovery(workspace?.latestProviderCapability);
+    ? recoveryGov.selectProviderCapabilityForScope(workspace?.latestProviderCapability, scope)
+    : recoveryGov.normalizeProviderCapabilityRecovery(workspace?.latestProviderCapability);
   if (!record) {
     return undefined;
   }
@@ -166,12 +166,12 @@ function mapRecoveredProviderLastTest(
 export function mapRecoveredStreamingState(
   workspace: BootstrapData['memory']['workspace'],
   fallback: BootstrapData['streamingState'],
-  scope?: RecoveryScope,
+  scope?: recoveryGov.RecoveryScope,
   previousWorkspaceId?: string,
 ): BootstrapData['streamingState'] {
-  const incomingCheckpoint = recoverStreamingCheckpointAfterRestart(workspace?.latestStreamingCheckpoint);
+  const incomingCheckpoint = recoveryGov.recoverStreamingCheckpointAfterRestart(workspace?.latestStreamingCheckpoint);
   const recovered = scope
-    ? selectStreamingCheckpointForScope(incomingCheckpoint, scope)
+    ? recoveryGov.selectStreamingCheckpointForScope(incomingCheckpoint, scope)
     : incomingCheckpoint;
   const leftoverInScope = leftoverStreamingIsCurrent(
     fallback,
@@ -197,7 +197,7 @@ export function mapRecoveredStreamingState(
 
 function leftoverStreamingIsCurrent(
   fallback: BootstrapData['streamingState'] | undefined,
-  scope: RecoveryScope | undefined,
+  scope: recoveryGov.RecoveryScope | undefined,
   previousWorkspaceId: string | undefined,
   incomingBelongsToAnotherProvider: boolean,
 ): boolean {
@@ -216,7 +216,7 @@ function leftoverStreamingIsCurrent(
 export function lastTestForRecoveryScope(
   leftover: BootstrapData['providerConfig']['lastTestResult'],
   workspace: BootstrapData['memory']['workspace'],
-  scope: RecoveryScope | undefined,
+  scope: recoveryGov.RecoveryScope | undefined,
   previousWorkspaceId?: string,
 ): BootstrapData['providerConfig']['lastTestResult'] {
   const recovered = mapRecoveredProviderLastTest(workspace, scope);
@@ -236,7 +236,7 @@ export function lastTestForRecoveryScope(
   } else if (leftover.profileId) {
     scopedLeftover = undefined;
   }
-  return preferAuthoritativeProviderLastTest(scopedLeftover, recovered);
+  return recoveryGov.preferAuthoritativeProviderLastTest(scopedLeftover, recovered);
 }
 
 function reviewQueueTextForScope(
@@ -249,10 +249,10 @@ function reviewQueueTextForScope(
     const stamp = asString(record.workspace_id) ?? asString(record.workspaceId);
     if (incomingWorkspaceId) {
       if (workspaceChanged) {
-        if (!isCurrentForWorkspace({ workspaceId: stamp || undefined }, incomingWorkspaceId)) {
+        if (!recoveryGov.isCurrentForWorkspace({ workspaceId: stamp || undefined }, incomingWorkspaceId)) {
           return undefined;
         }
-      } else if (!trainingRecordMatchesWorkspace(record, incomingWorkspaceId)) {
+      } else if (!recoveryGov.trainingRecordMatchesWorkspace(record, incomingWorkspaceId)) {
         return undefined;
       }
     }
@@ -291,7 +291,7 @@ export function mapReviewQueueChrome(
 
 export function applyRecoveryScopeToWorkspace(
   workspace: BootstrapData['memory']['workspace'],
-  scope: RecoveryScope | undefined,
+  scope: recoveryGov.RecoveryScope | undefined,
 ): BootstrapData['memory']['workspace'] {
   if (!workspace || !scope) {
     return workspace;
@@ -299,9 +299,9 @@ export function applyRecoveryScopeToWorkspace(
   return {
     ...workspace,
     workspaceId: scope.workspaceId,
-    latestPlanRuntime: selectPlanRuntimeForScope(workspace.latestPlanRuntime, scope),
-    latestProviderCapability: selectProviderCapabilityForScope(workspace.latestProviderCapability, scope),
-    latestStreamingCheckpoint: selectStreamingCheckpointForScope(workspace.latestStreamingCheckpoint, scope),
+    latestPlanRuntime: recoveryGov.selectPlanRuntimeForScope(workspace.latestPlanRuntime, scope),
+    latestProviderCapability: recoveryGov.selectProviderCapabilityForScope(workspace.latestProviderCapability, scope),
+    latestStreamingCheckpoint: recoveryGov.selectStreamingCheckpointForScope(workspace.latestStreamingCheckpoint, scope),
   };
 }
 
@@ -326,7 +326,7 @@ export function applyLeftoverBoundPlanFiveViewOmit<
   const liveId = patch.plan?.id ?? '';
   const liveStep = patch.planRuntimeStatus?.currentStep ?? patch.plan?.currentStep ?? '';
   const liveTitle = patch.plan?.title ?? '';
-  const labels = leftoverBoundPlanCompetingIdentityLabels({
+  const labels = planOrient.leftoverBoundPlanCompetingIdentityLabels({
     livePlanId: liveId,
     liveCurrentStep: liveStep,
     livePlanTitle: liveTitle,
@@ -469,7 +469,7 @@ export function applyLeftoverNotLiveTaskGuideFocus<
     // An explicit resource focus is live user work, not recovered plan chrome.
     return patch;
   }
-  const chrome = preferRecoveredCoachTaskChrome({
+  const chrome = planOrient.preferRecoveredCoachTaskChrome({
     recovered: true,
     runtimeCurrentStep: patch.planRuntimeStatus.currentStep,
     ideaSummary: patch.implementationGuide?.ideaSummary,
@@ -483,7 +483,7 @@ export function applyLeftoverNotLiveTaskGuideFocus<
     nextStep: patch.coachFocus?.nextStep,
     activeStage: patch.coachFocus?.activeStage,
   });
-  const turnChrome = preferRecoveredCoachTurnChrome({
+  const turnChrome = planOrient.preferRecoveredCoachTurnChrome({
     recovered: true,
     runtimeCurrentStep: patch.planRuntimeStatus.currentStep,
     coachTurnNextStep: patch.coachTurn?.nextStep,
@@ -516,15 +516,15 @@ export function applyLeftoverNotLiveTaskGuideFocus<
     planId: patch.plan?.id,
     planCurrentStep: patch.plan?.currentStep,
   };
-  const independentTrainingSelectionLive = independentTrainingSelectionIsLive({
+  const independentTrainingSelectionLive = planOrient.independentTrainingSelectionIsLive({
     workspaceId: patch.memory?.workspace?.workspaceId,
     selectedCardId: patch.workspaceTrainingState?.selectedCardId,
     selection: patch.memory?.workspace?.liveTrainingSelection,
   });
-  const runtimeNotLive = recoveredRuntimeIsNotLive(leftoverChromeIdentity);
+  const runtimeNotLive = planOrient.recoveredRuntimeIsNotLive(leftoverChromeIdentity);
   const leftoverTrainingHandoffNotLive =
-    recoveredHandoffIsNotLive(leftoverChromeIdentity) && !independentTrainingSelectionLive;
-  const trainingFocusChrome = preferRecoveredTrainingFocusChrome({
+    planOrient.recoveredHandoffIsNotLive(leftoverChromeIdentity) && !independentTrainingSelectionLive;
+  const trainingFocusChrome = planOrient.preferRecoveredTrainingFocusChrome({
     ...leftoverChromeIdentity,
     teachingDecisionFocusArea: patch.teachingDecision?.focusArea,
     learnerStateActiveFocus: patch.learnerState?.activeFocus,
@@ -532,7 +532,7 @@ export function applyLeftoverNotLiveTaskGuideFocus<
       patch.workspaceTrainingState?.latestLearningFocusArea ??
       patch.memory?.workspace?.latestLearningFocusArea,
   });
-  const trainingHandoffChrome = preferRecoveredTrainingHandoffChrome({
+  const trainingHandoffChrome = planOrient.preferRecoveredTrainingHandoffChrome({
     ...leftoverChromeIdentity,
     recovered: !independentTrainingSelectionLive,
     successSignal: patch.workspaceTrainingState?.latestTrainingHandoff?.successSignal,
@@ -561,11 +561,11 @@ export function applyLeftoverNotLiveTaskGuideFocus<
     nextHopSummary: patch.workspaceTrainingState?.latestTrainingNextHop?.summary,
     nextHopWhyNow: patch.workspaceTrainingState?.latestTrainingNextHop?.whyNow,
   });
-  const normalizeRecoveredTransfer = <TTransfer extends Parameters<typeof preferRecoveredTransferSkill>[0]['transfer']>(
+  const normalizeRecoveredTransfer = <TTransfer extends Parameters<typeof planOrient.preferRecoveredTransferSkill>[0]['transfer']>(
     transfer: TTransfer,
   ) =>
     runtimeNotLive
-      ? preferRecoveredTransferSkill({
+      ? planOrient.preferRecoveredTransferSkill({
           recovered: true,
           runtimeCurrentStep,
           transfer,
@@ -573,7 +573,7 @@ export function applyLeftoverNotLiveTaskGuideFocus<
         })
       : transfer;
   const clearRhythmProfile = !preserveSessionHistory;
-  const mintingActionsBlocked = leftoverMintingSuggestedActionsAreNotLive({
+  const mintingActionsBlocked = planOrient.leftoverMintingSuggestedActionsAreNotLive({
     ...leftoverChromeIdentity,
     taskTitle: patch.task?.title,
   });

@@ -1,10 +1,8 @@
 import type { CompanionInstallState } from "../../../../shared/src/companionInstallState";
-import { normalizeLearningSection, normalizeSidebarView, normalizeTeachingStyle, type ActiveWorkbenchView, type AffectState, type BootstrapData, type CapabilityFlags, type CoachAnswerMode, type CoachDefaults, type CoachFocusView, type CoachingAdaptationProfile, type CoachingState, type CoachMemoryScope, type CoachTurnSummary, type ComposerLanguage, type ConversationArtifactKind, type ConversationMessage, type DeletedResource, type EvaluationCheck, type EvaluationReport, type EvidenceItem, type EvidenceQueue, type FirstLookSummary, type GlobalPlan, type GlobalPlanProjectLink, type GlobalUserProfile, type GoalSession, type ImplementationGuide, type LearnerState, type LearningPlan, type LearningSection, type ManagedDataFolder, type MemorySnapshot, type PersonalMemoryItem, type PersonalMemoryKind, type PersonalMemoryProvenance, type PersonalMemorySearchHit, type PersonalMemoryStatus, type PlanRuntimeReviewPoint, type PlanRuntimeStatus, type PlanStage, type PrincipleNote, type ProjectAdaptationGuide, type ProjectIdea, type ProjectProfileOverride, type ProjectSourceSuggestion, type ProviderCapabilityEvidence, type ProviderConfig, type ProviderConfigView, type ProviderLastTestResult, type ProviderModelTokenLimit, type ProviderProtocol, type ProviderSummary, type RelationshipMaturityTier, type ResearchCitationPin, type ResourceCaptureReceipt, type ResourceDetailRecord, type ResourceRecord, type ResourceSearchMode, type ResourceSearchState, type ResourceTrainingHandoffResult, type ResourceVersionCheckResult, type ReviewCadence, type ReviewQueueItem, type ReviewReminderMode, type SandboxPreview, type SandboxState, type SidebarView, type StageMaterialItem, type SubPlan, type SuggestedAction, type TaskSpec, type TeachingDecision, type TeachingStyle, type ToneDecision, type TopicThreadState, type TrainerProjectsList, type TrainerWorkspaceAdmission, type TrainingCardCandidate, type TrainingCardType, type TrainingLearningFamily, type TrainingNextHop, type TrainingReliability, type TrainingSkillDimensionKey, type TrainingSkillDimensionState, type TrainingSkillProjection, type UserIdentityFileInfo, type UserIdentityFilesSnapshot, type UserProfile, type UserRelationshipMaturity, type WorkingSetMode, type WorkspaceAuthority, type WorkspaceMemoryToggles, type WorkspaceTrainingState, type WorkspaceUnderstandingSnapshot } from "../../../../shared/src/models";
 import type {
   TrainerOperationCode,
   TrainerResourceOperationKind,
 } from "../../../../shared/src/protocol";
-import type { ProviderProbeUsage } from "../../../../shared/src/providerTest";
 import type { ProviderEndpointSpeedTestResult } from "../../../../shared/src/providerStatus";
 import type {
   WebviewOperationIdentity,
@@ -14,288 +12,36 @@ import type {
   WebviewSyncEnvelope,
   WebviewSyncStatus,
 } from "../../../../shared/src/webviewSync";
+import type {
+  BootstrapData,
+  ResearchCitationPin,
+  ResourceCaptureReceipt,
+  ResourceTrainingHandoffResult,
+  ResourceVersionCheckResult,
+  TrainingNextHop,
+} from "./sharedModelTypes";
+import type {
+  BrowserComposerSource,
+  CoachSessionSummary,
+  CoachSettingsRequest,
+  LocalUsageInsights,
+  SessionMessageRequest,
+  StreamAgentStepEvent,
+  StreamAgentToolCallEvent,
+  StreamAgentToolResultEvent,
+  StreamChunkEvent,
+  StreamCompleteEvent,
+  StreamErrorEvent,
+  StreamMessageRequest,
+  StreamProcessNoteEvent,
+  StreamReasoningEvent,
+  TrainingPersistenceAck,
+} from "./streamAndRequestTypes";
 
-export { normalizeLearningSection, normalizeSidebarView, normalizeTeachingStyle };
-
-export type { ActiveWorkbenchView, AffectState, BootstrapData, CapabilityFlags, CoachAnswerMode, CoachDefaults, CoachFocusView, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, ConversationArtifactKind, ConversationMessage, DeletedResource, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalSession, ImplementationGuide, LearnerState, LearningPlan, LearningSection, ManagedDataFolder, MemorySnapshot, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanRuntimeReviewPoint, PlanRuntimeStatus, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderConfig, ProviderConfigView, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProbeUsage, ProviderProtocol, ProviderSummary, RelationshipMaturityTier, ResourceDetailRecord, ResourceRecord, ResourceSearchState, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, SidebarView, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TeachingStyle, ToneDecision, TopicThreadState, TrainerProjectsList, TrainerWorkspaceAdmission, TrainingCardCandidate, TrainingCardType, TrainingLearningFamily, TrainingReliability, TrainingSkillDimensionKey, TrainingSkillDimensionState, TrainingSkillProjection, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceTrainingState, WorkspaceUnderstandingSnapshot };
-
-// Webview compatibility aliases pointing to SSOT types.
-export type EvidenceQueueView = EvidenceQueue;
-
-export type ThemePreference = "system" | "light" | "dark";
-
-export type LearningSurfaceAlignment = "left" | "right";
-
-/** Local usage insights payload from GET /insights/local-usage (P1 #12, §6.1). */
-export interface LocalUsageInsights {
-  window_days: number;
-  window_start: string;
-  window_end: string;
-  total_events: number;
-  active_days: number;
-  streak_days: number;
-  totals: Record<string, number>;
-  daily: Array<{
-    date: string;
-    practice_submissions: number;
-    stage_advances: number;
-    evidence_adopted: number;
-    resources_indexed: number;
-    any_activity: boolean;
-  }>;
-  last_activity_at: string | null;
-}
-
-const RESOURCE_COMPOSER_INTENT_MODES = [
-  "locate",
-  "analyze",
-  "download",
-  "organize",
-  "cards",
-] as const;
-export type ResourceComposerIntentMode = (typeof RESOURCE_COMPOSER_INTENT_MODES)[number];
-
-export interface ResourceComposerIntent {
-  mode: ResourceComposerIntentMode;
-  resourceIds?: string[];
-}
-
-export interface MessageAttachment {
-  id: string;
-  kind: "image" | "file";
-  mimeType: string;
-  dataBase64?: string;
-  sourcePath?: string;
-  name?: string;
-  caption?: string;
-  byteSize?: number;
-}
-
-export interface SessionMessageRequest {
-  text: string;
-  intent?: "coach" | "next_task" | "review" | "plan" | "task" | "resources";
-  goals?: string[];
-  formalPlanMutation?: boolean;
-  planComposerMode?: "explain" | "generate" | "evidence" | "blocker";
-  activeView?: ActiveWorkbenchView;
-  resourceIds?: string[];
-  resourceComposerIntent?: ResourceComposerIntent;
-  includeCurrentFile?: boolean;
-  includeSelection?: boolean;
-  includeDiagnostics?: boolean;
-  includeRelatedFiles?: boolean;
-  contextDetail?: "focused" | "balanced" | "full";
-  responseLanguage?: ComposerLanguage;
-  answerMode?: CoachAnswerMode;
-  teachingStyle?: TeachingStyle;
-  closedBookAssessment?: boolean;
-  assessmentRevealedAnswer?: boolean;
-  intentSource?: "explicit" | "inferred" | "none";
-  goalMode?: boolean;
-  goalText?: string;
-  coachDefaults?: CoachDefaults;
-  attachments?: MessageAttachment[];
-  useAgentLoop?: boolean;
-  requestId?: string;
-  branchFrom?: { anchorMessageId?: string };
-  pageContext?: { selection?: string; url?: string; title?: string; content?: string; anchor?: string };
-  planRuntimeRecovery?: {
-    action: "continue_step" | "clear_blocker";
-    recovered: true;
-    formalPlanMutation: false;
-    currentStep?: string;
-    currentStepId?: string;
-    blockedReason?: string;
-    whyNow?: string;
-  };
-}
-
-export interface CoachSettingsRequest {
-  responseLanguage?: ComposerLanguage;
-  answerMode?: CoachAnswerMode;
-  resourceSearchMode?: ResourceSearchMode;
-  teachingStyle?: TeachingStyle;
-  coachDefaults?: CoachDefaults;
-  followCurrentFile?: boolean;
-  contextDetail?: "focused" | "balanced" | "full";
-  includeCurrentFile?: boolean;
-  includeSelection?: boolean;
-  includeDiagnostics?: boolean;
-  includeRelatedFiles?: boolean;
-}
-
-export interface BrowserUploadResourceInput {
-  name: string;
-  kind: ResourceRecord["kind"];
-  content: string;
-  contentEncoding?: "utf-8" | "base64";
-  source?: string;
-  tags?: string[];
-}
-
-export interface StreamMessageRequest extends SessionMessageRequest {
-  stream: true;
-  sessionId?: string;
-}
-
-export interface CoachSessionSummary {
-  session_id: string;
-  summary: string;
-  message_count: number;
-  updated_at?: string | null;
-  is_active?: boolean;
-  latest_user_message?: string;
-  latest_assistant_message?: string;
-  parent_session_id?: string;
-  branch_anchor_message_id?: string | null;
-}
-
-interface TrainingPersistenceAck {
-  requestId: string;
-  commandId: string;
-  ok: boolean;
-  data?: unknown;
-  message?: string;
-  continueInVsCode?: boolean;
-}
-
-export type ProviderThinkingEffortLevel = "low" | "medium" | "high" | "xhigh";
-export type ProviderThinkingPresetLevel = "auto" | "disabled" | ProviderThinkingEffortLevel;
-
-export interface ThinkingConfigInput {
-  mode: "disabled" | "enabled" | "auto";
-  budgetTokens?: number | "auto";
-  reasoningEffort?: ProviderThinkingEffortLevel;
-}
-
-export interface LatestTokenUsage {
-  promptTokens: number;
-  completionTokens: number;
-  cachedTokens: number;
-  totalTokens: number;
-  model?: string;
-  updatedAt?: string;
-}
-
-export interface TurnMemoryUpdate {
-  id: string;
-  kind: PersonalMemoryKind | string;
-  content: string;
-  action: "added" | "updated";
-}
-
-interface StreamChunkEvent {
-  messageId?: string;
-  chunk: string;
-}
-
-export interface StreamReasoningEvent {
-  messageId?: string;
-  delta: string;
-  durationMs?: number;
-  step?: number;
-  reset?: boolean;
-}
-
-export interface StreamProcessNoteEvent {
-  messageId?: string;
-  step?: number;
-  text: string;
-  promotedFromText?: boolean;
-}
-
-export interface StreamCompleteEvent {
-  messageId?: string;
-  tokens?: number;
-  agentic?: boolean;
-  summary?: string;
-  nextStep?: string;
-  stopReason?: string;
-  toolCount?: number;
-  nextStepRequiresConfirmation?: boolean;
-  reliabilityPhase?: string;
-  reliabilityOutcome?: string;
-  latestTokenUsage?: LatestTokenUsage;
-  memoryUpdates?: TurnMemoryUpdate[];
-  reasoningDurationMs?: number;
-  truncated?: boolean;
-}
-
-export interface StreamErrorEvent {
-  messageId?: string;
-  error: string;
-  category?: string;
-  statusCode?: number;
-  retryable?: boolean;
-  reliabilityPhase?: string;
-  reliabilityOutcome?: string;
-}
-
-interface StreamAgentToolCallEvent {
-  messageId?: string;
-  id: string;
-  name: string;
-  arguments?: unknown;
-  step?: number;
-}
-
-interface StreamAgentToolResultEvent {
-  messageId?: string;
-  id: string;
-  name: string;
-  ok: boolean;
-  result?: unknown;
-  step?: number;
-  durationMs?: number;
-}
-
-interface StreamAgentStepEvent {
-  messageId?: string;
-  index: number;
-  stop_reason?: string | null;
-}
-
-interface UiLayoutState {
-  themePreference: ThemePreference;
-  learningSurfaceAlignment: LearningSurfaceAlignment;
-  activeView: ActiveWorkbenchView;
-  composerLanguage: ComposerLanguage;
-  composerAnswerMode: CoachAnswerMode;
-  teachingStyle: TeachingStyle;
-  resourceSearchMode: ResourceSearchMode;
-  includeCurrentFile: boolean;
-  includeSelection: boolean;
-  includeDiagnostics: boolean;
-  includeRelatedFiles: boolean;
-  contextDetail: "focused" | "balanced" | "full";
-  followCurrentFile: boolean;
-  coachDefaults: CoachDefaults;
-}
-
-export interface PersistedWorkbenchState extends UiLayoutState {
-  learningDrawerOpen?: boolean;
-  learningSection?: LearningSection;
-  composerDraft: string;
-  composerDraftScope?: string;
-  composerDrafts?: Record<string, string>;
-  composerSendPreference?: "jump" | "stay";
-  surfaceScrollPositions?: Record<string, number>;
-  activityDrafts?: Record<string, string>;
-  appliedDraftIds?: string[];
-  composerBrowserSources?: Record<string, BrowserComposerSource>;
-  composerResourceRefs?: Record<string, string[]>;
-  previewProviderConfig?: Partial<ProviderConfigView>;
-}
-
-interface BrowserComposerSource {
-  id: string;
-  url: string;
-  title: string;
-  selection: string;
-  prefill?: string;
-}
-
-export const COACH_DRAFT_APPLIED_LIMIT = 64;
+export * from "./sharedModelTypes";
+export * from "./streamAndRequestTypes";
+export type { ProviderEndpointSpeedTestResult };
+export type { ProviderProbeUsage } from "../../../../shared/src/providerTest";
 
 interface RestoreViewPayload {
   sessionId?: string;
@@ -438,8 +184,6 @@ type WebviewActionBody =
     }
   | { type: "ui/focus"; payload: { target: "conversation" | "task" | "evaluation" } }
   | { type: "ui/collapseToSidebar" };
-
-export type { ProviderEndpointSpeedTestResult };
 
 export interface HostProviderTestSummary {
   ok?: boolean;
@@ -610,3 +354,4 @@ type HostMessageBody =
         summary: string;
       };
     };
+

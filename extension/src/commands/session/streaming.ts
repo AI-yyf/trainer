@@ -20,8 +20,8 @@ import { asNonEmptyString } from "../trainingRestoreGovernance";
 import { cancelTrainingCardStreamCommand, hasActiveTrainingCardStream } from "../trainingCommands";
 import { sidecarStatusMessage } from "../../core/sidecarStatusCopy";
 import { noteResourceOrganizationToolResult, noteResourceOrganizationFromSessionResponse, consumeResourceOrganizationConfirmed, notifyResourceOrganizationPending } from "./organizationHooks";
-import { type StreamAgentCompletionMeta, extractSessionPayload, resourceComposerIntentWire, normalizeAttachments, extractBranchFrom, extractStreamPayload, getCurrentFilePayload, normalizeAnswerMode, usesSessionMessageRoute } from "./contextPayload";
-import { activeCoachStreamContexts, type ActiveCoachStream, activeCoachStreams, streamGenerations, nextStreamGeneration, isCurrentCoachStream, isWorkspaceInvalidatedCoachStream, trainerWorkspaceSessionGate, providerImageInputGuard, resolveProviderGuardLanguage, streamAlreadyInProgressMessage, ensureCoachProviderReady, currentStreamingState, updateStreamingState, normalizeErrorText, userFacingErrorText, classifyProviderFailure, patchProviderFailureState, providerUsesWorkspaceSecret, buildCoachProviderRequestBody, friendlyStreamFailureMessage, unusableReplyFailure, extractUnusableReplyFailureFromResponse, resolveStreamOperationReliability, markProviderReplyUnusable, isRetryableTimeoutFailure, extractStreamAgentCompletion } from "./guards";
+import * as ctxPayload from "./contextPayload";
+import * as streamGuards from "./guards";
 import { activeWorkspaceRoot, branchAndAdoptSession } from "./checkpointsAndSessions";
 import { isLearningStateMutatingActivity, refreshStateAfterCoachTurn } from "./postTurnRefresh";
 import { sessionHostCopy } from "./sessionHostCopy";
@@ -30,13 +30,13 @@ export async function sendMessageCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const sessionPayload = extractSessionPayload(payload);
-  const sessionLanguage = resolveProviderGuardLanguage(context, sessionPayload?.responseLanguage);
+  const sessionPayload = ctxPayload.extractSessionPayload(payload);
+  const sessionLanguage = streamGuards.resolveProviderGuardLanguage(context, sessionPayload?.responseLanguage);
   if (!(await context.trustGuard.ensureTrusted('send Trainer session messages'))) {
     return { ok: false, message: sessionHostCopy(sessionLanguage, 'trustRequiredSessionMessages') };
   }
 
-  const workspaceGate = trainerWorkspaceSessionGate(context, payload);
+  const workspaceGate = streamGuards.trainerWorkspaceSessionGate(context, payload);
   if (workspaceGate) {
     return workspaceGate;
   }
@@ -65,7 +65,7 @@ export async function sendMessageCommand(
     return { ok: false, message: sessionHostCopy(sessionLanguage, 'noMessageProvided') };
   }
 
-  const branchFrom = extractBranchFrom(payload);
+  const branchFrom = ctxPayload.extractBranchFrom(payload);
   if (branchFrom) {
     const branched = await branchAndAdoptSession(context, branchFrom);
     if (!branched.ok) {
@@ -94,7 +94,7 @@ export async function sendMessageCommand(
     };
   }
   if (
-    !providerUsesWorkspaceSecret(providerConfig) &&
+    !streamGuards.providerUsesWorkspaceSecret(providerConfig) &&
     !providerBaseUrlIsLocalService(providerConfig.baseUrl) &&
     !apiKey?.trim()
   ) {
@@ -103,7 +103,7 @@ export async function sendMessageCommand(
       message: sessionHostCopy(sessionLanguage, 'providerAndKeyNeededToSend'),
     };
   }
-  const providerGuard = await ensureCoachProviderReady(context, 'send messages', {
+  const providerGuard = await streamGuards.ensureCoachProviderReady(context, 'send messages', {
     responseLanguage: sessionPayload?.responseLanguage,
   });
   if (providerGuard) {
@@ -116,7 +116,7 @@ export async function sendMessageCommand(
     };
   }
   if (sessionPayload?.attachments?.length) {
-    const imageGuard = providerImageInputGuard(
+    const imageGuard = streamGuards.providerImageInputGuard(
       context,
       providerConfig,
       apiKey,
@@ -148,7 +148,7 @@ export async function sendMessageCommand(
     };
   }
 
-  const useSessionMessageRoute = usesSessionMessageRoute(sessionPayload);
+  const useSessionMessageRoute = ctxPayload.usesSessionMessageRoute(sessionPayload);
   const requestPath = useSessionMessageRoute ? '/session/message' : '/turn';
   const initialSessionId =
     context.getSessionId() ??
@@ -166,11 +166,11 @@ export async function sendMessageCommand(
     message,
     provider: providerConfig,
     resource_ids: sessionPayload?.resourceIds ?? [],
-    resource_composer_intent: resourceComposerIntentWire(sessionPayload?.resourceComposerIntent),
-    current_file: await getCurrentFilePayload(context, sessionPayload, message),
+    resource_composer_intent: ctxPayload.resourceComposerIntentWire(sessionPayload?.resourceComposerIntent),
+    current_file: await ctxPayload.getCurrentFilePayload(context, sessionPayload, message),
     workspace_file_snapshot: workspaceFileSnapshot,
     response_language: sessionPayload?.responseLanguage,
-    answer_mode: normalizeAnswerMode(sessionPayload?.answerMode),
+    answer_mode: ctxPayload.normalizeAnswerMode(sessionPayload?.answerMode),
     closed_book_assessment:
       typeof sessionPayload?.closedBookAssessment === 'boolean'
         ? sessionPayload.closedBookAssessment
@@ -181,7 +181,7 @@ export async function sendMessageCommand(
     goal_text: sessionPayload?.goalText?.trim() || undefined,
     teaching_style: sessionPayload?.teachingStyle,
     coach_defaults: sessionPayload?.coachDefaults,
-    attachments: normalizeAttachments(sessionPayload?.attachments),
+    attachments: ctxPayload.normalizeAttachments(sessionPayload?.attachments),
     use_agent_loop: sessionPayload?.useAgentLoop,
     workspace_path:
       getRuntimeWorkspaceContext(context).canonicalProjectPath ??
@@ -194,7 +194,7 @@ export async function sendMessageCommand(
     // Mid-session host re-attest (never JSON-omit undefined).
     remote_name: context.getHostState().workspace.remoteName ?? '',
     workspace_trusted: Boolean(context.getHostState().workspace.trusted),
-    ...buildCoachProviderRequestBody(context, providerConfig, apiKey),
+    ...streamGuards.buildCoachProviderRequestBody(context, providerConfig, apiKey),
   };
   const port = status.port;
 
@@ -210,12 +210,12 @@ export async function sendMessageCommand(
     if (responseIsStale()) {
       throw error;
     }
-    const failure = classifyProviderFailure(normalizeErrorText(error));
+    const failure = streamGuards.classifyProviderFailure(streamGuards.normalizeErrorText(error));
     if (failure.category) {
-      await patchProviderFailureState(context, failure, providerConfig, apiKey);
+      await streamGuards.patchProviderFailureState(context, failure, providerConfig, apiKey);
     }
-    if (isRetryableTimeoutFailure(error)) {
-      return { ok: false, message: userFacingErrorText(error) };
+    if (streamGuards.isRetryableTimeoutFailure(error)) {
+      return { ok: false, message: streamGuards.userFacingErrorText(error) };
     }
     throw error;
   }
@@ -280,9 +280,9 @@ export async function sendMessageCommand(
       isStillCurrent: () => !responseIsStale(),
     });
   }
-  const replyFailure = extractUnusableReplyFailureFromResponse(response);
+  const replyFailure = streamGuards.extractUnusableReplyFailureFromResponse(response);
   if (replyFailure && requestIsCurrent()) {
-    await markProviderReplyUnusable(context, providerConfig, replyFailure, undefined, apiKey);
+    await streamGuards.markProviderReplyUnusable(context, providerConfig, replyFailure, undefined, apiKey);
   }
   return {
     ok: true,
@@ -295,13 +295,13 @@ export async function sendStreamMessageCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const streamPayload = extractStreamPayload(payload);
-  const responseLanguage = resolveProviderGuardLanguage(context, streamPayload?.responseLanguage);
+  const streamPayload = ctxPayload.extractStreamPayload(payload);
+  const responseLanguage = streamGuards.resolveProviderGuardLanguage(context, streamPayload?.responseLanguage);
   if (!(await context.trustGuard.ensureTrusted('send Trainer session messages'))) {
     return { ok: false, message: sessionHostCopy(responseLanguage, 'trustRequiredSessionMessages') };
   }
 
-  const workspaceGate = trainerWorkspaceSessionGate(context, payload);
+  const workspaceGate = streamGuards.trainerWorkspaceSessionGate(context, payload);
   if (workspaceGate) {
     return workspaceGate;
   }
@@ -312,7 +312,7 @@ export async function sendStreamMessageCommand(
   // A side question is asked on a branch: the conversation is branched at the
   // anchored message and the branch adopted, before this message goes out on
   // it. The main line keeps exactly what it had.
-  const branchFrom = extractBranchFrom(payload);
+  const branchFrom = ctxPayload.extractBranchFrom(payload);
   if (branchFrom) {
     const branched = await branchAndAdoptSession(context, branchFrom);
     if (!branched.ok) {
@@ -325,19 +325,19 @@ export async function sendStreamMessageCommand(
     }
   }
   if (
-    activeCoachStreamContexts.has(context) ||
+    streamGuards.activeCoachStreamContexts.has(context) ||
     hasActiveTrainingCardStream(context) ||
     normalizeTrainerStreamingState(context.getStreamingState()).isStreaming
   ) {
     return {
       ok: false,
-      message: streamAlreadyInProgressMessage(responseLanguage),
+      message: streamGuards.streamAlreadyInProgressMessage(responseLanguage),
     };
   }
 
-  const streamGeneration = nextStreamGeneration(context);
-  activeCoachStreamContexts.add(context);
-  let activeCoachStream: ActiveCoachStream | undefined;
+  const streamGeneration = streamGuards.nextStreamGeneration(context);
+  streamGuards.activeCoachStreamContexts.add(context);
+  let activeCoachStream: streamGuards.ActiveCoachStream | undefined;
   let requestProviderConfig: ProviderConfig | undefined;
   let requestApiKey: string | undefined;
   const CHUNK_COALESCE_WINDOW_MS = 66;
@@ -374,7 +374,7 @@ export async function sendStreamMessageCommand(
       };
     }
     if (
-      !providerUsesWorkspaceSecret(providerConfig) &&
+      !streamGuards.providerUsesWorkspaceSecret(providerConfig) &&
       !providerBaseUrlIsLocalService(providerConfig.baseUrl) &&
       !apiKey?.trim()
     ) {
@@ -383,14 +383,14 @@ export async function sendStreamMessageCommand(
         message: sessionHostCopy(responseLanguage, 'providerAndKeyNeededToStream'),
       };
     }
-    const providerGuard = await ensureCoachProviderReady(context, 'stream messages', {
+    const providerGuard = await streamGuards.ensureCoachProviderReady(context, 'stream messages', {
       responseLanguage: streamPayload.responseLanguage,
     });
     if (providerGuard) {
       return providerGuard;
     }
     if (streamPayload.attachments?.length) {
-      const imageGuard = providerImageInputGuard(
+      const imageGuard = streamGuards.providerImageInputGuard(
         context,
         providerConfig,
         apiKey,
@@ -410,7 +410,7 @@ export async function sendStreamMessageCommand(
     // confirmation. Runtime stream failures surface honestly through the
     // request-failure attribution instead of a pre-flight re-test demand.
 
-    if (streamGenerations.get(context) !== streamGeneration) {
+    if (streamGuards.streamGenerations.get(context) !== streamGeneration) {
       await context.workbench.postMessage({
         type: 'stream/cancelled',
         payload: {},
@@ -436,7 +436,7 @@ export async function sendStreamMessageCommand(
           sessionHostCopy(responseLanguage, 'sidecarUnavailable'),
       };
     }
-    if (streamGenerations.get(context) !== streamGeneration) {
+    if (streamGuards.streamGenerations.get(context) !== streamGeneration) {
       await context.workbench.postMessage({
         type: 'stream/cancelled',
         payload: {},
@@ -452,7 +452,7 @@ export async function sendStreamMessageCommand(
       sidecarPort: status.port,
       generation: streamGeneration,
     };
-    activeCoachStreams.set(context, activeCoachStream);
+    streamGuards.activeCoachStreams.set(context, activeCoachStream);
     pendingStreamBuffers.set(activeCoachStream, () => ({
       content: pendingChunkText,
       reasoning: pendingReasoningText,
@@ -477,7 +477,7 @@ export async function sendStreamMessageCommand(
     await postStreamReliabilityStatus(context, 'pending', responseLanguage);
 
     try {
-    const useSessionMessageRoute = usesSessionMessageRoute(streamPayload);
+    const useSessionMessageRoute = ctxPayload.usesSessionMessageRoute(streamPayload);
     const requestPath = useSessionMessageRoute
       ? '/session/message/stream'
       : '/turn/stream';
@@ -498,11 +498,11 @@ export async function sendStreamMessageCommand(
       message: streamPayload.text,
       provider: providerConfig,
       resource_ids: streamPayload.resourceIds ?? [],
-      resource_composer_intent: resourceComposerIntentWire(streamPayload.resourceComposerIntent),
-      current_file: await getCurrentFilePayload(context, streamPayload, streamPayload.text),
+      resource_composer_intent: ctxPayload.resourceComposerIntentWire(streamPayload.resourceComposerIntent),
+      current_file: await ctxPayload.getCurrentFilePayload(context, streamPayload, streamPayload.text),
       workspace_file_snapshot: workspaceFileSnapshot,
       response_language: streamPayload.responseLanguage,
-      answer_mode: normalizeAnswerMode(streamPayload.answerMode),
+      answer_mode: ctxPayload.normalizeAnswerMode(streamPayload.answerMode),
       closed_book_assessment:
         typeof streamPayload.closedBookAssessment === 'boolean'
           ? streamPayload.closedBookAssessment
@@ -513,7 +513,7 @@ export async function sendStreamMessageCommand(
       goal_text: streamPayload.goalText?.trim() || undefined,
       teaching_style: streamPayload.teachingStyle,
       coach_defaults: streamPayload.coachDefaults,
-      attachments: normalizeAttachments(streamPayload.attachments),
+      attachments: ctxPayload.normalizeAttachments(streamPayload.attachments),
       use_agent_loop: streamPayload.useAgentLoop,
       workspace_path:
         getRuntimeWorkspaceContext(context).canonicalProjectPath ??
@@ -529,11 +529,11 @@ export async function sendStreamMessageCommand(
       // Mid-session host re-attest (never JSON-omit undefined).
       remote_name: context.getHostState().workspace.remoteName ?? '',
       workspace_trusted: Boolean(context.getHostState().workspace.trusted),
-      ...buildCoachProviderRequestBody(context, providerConfig, apiKey),
+      ...streamGuards.buildCoachProviderRequestBody(context, providerConfig, apiKey),
     };
 
     let totalTokens = 0;
-    let completionMeta: StreamAgentCompletionMeta = { agentic: false };
+    let completionMeta: ctxPayload.StreamAgentCompletionMeta = { agentic: false };
     let completionResponse: unknown;
     let sawCompletion = false;
     // §三十六: send → first visible token, for perceived-response tracking.
@@ -555,8 +555,8 @@ export async function sendStreamMessageCommand(
       const durationMs =
         lastReasoningDurationMs ??
         (reasoningStartedAt !== undefined ? Math.max(0, now - reasoningStartedAt) : undefined);
-      if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) return;
-      await updateStreamingState(context, (state) => ({
+      if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) return;
+      await streamGuards.updateStreamingState(context, (state) => ({
         ...state,
         isStreaming: true,
         streamedReasoning: (state.streamedReasoning ?? '') + frame,
@@ -571,7 +571,7 @@ export async function sendStreamMessageCommand(
         ...(frameStep !== undefined ? { agentStep: Math.max(state.agentStep ?? 0, frameStep) } : {}),
         liveStageKind: 'reason',
       }));
-      if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) return;
+      if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) return;
       await context.workbench.postMessage({
         type: 'stream/reasoning',
         payload: {
@@ -667,13 +667,13 @@ export async function sendStreamMessageCommand(
           firstTokenRecorded = true;
           recordSendFirstTokenMs(Date.now() - streamStartedAt);
         }
-        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) return;
-        await updateStreamingState(context, (state) => ({
+        if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) return;
+        await streamGuards.updateStreamingState(context, (state) => ({
           ...state,
           isStreaming: true,
           streamedContent: state.streamedContent + frame,
         }));
-        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) return;
+        if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) return;
         await context.workbench.postMessage({
           type: 'stream/chunk',
           payload: { messageId, chunk: frame },
@@ -727,8 +727,8 @@ export async function sendStreamMessageCommand(
         }
         await flushChain;
       }
-      if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) return false;
-      await updateStreamingState(context, (state) => ({
+      if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) return false;
+      await streamGuards.updateStreamingState(context, (state) => ({
         ...state,
         isStreaming: true,
         ...(promotedFromText ? { streamedContent: '' } : {}),
@@ -738,7 +738,7 @@ export async function sendStreamMessageCommand(
         }),
         ...(parsedStep !== undefined ? { agentStep: Math.max(state.agentStep ?? 0, parsedStep) } : {}),
       }));
-      if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) return false;
+      if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) return false;
       await context.workbench.postMessage({
         type: 'stream/process_note',
         payload: {
@@ -765,7 +765,7 @@ export async function sendStreamMessageCommand(
           `[stream] ${requestPath} ${event.event} message=${messageId} bytes=${event.data.length}`,
         );
       }
-      if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+      if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
         context.outputChannel?.appendLine(
           `[stream] ${requestPath} invalidated message=${messageId} event=${event.event}`,
         );
@@ -785,10 +785,10 @@ export async function sendStreamMessageCommand(
           pendingReasoningFlushTimer = undefined;
         }
         await flushChain;
-        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+        if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
           return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
         }
-        await updateStreamingState(context, (state) => ({
+        await streamGuards.updateStreamingState(context, (state) => ({
           ...state,
           isStreaming: true,
           streamedReasoning: '',
@@ -837,7 +837,7 @@ export async function sendStreamMessageCommand(
             : typeof completion.reasoningDurationMs === 'number' && Number.isFinite(completion.reasoningDurationMs) && completion.reasoningDurationMs >= 0
               ? Math.round(completion.reasoningDurationMs)
               : undefined;
-        const extractedMeta = extractStreamAgentCompletion(response);
+        const extractedMeta = streamGuards.extractStreamAgentCompletion(response);
         const mergedLatestTokenUsage = rawCompleteUsage ?? extractedMeta.latestTokenUsage;
         const mergedMemoryUpdates = rawCompleteMemoryUpdates ?? extractedMeta.memoryUpdates;
         const mergedReasoningDurationMs =
@@ -859,7 +859,7 @@ export async function sendStreamMessageCommand(
           totalTokens = mergedLatestTokenUsage.totalTokens;
         }
 
-        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+        if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
           return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
         }
         // F3: slim complete frames carry snapshot_revision instead of the full
@@ -925,14 +925,14 @@ export async function sendStreamMessageCommand(
           }
         }
         await context.setSessionId(sessionId ?? context.getSessionId());
-        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+        if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
           return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
         }
         await context.patchWorkbenchData(patch);
         // Refresh authoritative memory/plan/training/review/identity state when
         // any agent tool mutated learning state, library files, or memory.
         const postTurnStillCurrent = () =>
-          Boolean(activeCoachStream && isCurrentCoachStream(context, activeCoachStream));
+          Boolean(activeCoachStream && streamGuards.isCurrentCoachStream(context, activeCoachStream));
         const hasMutatingActivity = (context.getStreamingState().agentActivity ?? []).some((activity) =>
           isCardMutatingActivity(activity.name, activity.args, activity.result),
         );
@@ -955,7 +955,7 @@ export async function sendStreamMessageCommand(
         await flushChunkFrame(true);
         const parsed = parseSseJson(event);
         if (parsed) {
-          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           const toolId = typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? '');
@@ -969,7 +969,7 @@ export async function sendStreamMessageCommand(
           if (toolId) {
             toolStartedAt.set(toolId, startedAt);
           }
-          await updateStreamingState(context, (state) => ({
+          await streamGuards.updateStreamingState(context, (state) => ({
             ...state,
             isStreaming: true,
             liveStageKind: resolveHostLiveStageKind(toolName, sanitizedArgs),
@@ -987,7 +987,7 @@ export async function sendStreamMessageCommand(
               startedAt,
             }),
           }));
-          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           await context.workbench.postMessage({
@@ -1009,7 +1009,7 @@ export async function sendStreamMessageCommand(
         await flushChunkFrame(true);
         const parsed = parseSseJson(event);
         if (parsed) {
-          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           const toolId = typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? '');
@@ -1025,7 +1025,7 @@ export async function sendStreamMessageCommand(
               : startedMs !== undefined
                 ? Math.max(0, Date.now() - startedMs)
                 : undefined;
-          await updateStreamingState(context, (state) => {
+          await streamGuards.updateStreamingState(context, (state) => {
             const nextActivities = upsertTrainerToolActivity(state.agentActivity, {
               id: toolId,
               name: toolName,
@@ -1051,7 +1051,7 @@ export async function sendStreamMessageCommand(
               agentActivity: nextActivities,
             };
           });
-          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           await context.workbench.postMessage({
@@ -1084,15 +1084,15 @@ export async function sendStreamMessageCommand(
         await flushChunkFrame(true);
         const parsed = parseSseJson(event);
         if (parsed) {
-          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
-          await updateStreamingState(context, (state) => ({
+          await streamGuards.updateStreamingState(context, (state) => ({
             ...state,
             isStreaming: true,
             agentStep: typeof parsed.index === 'number' ? parsed.index : 0,
           }));
-          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           await context.workbench.postMessage({
@@ -1117,17 +1117,17 @@ export async function sendStreamMessageCommand(
         if (phase === 'agent_loop') {
           // The turn runs the agent loop: a learner interjection is read at
           // its next step, so the composer offers steering instead of queueing.
-          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
-          await updateStreamingState(context, (state) => ({ ...state, agentic: true }));
+          await streamGuards.updateStreamingState(context, (state) => ({ ...state, agentic: true }));
           await context.workbench.postMessage({
             type: 'stream/stage',
             payload: { messageId, agentic: true },
           });
         }
         if (phase === 'preparing_context' || phase === 'requesting_model') {
-          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           const currentStageKind = context.getStreamingState().liveStageKind;
@@ -1138,7 +1138,7 @@ export async function sendStreamMessageCommand(
               ? !currentStageKind || currentStageKind === 'starting' || currentStageKind === 'think'
               : !currentStageKind || currentStageKind === 'starting' || currentStageKind === 'prepare';
           if (shouldAdvanceStage && currentStageKind !== nextPreTokenKind) {
-            await updateStreamingState(context, (state) => ({
+            await streamGuards.updateStreamingState(context, (state) => ({
               ...state,
               isStreaming: true,
               liveStageKind: nextPreTokenKind,
@@ -1151,7 +1151,7 @@ export async function sendStreamMessageCommand(
         }
         if (phase === 'model_reasoning' || phase === 'tool_intent') {
           await flushReasoningFrame(true);
-          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           const toolName = typeof parsed?.name === 'string' ? parsed.name : undefined;
@@ -1173,7 +1173,7 @@ export async function sendStreamMessageCommand(
           ) {
             lastReasoningDurationMs = Math.max(0, Date.now() - reasoningStartedAt);
           }
-          await updateStreamingState(context, (state) => ({
+          await streamGuards.updateStreamingState(context, (state) => ({
             ...state,
             isStreaming: true,
             liveStageKind: nextLiveStageKind,
@@ -1182,7 +1182,7 @@ export async function sendStreamMessageCommand(
               ? { reasoningDurationMs: lastReasoningDurationMs }
               : {}),
           }));
-          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           await context.workbench.postMessage({
@@ -1196,10 +1196,10 @@ export async function sendStreamMessageCommand(
         }
         const reliabilityPhase = mapStreamStatusToReliabilityPhase(phase);
         if (reliabilityPhase) {
-          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
-          await updateStreamingState(context, (state) => ({
+          await streamGuards.updateStreamingState(context, (state) => ({
             ...state,
             isStreaming: true,
             reliabilityPhase,
@@ -1211,7 +1211,7 @@ export async function sendStreamMessageCommand(
                   : state.reliabilityOutcome,
           }));
         }
-        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+        if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
           return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
         }
         await postStreamReliabilityStatus(context, phase, responseLanguage);
@@ -1222,7 +1222,7 @@ export async function sendStreamMessageCommand(
         await flushReasoningFrame(true);
         await flushChunkFrame(true);
         const parsed = parseSseJson(event);
-        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+        if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
           return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
         }
         const rawToolName =
@@ -1241,7 +1241,7 @@ export async function sendStreamMessageCommand(
         if (resolvedKind === 'reason' && reasoningStartedAt === undefined) {
           reasoningStartedAt = Date.now();
         }
-        await updateStreamingState(context, (state) => ({
+        await streamGuards.updateStreamingState(context, (state) => ({
           ...state,
           isStreaming: true,
           liveStageKind: resolvedKind,
@@ -1250,7 +1250,7 @@ export async function sendStreamMessageCommand(
             ? { reasoningDurationMs: lastReasoningDurationMs }
             : {}),
         }));
-        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+        if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
           return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
         }
         await context.workbench.postMessage({
@@ -1265,7 +1265,7 @@ export async function sendStreamMessageCommand(
       }
 
       if (event.event === 'error') {
-        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+        if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
           return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
         }
         const parsed = parseSseJson(event);
@@ -1278,10 +1278,10 @@ export async function sendStreamMessageCommand(
         const explicitlyRecoverable = parsed?.recoverable === true || parsed?.terminal === false;
         const explicitlyTerminal = parsed?.terminal === true || parsed?.recoverable === false;
         if (explicitlyRecoverable && !explicitlyTerminal) {
-          const failure = classifyProviderFailure(detail);
+          const failure = streamGuards.classifyProviderFailure(detail);
           const message =
             failure.category && failure.category !== 'unknown'
-              ? friendlyStreamFailureMessage(failure, responseLanguage)
+              ? streamGuards.friendlyStreamFailureMessage(failure, responseLanguage)
               : sessionHostCopy(responseLanguage, 'providerStreamingDegraded');
           await context.workbench.postMessage({
             type: 'operation/status',
@@ -1333,19 +1333,19 @@ export async function sendStreamMessageCommand(
       throw new Error('SSE stream ended before a valid completion event.');
     }
 
-    if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+    if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
       return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
     }
     const replyFailure =
       completionResponse !== undefined
-        ? extractUnusableReplyFailureFromResponse(completionResponse)
-        : unusableReplyFailure(completionMeta);
-    const reliability = resolveStreamOperationReliability(
+        ? streamGuards.extractUnusableReplyFailureFromResponse(completionResponse)
+        : streamGuards.unusableReplyFailure(completionMeta);
+    const reliability = streamGuards.resolveStreamOperationReliability(
       completionResponse,
       completionMeta,
       replyFailure,
     );
-    await updateStreamingState(context, (state) => {
+    await streamGuards.updateStreamingState(context, (state) => {
       const settledActivities = settleRunningActivities(
         state.agentActivity,
         completionMeta.stopReason === 'cancelled' ? 'skipped' : 'succeeded',
@@ -1368,14 +1368,14 @@ export async function sendStreamMessageCommand(
         reliabilityOutcome: reliability.outcome,
       };
     });
-    if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+    if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
       return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
     }
     const providerResultIsCurrent = sameProviderRequestIdentity(providerConfig, context.providerStore.getConfig()) &&
       (apiKey?.trim() ?? '') === ((await context.providerStore.getApiKey())?.trim() ?? '') &&
       sameProviderRequestIdentity(providerConfig, context.providerStore.getConfig());
     if (replyFailure && providerResultIsCurrent) {
-      await markProviderReplyUnusable(context, providerConfig, replyFailure, undefined, apiKey);
+      await streamGuards.markProviderReplyUnusable(context, providerConfig, replyFailure, undefined, apiKey);
     } else if (
       !replyFailure && providerConfig && providerResultIsCurrent &&
       reliability.outcome !== 'failure' &&
@@ -1404,7 +1404,7 @@ export async function sendStreamMessageCommand(
         });
       }
     }
-    if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+    if (!activeCoachStream || !streamGuards.isCurrentCoachStream(context, activeCoachStream)) {
       return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
     }
     await context.workbench.postMessage({
@@ -1449,23 +1449,23 @@ export async function sendStreamMessageCommand(
       error instanceof SidecarRequestAbortedError ||
       activeCoachStream?.abortController.signal.aborted ||
       (activeCoachStream !== undefined &&
-        isWorkspaceInvalidatedCoachStream(context, activeCoachStream))
+        streamGuards.isWorkspaceInvalidatedCoachStream(context, activeCoachStream))
     ) {
       if (
         activeCoachStream !== undefined &&
-        isWorkspaceInvalidatedCoachStream(context, activeCoachStream)
+        streamGuards.isWorkspaceInvalidatedCoachStream(context, activeCoachStream)
       ) {
         return {
           ok: true,
           message: sessionHostCopy(responseLanguage, 'streamInvalidated'),
         };
       }
-      const existingContent = currentStreamingState(context).streamedContent;
+      const existingContent = streamGuards.currentStreamingState(context).streamedContent;
       const bestPartial =
         streamedVisibleText.length > existingContent.length ? streamedVisibleText : existingContent;
       const partialContent = bestPartial || undefined;
       // Fail-closed OS timeline: pending→…→failure→ack (not silent success). Keep draft.
-      await updateStreamingState(context, (state) => ({
+      await streamGuards.updateStreamingState(context, (state) => ({
         ...state,
         isStreaming: true,
         streamError: undefined,
@@ -1476,7 +1476,7 @@ export async function sendStreamMessageCommand(
         reliabilityOutcome: 'failure',
       }));
       await postStreamReliabilityStatus(context, 'failed', responseLanguage);
-      await updateStreamingState(context, (state) => ({
+      await streamGuards.updateStreamingState(context, (state) => ({
         ...state,
         isStreaming: false,
         streamError: undefined,
@@ -1497,15 +1497,15 @@ export async function sendStreamMessageCommand(
         message: sessionHostCopy(responseLanguage, 'streamCancelled'),
       };
     }
-    const errorMessage = normalizeErrorText(error);
-    const failure = classifyProviderFailure(errorMessage);
+    const errorMessage = streamGuards.normalizeErrorText(error);
+    const failure = streamGuards.classifyProviderFailure(errorMessage);
     const userMessage = sanitizeErrorSurfaceText(
-      friendlyStreamFailureMessage(failure, responseLanguage),
+      streamGuards.friendlyStreamFailureMessage(failure, responseLanguage),
     );
     if (failure.category) {
-      if (requestProviderConfig) await patchProviderFailureState(context, failure, requestProviderConfig, requestApiKey);
+      if (requestProviderConfig) await streamGuards.patchProviderFailureState(context, failure, requestProviderConfig, requestApiKey);
     }
-    await updateStreamingState(context, (state) => ({
+    await streamGuards.updateStreamingState(context, (state) => ({
       ...state,
       isStreaming: false,
       streamError: userMessage,
@@ -1541,14 +1541,14 @@ export async function sendStreamMessageCommand(
     if (activeCoachStream) {
       pendingStreamBuffers.delete(activeCoachStream);
     }
-    if (activeCoachStream && activeCoachStreams.get(context) === activeCoachStream) {
-      activeCoachStreams.delete(context);
-      activeCoachStreamContexts.delete(context);
+    if (activeCoachStream && streamGuards.activeCoachStreams.get(context) === activeCoachStream) {
+      streamGuards.activeCoachStreams.delete(context);
+      streamGuards.activeCoachStreamContexts.delete(context);
     } else if (
       !activeCoachStream &&
-      streamGenerations.get(context) === streamGeneration
+      streamGuards.streamGenerations.get(context) === streamGeneration
     ) {
-      activeCoachStreamContexts.delete(context);
+      streamGuards.activeCoachStreamContexts.delete(context);
     }
   }
 }
@@ -1557,7 +1557,7 @@ export async function steerStreamMessageCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const responseLanguage = resolveProviderGuardLanguage(context);
+  const responseLanguage = streamGuards.resolveProviderGuardLanguage(context);
   const payloadRecord = payload && typeof payload === 'object' && !Array.isArray(payload)
     ? (payload as Record<string, unknown>)
     : undefined;
@@ -1567,8 +1567,8 @@ export async function steerStreamMessageCommand(
   if (!text) {
     return { ok: false, message: sessionHostCopy(responseLanguage, 'steerNeedsMessage') };
   }
-  const active = activeCoachStreams.get(context);
-  if (!active || !currentStreamingState(context).isStreaming) {
+  const active = streamGuards.activeCoachStreams.get(context);
+  if (!active || !streamGuards.currentStreamingState(context).isStreaming) {
     // The reply already finished: an interjection typed against it is an
     // ordinary follow-up, so nothing the learner wrote is dropped.
     return sendMessageCommand(context, { text, responseLanguage, includeCurrentFile: false });
@@ -1593,7 +1593,7 @@ export async function steerStreamMessageCommand(
     // The local abort is the fallback when the sidecar is unreachable.
   }
   if (!queued) {
-    if (currentStreamingState(context).isStreaming) {
+    if (streamGuards.currentStreamingState(context).isStreaming) {
       // The reply is still running and has no boundary left that would read
       // the text. A send now would be refused, and dropping it would lose
       // what the learner typed: park it for the moment the reply ends.
@@ -1614,9 +1614,9 @@ export async function steerStreamMessageCommand(
 export async function cancelStreamMessageCommand(  context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const responseLanguage = resolveProviderGuardLanguage(context);
-  const active = activeCoachStreams.get(context);
-  const streamingState = currentStreamingState(context);
+  const responseLanguage = streamGuards.resolveProviderGuardLanguage(context);
+  const active = streamGuards.activeCoachStreams.get(context);
+  const streamingState = streamGuards.currentStreamingState(context);
   const requestedMessageId =
     payload && typeof payload === 'object' && !Array.isArray(payload)
       ? (payload as { messageId?: unknown }).messageId
@@ -1629,8 +1629,8 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
     // Even before the SSE stream registers in activeCoachStreams (e.g., while
     // awaiting SecretStorage or sidecar readiness), bump the stream generation
     // so an in-flight pre-SSE send aborts cleanly instead of starting after Stop.
-    nextStreamGeneration(context);
-    activeCoachStreamContexts.delete(context);
+    streamGuards.nextStreamGeneration(context);
+    streamGuards.activeCoachStreamContexts.delete(context);
     if (!streamingState.isStreaming) {
       // Even when the host has not yet registered streamMessageId (e.g. an
       // optimistic send still awaiting SecretStorage or sidecar startup),
@@ -1648,10 +1648,10 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
   if (!messageId) {
     // An optimistic/in-flight streaming flag with no streamMessageId yet must
     // still settle cleanly rather than trapping the UI in a non-cancellable state.
-    nextStreamGeneration(context);
-    activeCoachStreams.delete(context);
-    activeCoachStreamContexts.delete(context);
-    await updateStreamingState(context, (state) => ({
+    streamGuards.nextStreamGeneration(context);
+    streamGuards.activeCoachStreams.delete(context);
+    streamGuards.activeCoachStreamContexts.delete(context);
+    await streamGuards.updateStreamingState(context, (state) => ({
       ...state,
       isStreaming: false,
       streamError: undefined,
@@ -1683,9 +1683,9 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
   // Invalidate buffered events so an aborted iterator cannot revive this stream.
   const buffered = active ? pendingStreamBuffers.get(active)?.() : undefined;
   if (active) pendingStreamBuffers.delete(active);
-  nextStreamGeneration(context);
-  activeCoachStreams.delete(context);
-  activeCoachStreamContexts.delete(context);
+  streamGuards.nextStreamGeneration(context);
+  streamGuards.activeCoachStreams.delete(context);
+  streamGuards.activeCoachStreamContexts.delete(context);
   active?.abortController.abort();
   if (active) void context.sidecarClient
     .postJson(
@@ -1702,7 +1702,7 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
   const partialContent = combinedPartial || undefined;
   // Release `isStreaming` BEFORE awaiting outbound reliability frames so a
   // follow-up send triggered right after clicking Cancel is never rejected.
-  await updateStreamingState(context, (state) => ({
+  await streamGuards.updateStreamingState(context, (state) => ({
     ...state,
     isStreaming: false,
     streamError: undefined,
@@ -1728,7 +1728,7 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
   };
 }
 
-const pendingStreamBuffers = new WeakMap<ActiveCoachStream, () => { content: string; reasoning: string }>();
+const pendingStreamBuffers = new WeakMap<streamGuards.ActiveCoachStream, () => { content: string; reasoning: string }>();
 
 const toolResultWasCancelledOrSkipped = (result: unknown): boolean =>
   toolResultWasSkipped(result) ||

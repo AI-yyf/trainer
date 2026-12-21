@@ -1,7 +1,6 @@
 import * as vscode from "vscode";
 import type { CommandContext } from "../core/commandContext";
 import { SidecarHttpError } from "../core/httpClient";
-import { buildTrainerRuntimeStatus, rehydrateWorkbenchRuntime } from "../core/runtimeRehydration";
 import { normalizeUserRelationshipMaturity } from "../../../shared/src/models";
 import { asRecord, mergeCanonicalUserProfile, normalizeGlobalUserProfile } from "../../../shared/src/snapshotMapper";
 import type { CommandExecutionResult } from "../core/types";
@@ -527,49 +526,30 @@ function globalPlanCreateOverrides(payload: unknown): Record<string, string | st
   };
 }
 
-export async function restartSidecarCommand(
-  context: CommandContext,
-): Promise<CommandExecutionResult> {
-  const lang = resolveHostCommandLanguage(context);
-  if (!(await context.trustGuard.ensureTrusted('start the Trainer sidecar'))) {
-    return { ok: false, message: sessionHostCopy(lang, 'trustRequiredStartSidecar') };
-  }
-
-  const status = await context.sidecarManager.restart();
-  await rehydrateWorkbenchRuntime(context, {
-    ensureSidecar: false,
-    syncWorkbench: true,
-  });
-  const runtimeStatus = buildTrainerRuntimeStatus(context, status);
-  await context.workbench.postMessage({
-    type: 'operation/status',
-    payload: runtimeStatus,
-  });
-  return {
-    ok: status.lifecycle === 'ready',
-    message: runtimeStatus.message,
-    data: status,
-  };
-}
-
-export async function stopSidecarCommand(
-  context: CommandContext,
-): Promise<CommandExecutionResult> {
-  const lang = resolveHostCommandLanguage(context);
-  await context.sidecarManager.stop();
-  await context.workbench.syncState();
-  return {
-    ok: true,
-    message: sessionHostCopy(lang, 'sidecarStopped'),
-  };
-}
+export {
+  restartSidecarCommand,
+  stopSidecarCommand,
+} from "./session/sidecarLifecycleCommands";
 
 export { invalidateActiveTrainerStreams } from "./session/guards";
 
 export { isLibraryMutatingActivity, noteResourceOrganizationToolResult } from "./session/organizationHooks";
 
-export { resumeLatestCoachCheckpointCommand, replayLatestCoachCheckpointCommand, resumeProjectLaneCommand, restartSessionCommand, listCoachSessionsCommand, activateCoachSessionCommand, renameSessionCommand, deleteSessionCommand } from "./session/checkpointsAndSessions";
+export {
+  resumeLatestCoachCheckpointCommand,
+  replayLatestCoachCheckpointCommand,
+  resumeProjectLaneCommand,
+  restartSessionCommand,
+  listCoachSessionsCommand,
+  activateCoachSessionCommand,
+  renameSessionCommand,
+  deleteSessionCommand,
+} from "./session/checkpointsAndSessions";
 
-
-export { sendMessageCommand, sendStreamMessageCommand, steerStreamMessageCommand, cancelStreamMessageCommand } from "./session/streaming";
+export {
+  sendMessageCommand,
+  sendStreamMessageCommand,
+  steerStreamMessageCommand,
+  cancelStreamMessageCommand,
+} from "./session/streaming";
 export { exportChatCommand } from "./session/exportChatCommand";

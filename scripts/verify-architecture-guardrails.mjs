@@ -259,18 +259,9 @@ if (fs.existsSync(featuresDir)) {
   }
 }
 
-// 10. Anti-line-packing guardrail (strict downward-only ratchet for 10 legacy Phase-5 monoliths)
+// 10. Anti-line-packing guardrail (strict downward-only ratchet; only ResourcesWorkbenchView remains for Phase 5C-2)
 const legacyPackedImportCeiling = new Map([
-  ['extension/src/commands/resources/trashAndSearch.ts', 1],
-  ['extension/src/commands/session/streaming.ts', 2],
-  ['extension/src/commands/sessionCommands.ts', 1],
-  ['extension/src/commands/trainingCommands.ts', 1],
-  ['extension/src/core/workbenchData/memoryAndResourceMappers.ts', 2],
-  ['extension/src/core/workbenchData/planAndCoachingMappers.ts', 3],
-  ['extension/src/core/workbenchData/recovery.ts', 2],
-  ['extension/src/core/workbenchData.ts', 2],
   ['extension/webview/src/components/resources/ResourcesWorkbenchView.tsx', 3],
-  ['extension/webview/src/lib/types.ts', 1],
 ]);
 const packedImportCounts = new Map();
 
