@@ -135,6 +135,8 @@ export function createStreamRunner(
         ? omitUndefined({
             url: carried?.url ?? extracted?.url ?? state.activeTabMeta?.url,
             title: carried?.title ?? extracted?.title ?? state.activeTabMeta?.title,
+            kind: extracted?.kind,
+            page: extracted?.page,
             selection: carried?.selection ?? (allowSel ? extracted?.selection : undefined),
             content: allowPage ? extracted?.content : undefined,
             anchor: extracted?.anchor,

@@ -6,6 +6,7 @@ export type BrowserPageKind = "webpage" | "http-pdf" | "local-pdf" | "restricted
 export interface BrowserPageClassification {
   kind: BrowserPageKind;
   readable: boolean;
+  domReadable: boolean;
   capturable: boolean;
   url: string;
 }
@@ -25,41 +26,43 @@ function isRestrictedWebStore(parsed: URL): boolean {
 
 export function isPdfUrl(parsed: URL): boolean {
   const path = parsed.pathname.toLowerCase();
+  const host = parsed.hostname.toLowerCase();
   if (path.endsWith(".pdf")) return true;
-  if (parsed.hostname.toLowerCase().endsWith("arxiv.org") && path.startsWith("/pdf/")) return true;
+  if (host.endsWith("arxiv.org") && path.startsWith("/pdf/")) return true;
+  if (host.endsWith("openreview.net") && (path.startsWith("/pdf") || path.startsWith("/attachment"))) return true;
   return false;
 }
 
 /**
- * Classify a browser tab URL so the Side Panel never renders a broken
- * "Current page" toggle on restricted/local pages or tries DOM extraction on
- * Chrome's built-in PDF viewer `<embed>`.
+ * Classify a browser tab URL so the Side Panel enables seamless Coach reading
+ * for webpages, HTTP PDFs, and workspace-scoped local PDFs while avoiding DOM
+ * extraction on Chrome's built-in PDF viewer `<embed>`.
  */
 export function classifyBrowserPageUrl(rawUrl: string | undefined): BrowserPageClassification {
   const url = nonEmptyString(rawUrl) ?? "";
   if (!url) {
-    return { kind: "restricted", readable: false, capturable: false, url: "" };
+    return { kind: "restricted", readable: false, domReadable: false, capturable: false, url: "" };
   }
   try {
     const parsed = new URL(url);
     if (parsed.protocol === "file:") {
       if (parsed.pathname.toLowerCase().endsWith(".pdf")) {
-        return { kind: "local-pdf", readable: false, capturable: false, url };
+        return { kind: "local-pdf", readable: true, domReadable: false, capturable: false, url };
       }
-      return { kind: "restricted", readable: false, capturable: false, url };
+      return { kind: "restricted", readable: false, domReadable: false, capturable: false, url };
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return { kind: "restricted", readable: false, capturable: false, url };
+      return { kind: "restricted", readable: false, domReadable: false, capturable: false, url };
     }
     if (isRestrictedWebStore(parsed)) {
-      return { kind: "restricted", readable: false, capturable: false, url };
+      return { kind: "restricted", readable: false, domReadable: false, capturable: false, url };
     }
     if (isPdfUrl(parsed)) {
-      return { kind: "http-pdf", readable: false, capturable: true, url };
+      return { kind: "http-pdf", readable: true, domReadable: false, capturable: true, url };
     }
-    return { kind: "webpage", readable: true, capturable: true, url };
+    return { kind: "webpage", readable: true, domReadable: true, capturable: true, url };
   } catch {
-    return { kind: "restricted", readable: false, capturable: false, url: "" };
+    return { kind: "restricted", readable: false, domReadable: false, capturable: false, url: "" };
   }
 }
 

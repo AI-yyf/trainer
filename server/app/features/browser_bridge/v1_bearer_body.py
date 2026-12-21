@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 from typing import Any
 
@@ -212,6 +214,55 @@ def sanitize_inline_upload(workspace_id: str, body: dict[str, Any]) -> dict[str,
     )
     name = str(first.get("name") or "").strip()[:160]
     content = first.get("content")
+    encoding = str(first.get("content_encoding") or first.get("contentEncoding") or "utf-8").strip().lower()
+    kind = str(first.get("kind") or "").strip().lower()
+    raw_tags = first.get("tags")
+    tags = (
+        [str(tag).strip()[:64] for tag in raw_tags[:16] if isinstance(tag, str) and tag.strip()]
+        if isinstance(raw_tags, list)
+        else []
+    )
+    sid = str(body.get("session_id") or "").strip()[:MAX_ID_CHARS]
+    group = str(first.get("group") or first.get("target_dir") or first.get("targetDir") or "").strip()[:160]
+    if kind == "pdf" and encoding == "base64":
+        if not name or not isinstance(content, str) or not content.strip():
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "pdf_upload_required", "message": "PDF filename and base64 content are required."},
+            )
+        try:
+            decoded = base64.b64decode(content.strip(), validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_pdf_base64", "message": "PDF upload must be valid base64."},
+            ) from exc
+        if len(decoded) > 15 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail={"code": "browser_payload_too_large", "message": "Uploaded PDF exceeds the 15 MB browser limit."},
+            )
+        if not decoded.startswith(b"%PDF-"):
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_pdf_magic", "message": "Uploaded file is not a valid PDF document."},
+            )
+        safe_stem = safe_unicode_filename_stem(name, fallback="uploaded-paper", max_len=80)
+        if not safe_stem.lower().endswith(".pdf"):
+            safe_stem = f"{safe_stem}.pdf"
+        return {
+            "workspace_id": workspace_id,
+            **({"session_id": sid} if sid else {}),
+            **({"group": group} if group and ".." not in group and not group.startswith("/") else {}),
+            "kind": "pdf",
+            "name": name,
+            "source": f"uploads/{safe_stem}",
+            "source_type": "file",
+            "content": content.strip(),
+            "content_encoding": "base64",
+            "tags": tags,
+            "auto_index": True,
+        }
     if not name or not isinstance(content, str) or not content.strip():
         raise HTTPException(
             status_code=422,
@@ -225,13 +276,6 @@ def sanitize_inline_upload(workspace_id: str, body: dict[str, Any]) -> dict[str,
     safe_stem = safe_unicode_filename_stem(name, fallback="coach-note", max_len=80)
     if not safe_stem.lower().endswith(".md"):
         safe_stem = f"{safe_stem}.md"
-    raw_tags = first.get("tags")
-    tags = (
-        [str(tag).strip()[:64] for tag in raw_tags[:16] if isinstance(tag, str) and tag.strip()]
-        if isinstance(raw_tags, list)
-        else []
-    )
-    sid = str(body.get("session_id") or "").strip()[:MAX_ID_CHARS]
     return {
         "workspace_id": workspace_id,
         **({"session_id": sid} if sid else {}),

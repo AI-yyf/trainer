@@ -7,6 +7,7 @@ instead of the host `X-Trainer-Token`.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from typing import Any
@@ -16,12 +17,14 @@ from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from .pdf_context import enrich_browser_pdf_page_context
 from .v1_bearer_body import SESSION_ITEM_RE, sanitize_json_body
 from .v1_bearer_sanitize import MAX_BODY_BYTES, safe_opaque_id
 from .v1_bearer_tables import EXACT_BROWSER_ROUTES
 
 _BLOB_ITEM_RE = re.compile(r"^/v1/coach/blobs/([^/]+)$")
 _EXPORT_RENDER_MAX_BYTES = 2 * 1024 * 1024
+_UPLOAD_MAX_BYTES = 22 * 1024 * 1024
 _PUBLIC_PAIR_METHODS = frozenset({("GET", "/v1/browser-bridge/status"), ("POST", "/v1/browser-bridge/pair")})
 _ALLOWED_STATE_KINDS = frozenset({"insights_local_usage", "telemetry_status"})
 _ALLOWED_USER_SECTIONS = frozenset({"profile", "capability", "identity_files", "memory", "skills", "soul"})
@@ -100,6 +103,13 @@ def _enforce_query(method: str, path: str, params: dict[str, str], workspace_id:
                 status_code=422,
                 detail={"code": "unsupported_format", "message": f"Unsupported export format: {fmt}"},
             )
+        disp = (pinned.get("disposition") or "attachment").strip().lower()
+        if disp not in {"attachment", "inline"}:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "unsupported_disposition", "message": f"Unsupported disposition: {disp}"},
+            )
+        pinned["disposition"] = disp
     elif path == "/v1/browser-bridge/state":
         raise HTTPException(
             status_code=403,
@@ -158,7 +168,13 @@ class V1BearerPolicyMiddleware:
         if method in {"GET", "HEAD", "OPTIONS"} or (method == "DELETE" and path != "/v1/library/groups"):
             await self.app(new_scope, receive, send)
             return
-        limit = _EXPORT_RENDER_MAX_BYTES if path == "/v1/library/export/render" else MAX_BODY_BYTES
+        limit = (
+            _UPLOAD_MAX_BYTES
+            if path == "/v1/library/resources/upload"
+            else _EXPORT_RENDER_MAX_BYTES
+            if path == "/v1/library/export/render"
+            else MAX_BODY_BYTES
+        )
         raw_cl = request.headers.get("content-length")
         if raw_cl:
             try:
@@ -195,6 +211,14 @@ class V1BearerPolicyMiddleware:
         except HTTPException as exc:
             await JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})(scope, receive, send)
             return
+        if path in {"/v1/coach/messages", "/v1/coach/messages/stream"}:
+            await asyncio.to_thread(
+                enrich_browser_pdf_page_context,
+                sanitized,
+                raw_body=parsed,
+                workspace_id=cred.workspace_id,
+                runtime=runtime,
+            )
         new_body = json.dumps(sanitized).encode("utf-8")
         new_headers = [
             (k, v)

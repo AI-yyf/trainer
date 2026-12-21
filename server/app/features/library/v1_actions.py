@@ -46,14 +46,16 @@ def register_library_action_routes(router: APIRouter, runtime: TrainerRuntime) -
         dispatch = get_v1_dispatch(runtime)
         payload = body.model_dump(exclude_none=True)
         auto_index = bool(payload.pop("auto_index", False))
+        group = str(payload.pop("group", "") or "").strip()
         uploaded = await dispatch.call_json(request, method="POST", path="/resource/upload", payload=payload)
-        if auto_index and uploaded.status_code == 200:
+        result_response = uploaded
+        if uploaded.status_code == 200:
             try:
                 record = json.loads(bytes(uploaded.body).decode("utf-8"))
             except ValueError:
                 return uploaded
             resource_id = str(record.get("id") or "").strip() if isinstance(record, dict) else ""
-            if resource_id:
+            if auto_index and resource_id:
                 index_payload: dict[str, Any] = {
                     "workspace_id": payload.get("workspace_id"),
                     "resource_id": resource_id,
@@ -65,8 +67,30 @@ def register_library_action_routes(router: APIRouter, runtime: TrainerRuntime) -
                     request, method="POST", path="/resource/index", payload=index_payload
                 )
                 if indexed.status_code == 200:
-                    return indexed
-        return uploaded
+                    result_response = indexed
+            if group and resource_id:
+                from app.core.models import ResourceOrganizeRequest
+
+                from .write_service import organize_library_resource
+
+                try:
+                    organized = organize_library_resource(
+                        runtime,
+                        ResourceOrganizeRequest(
+                            workspace_id=payload.get("workspace_id"),
+                            session_id=payload.get("session_id"),
+                            resource_id=resource_id,
+                            action="set_group",
+                            group=group,
+                        ),
+                    )
+                    return JSONResponse(organized.model_dump(mode="json"))
+                except ValueError as exc:
+                    return JSONResponse(
+                        status_code=422,
+                        content={"detail": {"code": "invalid_group", "message": str(exc)}},
+                    )
+        return result_response
 
     @router.post("/resources/action", response_model=LibraryActionResponse)
     async def library_resource_action(

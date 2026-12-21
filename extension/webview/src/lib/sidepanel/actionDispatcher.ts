@@ -163,16 +163,41 @@ export function createActionDispatcher(
             : undefined;
         const resource = state.latestBootstrap?.resources.find((item) => item.id === openPayload.resourceId);
         const externalUrl = resource?.canonicalSource ?? resource?.source;
+        const looksLikePdf = Boolean(
+          resource?.kind === "pdf" ||
+            /\.pdf(?:$|[?#])/i.test(String(resource?.canonicalOriginalPath ?? "")) ||
+            /\.pdf(?:$|[?#])/i.test(String(resource?.sandboxPath ?? "")) ||
+            /\.pdf(?:$|[?#])/i.test(String(resource?.source ?? "")),
+        );
         if (isHttpUrl(externalUrl) && getChromeApi()?.tabs?.create) {
           const targetUrl =
-            requestedPage !== undefined && !externalUrl.includes("#") && /\.pdf(?:$|[?])/i.test(externalUrl)
+            requestedPage !== undefined &&
+            !externalUrl.includes("#") &&
+            (looksLikePdf || /\.pdf(?:$|[?])/i.test(externalUrl))
               ? `${externalUrl}#page=${requestedPage}`
               : externalUrl;
           void getChromeApi()?.tabs?.create?.({ url: targetUrl });
-        } else {
-          const suffix = requestedPage !== undefined ? `?page=${requestedPage}` : "";
-          await authClient.openInVsCode(`library/${encodeURIComponent(openPayload.resourceId)}${suffix}`);
+          return;
         }
+        if (looksLikePdf && state.currentAuth && typeof URL.createObjectURL === "function") {
+          const query = new URLSearchParams({
+            resource_id: openPayload.resourceId,
+            format: "pdf",
+            disposition: "inline",
+          });
+          const resp = await authClient.fetchSidecar(state.currentAuth, `/v1/library/resources/export?${query.toString()}`);
+          if (resp?.ok) {
+            const pdfBlob = await resp.blob();
+            const blobUrl = URL.createObjectURL(pdfBlob);
+            const targetUrl = requestedPage !== undefined ? `${blobUrl}#page=${requestedPage}` : blobUrl;
+            const tabs = getChromeApi()?.tabs;
+            if (tabs?.create) void tabs.create({ url: targetUrl });
+            else if (typeof window !== "undefined") window.open(targetUrl, "_blank", "noopener,noreferrer");
+            return;
+          }
+        }
+        const suffix = requestedPage !== undefined ? `?page=${requestedPage}` : "";
+        await authClient.openInVsCode(`library/${encodeURIComponent(openPayload.resourceId)}${suffix}`);
         return;
       }
       default:

@@ -14,6 +14,7 @@ function loadBrowserExtensionBackground({ tabsById = {}, sessionStore = {}, loca
 
   const runtimeMessages = [];
   const captureRequests = [];
+  let executeScriptCalls = 0;
   let messageListener = null;
 
   const context = {
@@ -70,7 +71,10 @@ function loadBrowserExtensionBackground({ tabsById = {}, sessionStore = {}, loca
         open: async () => {},
       },
       scripting: {
-        executeScript: async () => [{ result: { selection: 'sel', anchor: '' } }],
+        executeScript: async () => {
+          executeScriptCalls += 1;
+          return [{ result: { selection: 'sel', anchor: '' } }];
+        },
       },
     },
     fetch: async (url, init = {}) => {
@@ -102,7 +106,15 @@ function loadBrowserExtensionBackground({ tabsById = {}, sessionStore = {}, loca
       messageListener(message, sender, resolve);
     });
 
-  return { context, sendMessage, runtimeMessages, captureRequests, sessionStore, localStore };
+  return {
+    context,
+    sendMessage,
+    runtimeMessages,
+    captureRequests,
+    getExecuteScriptCalls: () => executeScriptCalls,
+    sessionStore,
+    localStore,
+  };
 }
 
 test('browser-extension manifest omits cookies and hardens sender/file/windowId invariants', async () => {
@@ -114,6 +126,7 @@ test('browser-extension manifest omits cookies and hardens sender/file/windowId 
   const env = loadBrowserExtensionBackground({
     tabsById: {
       7: { id: 7, windowId: 42, active: true, url: 'file:///Users/alice/secret.pdf', title: 'Secret PDF' },
+      8: { id: 8, windowId: 42, active: true, url: 'file:///Users/alice/secret.txt', title: 'Secret TXT' },
     },
     localStore: {
       'trainerCapture.baseUrl': 'http://127.0.0.1:8765',
@@ -130,12 +143,24 @@ test('browser-extension manifest omits cookies and hardens sender/file/windowId 
   assert.equal(emptyTabUrlReply.ok, false);
   assert.equal(emptyTabUrlReply.status, 'rejected');
 
-  // 2. trainer:extract-tab-context rejects file:// URLs.
-  const fileExtractReply = await env.sendMessage(
+  // 2a. trainer:extract-tab-context rejects non-PDF file:// URLs.
+  const fileTxtReply = await env.sendMessage(
+    { type: 'trainer:extract-tab-context', tabId: 8, url: 'file:///Users/alice/secret.txt' },
+    { id: 'abcdefghijklmnopabcdefghijklmnop' },
+  );
+  assert.equal(fileTxtReply.ok, false);
+
+  // 2b. trainer:extract-tab-context returns metadata-only context for file://...pdf without executeScript
+  // (backend strictly confines file:// PDFs inside <ProjectRoot> or <LibraryRoot>).
+  const filePdfReply = await env.sendMessage(
     { type: 'trainer:extract-tab-context', tabId: 7, url: 'file:///Users/alice/secret.pdf' },
     { id: 'abcdefghijklmnopabcdefghijklmnop' },
   );
-  assert.equal(fileExtractReply.ok, false);
+  assert.equal(filePdfReply.ok, true);
+  assert.equal(filePdfReply.pageContext.kind, 'pdf');
+  assert.equal(filePdfReply.pageContext.selection, '');
+  assert.equal(filePdfReply.pageContext.content, '');
+  assert.equal(env.getExecuteScriptCalls(), 0);
 
   // 3. trainer:live-selection binds url to sender.tab.url (ignoring spoofed message.url).
   const liveSelReply = await env.sendMessage(

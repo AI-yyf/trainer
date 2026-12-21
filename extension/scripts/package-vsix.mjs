@@ -119,6 +119,8 @@ export function inspectVsixTargetContents({ targetPlatform, manifestXml, entryNa
     "extension/dist/extension/src/extension.js",
     "extension/dist/pdfjs/pdf.mjs",
     "extension/dist/pdfjs/pdf.worker.mjs",
+    "extension/dist/pdfjs/cmaps/Adobe-GB1-UCS2.bcmap",
+    "extension/dist/pdfjs/standard_fonts/LiberationSans-Regular.ttf",
     "extension/webview/dist/index.html",
     "extension/webview/dist/sidepanel.html",
     "extension/bundled/remote/trainer-workspace-companion.vsix",

@@ -98,6 +98,7 @@ def _walk_workspace_files(
     *,
     max_depth: int | None,
     limit: int,
+    include_ignored: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
     """Collect matching workspace paths on disk.
 
@@ -108,15 +109,18 @@ def _walk_workspace_files(
     total_seen = 0
     root_parts_count = len(search_root.resolve().parts)
     is_sidecar_state = _sidecar_state_walk_predicate(root)
+    explicit_sub = search_root.resolve() != root.resolve()
+    rel_base_parts = [p for p in str(search_root.resolve().relative_to(root.resolve())).replace("\\", "/").split("/") if p and p != "."] if explicit_sub else []
+    always_skip = {".git"}
+    skip_dirs = always_skip if include_ignored else _WORKSPACE_IGNORED_DIRS
     for current_dir, dirnames, filenames in os.walk(search_root, followlinks=False):
         current_path = Path(current_dir)
         rel_dir_parts = current_path.resolve().parts[root_parts_count:]
         current_depth = len(rel_dir_parts)
-        # Prune ignored heavy/system directories before descending
         dirnames[:] = sorted(
             d
             for d in dirnames
-            if d not in _WORKSPACE_IGNORED_DIRS and not is_sidecar_state(current_path / d)
+            if d not in skip_dirs and not is_sidecar_state(current_path / d)
         )
         if max_depth is not None and current_depth >= max_depth:
             dirnames[:] = []
@@ -130,7 +134,8 @@ def _walk_workspace_files(
         for filename in sorted(filenames):
             full_file = current_path / filename
             rel_posix = str(full_file.relative_to(root)).replace("\\", "/")
-            if _is_ignored_workspace_relpath(rel_posix):
+            rel_under_search = rel_posix.split("/")[len(rel_base_parts):]
+            if any(part in skip_dirs for part in rel_under_search):
                 continue
             if is_sidecar_state(full_file):
                 continue
@@ -204,6 +209,7 @@ async def _handle_list_workspace_files(context: ToolContext, args: dict[str, Any
                 pattern_raw,
                 max_depth=max_depth,
                 limit=limit,
+                include_ignored=args.get("include_ignored") is True,
             )
         except Exception as exc:
             logger.debug("Suppressed exception in workspace_files: %s", exc)

@@ -461,7 +461,11 @@ export async function getCurrentFilePayload(
     }
   | undefined> {
   const editor = resolveUsableTextEditor(context.trustGuard);
-  if (!editor) return undefined;
+  if (!editor) {
+    if (!(payload?.includeCurrentFile ?? shouldAttachCurrentFile(message ?? payload?.text ?? '', payload?.intent))) return undefined;
+    const { PdfStudyEditorProvider, buildActivePdfFilePayload } = await import('../../features/pdf/pdfjsViewer');
+    return buildActivePdfFilePayload(PdfStudyEditorProvider.getActivePdfContext());
+  }
 
   const selection = editor.selection;
   const includeCurrentFile =

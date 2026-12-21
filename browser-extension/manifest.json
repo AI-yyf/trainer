@@ -55,7 +55,11 @@
         "https://*/*.pdf*",
         "*://arxiv.org/pdf/*",
         "*://*.arxiv.org/pdf/*",
-        "*://openreview.net/pdf*"
+        "*://openreview.net/pdf*",
+        "*://openreview.net/attachment*",
+        "*://aclanthology.org/*.pdf*",
+        "*://proceedings.mlr.press/*.pdf*",
+        "file:///*.pdf*"
       ],
       "js": [
         "pdf-float.js"

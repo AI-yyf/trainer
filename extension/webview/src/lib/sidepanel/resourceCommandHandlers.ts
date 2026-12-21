@@ -252,6 +252,25 @@ export function createResourceCommandHandlers(
       case trainerCommands.captureResource:
       case "trainer.browserCapture.captureActiveTab": {
         const url = nonEmptyString(payload.url);
+        if (url && /^data:application\/pdf;base64,/i.test(url)) {
+          const base64 = url.slice(url.indexOf(",") + 1).trim();
+          const name = nonEmptyString(payload.title) ?? "uploaded-paper.pdf";
+          await runResourcePost(
+            "upload",
+            opId,
+            "/v1/library/resources/upload",
+            omitUndefined({
+              kind: "pdf",
+              name,
+              content: base64,
+              content_encoding: "base64",
+              auto_index: true,
+              target_dir: nonEmptyString(payload.target_dir ?? payload.targetDir),
+            }),
+            { ok: "Saved", fail: "Save failed" },
+          );
+          return true;
+        }
         await runRuntimeCapture(
           "capture",
           opId,

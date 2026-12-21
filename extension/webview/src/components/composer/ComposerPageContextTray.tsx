@@ -126,14 +126,19 @@ export function ComposerPageContextChip({
   if (pageClass?.kind === "http-pdf") {
     return (
       <>
-        <span
-          className="composer__page-context-chip"
+        <button
+          type="button"
+          className={`composer__page-context-chip composer__page-context-toggle ${
+            capsule.includePage ? "composer__page-context-chip--on" : ""
+          }`.trim()}
           data-testid="composer-pdf-page-chip"
           title={rawTitle || rawUrl}
+          aria-pressed={capsule.includePage}
+          onClick={capsule.onTogglePage}
         >
           <span>{copy.pdfLabel}</span>
           {shortPageTitle ? <span className="composer__page-context-title"> · {shortPageTitle}</span> : null}
-        </span>
+        </button>
         {capsule.onCapturePdf ? (
           <button
             type="button"
@@ -149,9 +154,19 @@ export function ComposerPageContextChip({
   }
   if (pageClass?.kind === "local-pdf") {
     return (
-      <span className="composer__page-context-note" data-testid="composer-local-pdf-note" title={rawTitle || rawUrl}>
-        {copy.localPdfHint}
-      </span>
+      <button
+        type="button"
+        className={`composer__page-context-chip composer__page-context-toggle ${
+          capsule.includePage ? "composer__page-context-chip--on" : ""
+        }`.trim()}
+        data-testid="composer-local-pdf-note"
+        title={rawTitle || rawUrl}
+        aria-pressed={capsule.includePage}
+        onClick={capsule.onTogglePage}
+      >
+        <span>{copy.pdfLabel}</span>
+        {shortPageTitle ? <span className="composer__page-context-title"> · {shortPageTitle}</span> : null}
+      </button>
     );
   }
   if (!rawTitle && !capsule.selection) {
@@ -241,14 +256,19 @@ export function ComposerPageContextTray({
 
       {showHttpPdfAffordance && pageContextCapsule ? (
         <>
-          <span
-            className="composer__page-context-chip"
+          <button
+            type="button"
+            className={`composer__page-context-chip composer__page-context-toggle ${
+              pageContextCapsule.includePage ? "composer__page-context-chip--on" : ""
+            }`.trim()}
             data-testid="composer-pdf-page-chip"
             title={rawTitle || rawUrl}
+            aria-pressed={pageContextCapsule.includePage}
+            onClick={pageContextCapsule.onTogglePage}
           >
             <span>{copy.pdfLabel}</span>
             {shortPageTitle ? <span className="composer__page-context-title"> · {shortPageTitle}</span> : null}
-          </span>
+          </button>
           {pageContextCapsule.onCapturePdf ? (
             <button
               type="button"
@@ -262,10 +282,20 @@ export function ComposerPageContextTray({
         </>
       ) : null}
 
-      {showLocalPdfHint ? (
-        <span className="composer__page-context-note" data-testid="composer-local-pdf-note" title={rawTitle || rawUrl}>
-          {copy.localPdfHint}
-        </span>
+      {showLocalPdfHint && pageContextCapsule ? (
+        <button
+          type="button"
+          className={`composer__page-context-chip composer__page-context-toggle ${
+            pageContextCapsule.includePage ? "composer__page-context-chip--on" : ""
+          }`.trim()}
+          data-testid="composer-local-pdf-note"
+          title={rawTitle || rawUrl}
+          aria-pressed={pageContextCapsule.includePage}
+          onClick={pageContextCapsule.onTogglePage}
+        >
+          <span>{copy.pdfLabel}</span>
+          {shortPageTitle ? <span className="composer__page-context-title"> · {shortPageTitle}</span> : null}
+        </button>
       ) : null}
 
       {contextChips?.map((chip) => (

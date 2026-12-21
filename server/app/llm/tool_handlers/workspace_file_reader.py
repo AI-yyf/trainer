@@ -68,42 +68,35 @@ async def _handle_read_workspace_file(context: ToolContext, args: dict[str, Any]
             listed["resolved_from"] = "read_directory"
         return listed
     if target is not None and target.is_file():
-        from ...platform.binary_io import detect_binary_kind, safe_binary_metadata
+        from ...features.workspace.universal_file_reader import read_universal_file
 
-        binary_kind = detect_binary_kind(target)
-        if binary_kind is not None:
-            meta = safe_binary_metadata(target, binary_kind)
-            return {
-                "ok": True,
-                "path": str(target.relative_to(root)) if root is not None else str(target),
-                "absolute_path": str(target),
-                "source": "workspace_disk",
-                **meta,
-                "truncated": False,
-                "line_count": 0,
-                "detail": (
-                    f"Binary {binary_kind} file ({meta['byte_size']} bytes). "
-                    "Refused UTF-8 text decoding to prevent corruption."
-                ),
-            }
+        def _opt_int(raw: Any) -> int | None:
+            if raw is None or isinstance(raw, bool):
+                return None
+            try:
+                return int(raw)
+            except (TypeError, ValueError):
+                return None
+
         try:
-            text = target.read_text(encoding="utf-8", errors="replace")
+            info = read_universal_file(
+                target,
+                max_chars=max_chars,
+                start_line=_opt_int(start_line_raw),
+                end_line=_opt_int(end_line_raw),
+                page=_opt_int(args.get("page")),
+                start_page=_opt_int(args.get("start_page")),
+                end_page=_opt_int(args.get("end_page")),
+            )
         except Exception as exc:
             logger.debug("Suppressed exception in workspace_file_reader: %s", exc)
             return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
-        sliced_info = _slice_text_by_lines(
-            text,
-            start_line_raw=start_line_raw,
-            end_line_raw=end_line_raw,
-            max_chars=max_chars,
-        )
         return {
             "ok": True,
             "path": str(target.relative_to(root)) if root is not None else str(target),
             "absolute_path": str(target),
             "source": "workspace_disk",
-            "byte_size": len(text.encode("utf-8", errors="replace")),
-            **sliced_info,
+            **info,
         }
     record = _snapshot_file_record(context, path_raw)
     if record is not None:

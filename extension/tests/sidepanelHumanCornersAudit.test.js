@@ -58,14 +58,22 @@ test("sidePanelPagePolicy classifies webpages, HTTP PDFs, local PDFs, restricted
   assert.equal(classifyBrowserPageUrl("https://docs.python.org/3/library/asyncio.html").kind, "webpage");
   assert.equal(classifyBrowserPageUrl("https://docs.python.org/3/").readable, true);
 
-  for (const pdfUrl of ["https://arxiv.org/pdf/2409.18869", "https://example.com/papers/guide.pdf?v=2"]) {
+  for (const pdfUrl of [
+    "https://arxiv.org/pdf/2409.18869",
+    "https://example.com/papers/guide.pdf?v=2",
+    "https://openreview.net/pdf?id=abc123",
+  ]) {
     const res = classifyBrowserPageUrl(pdfUrl);
     assert.equal(res.kind, "http-pdf");
-    assert.equal(res.readable, false);
+    assert.equal(res.readable, true);
+    assert.equal(res.domReadable, false);
     assert.equal(res.capturable, true);
   }
   const localPdf = classifyBrowserPageUrl("file:///Users/learner/book.pdf");
-  assert.deepEqual({ kind: localPdf.kind, readable: localPdf.readable, capturable: localPdf.capturable }, { kind: "local-pdf", readable: false, capturable: false });
+  assert.deepEqual(
+    { kind: localPdf.kind, readable: localPdf.readable, domReadable: localPdf.domReadable, capturable: localPdf.capturable },
+    { kind: "local-pdf", readable: true, domReadable: false, capturable: false },
+  );
 
   for (const restricted of [
     "", "chrome://settings", "edge://extensions", "about:blank",

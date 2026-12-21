@@ -44,6 +44,14 @@ _SNIFF_BYTES = 8192
 _FICLONE = 0x40049409
 
 
+_TEXT_BOMS: tuple[bytes, ...] = (
+    b"\xff\xfe\x00\x00",
+    b"\x00\x00\xfe\xff",
+    b"\xff\xfe",
+    b"\xfe\xff",
+)
+
+
 def detect_binary_kind(path: Path) -> str | None:
     """Return a binary kind string if ``path`` is binary, or ``None`` for text files."""
     suffix = path.suffix.lower()
@@ -57,6 +65,8 @@ def detect_binary_kind(path: Path) -> str | None:
     for magic, kind in _MAGIC_SIGNATURES:
         if head.startswith(magic):
             return kind
+    if suffix not in BINARY_EXTENSIONS and any(head.startswith(bom) for bom in _TEXT_BOMS):
+        return None
     if b"\x00" in head:
         return suffix.lstrip(".") or "binary"
     if suffix in BINARY_EXTENSIONS:

@@ -19,17 +19,48 @@ _MAX_CANONICAL_TOTAL_BINARY_BYTES = 48 * 1024 * 1024
 _MAX_CANONICAL_IMAGES_PER_DOCUMENT = 200
 
 def _worker_extract_plain_pages(params: Mapping[str, Any]) -> tuple[dict[str, Any], bytes]:
-    """Extract raw page text strings and page count for ingestion/preview without in-process fitz."""
+    """Extract raw page text strings (optional 1-based range) and TOC preview without in-process fitz."""
     pymupdf = _import_pymupdf_in_worker()
     pdf_path = str(params.get("path") or "")
+    raw_start = params.get("start_page")
+    raw_end = params.get("end_page")
     try:
         with pymupdf.open(pdf_path) as document:
             _ensure_readable_pdf(document)
             page_count = int(document.page_count)
+            toc_preview: list[dict[str, Any]] = []
+            for entry in (document.get_toc(simple=True) or [])[:30]:
+                if isinstance(entry, (list, tuple)) and len(entry) >= 3:
+                    try:
+                        toc_preview.append(
+                            {
+                                "level": max(1, int(entry[0])),
+                                "title": str(entry[1] or "").strip()[:120],
+                                "page": int(entry[2]),
+                            }
+                        )
+                    except (TypeError, ValueError):
+                        continue
+            if page_count <= 0:
+                return {"page_count": 0, "start_page": 0, "end_page": 0, "pages": [], "toc_preview": toc_preview}, b""
+            actual_start = 1
+            actual_end = page_count
+            if raw_start is not None:
+                actual_start = max(1, min(int(raw_start), page_count))
+            if raw_end is not None:
+                actual_end = max(actual_start, min(int(raw_end), page_count))
+            elif raw_start is not None:
+                actual_end = actual_start
             pages: list[str] = []
-            for idx in range(page_count):
+            for idx in range(actual_start - 1, actual_end):
                 pages.append(str(document.load_page(idx).get_text("text") or ""))
-            return {"page_count": page_count, "pages": pages}, b""
+            return {
+                "page_count": page_count,
+                "start_page": actual_start,
+                "end_page": actual_end,
+                "pages": pages,
+                "toc_preview": toc_preview,
+            }, b""
     except PdfWorkerError:
         raise
     except Exception as exc:

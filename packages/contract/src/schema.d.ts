@@ -4051,6 +4051,7 @@ export interface operations {
                 session_id?: string | null;
                 workspace_id?: string | null;
                 format?: string;
+                disposition?: "attachment" | "inline";
             };
             header?: never;
             path?: never;

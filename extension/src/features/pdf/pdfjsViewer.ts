@@ -27,9 +27,37 @@ export interface PdfSelectionAskPayload {
   prompt: string;
 }
 
+export interface ActivePdfContext {
+  filePath: string;
+  fileName: string;
+  pageNumber: number;
+  totalPages: number;
+}
+
+export function buildActivePdfFilePayload(activePdf: ActivePdfContext | undefined): {
+  path: string;
+  language_id: string;
+  content: string;
+  content_excerpt: string;
+} | undefined {
+  if (!activePdf) return undefined;
+  const pageInfo =
+    activePdf.totalPages > 0
+      ? `page ${activePdf.pageNumber}/${activePdf.totalPages}`
+      : `page ${activePdf.pageNumber}`;
+  return {
+    path: activePdf.filePath,
+    language_id: 'pdf',
+    content: '',
+    content_excerpt: `[Active PDF in Trainer PDF Viewer: ${activePdf.fileName}, ${pageInfo}. Use project_read or library_read with page=${activePdf.pageNumber} to inspect its text.]`,
+  };
+}
+
 export function resolvePdfJsAssets(extensionRoot: string): {
   pdfjsModulePath: string;
   workerPath: string;
+  cmapsDir: string;
+  standardFontsDir: string;
   available: boolean;
 } {
   const candidates = [
@@ -41,9 +69,15 @@ export function resolvePdfJsAssets(extensionRoot: string): {
     const mod = path.join(dir, 'pdf.mjs');
     const worker = path.join(dir, 'pdf.worker.mjs');
     if (fs.existsSync(mod) && fs.existsSync(worker)) {
+      const cmapsLocal = path.join(dir, 'cmaps');
+      const cmapsPkg = path.join(path.dirname(dir), 'cmaps');
+      const fontsLocal = path.join(dir, 'standard_fonts');
+      const fontsPkg = path.join(path.dirname(dir), 'standard_fonts');
       return {
         pdfjsModulePath: mod,
         workerPath: worker,
+        cmapsDir: fs.existsSync(cmapsLocal) ? cmapsLocal : fs.existsSync(cmapsPkg) ? cmapsPkg : '',
+        standardFontsDir: fs.existsSync(fontsLocal) ? fontsLocal : fs.existsSync(fontsPkg) ? fontsPkg : '',
         available: true,
       };
     }
@@ -51,6 +85,8 @@ export function resolvePdfJsAssets(extensionRoot: string): {
   return {
     pdfjsModulePath: '',
     workerPath: '',
+    cmapsDir: '',
+    standardFontsDir: '',
     available: false,
   };
 }
@@ -140,8 +176,16 @@ export class PdfStudyEditorProvider
     string,
     Set<ActivePanelNavigator>
   >();
+  private static activePdfState: ActivePdfContext | undefined;
+  private static readonly panelStates = new Map<vscode.WebviewPanel, ActivePdfContext>();
 
   constructor(private readonly context: CommandContext) {}
+
+  static getActivePdfContext(): ActivePdfContext | undefined {
+    return PdfStudyEditorProvider.activePdfState
+      ? { ...PdfStudyEditorProvider.activePdfState }
+      : undefined;
+  }
 
   static requestOpenAtPage(uri: vscode.Uri, page: number): void {
     const normalizedPage = Math.max(1, Math.floor(page));
@@ -178,6 +222,8 @@ export class PdfStudyEditorProvider
     const localResourceRoots: vscode.Uri[] = [documentDirUri];
     if (assets.available) {
       localResourceRoots.push(vscode.Uri.file(path.dirname(assets.pdfjsModulePath)));
+      if (assets.cmapsDir) localResourceRoots.push(vscode.Uri.file(assets.cmapsDir));
+      if (assets.standardFontsDir) localResourceRoots.push(vscode.Uri.file(assets.standardFontsDir));
     }
     if (this.context.extensionContext?.extensionUri) {
       localResourceRoots.push(this.context.extensionContext.extensionUri);
@@ -209,16 +255,30 @@ export class PdfStudyEditorProvider
     const pdfjsModuleUri = assets.available
       ? webviewPanel.webview.asWebviewUri(vscode.Uri.file(assets.pdfjsModulePath)).toString()
       : '';
+    const ensureTrailingSlash = (uriStr: string) => (uriStr && !uriStr.endsWith('/') ? `${uriStr}/` : uriStr);
     const pdfjsWorkerUri = assets.available
       ? webviewPanel.webview.asWebviewUri(vscode.Uri.file(assets.workerPath)).toString()
       : '';
+    const cMapUrl = assets.cmapsDir
+      ? ensureTrailingSlash(webviewPanel.webview.asWebviewUri(vscode.Uri.file(assets.cmapsDir)).toString())
+      : '';
+    const standardFontDataUrl = assets.standardFontsDir
+      ? ensureTrailingSlash(webviewPanel.webview.asWebviewUri(vscode.Uri.file(assets.standardFontsDir)).toString())
+      : '';
+    const filePath = document.uri.fsPath || document.uri.path;
+    const fileName = path.basename(filePath);
+    const panelState: ActivePdfContext = { filePath, fileName, pageNumber: initialPage, totalPages: 0 };
+    PdfStudyEditorProvider.panelStates.set(webviewPanel, panelState);
+    PdfStudyEditorProvider.activePdfState = panelState;
 
     webviewPanel.webview.html = buildPdfViewerHtml({
       cspSource: webviewPanel.webview.cspSource,
-      fileName: path.basename(document.uri.fsPath || document.uri.path),
+      fileName,
       pdfUri,
       pdfjsModuleUri,
       pdfjsWorkerUri,
+      cMapUrl,
+      standardFontDataUrl,
       initialPage,
       language: resolveHostCommandLanguage(this.context),
     });
@@ -257,6 +317,16 @@ export class PdfStudyEditorProvider
           return;
         }
         const record = message as Record<string, unknown>;
+        if (record.type === 'pdf/pageChanged') {
+          const page = Math.max(1, Math.floor(Number(record.page ?? 1) || 1));
+          const totalPages = Math.max(0, Math.floor(Number(record.totalPages ?? 0) || 0));
+          panelState.pageNumber = page;
+          if (totalPages > 0) panelState.totalPages = totalPages;
+          if (webviewPanel.active !== false) {
+            PdfStudyEditorProvider.activePdfState = panelState;
+          }
+          return;
+        }
         if (record.type === 'pdf/askCoach') {
           const payload = buildPdfSelectionAskPayload({
             filePath: document.uri.fsPath || document.uri.path,
@@ -281,10 +351,25 @@ export class PdfStudyEditorProvider
       },
     );
 
+    const viewStateDisposable =
+      typeof webviewPanel.onDidChangeViewState === 'function'
+        ? webviewPanel.onDidChangeViewState((event) => {
+            if (event.webviewPanel.active) {
+              PdfStudyEditorProvider.activePdfState = panelState;
+            }
+          })
+        : undefined;
+
     webviewPanel.onDidDispose(() => {
       if (reloadTimer) clearTimeout(reloadTimer);
       fileWatcher?.dispose();
+      viewStateDisposable?.dispose();
       messageDisposable.dispose();
+      PdfStudyEditorProvider.panelStates.delete(webviewPanel);
+      if (PdfStudyEditorProvider.activePdfState === panelState) {
+        const next = [...PdfStudyEditorProvider.panelStates.values()].at(-1);
+        PdfStudyEditorProvider.activePdfState = next;
+      }
       const set = PdfStudyEditorProvider.activePanelNavigators.get(docKey);
       if (set) {
         set.delete(navigate);

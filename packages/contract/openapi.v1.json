@@ -2070,6 +2070,20 @@
               "default": "markdown",
               "title": "Format"
             }
+          },
+          {
+            "name": "disposition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "attachment",
+                "inline"
+              ],
+              "type": "string",
+              "default": "attachment",
+              "title": "Disposition"
+            }
           }
         ],
         "responses": {

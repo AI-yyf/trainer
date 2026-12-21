@@ -1201,6 +1201,7 @@ async def _handle_read_sandbox_file(context: ToolContext, args: dict[str, Any]) 
         max_chars = 8000
     start_line_raw = args.get("start_line")
     end_line_raw = args.get("end_line")
+    page_args = {k: args.get(k) for k in ("page", "start_page", "end_page") if args.get(k) is not None}
     try:
         preview = sandbox_service.preview(
             context.workspace_id,
@@ -1209,12 +1210,21 @@ async def _handle_read_sandbox_file(context: ToolContext, args: dict[str, Any]) 
     except Exception as exc:
         logger.debug("Suppressed exception in organization_and_sandbox: %s", exc)
         return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
-    if start_line_raw is not None or end_line_raw is not None:
-        line_target = resolved_target
-        if not line_target.exists():
-            preview_path_str = str(getattr(preview, "path", "") or "").strip()
-            if preview_path_str:
-                line_target = Path(preview_path_str)
+    line_target = resolved_target if resolved_target.exists() else Path(str(getattr(preview, "path", "") or ""))
+    from ...features.workspace.universal_file_reader import (
+        EXTRACTABLE_DOCUMENT_SUFFIXES,
+        read_universal_file,
+    )
+
+    is_doc_file = line_target.is_file() and line_target.suffix.lower() in EXTRACTABLE_DOCUMENT_SUFFIXES
+    if is_doc_file and (page_args or start_line_raw is not None or end_line_raw is not None):
+        payload = read_universal_file(
+            line_target, max_chars=max_chars,
+            start_line=int(s_val) if (s_val := str(start_line_raw or "")).isdigit() else None,
+            end_line=int(e_val) if (e_val := str(end_line_raw or "")).isdigit() else None,
+            **page_args,
+        )
+    elif start_line_raw is not None or end_line_raw is not None:
         try:
             full_text = read_file_nofollow(line_target)
         except PermissionError as exc:
@@ -1222,18 +1232,10 @@ async def _handle_read_sandbox_file(context: ToolContext, args: dict[str, Any]) 
         except OSError:
             full_text = str(getattr(preview, "content", "") or "")
         payload = _sandbox_preview_payload(preview, max_chars=max_chars)
-        payload.update(
-            _slice_text_by_lines(
-                full_text,
-                start_line_raw=start_line_raw,
-                end_line_raw=end_line_raw,
-                max_chars=max_chars,
-            )
-        )
+        payload.update(_slice_text_by_lines(full_text, start_line_raw=start_line_raw, end_line_raw=end_line_raw, max_chars=max_chars))
     else:
         payload = _sandbox_preview_payload(preview, max_chars=max_chars)
-        content_str = str(payload.get("content") or "")
-        payload["line_count"] = len(content_str.splitlines())
+        payload["line_count"] = len(str(payload.get("content") or "").splitlines())
     payload["ok"] = True
     payload["path"] = relative
     return payload

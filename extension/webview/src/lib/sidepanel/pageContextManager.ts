@@ -1,14 +1,30 @@
 import { asRecord } from "../../../../../shared/src/snapshotMapper";
 import { nonEmptyString } from "../chromeSidePanelHelpers";
-import { isDisplayableBrowserPageUrl, isReadableWebPageUrl } from "../sidePanelPagePolicy";
+import { classifyBrowserPageUrl, isDisplayableBrowserPageUrl, isReadableWebPageUrl } from "../sidePanelPagePolicy";
 import type { BrowserTabLiveSummary } from "../sidecarSnapshotMapper";
 import { getChromeApi } from "./chromeStorage";
 import type { SidePanelCoreServices, SidePanelMutableState } from "./types";
 
+function parseUrlPageFragment(rawUrl: string): number | undefined {
+  try {
+    const frag = new URL(rawUrl).hash.replace(/^#/, "");
+    const match = /(?:^|&)(?:page|p)=(\d+)(?:&|$)/i.exec(frag) ?? /^(\d+)$/.exec(frag);
+    const parsed = match ? Number.parseInt(match[1], 10) : NaN;
+    return Number.isFinite(parsed) && parsed >= 1 ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export type ExtractedBrowserTabSummary = BrowserTabLiveSummary & {
+  kind?: "pdf";
+  page?: number;
+};
+
 export interface SidePanelPageContextManager {
   effectiveSelection: () => { selection: string; url?: string; title?: string; anchor?: string } | null;
   readPassiveActiveTab: () => Promise<{ id?: number; windowId?: number; url: string; title: string } | null>;
-  extractTabContextOnDemand: () => Promise<BrowserTabLiveSummary | undefined>;
+  extractTabContextOnDemand: () => Promise<ExtractedBrowserTabSummary | undefined>;
   emitPageContext: (extra?: { includePage?: boolean }) => void;
   urlWithoutHash: (raw: string | undefined | null) => string;
   takeStagedSelection: () => Promise<{ autoIncludePage: boolean; url?: string }>;
@@ -42,9 +58,20 @@ export function createSidePanelPageContextManager(
     }
   };
 
-  const extractTabContextOnDemand = async (): Promise<BrowserTabLiveSummary | undefined> => {
+  const extractTabContextOnDemand = async (): Promise<ExtractedBrowserTabSummary | undefined> => {
     const tab = await readPassiveActiveTab();
-    if (!tab || !isReadableWebPageUrl(tab.url)) return undefined;
+    if (!tab) return undefined;
+    const pageClass = classifyBrowserPageUrl(tab.url);
+    if (!pageClass.readable) return undefined;
+    const fallbackPage = pageClass.kind === "http-pdf" || pageClass.kind === "local-pdf" ? parseUrlPageFragment(tab.url) : undefined;
+    if (!pageClass.domReadable) {
+      return {
+        url: tab.url,
+        title: tab.title,
+        kind: "pdf",
+        ...(fallbackPage ? { page: fallbackPage } : {}),
+      };
+    }
     if (typeof tab.id !== "number") return { url: tab.url, title: tab.title };
     const extracted = await services.sendToRuntime({
       type: "trainer:extract-tab-context",
@@ -55,12 +82,16 @@ export function createSidePanelPageContextManager(
     const selection = nonEmptyString(pageContext?.selection);
     const content = nonEmptyString(pageContext?.content);
     const anchor = nonEmptyString(pageContext?.anchor);
+    const kind = pageContext?.kind === "pdf" ? "pdf" : undefined;
+    const rawPage = typeof pageContext?.page === "number" && pageContext.page >= 1 ? Math.floor(pageContext.page) : undefined;
     return {
       url:
         typeof pageContext?.url === "string" && isReadableWebPageUrl(pageContext.url)
           ? pageContext.url
           : tab.url,
       title: nonEmptyString(pageContext?.title) ?? tab.title,
+      ...(kind ? { kind } : {}),
+      ...(rawPage ? { page: rawPage } : {}),
       ...(selection ? { selection } : {}),
       ...(content ? { content } : {}),
       ...(anchor ? { anchor } : {}),

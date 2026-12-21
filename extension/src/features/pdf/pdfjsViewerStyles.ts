@@ -48,11 +48,14 @@ export const PDF_VIEWER_STYLES = `
     .toolbar .zoom-label { min-width: 44px; text-align: center; color: var(--pdf-fg); font-weight: 500; }
     .toolbar .search-count { min-width: 40px; padding-inline: 4px; text-align: center; font-size: 11px; }
     .toolbar .spacer { flex: 1; min-width: 8px; }
-    .viewport { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 24px 20px; gap: 18px; }
+    .toolbar button[aria-pressed="true"] { background: var(--pdf-hover); border-color: color-mix(in srgb, var(--pdf-focus) 55%, var(--pdf-line)); }
+    .viewport { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 20px 20px 40px; }
+    .pages-container { display: flex; flex-direction: column; align-items: center; gap: 18px; width: 100%; }
+    .pages-container[hidden] { display: none; }
     .status-banner { max-width: 480px; width: 100%; padding: 12px 16px; border-radius: 11px; border: 1px solid var(--pdf-line-hair); background: var(--pdf-chrome-bg); color: var(--pdf-muted); font-size: 13px; line-height: 1.5; text-align: center; }
     .status-banner[hidden] { display: none; }
     .status-banner.is-error { border-color: var(--vscode-inputValidation-errorBorder, var(--pdf-line)); color: var(--vscode-errorForeground, var(--pdf-fg)); background: color-mix(in srgb, var(--vscode-errorForeground, #ec6562) 8%, var(--pdf-chrome-bg)); }
-    .page-shell { position: relative; border-radius: 4px; border: 1px solid var(--pdf-page-ring); box-shadow: var(--pdf-shadow); background: #fff; overflow: hidden; }
+    .page-shell { position: relative; border-radius: 4px; border: 1px solid var(--pdf-page-ring); box-shadow: var(--pdf-shadow); background: #fff; overflow: hidden; flex-shrink: 0; }
     .page-shell[hidden] { display: none; }
     canvas { display: block; }
     .text-layer { position: absolute; inset: 0; overflow: hidden; opacity: 0.28; line-height: 1; user-select: text; }

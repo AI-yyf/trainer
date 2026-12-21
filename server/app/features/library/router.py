@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, Response
@@ -139,6 +139,7 @@ def build_library_v1_router(runtime: TrainerRuntime) -> APIRouter:
         session_id: str | None = None,
         workspace_id: str | None = None,
         format: str = "markdown",
+        disposition: Literal["attachment", "inline"] = "attachment",
     ) -> FileResponse:
         export = export_library_resource(
             runtime,
@@ -151,6 +152,7 @@ def build_library_v1_router(runtime: TrainerRuntime) -> APIRouter:
             export["path"],
             media_type=str(export["media_type"]),
             filename=str(export["filename"]),
+            content_disposition_type=disposition,
         )
 
     @router.post("/export/render")

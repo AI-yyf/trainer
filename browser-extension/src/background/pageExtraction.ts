@@ -2,6 +2,7 @@ export interface ExtractedTabContext {
   selection?: string;
   anchor?: string;
   content?: string;
+  contentType?: string;
 }
 
 export async function extractTabSelectionOnDemand(
@@ -130,6 +131,7 @@ export async function extractTabSelectionOnDemand(
           selection: text,
           anchor: anchor && anchor.length <= 200 ? anchor : undefined,
           content,
+          contentType: String(document.contentType || ""),
         };
       },
       args: [expectedUrl],

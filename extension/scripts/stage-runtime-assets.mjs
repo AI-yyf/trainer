@@ -6,9 +6,11 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const PDFJS_RUNTIME_FILES = ["pdf.mjs", "pdf.worker.mjs"];
+export const PDFJS_RUNTIME_DIRS = ["cmaps", "standard_fonts"];
 
 export function stageExtensionRuntimeAssets({
   extensionDir = path.resolve(__dirname, ".."),
+  targetDir = path.join(extensionDir, "dist", "pdfjs"),
 } = {}) {
   const sourceCandidates = [
     path.join(extensionDir, "node_modules", "pdfjs-dist", "build"),
@@ -22,7 +24,7 @@ export function stageExtensionRuntimeAssets({
       `Could not locate pdfjs-dist runtime assets (${PDFJS_RUNTIME_FILES.join(", ")}) in ${sourceCandidates.join(" or ")}.`,
     );
   }
-  const targetDir = path.join(extensionDir, "dist", "pdfjs");
+  const packageRoot = path.dirname(sourceDir);
   fs.mkdirSync(targetDir, { recursive: true });
   const copied = [];
   for (const file of PDFJS_RUNTIME_FILES) {
@@ -30,6 +32,16 @@ export function stageExtensionRuntimeAssets({
     const dst = path.join(targetDir, file);
     fs.copyFileSync(src, dst);
     copied.push(dst);
+  }
+  for (const dirName of PDFJS_RUNTIME_DIRS) {
+    const srcDir = path.join(packageRoot, dirName);
+    if (!fs.existsSync(srcDir)) {
+      continue;
+    }
+    const dstDir = path.join(targetDir, dirName);
+    fs.rmSync(dstDir, { recursive: true, force: true });
+    fs.cpSync(srcDir, dstDir, { recursive: true });
+    copied.push(dstDir);
   }
   return { sourceDir, targetDir, copied };
 }

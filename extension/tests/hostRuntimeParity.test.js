@@ -32,13 +32,14 @@ test('PDF viewer HTML passes HiDPI transform, awaits cancelled render, preserves
 
   // HiDPI / Retina fix: pdfjs v6 wipes ctx.setTransform unless params.transform is provided.
   assert.match(htmlZh, /const transform = dpr !== 1 \? \[dpr, 0, 0, dpr, 0, 0\] : undefined/);
-  assert.match(htmlZh, /page\.render\(\{ canvas, canvasContext: ctx, viewport, transform \}\)/);
-  // RenderTask cancellation must await previous task promise before starting next render.
-  assert.match(htmlZh, /async function cancelActiveRender\(/);
-  assert.match(htmlZh, /await previous\.promise/);
+  assert.match(htmlZh, /page\.render\(\{ canvas: slot\.canvas, canvasContext: ctx, viewport: vp, transform \}\)/);
+  // Render cancellation & stale-version guards protect continuous-scroll slot canvases.
+  assert.match(htmlZh, /function cancelAllRenders\(/);
+  assert.match(htmlZh, /await task\.promise/);
+  assert.match(htmlZh, /RenderingCancelledException/);
   // Pre-load pdf/gotoPage updates currentPage before pdfDoc loads and initial load renders currentPage (not stale initialPage).
-  assert.match(htmlZh, /if \(!pdfDoc\) \{\s*currentPage = Math\.max/);
-  assert.match(htmlZh, /await renderPage\(currentPage\);/);
+  assert.match(htmlZh, /if \(!pdfDoc \|\| !pageSlots\.length\) \{\s*currentPage = Math\.max/);
+  assert.match(htmlZh, /await loadDocument\(config\.pdfUri, currentPage\);/);
   // Search concurrency token + clear-on-empty input handler.
   assert.match(htmlZh, /let searchToken = 0/);
   assert.match(htmlZh, /searchInput\.addEventListener\('input'/);

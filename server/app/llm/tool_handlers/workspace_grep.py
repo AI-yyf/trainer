@@ -9,7 +9,10 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ...platform.binary_io import detect_binary_kind
+from ...features.workspace.universal_file_reader import (
+    EXTRACTABLE_DOCUMENT_SUFFIXES,
+    extract_searchable_text_for_grep,
+)
 from .registry_core import ToolContext, _resolve_workspace_root, _safe_path_under
 
 logger = logging.getLogger("trainer.llm.tools")
@@ -33,8 +36,8 @@ _IGNORED_DIR_NAMES = frozenset(
         ".trainer-runtime",
     }
 )
-_MAX_FILE_BYTES = 1_048_576
 _MAX_SCANNED_FILES = 2_000
+_MAX_EXTRACTED_DOCS = 40
 _MAX_LINE_PREVIEW_CHARS = 240
 
 
@@ -93,10 +96,11 @@ async def _handle_grep_workspace_files(context: ToolContext, args: dict[str, Any
     secret_deny = sidecar_secret_read_deny_predicate(root)
     matches: list[dict[str, Any]] = []
     scanned_files = 0
+    extracted_docs = 0
     truncated = False
 
     def _scan_file(file_path: Path) -> bool:
-        nonlocal scanned_files, truncated
+        nonlocal scanned_files, extracted_docs, truncated
         if file_path.is_symlink() or secret_deny(file_path) is not None:
             return False
         try:
@@ -109,30 +113,29 @@ async def _handle_grep_workspace_files(context: ToolContext, args: dict[str, Any
             fnmatch.fnmatch(file_path.name, file_glob) or fnmatch.fnmatch(rel, file_glob)
         ):
             return False
-        try:
-            if file_path.stat(follow_symlinks=False).st_size > _MAX_FILE_BYTES:
+        is_doc = file_path.suffix.lower() in EXTRACTABLE_DOCUMENT_SUFFIXES
+        if is_doc:
+            if extracted_docs >= _MAX_EXTRACTED_DOCS:
                 return False
-        except OSError:
-            return False
-        if detect_binary_kind(file_path) is not None:
-            return False
-        try:
-            text = file_path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
+            extracted_docs += 1
+        chunks = extract_searchable_text_for_grep(file_path)
+        if not chunks:
             return False
         scanned_files += 1
-        for line_no, line in enumerate(text.splitlines(), start=1):
-            if regex.search(line):
-                matches.append(
-                    {
+        for page_no, text in chunks:
+            for line_no, line in enumerate(text.splitlines(), start=1):
+                if regex.search(line):
+                    entry: dict[str, Any] = {
                         "path": rel,
                         "line": line_no,
                         "text": line.strip()[:_MAX_LINE_PREVIEW_CHARS],
                     }
-                )
-                if len(matches) >= limit:
-                    truncated = True
-                    return True
+                    if page_no is not None:
+                        entry["page"] = page_no
+                    matches.append(entry)
+                    if len(matches) >= limit:
+                        truncated = True
+                        return True
         if scanned_files >= _MAX_SCANNED_FILES:
             truncated = True
             return True

@@ -156,12 +156,65 @@ export const MESSAGE_HANDLERS: Record<string, BackgroundMessageHandler> = {
     const tabId = message?.tabId;
     const url = message?.url;
     const copy = dict();
-    if (typeof tabId !== "number" || !Number.isInteger(tabId) || typeof url !== "string" || !tc.httpUrlOnly(url)) {
+    const isLocalPdfUrl = (raw: string): boolean => {
+      try {
+        const parsed = new URL(raw);
+        return parsed.protocol === "file:" && parsed.pathname.toLowerCase().endsWith(".pdf");
+      } catch {
+        return false;
+      }
+    };
+    const isPdfRefUrl = (raw: string): boolean => {
+      try {
+        const parsed = new URL(raw);
+        const p = parsed.pathname.toLowerCase();
+        const h = parsed.hostname.toLowerCase();
+        return (
+          p.endsWith(".pdf") ||
+          (h.endsWith("arxiv.org") && p.startsWith("/pdf/")) ||
+          (h.endsWith("openreview.net") && (p.startsWith("/pdf") || p.startsWith("/attachment")))
+        );
+      } catch {
+        return false;
+      }
+    };
+    const parseHashPage = (raw: string): number | undefined => {
+      try {
+        const frag = new URL(raw).hash.replace(/^#/, "");
+        const m = /(?:^|&)(?:page|p)=(\d+)(?:&|$)/i.exec(frag) ?? /^(\d+)$/.exec(frag);
+        const n = m ? Number.parseInt(m[1], 10) : NaN;
+        return Number.isFinite(n) && n >= 1 ? n : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const isLocalPdf = typeof url === "string" && isLocalPdfUrl(url);
+    if (
+      typeof tabId !== "number" ||
+      !Number.isInteger(tabId) ||
+      typeof url !== "string" ||
+      (!tc.httpUrlOnly(url) && !isLocalPdf)
+    ) {
       return { ok: false, status: "failed", message: copy.captureNoUrl };
     }
     const tab = await chrome.tabs!.get(tabId).catch(() => undefined);
     if (!tab?.active || tab.url !== url) {
       return { ok: false, status: "failed", message: copy.askPanelPageChanged };
+    }
+    if (isLocalPdf || isPdfRefUrl(url)) {
+      const page = parseHashPage(url);
+      return {
+        ok: true,
+        status: "ok",
+        pageContext: {
+          url,
+          title: String(tab.title || url),
+          kind: "pdf",
+          ...(page ? { page } : {}),
+          selection: "",
+          content: "",
+        },
+      };
     }
     const context = await extractTabSelectionOnDemand(tabId, url);
     const current = await chrome.tabs!.get(tabId).catch(() => undefined);
@@ -172,14 +225,17 @@ export const MESSAGE_HANDLERS: Record<string, BackgroundMessageHandler> = {
     if (!source.hash && typeof context?.anchor === "string" && context.anchor) {
       source.hash = encodeURIComponent(context.anchor);
     }
+    const isPdfContentType = String(context?.contentType || "").toLowerCase().startsWith("application/pdf");
+    const page = isPdfContentType ? parseHashPage(source.href) : undefined;
     return {
       ok: true,
       status: "ok",
       pageContext: {
         url: source.href,
         title: String(current.title || source.href),
+        ...(isPdfContentType ? { kind: "pdf", ...(page ? { page } : {}) } : {}),
         selection: typeof context?.selection === "string" ? context.selection : "",
-        content: typeof context?.content === "string" ? context.content : "",
+        content: isPdfContentType ? "" : typeof context?.content === "string" ? context.content : "",
       },
     };
   },
@@ -240,7 +296,15 @@ export const MESSAGE_HANDLERS: Record<string, BackgroundMessageHandler> = {
               ? { tabId: requestedTabId }
               : { windowId: chrome.windows?.WINDOW_ID_CURRENT },
           );
-      const canStageUrl = tc.httpUrlOnly(explicitUrl);
+      const isLocalPdfUrl = (() => {
+        try {
+          const parsed = new URL(explicitUrl);
+          return parsed.protocol === "file:" && parsed.pathname.toLowerCase().endsWith(".pdf");
+        } catch {
+          return false;
+        }
+      })();
+      const canStageUrl = tc.httpUrlOnly(explicitUrl) || isLocalPdfUrl;
       const stage = canStageUrl
         ? chrome.storage!.local.set({
             [tc.pendingQuestionKey(requestedTabId)]: {

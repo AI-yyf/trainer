@@ -73,7 +73,6 @@ from .library_exec_process import collect_process_output as _collect_process_out
 from .library_exec_process import (
     protected_library_read_deny_reason as _protected_library_read_deny_reason,
 )
-from .library_exec_process import read_file_nofollow as _read_file_nofollow
 from .library_exec_process import sbpl_deny_file_read_subpaths as _sbpl_deny_file_read_subpaths
 from .library_exec_process import sbpl_deny_file_write_subpaths as _sbpl_deny_file_write_subpaths
 from .library_exec_process import sbpl_deny_process_exec as _sbpl_deny_process_exec
@@ -412,39 +411,30 @@ def _grep_library_root(
                 and not d.startswith(".git")
                 and not os.path.islink(os.path.join(dirpath, d))
             ]
+        from ..features.workspace.universal_file_reader import extract_searchable_text_for_grep
         for filename in sorted(filenames):
             file_path = Path(dirpath) / filename
             if file_path.is_symlink():
                 continue
-            if file_path.suffix.lower() not in _INDEXABLE_LIBRARY_EXTENSIONS:
-                continue
             try:
-                resolved_file = file_path.resolve()
-                rel = resolved_file.relative_to(resolved_root).as_posix()
+                rel = file_path.resolve().relative_to(resolved_root).as_posix()
             except (OSError, ValueError):
                 continue
             if _protected_library_read_deny_reason(rel, root=resolved_root) is not None:
                 continue
-            try:
-                if file_path.stat(follow_symlinks=False).st_size > 1_048_576:
-                    continue
-                text = _read_file_nofollow(file_path, errors="ignore")
-            except OSError:
+            chunks = extract_searchable_text_for_grep(file_path)
+            if not chunks:
                 continue
             scanned_files += 1
-            for line_no, line in enumerate(text.splitlines(), start=1):
-                if regex.search(line):
-                    matches.append({"path": rel, "line": line_no, "text": line.strip()[:240]})
-                    if len(matches) >= limit:
-                        return {
-                            "ok": True,
-                            "domain": "library_sandbox",
-                            "action": "grep",
-                            "pattern": pattern,
-                            "scanned_files": scanned_files,
-                            "truncated": True,
-                            "matches": matches,
-                        }
+            for page_no, text in chunks:
+                for line_no, line in enumerate(text.splitlines(), start=1):
+                    if regex.search(line):
+                        item: dict[str, Any] = {"path": rel, "line": line_no, "text": line.strip()[:240]}
+                        if page_no is not None:
+                            item["page"] = page_no
+                        matches.append(item)
+                        if len(matches) >= limit:
+                            return {"ok": True, "domain": "library_sandbox", "action": "grep", "pattern": pattern, "scanned_files": scanned_files, "truncated": True, "matches": matches}
     return {
         "ok": True,
         "domain": "library_sandbox",

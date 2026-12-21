@@ -51,7 +51,7 @@ def build_focused_tool_definitions(
     return [
         ToolDefinition(
             name="project_read",
-            description="Read-only inspection of <ProjectRoot>.",
+            description="Read-only inspection of <ProjectRoot> (text/GBK/UTF-16, PDF pages, Office/EPUB, archives, images, read-only SQLite).",
             parameters={
                 "type": "object",
                 "properties": {
@@ -64,6 +64,10 @@ def build_focused_tool_definitions(
                     "query": {"type": "string"},
                     "start_line": {"type": "integer"},
                     "end_line": {"type": "integer"},
+                    "page": {"type": "integer"},
+                    "start_page": {"type": "integer"},
+                    "end_page": {"type": "integer"},
+                    "include_ignored": {"type": "boolean"},
                     "max_chars": {"type": "integer"},
                     "limit": {"type": "integer"},
                     "since": {"type": "string"},
@@ -111,6 +115,9 @@ def build_focused_tool_definitions(
                     "mode": _enum("Mode.", ["broad", "narrow", "verify"]),
                     "start_line": {"type": "integer"},
                     "end_line": {"type": "integer"},
+                    "page": {"type": "integer"},
+                    "start_page": {"type": "integer"},
+                    "end_page": {"type": "integer"},
                     "limit": {"type": "integer"},
                     "max_chars": {"type": "integer"},
                     "include_trash": {"type": "boolean"},

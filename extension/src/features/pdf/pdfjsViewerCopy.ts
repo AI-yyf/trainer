@@ -8,6 +8,7 @@ export interface PdfViewerCopy {
   pageNumber: string;
   zoomOut: string;
   zoomIn: string;
+  fitWidth: string;
   prevMatch: string;
   nextMatch: string;
   noMatches: string;
@@ -26,6 +27,7 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
     pageNumber: '页码',
     zoomOut: '缩小',
     zoomIn: '放大',
+    fitWidth: '适应宽度',
     prevMatch: '上一处匹配',
     nextMatch: '下一处匹配',
     noMatches: '无匹配',
@@ -42,6 +44,7 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
     pageNumber: 'Page number',
     zoomOut: 'Zoom out',
     zoomIn: 'Zoom in',
+    fitWidth: 'Fit width',
     prevMatch: 'Previous match',
     nextMatch: 'Next match',
     noMatches: 'No matches',
@@ -58,6 +61,7 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
     pageNumber: 'Número de página',
     zoomOut: 'Alejar',
     zoomIn: 'Acercar',
+    fitWidth: 'Ajustar al ancho',
     prevMatch: 'Coincidencia anterior',
     nextMatch: 'Siguiente coincidencia',
     noMatches: 'Sin resultados',
@@ -74,6 +78,7 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
     pageNumber: 'Numéro de page',
     zoomOut: 'Zoom arrière',
     zoomIn: 'Zoom avant',
+    fitWidth: 'Ajuster à la largeur',
     prevMatch: 'Résultat précédent',
     nextMatch: 'Résultat suivant',
     noMatches: 'Aucun résultat',
@@ -90,6 +95,7 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
     pageNumber: 'Seitenzahl',
     zoomOut: 'Verkleinern',
     zoomIn: 'Vergrößern',
+    fitWidth: 'An Breite anpassen',
     prevMatch: 'Vorheriger Treffer',
     nextMatch: 'Nächster Treffer',
     noMatches: 'Keine Treffer',
@@ -106,6 +112,7 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
     pageNumber: 'ページ番号',
     zoomOut: '縮小',
     zoomIn: '拡大',
+    fitWidth: '幅に合わせる',
     prevMatch: '前の一致',
     nextMatch: '次の一致',
     noMatches: '一致なし',
@@ -122,6 +129,7 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
     pageNumber: '페이지 번호',
     zoomOut: '축소',
     zoomIn: '확대',
+    fitWidth: '너비에 맞춤',
     prevMatch: '이전 결과',
     nextMatch: '다음 결과',
     noMatches: '결과 없음',
@@ -138,6 +146,7 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
     pageNumber: 'Número da página',
     zoomOut: 'Diminuir zoom',
     zoomIn: 'Aumentar zoom',
+    fitWidth: 'Ajustar à largura',
     prevMatch: 'Resultado anterior',
     nextMatch: 'Próximo resultado',
     noMatches: 'Sem resultados',

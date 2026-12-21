@@ -777,7 +777,8 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
     const doc = provider.openCustomDocument(docUri);
     await provider.resolveCustomEditor(doc, fakePanel);
     assert.match(fakePanel.webview.html, /"initialPage":5/);
-    assert.match(fakePanel.webview.html, /pdfCanvas/);
+    assert.match(fakePanel.webview.html, /id="pagesContainer"/);
+    assert.match(fakePanel.webview.html, /document\.createElement\('canvas'\)/);
     assert.match(fakePanel.webview.html, /devicePixelRatio/);
 
     await pdfMessageHandler({ type: 'pdf/askCoach', pageNumber: 5, selectedText: 'Symplectic 2-form' });
@@ -1035,7 +1036,8 @@ test('Wave 7 post-audit fixes: 1-line fenced code, c++ language tags, PDF citati
 
   const pdfProviderSrc =
     fs.readFileSync(path.join(repoRoot, 'extension', 'src', 'features', 'pdf', 'pdfjsViewer.ts'), 'utf8') +
-    fs.readFileSync(path.join(repoRoot, 'extension', 'src', 'features', 'pdf', 'pdfjsViewerHtml.ts'), 'utf8');
+    fs.readFileSync(path.join(repoRoot, 'extension', 'src', 'features', 'pdf', 'pdfjsViewerHtml.ts'), 'utf8') +
+    fs.readFileSync(path.join(repoRoot, 'extension', 'src', 'features', 'pdf', 'pdfjsViewerScript.ts'), 'utf8');
   assert.match(pdfProviderSrc, /static requestOpenAtPage\(/);
   assert.match(pdfProviderSrc, /msg\.type === 'pdf\/gotoPage'/);
   assert.match(pdfProviderSrc, /pdfjs-dist/);
@@ -1314,6 +1316,7 @@ test('Wave 7 post-audit fixes: 1-line fenced code, c++ language tags, PDF citati
     'utf8',
   );
   assert.match(surfaceRenderersSrc, /anchorMessageId:\s*"__root__"/);
-  assert.match(pdfProviderSrc, /async function renderPage\(num\)/);
+  assert.match(pdfProviderSrc, /async function renderSlot\(slot\)/);
+  assert.match(pdfProviderSrc, /scrollToPage\(/);
 });
 
