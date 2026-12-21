@@ -6,10 +6,10 @@ and report an honest context-budget failure instead of a provider error.
 
 from __future__ import annotations
 
-import json
 from typing import Any, cast
 
 from ...core.models import ProviderConfig, ProviderModelTokenLimit
+from ...platform.llm_client import estimate_messages_tokens
 from ..coaching_recovery import _localized_text
 from ..harness import DEFAULT_CONTEXT_WINDOW_TOKENS
 from ..prompts import _truncate_coaching_history_content, resolve_smart_history_budget
@@ -123,18 +123,7 @@ def configured_token_limits(
 
 
 def estimate_request_input_tokens(messages: list[dict[str, Any]] | None) -> int:
-    if not messages:
-        return 0
-    estimated_tokens = 32
-    for message in messages:
-        try:
-            serialized = json.dumps(message, ensure_ascii=False, default=str)
-        except (TypeError, ValueError):
-            serialized = str(message)
-        cjk_chars = sum(1 for c in serialized if "\u3400" <= c <= "\u9fff")
-        non_cjk_chars = max(0, len(serialized) - cjk_chars)
-        estimated_tokens += cjk_chars + ((non_cjk_chars + 3) // 4) + 16
-    return estimated_tokens
+    return estimate_messages_tokens(messages)
 
 
 def desired_output_token_budget(

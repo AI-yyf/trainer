@@ -1,18 +1,9 @@
 """Pi-inspired coach harness primitives.
 
-Trainer reuses Pi's harness mechanics, not its coding-agent product:
-
-* token-threshold compaction with a structured summary and a valid cut point
-* within-turn prune that never splits an assistant tool_call from its tool result
-* per-tool output limits
-* overflow compact-and-retry in the same run
-* steering / follow-up injection between LLM calls
-* truncated (length) tool calls fail instead of executing
-* read-only tools may run in parallel
-* sandbox write/index/organize commits are idempotent for the live process
-
-The inner agent loop still owns iteration. This module is the prepare-next-turn
-and tool-safety layer that Pi keeps around that loop.
+Mechanics: token-threshold compaction with valid cut points, within-turn pruning,
+per-tool output limits, overflow compact-and-retry, steering injection between LLM
+calls, length-truncated tool-call rejection, parallel read-only execution, and
+process-local idempotent sandbox writes.
 """
 
 from __future__ import annotations
@@ -24,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from ..platform.llm_client import estimate_messages_tokens
 from .harness_memory_extraction import (
     run_memory_extraction_hook as run_memory_extraction_hook,
 )
@@ -393,20 +385,8 @@ class CompactionRecord:
 
 
 def estimate_tokens(messages: list[dict[str, Any]] | None) -> int:
-    """Cheap request-size estimate (CJK = 1 token, other chars ≈ 4 per token)."""
-
-    if not messages:
-        return 0
-    estimated = 32
-    for message in messages:
-        try:
-            serialized = json.dumps(message, ensure_ascii=False, default=str)
-        except (TypeError, ValueError):
-            serialized = str(message)
-        cjk = sum(1 for character in serialized if "\u3400" <= character <= "\u9fff")
-        rest = max(0, len(serialized) - cjk)
-        estimated += cjk + ((rest + 3) // 4) + 16
-    return estimated
+    """Cheap request-size estimate delegating to the canonical platform estimator."""
+    return estimate_messages_tokens(messages)
 
 
 _UI_ONLY_TOOL_RESULT_KEYS: frozenset[str] = frozenset(
@@ -879,9 +859,14 @@ def _classify_compacted_tool_message(content: str) -> tuple[bool, str, list[str]
         or '"ok":false' in lowered
         or '"skipped": true' in lowered
         or '"skipped":true' in lowered
+        or '"cancelled": true' in lowered
+        or '"cancelled":true' in lowered
+        or '"status": "interrupted"' in lowered
+        or '"status":"interrupted"' in lowered
+        or '"status": "cancelled"' in lowered
+        or '"status":"cancelled"' in lowered
         or "skipped because" in lowered
         or "steering message" in lowered
-        or "interrupted" in lowered
         or '"error":' in lowered
     ):
         reason_match = re.search(
@@ -1232,6 +1217,15 @@ def compact_history(
         metrics.append(metric)
         extra["_context_compaction_records"] = metrics[-COMPACTION_RECORD_LIMIT:]
         extra["_last_context_compaction"] = metric
+    if isinstance(extra, dict):
+        rt = extra.get("_runtime")
+        append_c = getattr(getattr(rt, "repository", None), "append_compaction_entry", None)
+        sid, ws = str(extra.get("session_id") or "").strip(), str(extra.get("workspace_id") or "").strip()
+        if callable(append_c) and sid and ws:
+            try:
+                append_c(session_id=sid, workspace_id=ws, summary_text=record.summary, covered_count=len(to_summarize))
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("compaction_node_persist_skipped: %s", exc)
     schedule_memory_extraction_hook(
         messages=to_summarize,
         extra=extra,
@@ -1248,12 +1242,13 @@ def prepare_next_turn(
     *,
     extra: dict[str, Any] | None = None,
     keep_recent_tokens: int = KEEP_RECENT_TOKENS,
-    history_char_budget: int = 80_000,
+    history_char_budget: int | None = None,
     last_provider_input_tokens: int | None = None,
 ) -> CompactionRecord | None:
-    """Pi prepareNextTurn: prune, then compact if the next LLM call would overflow."""
+    """Pi prepareNextTurn: keep prefix append-only unless budgeted, then compact on threshold."""
 
-    prune_older_tool_results(history, history_char_budget=history_char_budget)
+    if history_char_budget is not None:
+        prune_older_tool_results(history, history_char_budget=history_char_budget)
     return compact_history(
         history,
         extra=extra,

@@ -116,13 +116,10 @@ async def _waiter_training_card_stream(
             str(reliability.get("outcome") or "") if isinstance(reliability, dict) else ""
         )
         yield sse_complete_frame(
-            core.domain,
-            tokens=0,
-            response_data=shared_payload,
-            stream_id=stream_id,
-            request_id=request_id or None,
-            provider_live_usable=reliability_outcome != "failure",
+            core.domain, tokens=0, response_data=shared_payload, stream_id=stream_id,
+            request_id=request_id or None, provider_live_usable=reliability_outcome != "failure",
             provider_failure_detected=reliability_outcome == "failure",
+            repository=core.domain.runtime.repository, workspace_id=str(shared_payload.get("workspace_id") or ""), session_id=str(shared_payload.get("session_id") or ""),
         )
     except asyncio.CancelledError:
         raise
@@ -145,13 +142,9 @@ async def _waiter_training_card_stream(
             f"data: {json.dumps({'error': redacted_err, 'stream_id': stream_id, 'terminal': True})}\n\n"
         )
         yield sse_complete_frame(
-            core.domain,
-            tokens=0,
-            response_data=failure_payload,
-            stream_id=stream_id,
-            outcome="failure",
-            request_id=request_id or None,
-            provider_failure_detected=True,
+            core.domain, tokens=0, response_data=failure_payload, stream_id=stream_id,
+            outcome="failure", request_id=request_id or None, provider_failure_detected=True,
+            repository=core.domain.runtime.repository, workspace_id=str(failure_payload.get("workspace_id") or ""), session_id=str(failure_payload.get("session_id") or ""),
         )
 
 
@@ -194,13 +187,9 @@ async def _run_training_card_owner_stream(
             )
         yield stream_status_event("acked", stream_id)
         yield sse_complete_frame(
-            core.domain,
-            tokens=token_count,
-            response_data=failure_payload,
-            stream_id=stream_id,
-            outcome="failure",
-            request_id=request_id or None,
-            provider_failure_detected=True,
+            core.domain, tokens=token_count, response_data=failure_payload, stream_id=stream_id,
+            outcome="failure", request_id=request_id or None, provider_failure_detected=True,
+            repository=core.domain.runtime.repository, workspace_id=str(request.workspace_id or ""), session_id=str(getattr(request, "session_id", "") or ""),
         )
 
     try:
@@ -244,11 +233,9 @@ async def _run_training_card_owner_stream(
                 response_data = publish_fn(response_data)
                 stream_singleflight_published = True
             yield sse_complete_frame(
-                core.domain,
-                tokens=0,
-                response_data=response_data,
-                stream_id=stream_id,
-                request_id=request_id or None,
+                core.domain, tokens=0, response_data=response_data, stream_id=stream_id,
+                request_id=request_id or None, repository=core.domain.runtime.repository,
+                workspace_id=str(request.workspace_id or ""), session_id=str(getattr(request, "session_id", "") or ""),
             )
             return
 
@@ -294,11 +281,9 @@ async def _run_training_card_owner_stream(
             response_data = publish_fn(response_data)
             stream_singleflight_published = True
         yield sse_complete_frame(
-            core.domain,
-            tokens=token_count,
-            response_data=response_data,
-            stream_id=stream_id,
-            request_id=request_id or None,
+            core.domain, tokens=token_count, response_data=response_data, stream_id=stream_id,
+            request_id=request_id or None, repository=core.domain.runtime.repository,
+            workspace_id=str(request.workspace_id or ""), session_id=str(getattr(request, "session_id", "") or ""),
         )
     except asyncio.CancelledError:
         logger.info("trainer_training_card_stream_cancelled", extra={"stream_id": stream_id})

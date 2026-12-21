@@ -173,3 +173,27 @@ async def stream_with_transient_retry(
                 extra={"attempt": attempt + 1, "delay_s": round(delay, 2), "error": exc.__class__.__name__},
             )
             await sleep(delay)
+
+
+_ANTHROPIC_MONOTONIC_USAGE_KEYS = frozenset(
+    {"input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"}
+)
+
+
+def merge_anthropic_stream_usage(target: dict[str, Any], delta_usage: dict[str, Any]) -> None:
+    """Merge ``message_delta.usage`` without letting zero input/cache fields clobber ``message_start``."""
+    for key, value in delta_usage.items():
+        if key in _ANTHROPIC_MONOTONIC_USAGE_KEYS:
+            if value is None:
+                continue
+            existing = target.get(key)
+            if (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and value == 0
+                and isinstance(existing, (int, float))
+                and not isinstance(existing, bool)
+                and existing > 0
+            ):
+                continue
+        target[key] = value

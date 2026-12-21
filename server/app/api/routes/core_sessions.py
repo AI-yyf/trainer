@@ -655,29 +655,18 @@ def _register_snapshot_and_session_lifecycle_routes(
         since_revision: int = -1,
         fields: str | None = None,
     ) -> dict[str, object]:
-        resolved_workspace_id = current_workspace_id(
-            runtime,
-            session_id=session_id,
-            workspace_id=workspace_id,
-        )
+        resolved_workspace_id = current_workspace_id(runtime, session_id=session_id, workspace_id=workspace_id)
         revision = runtime.snapshot_revision(resolved_workspace_id)
         if since_revision == revision and fields != "full":
             return {"snapshot_revision": revision, "unchanged": True}
-        snapshot = current_snapshot(
-            core.domain, session_id=session_id, workspace_id=resolved_workspace_id
-        )
+        snapshot = current_snapshot(core.domain, session_id=session_id, workspace_id=resolved_workspace_id)
         snapshot.snapshot_revision = max(revision, snapshot.snapshot_revision)
         snapshot_dict = snapshot.model_dump(mode="json", by_alias=False)
-        response: dict[str, object] = {
-            "snapshot_revision": snapshot.snapshot_revision,
-            "unchanged": False,
-            "snapshot": snapshot_dict,
-        }
-        projection_dict = resolve_and_apply_workspace_projection(
-            runtime.event_ledger,
-            resolved_workspace_id,
-            snapshot_dict,
-        )
+        if fields == "lazy":
+            from ...features.coach.storage_engine import strip_snapshot_for_transport
+            snapshot_dict = strip_snapshot_for_transport(snapshot_dict, repository=runtime.repository, workspace_id=resolved_workspace_id, session_id=str(snapshot_dict.get("session_id") or session_id or ""))
+        response: dict[str, object] = {"snapshot_revision": snapshot.snapshot_revision, "unchanged": False, "snapshot": snapshot_dict}
+        projection_dict = resolve_and_apply_workspace_projection(runtime.event_ledger, resolved_workspace_id, snapshot_dict)
         if projection_dict is not None:
             response["workspace_projection"] = projection_dict
         return response

@@ -15,6 +15,7 @@ from .storage_engine import (
     delete_session_blob_refs,
     encode_stored_row,
     externalize_heavy_fields,
+    find_session_message_node_id,
     fork_session_tree,
     gc_orphan_turn_blobs,
     get_turn_blob,
@@ -25,7 +26,7 @@ from .storage_engine import (
     put_turn_blob,
     reconstruct_idempotency_payload,
     record_compaction_node,
-    register_payload_blob_refs,
+    sync_session_blob_refs,
     sync_session_nodes_from_payload,
 )
 
@@ -115,14 +116,15 @@ class CoachRepository:
                 """,
                 (ws, rk, rid, encode_stored_row(slim), utc_now_iso()),
             )
-            prune_idempotency_cache(connection, workspace_id=ws, max_per_workspace=max_per_workspace, max_bytes_per_workspace=max_bytes_per_workspace, ttl_days=ttl_days)
+            if prune_idempotency_cache(connection, workspace_id=ws, max_per_workspace=max_per_workspace, max_bytes_per_workspace=max_bytes_per_workspace, ttl_days=ttl_days) > 0:
+                gc_orphan_turn_blobs(connection, vacuum_pages=16)
 
     def save_session(self, session_id: str, workspace_id: str, payload: dict[str, Any]) -> None:
         updated_at = utc_now_iso()
         with self._connect(immediate=True) as connection:
             ext_payload = externalize_heavy_fields(connection, payload, workspace_id=workspace_id, session_id=session_id)
             sync_session_nodes_from_payload(connection, session_id=session_id, workspace_id=workspace_id, payload=ext_payload)
-            register_payload_blob_refs(connection, ext_payload, workspace_id=workspace_id, session_id=session_id)
+            sync_session_blob_refs(connection, ext_payload, workspace_id=workspace_id, session_id=session_id)
             connection.execute(
                 """
                 INSERT INTO sessions (session_id, workspace_id, payload, updated_at)
@@ -131,6 +133,12 @@ class CoachRepository:
                 """,
                 (session_id, workspace_id, encode_stored_row(ext_payload), updated_at),
             )
+            saves = int(getattr(self, "_saves_since_gc", 0)) + 1
+            if saves >= 25:
+                self._saves_since_gc = 0
+                gc_orphan_turn_blobs(connection, vacuum_pages=16)
+            else:
+                self._saves_since_gc = saves
 
     def load_session(self, session_id: str) -> dict[str, Any] | None:
         with self._connect() as connection:
@@ -199,7 +207,24 @@ class CoachRepository:
             deleted = connection.execute(f"DELETE FROM sessions WHERE {where}", params).rowcount > 0
             if deleted:
                 connection.execute(f"DELETE FROM agent_turn_checkpoints WHERE {where}", params)
-                connection.execute(f"DELETE FROM session_nodes WHERE {where}", params)
+                protected: set[str] = set()
+                frontier = [
+                    str(r["active_leaf_id"])
+                    for r in connection.execute("SELECT active_leaf_id FROM session_heads WHERE session_id != ? AND active_leaf_id IS NOT NULL", (sid,))
+                ]
+                while frontier:
+                    cur = frontier.pop()
+                    if not cur or cur in protected:
+                        continue
+                    protected.add(cur)
+                    p_row = connection.execute("SELECT parent_id FROM session_nodes WHERE node_id = ? LIMIT 1", (cur,)).fetchone()
+                    if p_row is not None and p_row["parent_id"]:
+                        frontier.append(str(p_row["parent_id"]))
+                if protected:
+                    ph = ",".join("?" for _ in protected)
+                    connection.execute(f"DELETE FROM session_nodes WHERE {where} AND node_id NOT IN ({ph})", (*params, *sorted(protected)))
+                else:
+                    connection.execute(f"DELETE FROM session_nodes WHERE {where}", params)
                 connection.execute("DELETE FROM session_heads WHERE session_id = ?", (sid,))
                 delete_session_blob_refs(connection, session_id=sid, workspace_id=ws or None)
                 if gc_orphan_turn_blobs(connection, vacuum_pages=32) == 0:
@@ -263,6 +288,10 @@ class CoachRepository:
     def gc_orphan_blobs(self, *, vacuum_pages: int = 64) -> int:
         with self._connect(immediate=True) as connection:
             return gc_orphan_turn_blobs(connection, vacuum_pages=vacuum_pages)
+
+    def find_message_node_id(self, session_id: str, message_id: str) -> str | None:
+        with self._connect() as connection:
+            return find_session_message_node_id(connection, session_id, message_id)
 
     def fork_session_branch(self, *, source_session_id: str, target_session_id: str, workspace_id: str, leaf_node_id: str | None = None) -> str | None:
         with self._connect(immediate=True) as connection:

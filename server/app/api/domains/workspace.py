@@ -417,6 +417,15 @@ def fork_session(
         snapshot=snapshot,
     )
     runtime.sessions[branch_id] = branch
+    repo = getattr(runtime, "repository", None)
+    list_nodes = getattr(repo, "list_session_tree_nodes", None)
+    if callable(list_nodes) and state.snapshot.messages and not list_nodes(session_id):
+        runtime.save_session_state(session_id)
+    fork_fn = getattr(repo, "fork_session_branch", None)
+    if anchor_message_id != "__root__" and callable(fork_fn):
+        find_node = getattr(repo, "find_message_node_id", None)
+        leaf_id = find_node(resolved_session_id, snapshot.branch_anchor_message_id) if (callable(find_node) and snapshot.branch_anchor_message_id) else None
+        fork_fn(source_session_id=resolved_session_id, target_session_id=branch_id, workspace_id=state.workspace_id, leaf_node_id=leaf_id)
     runtime.save_session_state(branch_id)
     return branch
 

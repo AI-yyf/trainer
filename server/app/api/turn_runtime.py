@@ -302,6 +302,9 @@ class TurnRuntime:
             outcome="failure",
             request_id=request_id or None,
             provider_failure_detected=True,
+            repository=getattr(getattr(core.domain, "runtime", None), "repository", None),
+            workspace_id=str(failure_payload.get("workspace_id") or ""),
+            session_id=str(failure_payload.get("session_id") or ""),
         )
 
     @staticmethod
@@ -360,11 +363,9 @@ class TurnRuntime:
                 cached_response=shared_payload,
             )
             yield sse_complete_frame(
-                self.core.domain,
-                tokens=0,
-                response_data=stamped,
-                stream_id=stream_id,
-                request_id=request_id,
+                self.core.domain, tokens=0, response_data=stamped,
+                stream_id=stream_id, request_id=request_id,
+                repository=self.runtime.repository, workspace_id=workspace_id, session_id=session_id or "",
             )
         except asyncio.CancelledError:
             raise
@@ -396,13 +397,10 @@ class TurnRuntime:
                 f"data: {json.dumps({'error': redacted, 'stream_id': stream_id, 'terminal': True})}\n\n"
             )
             yield sse_complete_frame(
-                self.core.domain,
-                tokens=0,
-                response_data=stamped,
-                stream_id=stream_id,
-                outcome="failure",
-                request_id=request_id,
+                self.core.domain, tokens=0, response_data=stamped,
+                stream_id=stream_id, outcome="failure", request_id=request_id,
                 provider_failure_detected=True,
+                repository=self.runtime.repository, workspace_id=workspace_id, session_id=session_id or "",
             )
 
     async def commit_and_emit_complete_frame(
@@ -470,13 +468,10 @@ class TurnRuntime:
             yield stream_status_event("failed", stream_id)
             yield stream_status_event("acked", stream_id)
             yield sse_complete_frame(
-                self.core.domain,
-                tokens=st.token_count,
-                response_data=response_data,
-                stream_id=stream_id,
-                outcome="failure",
-                request_id=request_id or None,
+                self.core.domain, tokens=st.token_count, response_data=response_data,
+                stream_id=stream_id, outcome="failure", request_id=request_id or None,
                 provider_failure_detected=True,
+                repository=self.runtime.repository, workspace_id=workspace_id, session_id=state.session_id,
             )
             return
 

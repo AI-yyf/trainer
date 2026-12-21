@@ -1450,7 +1450,6 @@ class CoachAgentLoop:
         compaction = prepare_next_turn(
             history,
             extra=self._extra(),
-            history_char_budget=self.MAX_TURN_HISTORY_CHARS,
             last_provider_input_tokens=self._last_provider_input_tokens,
         )
         if compaction is not None:

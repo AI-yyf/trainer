@@ -23,10 +23,12 @@ from .blob_gc import (
     gc_orphan_turn_blobs,
     record_turn_blob_ref,
     register_payload_blob_refs,
+    sync_session_blob_refs,
 )
 from .session_tree import (
     SESSION_TREE_SCHEMA,
     append_session_node,
+    find_session_message_node_id,
     fork_session_tree,
     list_active_session_messages,
     list_session_nodes,
@@ -48,6 +50,7 @@ __all__ = [
     "delete_session_blob_refs",
     "encode_stored_row",
     "externalize_heavy_fields",
+    "find_session_message_node_id",
     "fork_session_tree",
     "gc_orphan_turn_blobs",
     "get_turn_blob",
@@ -61,6 +64,8 @@ __all__ = [
     "record_compaction_node",
     "register_payload_blob_refs",
     "strip_heavy_fields_for_transport",
+    "strip_snapshot_for_transport",
+    "sync_session_blob_refs",
     "sync_session_nodes_from_payload",
 ]
 
@@ -210,6 +215,36 @@ def hydrate_heavy_fields(conn: sqlite3.Connection, payload: dict[str, Any]) -> d
     return restored if isinstance(restored, dict) else payload
 
 
+def _is_lazy_pointer(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and value.get("lazy") is True
+        and isinstance(value.get("blob_id"), str)
+        and len(value["blob_id"]) == 64
+    )
+
+
+def _persist_lazy_pointer(
+    storer: Any,
+    text: str,
+    *,
+    threshold: int,
+    workspace_id: str,
+    session_id: str,
+) -> dict[str, Any] | None:
+    raw_bytes = len(text.encode("utf-8"))
+    if raw_bytes < threshold or not callable(storer) or not workspace_id:
+        return None
+    try:
+        blob_id = storer(text, workspace_id=workspace_id, session_id=session_id)
+    except Exception as exc:
+        logger.debug("Falling back to inline transport field after blob persist failure: %s", exc)
+        return None
+    if isinstance(blob_id, str) and len(blob_id) == 64:
+        return {"blob_id": blob_id, "byte_size": raw_bytes, "preview": text[:PREVIEW_CHARS], "lazy": True}
+    return None
+
+
 def strip_heavy_fields_for_transport(
     value: Any,
     *,
@@ -227,19 +262,30 @@ def strip_heavy_fields_for_transport(
             "lazy": True,
         }
     if isinstance(value, dict):
+        if _is_lazy_pointer(value):
+            return value
         storer = getattr(repository, "store_turn_blob", None) if repository is not None else None
+        part_type = value.get("type")
         out: dict[str, Any] = {}
         for k, v in value.items():
             if k in {"reasoning", "thinking", "ui_details", "tool_result"} and isinstance(v, str):
-                raw_bytes = len(v.encode("utf-8"))
-                if raw_bytes >= threshold and callable(storer):
-                    try:
-                        blob_id = storer(v, workspace_id=workspace_id, session_id=session_id)
-                        if isinstance(blob_id, str) and len(blob_id) == 64:
-                            out[k] = {"blob_id": blob_id, "byte_size": raw_bytes, "preview": v[:PREVIEW_CHARS], "lazy": True}
-                            continue
-                    except Exception as exc:
-                        logger.debug("Falling back to inline transport field after blob persist failure: %s", exc)
+                if (ptr := _persist_lazy_pointer(storer, v, threshold=threshold, workspace_id=workspace_id, session_id=session_id)) is not None:
+                    out[k] = ptr
+                    continue
+            elif part_type == "reasoning" and k == "text" and isinstance(v, str):
+                if (ptr := _persist_lazy_pointer(storer, v, threshold=threshold, workspace_id=workspace_id, session_id=session_id)) is not None:
+                    out[k] = ptr
+                    continue
+            elif part_type == "tool_result" and k in {"result", "ui_details"} and not _is_lazy_pointer(v):
+                if isinstance(v, str):
+                    if (ptr := _persist_lazy_pointer(storer, v, threshold=threshold, workspace_id=workspace_id, session_id=session_id)) is not None:
+                        out[k] = ptr
+                        continue
+                elif isinstance(v, dict) and v.get("ok") is not False and not v.get("error"):
+                    serialized = json.dumps(v, ensure_ascii=False, separators=(",", ":"), default=str)
+                    if (ptr := _persist_lazy_pointer(storer, serialized, threshold=threshold, workspace_id=workspace_id, session_id=session_id)) is not None:
+                        out[k] = ptr
+                        continue
             out[k] = strip_heavy_fields_for_transport(
                 v, threshold=threshold, repository=repository, workspace_id=workspace_id, session_id=session_id
             )
@@ -252,6 +298,30 @@ def strip_heavy_fields_for_transport(
             for item in value
         ]
     return value
+
+
+def strip_snapshot_for_transport(
+    snapshot_dict: dict[str, Any],
+    *,
+    repository: Any | None,
+    workspace_id: str,
+    session_id: str,
+    threshold: int = COMPRESSION_THRESHOLD_BYTES,
+) -> dict[str, Any]:
+    """Return a shallow copy of ``snapshot_dict`` whose heavy message parts are lazy blob pointers."""
+    messages = snapshot_dict.get("messages")
+    if not isinstance(messages, list):
+        return snapshot_dict
+    return {
+        **snapshot_dict,
+        "messages": strip_heavy_fields_for_transport(
+            messages,
+            threshold=threshold,
+            repository=repository,
+            workspace_id=workspace_id,
+            session_id=session_id,
+        ),
+    }
 
 
 def compact_idempotency_payload(

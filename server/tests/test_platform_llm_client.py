@@ -184,27 +184,6 @@ async def test_run_with_retry_retries_a_plain_callable_that_returns_an_awaitable
     assert calls["count"] == 3
 
 
-def test_build_provider_model_pins_the_legacy_chat_wire_only_when_asked() -> None:
-    default = build_provider_model(
-        protocol="openai_chat_completions", model="gpt-4.1-mini", api_key="sk-test"
-    )
-    assert default.profile.get("openai_chat_send_back_thinking_parts") != "field"
-
-    legacy = build_provider_model(
-        protocol="openai_chat_completions", model="gpt-4.1-mini", api_key="sk-test", legacy_wire=True
-    )
-    assert legacy.profile.get("openai_chat_supports_max_completion_tokens") is False
-    assert legacy.profile.get("openai_chat_send_back_thinking_parts") == "field"
-    assert legacy.profile.get("openai_chat_thinking_field") == "reasoning_content"
-
-
-def test_build_provider_model_never_applies_the_chat_profile_to_the_responses_lane() -> None:
-    responses = build_provider_model(
-        protocol="openai_responses", model="gpt-5", api_key="sk-test", legacy_wire=True
-    )
-    assert responses.profile.get("openai_chat_thinking_field") != "reasoning_content"
-
-
 def test_estimate_text_tokens_counts_wide_and_narrow_characters() -> None:
     assert estimate_text_tokens("") == 0
     assert estimate_text_tokens("中文") == 2

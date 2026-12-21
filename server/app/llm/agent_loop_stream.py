@@ -48,19 +48,10 @@ FIRST_OUTPUT_RESTART_HINT = (
 def _messages_with_restart_hint(
     messages: list[dict[str, Any]], budget_seconds: float
 ) -> list[dict[str, Any]]:
-    """A copy of ``messages`` whose last system message carries the restart hint."""
+    """Append an ephemeral trailing control hint without mutating ``messages[0]``."""
 
-    hinted = [dict(message) for message in messages]
-    for index in range(len(hinted) - 1, -1, -1):
-        message = hinted[index]
-        if str(message.get("role") or "") not in {"system", "control"}:
-            continue
-        content = message.get("content")
-        text = content if isinstance(content, str) else ""
-        hint = FIRST_OUTPUT_RESTART_HINT.format(budget=budget_seconds)
-        hinted[index] = {**message, "content": f"{text}\n\n{hint}" if text.strip() else hint}
-        return hinted
-    return [{"role": "system", "content": FIRST_OUTPUT_RESTART_HINT.format(budget=budget_seconds)}, *hinted]
+    hint = FIRST_OUTPUT_RESTART_HINT.format(budget=budget_seconds)
+    return [*[dict(message) for message in messages], {"role": "control", "content": hint}]
 
 
 # -- The provider hook signature --------------------------------------------

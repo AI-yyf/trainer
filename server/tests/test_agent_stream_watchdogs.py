@@ -175,8 +175,12 @@ async def test_a_deliberating_first_step_is_restarted_once_with_an_explicit_hint
 
     assert len(requests) == 2
     assert requests[0][0]["content"] == "RULES"
-    assert requests[1][0]["content"] == f"RULES\n\n{FIRST_OUTPUT_RESTART_HINT.format(budget=0.3)}"
-    assert requests[1][1:] == requests[0][1:]
+    assert requests[1][0]["content"] == "RULES"
+    assert requests[1][-1] == {
+        "role": "control",
+        "content": FIRST_OUTPUT_RESTART_HINT.format(budget=0.3),
+    }
+    assert requests[1][1:-1] == requests[0][1:]
     assert [message["content"] for message in history] == ["RULES", "hi"]
     restarts = [event for event in events if event["type"] == "stream_restart"]
     assert restarts == [{"type": "stream_restart", "reason": "first_output_budget", "after_seconds": 0.3}]
@@ -274,7 +278,9 @@ async def test_a_deliberating_step_after_the_tools_is_restarted_too() -> None:
 
     assert len(requests) == 3
     assert "Do not deliberate further" not in str(requests[1][0]["content"])
-    assert "Do not deliberate further" in requests[2][0]["content"]
+    assert requests[2][0]["content"] == "RULES"
+    assert requests[2][-1]["role"] == "control"
+    assert "Do not deliberate further" in requests[2][-1]["content"]
     assert len([event for event in events if event["type"] == "stream_restart"]) == 1
     assert _text(events) == "I heard ping."
     assert next(event for event in events if event["type"] == "final")["stop_reason"] == "completed"
@@ -330,8 +336,10 @@ async def test_the_restart_hint_is_absent_from_what_the_tool_step_receives() -> 
     await _drain(_loop(_provider(stream), first_output_restart_seconds=0.3).run_stream(list(HISTORY)))
 
     assert len(requests) == 3
-    assert "Do not deliberate further" in requests[1][0]["content"]
-    assert "Do not deliberate further" not in requests[2][0]["content"]
+    assert requests[1][0]["content"] == "RULES"
+    assert requests[1][-1]["role"] == "control"
+    assert "Do not deliberate further" in requests[1][-1]["content"]
+    assert all("Do not deliberate further" not in str(m.get("content") or "") for m in requests[2])
 
 
 # --- a stalled first step through the loop -------------------------------------

@@ -875,7 +875,7 @@ export async function sendStreamMessageCommand(
               const targetSessionId =
                 asNonEmptyString(responseRecord.session_id) ?? context.getSessionId();
               const snapshotParams = new URLSearchParams({
-                fields: 'full',
+                fields: 'lazy',
                 workspace_id: getRuntimeWorkspaceId(context),
               });
               if (targetSessionId) {

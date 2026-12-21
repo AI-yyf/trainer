@@ -662,7 +662,9 @@ def _format_gemini_payload(
             if text := str(msg.get("content") or "").strip():
                 system_parts.append(text)
         elif role == "tool":
-            fn_part = {"functionResponse": {"name": str(msg.get("name") or msg.get("tool_call_id") or ""), "response": {"content": str(msg.get("content") or "")}}}
+            tool_call_id = str(msg.get("tool_call_id") or "").strip()
+            fn_resp: dict[str, Any] = {"name": str(msg.get("name") or tool_call_id or ""), "response": {"content": str(msg.get("content") or "")}, **({"id": tool_call_id} if tool_call_id else {})}
+            fn_part = {"functionResponse": fn_resp}
             if contents and contents[-1].get("role") == "function" and isinstance(contents[-1].get("parts"), list):
                 contents[-1]["parts"].append(fn_part)
             else:
@@ -675,7 +677,8 @@ def _format_gemini_payload(
                 parts.append({"text": text_value})
             for call_idx, call in enumerate(msg.get("tool_calls") or []):
                 name, arguments = _call_name_and_args(call)
-                fc_part: dict[str, Any] = {"functionCall": {"name": str(name or ""), "args": _coerce_to_dict(arguments)}}
+                call_id = str(call.get("id") or "").strip() if isinstance(call, dict) else ""
+                fc_part: dict[str, Any] = {"functionCall": {"name": str(name or ""), "args": _coerce_to_dict(arguments), **({"id": call_id} if call_id else {})}}
                 if isinstance(sigs, list) and call_idx < len(sigs) and isinstance(sigs[call_idx], str) and sigs[call_idx]:
                     fc_part["thoughtSignature"] = sigs[call_idx]
                 parts.append(fc_part)

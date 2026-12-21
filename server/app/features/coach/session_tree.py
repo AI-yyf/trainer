@@ -176,9 +176,9 @@ def list_active_session_messages(conn: sqlite3.Connection, session_id: str) -> l
         row = conn.execute(
             """
             SELECT node_id, parent_id, session_id, workspace_id, kind, blob_ref, inline_json, seq, created_at
-            FROM session_nodes WHERE node_id = ? AND session_id = ? LIMIT 1
+            FROM session_nodes WHERE node_id = ? LIMIT 1
             """,
-            (cursor, session_id),
+            (cursor,),
         ).fetchone()
         if row is None:
             break
@@ -240,6 +240,25 @@ def record_compaction_node(
     )
 
 
+def find_session_message_node_id(
+    conn: sqlite3.Connection,
+    session_id: str,
+    message_id: str,
+) -> str | None:
+    """Return the node_id on ``session_id``'s active branch matching ``message_id``."""
+    target = str(message_id or "").strip()
+    if not target:
+        return None
+    for node in reversed(list_active_session_messages(conn, session_id)):
+        payload = node.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        mid = str(payload.get("id") or payload.get("message_id") or "").strip()
+        if mid == target:
+            return str(node["node_id"])
+    return None
+
+
 def sync_session_nodes_from_payload(
     conn: sqlite3.Connection,
     *,
@@ -269,6 +288,14 @@ def sync_session_nodes_from_payload(
         return
     parent_id: str | None = str(existing_nodes[common - 1]["node_id"]) if common > 0 else None
     is_root = common == 0
+    if common == len(existing_nodes) and len(messages) > common:
+        head_row = conn.execute(
+            "SELECT active_leaf_id FROM session_heads WHERE session_id = ? LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        if head_row is not None and head_row["active_leaf_id"]:
+            parent_id = str(head_row["active_leaf_id"])
+            is_root = False
     for msg in messages[common:]:
         parent_id = append_session_node(
             conn,
@@ -290,22 +317,37 @@ def prune_idempotency_cache(
     max_per_workspace: int = 64,
     max_bytes_per_workspace: int = 2 * 1024 * 1024,
     ttl_days: int = 7,
-) -> None:
+) -> int:
     """Enforce count, workspace byte budget, and TTL bounds on ``request_idempotency_cache``."""
     cutoff = (datetime.now(UTC) - timedelta(days=max(1, int(ttl_days)))).isoformat()
-    conn.execute("DELETE FROM request_idempotency_cache WHERE workspace_id = ? AND created_at < ?", (workspace_id, cutoff))
+    deleted = max(
+        0,
+        int(
+            conn.execute(
+                "DELETE FROM request_idempotency_cache WHERE workspace_id = ? AND created_at < ?",
+                (workspace_id, cutoff),
+            ).rowcount
+            or 0
+        ),
+    )
     keep = max(1, int(max_per_workspace))
-    conn.execute(
-        """
-        DELETE FROM request_idempotency_cache
-        WHERE workspace_id = ? AND rowid NOT IN (
-            SELECT rowid FROM request_idempotency_cache
-            WHERE workspace_id = ?
-            ORDER BY created_at DESC, rowid DESC
-            LIMIT ?
-        )
-        """,
-        (workspace_id, workspace_id, keep),
+    deleted += max(
+        0,
+        int(
+            conn.execute(
+                """
+                DELETE FROM request_idempotency_cache
+                WHERE workspace_id = ? AND rowid NOT IN (
+                    SELECT rowid FROM request_idempotency_cache
+                    WHERE workspace_id = ?
+                    ORDER BY created_at DESC, rowid DESC
+                    LIMIT ?
+                )
+                """,
+                (workspace_id, workspace_id, keep),
+            ).rowcount
+            or 0
+        ),
     )
     budget = max(4096, int(max_bytes_per_workspace))
     rows = conn.execute(
@@ -321,4 +363,14 @@ def prune_idempotency_cache(
             used += size
     if drop_ids:
         placeholders = ",".join("?" for _ in drop_ids)
-        conn.execute(f"DELETE FROM request_idempotency_cache WHERE rowid IN ({placeholders})", drop_ids)
+        deleted += max(
+            0,
+            int(
+                conn.execute(
+                    f"DELETE FROM request_idempotency_cache WHERE rowid IN ({placeholders})",
+                    drop_ids,
+                ).rowcount
+                or 0
+            ),
+        )
+    return deleted

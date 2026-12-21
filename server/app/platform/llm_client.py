@@ -10,6 +10,7 @@ HTTP client, the payload and the cancellation scope.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import tempfile
@@ -19,12 +20,8 @@ from typing import Any, TypeVar, cast
 
 import httpx
 import tiktoken
-from openai.types import chat as openai_chat
-from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
-from pydantic_ai.profiles.openai import OpenAIModelProfile
 from pydantic_ai.providers.openai import OpenAIProvider
-from pydantic_ai.usage import RequestUsage
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
 
 T = TypeVar("T")
@@ -38,18 +35,6 @@ DEFAULT_RETRY_ATTEMPTS = 3
 DEFAULT_RETRY_BASE_SECONDS = 0.5
 DEFAULT_RETRY_MAX_SECONDS = 8.0
 RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
-
-#: Makes ``OpenAIChatModel`` emit the wire the hand-written chat lane emitted.
-#: By default ``pydantic-ai`` sends ``max_completion_tokens`` and re-sends a
-#: ``ThinkingPart`` as ``<think>`` tags; the legacy lane sends ``max_tokens`` and
-#: round-trips reasoning through the ``reasoning_content`` field. Gateways that
-#: only accept one of the two shapes would otherwise see a different request the
-#: moment the lane is switched on.
-LEGACY_CHAT_WIRE_PROFILE = OpenAIModelProfile(
-    openai_chat_supports_max_completion_tokens=False,
-    openai_chat_send_back_thinking_parts="field",
-    openai_chat_thinking_field="reasoning_content",
-)
 
 # tiktoken downloads its BPE blob on first use. A packaged sidecar must never
 # reach the network just to count tokens, so an encoding is used only when its
@@ -80,36 +65,6 @@ class UnsupportedProviderProtocol(ValueError):
     """Raised when no ``pydantic-ai`` model can serve the configured protocol."""
 
 
-class LegacyWireChatModel(OpenAIChatModel):
-    """``OpenAIChatModel`` that keeps the prompt-cache accounting the legacy lane reported.
-
-    ``pydantic-ai`` 2.8 drops ``prompt_tokens_details.cached_tokens`` on the chat
-    API: the nested object is not an ``int``, so it never reaches ``RequestUsage``
-    and ``cache_read_tokens`` stays ``0``. Trainer's usage ledger reads that
-    number, so a lane that loses it under-reports every cache hit.
-
-    ``raw_response`` keeps the provider payload the legacy lane would have handed
-    to the shared response normalizer. The lane's own parse cannot stand in for
-    that normalizer: it is what refuses a truncated body, a protocol mismatch or
-    an upstream error object instead of returning them as a usable reply.
-    """
-
-    raw_response: openai_chat.ChatCompletion | str | None = None
-
-    def _map_usage(self, response: Any) -> RequestUsage:
-        mapped = super()._map_usage(response)
-        details = getattr(getattr(response, "usage", None), "prompt_tokens_details", None)
-        cached = getattr(details, "cached_tokens", None)
-        if isinstance(cached, int) and not isinstance(cached, bool) and cached > 0:
-            mapped.cache_read_tokens = cached
-        return mapped
-
-    def _process_response(self, response: openai_chat.ChatCompletion | str) -> ModelResponse:
-        mapped = super()._process_response(response)
-        self.raw_response = response
-        return mapped
-
-
 def is_openai_protocol(protocol: str | None) -> bool:
     """True when the lane is served by an OpenAI-family ``pydantic-ai`` model."""
     return protocol in OPENAI_CHAT_PROTOCOLS or protocol in OPENAI_RESPONSES_PROTOCOLS
@@ -122,23 +77,17 @@ def build_provider_model(
     base_url: str | None = None,
     api_key: str | None = None,
     http_client: httpx.AsyncClient | None = None,
-    legacy_wire: bool = False,
 ) -> OpenAIChatModel | OpenAIResponsesModel:
     """Return the ``pydantic-ai`` model that serves one OpenAI-family protocol lane.
 
     Native lanes (``anthropic_messages``, ``gemini_generate_content``) raise
     ``UnsupportedProviderProtocol`` until their provider SDK is declared, so a
     half-migrated lane fails loudly instead of silently losing its protocol.
-
-    ``legacy_wire`` pins the chat lane to the request shape the hand-written lane
-    emitted, so switching a provider over changes the client, not the wire.
     """
     provider = _openai_provider(base_url, api_key, http_client)
     if protocol in OPENAI_RESPONSES_PROTOCOLS:
         return OpenAIResponsesModel(model, provider=provider)
     if protocol in OPENAI_CHAT_PROTOCOLS:
-        if legacy_wire:
-            return LegacyWireChatModel(model, provider=provider, profile=LEGACY_CHAT_WIRE_PROFILE)
         return OpenAIChatModel(model, provider=provider)
     raise UnsupportedProviderProtocol(f"no pydantic-ai model serves protocol {protocol!r}")
 
@@ -208,12 +157,33 @@ def count_text_tokens(text: str, *, model: str | None = None) -> int:
     return estimate_text_tokens(text)
 
 
+def text_token_units(text: str) -> int:
+    """Quarter-token units: 4 for wide (CJK/Kana/Hangul) characters, 1 otherwise."""
+    if not text:
+        return 0
+    return sum(4 if _is_wide(character) else 1 for character in text)
+
+
 def estimate_text_tokens(text: str) -> int:
     """Deterministic offline estimate: one token per wide character, four narrow ones."""
     if not text:
         return 0
     wide = sum(1 for character in text if _is_wide(character))
     return wide + math.ceil((len(text) - wide) / 4)
+
+
+def estimate_messages_tokens(messages: list[dict[str, Any]] | None) -> int:
+    """Canonical offline token estimate for a chat message list."""
+    if not messages:
+        return 0
+    estimated = 32
+    for message in messages:
+        try:
+            serialized = json.dumps(message, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            serialized = str(message)
+        estimated += estimate_text_tokens(serialized) + 16
+    return estimated
 
 
 def _encoding_candidates(model: str | None) -> tuple[str, ...]:

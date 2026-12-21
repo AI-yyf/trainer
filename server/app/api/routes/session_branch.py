@@ -56,13 +56,6 @@ def register_session_branch_routes(
                 status_code=404,
                 detail="The conversation or the message to branch from was not found.",
             )
-        fork_fn = getattr(runtime.repository, "fork_session_branch", None)
-        if callable(fork_fn):
-            fork_fn(
-                source_session_id=requested_session_id,
-                target_session_id=state.session_id,
-                workspace_id=resolved_workspace_id,
-            )
         snapshot_dict = current_snapshot(
             core.domain,
             session_id=state.session_id,

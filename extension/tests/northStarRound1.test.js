@@ -277,7 +277,7 @@ test('sendStreamMessageCommand settles authoritative snapshot directly from SSE 
   assert.ok(context.__patches.length >= 1);
 });
 
-test('sendStreamMessageCommand retains GET /snapshot?fields=full fallback when SSE complete omits inline snapshot', async () => {
+test('sendStreamMessageCommand retains GET /snapshot?fields=lazy fallback when SSE complete omits inline snapshot', async () => {
   const vscodeMock = {
     commands: {
       async executeCommand() {
@@ -333,7 +333,7 @@ test('sendStreamMessageCommand retains GET /snapshot?fields=full fallback when S
 
   assert.equal(result.ok, true);
   assert.equal(
-    context.__getRequests.some((reqPath) => reqPath.includes('/snapshot?') && reqPath.includes('fields=full')),
+    context.__getRequests.some((reqPath) => reqPath.includes('/snapshot?') && reqPath.includes('fields=lazy')),
     true,
   );
 });

@@ -602,12 +602,8 @@ def _resolve_runtime_soul_and_cognition(
                             for entry in items
                             if str(getattr(entry, "kind", "") or (entry.get("kind") if isinstance(entry, dict) else "")).strip()
                             in {"cognitive_habit", "teaching_insight"}
-                            and (
-                                str(getattr(entry, "provenance", "") or (entry.get("provenance") if isinstance(entry, dict) else "")).strip()
-                                in {"explicit_user", "verified_outcome"}
-                                or float(getattr(entry, "confidence", 0.0) if not isinstance(entry, dict) else entry.get("confidence", 0.0) or 0.0)
-                                >= 0.7
-                            )
+                            and str(getattr(entry, "provenance", "") or (entry.get("provenance") if isinstance(entry, dict) else "")).strip()
+                            in {"explicit_user", "verified_outcome"}
                         ]
                         if stable_items:
                             hydrated_ctx["confirmed_habits"] = stable_items

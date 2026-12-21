@@ -2,10 +2,51 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import threading
+from collections import deque
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
+from ...platform.db import active_runtime_data_dir
+
 logger = logging.getLogger("trainer.telemetry")
+
+_MAX_RECENT_RECORDS = 100
+_MAX_TELEMETRY_LOG_BYTES = 2 * 1024 * 1024
+_TELEMETRY_LOCK = threading.Lock()
+_RECENT_TELEMETRY: deque[dict[str, Any]] = deque(maxlen=_MAX_RECENT_RECORDS)
+
+
+def _telemetry_log_path() -> Path | None:
+    data_dir = active_runtime_data_dir()
+    if data_dir is None:
+        return None
+    return data_dir / "telemetry" / "turns.jsonl"
+
+
+def _persist_telemetry_line(serialized: str) -> None:
+    path = _telemetry_log_path()
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size >= _MAX_TELEMETRY_LOG_BYTES:
+            rotated = path.with_name(f"{path.name}.1")
+            path.replace(rotated)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(f"{serialized}\n")
+    except OSError as exc:
+        logger.debug("turn_telemetry_persist_skipped: %s", exc)
+
+
+def recent_turn_telemetry(limit: int = 50) -> list[dict[str, Any]]:
+    """Return the most recent in-memory turn telemetry records, newest last."""
+    bounded = max(1, min(int(limit), _MAX_RECENT_RECORDS))
+    with _TELEMETRY_LOCK:
+        return list(_RECENT_TELEMETRY)[-bounded:]
 
 
 def emit_turn_telemetry(
@@ -37,21 +78,31 @@ def emit_turn_telemetry(
         for evt in tool_events
         if isinstance(evt, dict) and (evt.get("ok") is False or evt.get("status") == "error")
     )
-    logger.info(
-        "turn_telemetry",
-        extra={
-            "stream_id": stream_id,
-            "outcome": outcome,
-            "sse_bytes": int(sse_bytes),
-            "prompt_tokens": prompt_tokens,
-            "cached_tokens": cached_tokens,
-            "kv_hit_ratio": kv_hit_ratio,
-            "tool_calls": len(tool_events),
-            "tool_failures": tool_failures,
-            "compaction_count": int(agent_meta.get("compaction_count") or 0),
-            "reasoning_duration_ms": int(attached.get("reasoning_duration_ms") or 0),
-        },
-    )
+    raw_timings = attached.get("timings")
+    timings = raw_timings if isinstance(raw_timings, dict) else {}
+    raw_ttft = timings.get("first_visible_token_ms")
+    if raw_ttft is None:
+        raw_ttft = timings.get("ttft_ms")
+    ttft_ms = int(raw_ttft) if isinstance(raw_ttft, (int, float)) and not isinstance(raw_ttft, bool) else None
+    record: dict[str, Any] = {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "stream_id": stream_id,
+        "outcome": outcome,
+        "sse_bytes": int(sse_bytes),
+        "prompt_tokens": prompt_tokens,
+        "cached_tokens": cached_tokens,
+        "kv_hit_ratio": kv_hit_ratio,
+        "tool_calls": len(tool_events),
+        "tool_failures": tool_failures,
+        "compaction_count": int(agent_meta.get("compaction_count") or 0),
+        "reasoning_duration_ms": int(attached.get("reasoning_duration_ms") or 0),
+        "ttft_ms": ttft_ms,
+    }
+    serialized = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+    with _TELEMETRY_LOCK:
+        _RECENT_TELEMETRY.append(record)
+        _persist_telemetry_line(serialized)
+    logger.info("turn_telemetry %s", serialized, extra=record)
 
 
 def derive_fresh_resume_thread(

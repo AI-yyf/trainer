@@ -21,6 +21,7 @@ from .harness import (
 from .harness import (
     format_tool_result_for_llm,
     prune_older_tool_results,
+    split_tool_result_channels,
 )
 from .tool_handlers.argument_parsing import (
     canonical_arguments_json,
@@ -187,6 +188,15 @@ _REFINABLE_SEARCH_TOOLS = frozenset(
         "search_academic_papers",
     }
 )
+_ARG_DISTINGUISHED_TOOLS = _REFINABLE_SEARCH_TOOLS | frozenset(
+    {
+        "library_exec",
+        "library_write",
+        "project_verify",
+        "manage_learning_task",
+        "update_learning_state",
+    }
+)
 _EMPTY_COLLECTION_KEYS = (
     "items",
     "matches",
@@ -231,7 +241,7 @@ def _tool_results_signature(
     # hits so refining "foo" -> "foo bar" returning the same doc isn't killed
     # as no_progress, while identical call+result repeats still collapse.
     all_refinable = bool(tool_results) and all(
-        str(entry.get("name") or "").strip() in _REFINABLE_SEARCH_TOOLS
+        str(entry.get("name") or "").strip() in _ARG_DISTINGUISHED_TOOLS
         for entry in tool_results
     )
     if tool_calls and (all_refinable or _is_empty_search_result_batch(tool_results)):
@@ -340,24 +350,48 @@ def _merge_coach_finalize_payload(
     return merged
 
 
-# ---------------------------------------------------------------------------
-# Convenience: construct a non-streaming hook that calls back into a
-# ProviderService instance using the new tool-aware request paths.
-#
-# Importing here is a stub-friendly pattern: the actual binding lives next to
-# ProviderService (see ``ProviderService.build_agent_provider`` below) so this
-# module stays free of provider_service import cycles.
-# ---------------------------------------------------------------------------
+def finalize_aborted_tool_batch(
+    *,
+    tool_calls: list[dict[str, Any]],
+    tasks: list[Any],
+    ordered_results: list[tuple[str, str, Any, Any, Any, int] | None],
+    yielded_positions: set[int],
+    step: AgentStep,
+    history: list[dict[str, Any]],
+    is_cancelled: bool,
+    abort_result: dict[str, Any],
+    elapsed_ms: int,
+) -> list[dict[str, Any]]:
+    """Pair every tool_call in ``step.tool_results`` and ``history`` before any yield."""
+    pending_events: list[dict[str, Any]] = []
+    for idx_pos, call_item in enumerate(tool_calls):
+        if idx_pos in yielded_positions:
+            if (prior := ordered_results[idx_pos]) is not None:
+                p_id, p_name, p_args, p_llm, p_ui, p_dur = prior
+                step.tool_results.append({"id": p_id, "name": p_name, "arguments": p_args, "result": p_ui, "duration_ms": p_dur})
+                history.append(_tool_message(p_id, p_name, p_llm))
+            continue
+        task_item = tasks[idx_pos]
+        if task_item.done() and not task_item.cancelled() and task_item.exception() is None:
+            tid, tname, targs, tres, dur = task_item.result()[1:]
+            t_llm, t_ui = split_tool_result_channels(tname, tres)
+            pending_events.append({"type": "tool_result", "id": tid, "name": tname, "ok": bool(t_ui.get("ok")) if isinstance(t_ui, dict) else True, "result": t_ui, "step": step.index, "duration_ms": dur})
+            step.tool_results.append({"id": tid, "name": tname, "arguments": targs, "result": t_ui, "duration_ms": dur})
+            history.append(_tool_message(tid, tname, t_llm))
+            continue
+        a_name = str(call_item.get("name") or "")
+        a_id = str(call_item.get("id") or a_name)
+        pending_events.append({"type": "tool_result", "id": a_id, "name": a_name, "ok": False, **({"cancelled": True} if is_cancelled else {}), "result": dict(abort_result), "step": step.index, "duration_ms": elapsed_ms})
+        step.tool_results.append({"id": a_id, "name": a_name, "arguments": call_item.get("arguments"), "result": dict(abort_result), "duration_ms": elapsed_ms})
+        history.append(_tool_message(a_id, a_name, abort_result))
+    return pending_events
 
 
 def merge_tool_arguments(arguments: Any) -> dict[str, Any]:
-    """Public helper for callers that need to parse tool-call arguments the
-    same way the registry does."""
+    """Parse tool-call arguments the same way the registry does."""
     return coerce_tool_arguments_dict(arguments)
 
 
-
-# Allow ``await`` users to keep the module importable in async contexts.
 async def _identity(value: Any) -> Any:  # pragma: no cover - convenience
     if inspect.isawaitable(value):
         return await value

@@ -9,7 +9,6 @@ from ..library_practice import library_practice_requested
 from .templates_and_system import (
     COACHING_SYSTEM_TEMPLATE,
     LEARNER_PROFILE_BLOCK,
-    MINIMAL_LEARNER_PROFILE_BLOCK,
     _agent_loop_core_instructions,
     _answer_policy_instruction,
     _answer_policy_label,
@@ -339,7 +338,8 @@ def build_stable_cognition_layer(
     )
 
     learner_name = str(_read_attr_or_key(global_profile, "name") or "").strip()
-    profile_block = MINIMAL_LEARNER_PROFILE_BLOCK if use_minimal_template else LEARNER_PROFILE_BLOCK
+    _ = use_minimal_template
+    profile_block = LEARNER_PROFILE_BLOCK
     rendered_profile = profile_block.format(
         goal=goal,
         background=background,
@@ -386,26 +386,20 @@ def build_stable_cognition_layer(
         if not isinstance(raw_list, list):
             continue
         for entry in raw_list:
-            if isinstance(entry, dict):
-                status = str(entry.get("status") or "active").strip().lower()
-                if status in {"superseded", "deleted", "rejected", "archived"}:
-                    continue
-                kind = str(entry.get("kind") or "cognitive_habit").strip()
-                title = str(entry.get("title") or "").strip()
-                content = str(entry.get("content") or entry.get("summary") or "").strip()
-            else:
-                raw_status = getattr(entry, "status", "active")
-                status = raw_status.strip().lower() if isinstance(raw_status, str) else "active"
-                if status in {"superseded", "deleted", "rejected", "archived"}:
-                    continue
-                raw_kind = getattr(entry, "kind", "")
-                kind = raw_kind.strip() if isinstance(raw_kind, str) else ""
-                raw_title = getattr(entry, "title", "")
-                title = raw_title.strip() if isinstance(raw_title, str) else ""
-                raw_content = getattr(entry, "content", "") or getattr(entry, "summary", "")
-                content = raw_content.strip() if isinstance(raw_content, str) else ""
-                if not (title or content) and isinstance(entry, str):
-                    content = entry.strip()
+            is_dict = isinstance(entry, dict)
+            raw_status = entry.get("status", "active") if is_dict else getattr(entry, "status", "active")
+            status = raw_status.strip().lower() if isinstance(raw_status, str) else "active"
+            raw_prov = entry.get("provenance", "") if is_dict else getattr(entry, "provenance", "")
+            if status in {"superseded", "deleted", "rejected", "archived"} or (isinstance(raw_prov, str) and raw_prov.strip() == "model_inferred"):
+                continue
+            raw_kind = entry.get("kind", "cognitive_habit") if is_dict else getattr(entry, "kind", "")
+            kind = raw_kind.strip() if isinstance(raw_kind, str) else ""
+            raw_title = entry.get("title", "") if is_dict else getattr(entry, "title", "")
+            title = raw_title.strip() if isinstance(raw_title, str) else ""
+            raw_content = (entry.get("content") or entry.get("summary") or "") if is_dict else (getattr(entry, "content", "") or getattr(entry, "summary", ""))
+            content = raw_content.strip() if isinstance(raw_content, str) else ""
+            if not is_dict and not (title or content) and isinstance(entry, str):
+                content = entry.strip()
             text = (
                 f"{title}: {content}"
                 if (title and content and title not in content)

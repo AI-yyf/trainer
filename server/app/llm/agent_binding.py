@@ -52,11 +52,11 @@ from .agent_binding_codecs import (
     attachments_supported,
     resolve_agent_protocol,
 )
+from .agent_binding_retry import merge_anthropic_stream_usage
 from .agent_loop import AgentProvider, CoachAgentLoop
 from .provider.capability import _allows_keyless_local_provider, _is_loopback_provider_url
 from .provider.context_budget import DEFAULT_COACHING_MAX_OUTPUT_TOKENS, known_output_token_limit
 from .provider.errors import ContextBudgetExhaustedError
-from .provider.pydantic_ai_dispatch import attempt_chat_lane
 from .provider.streaming import (
     STREAM_IDLE_TIMEOUT_SECONDS,
     _iterate_provider_stream_with_cancellation,
@@ -932,8 +932,6 @@ class ProviderAgentBinding:
     ) -> dict[str, Any]:
         strict_single = bool(self._base_url) and "api.openai.com" not in self._base_url.lower()
         formatted = _format_openai_messages(messages, attachments=self._attachments, vision_enabled=self._vision_enabled, strict_single_system=strict_single)
-        if lane_result := await attempt_chat_lane(self, formatted=formatted, tools=tools):
-            return lane_result
         client = self._provider_service._get_client()  # noqa: SLF001
         kwargs = self._provider_service._apply_request_defaults({  # noqa: SLF001
             "messages": formatted, "temperature": self._temperature,
@@ -1307,7 +1305,7 @@ class ProviderAgentBinding:
                                 if isinstance(cs := delta.get("stop_reason"), str) and cs.strip():
                                     stop_reason, done[0] = cs, True
                                 if isinstance(du := event.get("usage"), dict):
-                                    anthropic_usage_raw.update(du)
+                                    merge_anthropic_stream_usage(anthropic_usage_raw, du)
                             elif event_type == "message_stop":
                                 saw_message_stop = True
                                 done[0] = True

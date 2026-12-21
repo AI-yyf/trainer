@@ -195,13 +195,12 @@ async def honest_unusable_provider_stream(
             yield f"event: error\ndata: {json.dumps(error_payload)}\n\n"
         yield stream_status_event("acked", stream_id)
         yield sse_complete_frame(
-            domain,
-            tokens=0,
-            response_data=failure_payload,
-            stream_id=stream_id,
-            outcome="failure",
-            request_id=request_id,
+            domain, tokens=0, response_data=failure_payload,
+            stream_id=stream_id, outcome="failure", request_id=request_id,
             provider_live_usable=False,
+            repository=getattr(runtime, "repository", None),
+            workspace_id=str(getattr(request, "workspace_id", "") or ""),
+            session_id=str(lock_session_id or ""),
         )
 
     try:
@@ -260,13 +259,12 @@ async def honest_unusable_provider_stream(
             response_data = publish_complete(response_data)
             stream_singleflight_published = True
         yield sse_complete_frame(
-            domain,
-            tokens=token_count,
-            response_data=response_data,
-            stream_id=stream_id,
-            outcome="failure",
-            request_id=request_id,
+            domain, tokens=token_count, response_data=response_data,
+            stream_id=stream_id, outcome="failure", request_id=request_id,
             provider_live_usable=False,
+            repository=getattr(runtime, "repository", None),
+            workspace_id=str(getattr(request, "workspace_id", "") or ""),
+            session_id=str(lock_session_id or ""),
         )
     except asyncio.CancelledError:
         if _current_task_is_cancelling() or not _is_explicitly_cancelled():

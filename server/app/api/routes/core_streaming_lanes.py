@@ -585,11 +585,8 @@ async def _run_coach_lane_stream(
             recovered_payload = publish_fn(recovered_payload)
             st.stream_singleflight_published = True
             yield sse_complete_frame(
-                core.domain,
-                tokens=st.token_count,
-                response_data=recovered_payload,
-                stream_id=stream_id,
-                provider_failure_detected=True,
+                core.domain, tokens=st.token_count, response_data=recovered_payload, stream_id=stream_id,
+                provider_failure_detected=True, repository=runtime.repository, workspace_id=workspace_id, session_id=state.session_id,
             )
             return
 

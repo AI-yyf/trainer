@@ -81,6 +81,8 @@ const forbiddenLegacyFiles = [
   'server/app/features/learning/training/course_pack.py',
   'server/app/features/learning/pedagogy/quality.py',
   'server/app/llm/mcp_client.py',
+  'server/app/llm/provider/pydantic_ai_lane.py',
+  'server/app/llm/provider/pydantic_ai_dispatch.py',
   'extension/src/pdf/pdfStudyEditorProvider.ts',
   'extension/src/core/webviewBridge.ts',
   'extension/src/core/workbenchPanel.ts',

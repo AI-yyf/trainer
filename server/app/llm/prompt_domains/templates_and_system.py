@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ...features.workspace.classifier import is_code_like_entry_point
+from ...platform.llm_client import estimate_text_tokens, text_token_units
 
 logger = logging.getLogger("trainer.llm.prompts")
 
@@ -739,23 +740,12 @@ def resolve_smart_history_budget(context_window_tokens: int | None) -> tuple[int
 
 
 def _coaching_history_token_units(value: str) -> int:
-    """Estimate history cost without treating CJK text as four Latin characters."""
-    return sum(
-        4
-        if (
-            "\u3400" <= character <= "\u9fff"
-            or "\uf900" <= character <= "\ufaff"
-            or "\u3040" <= character <= "\u30ff"
-            or "\uac00" <= character <= "\ud7af"
-        )
-        else 1
-        for character in value
-    )
+    """Estimate history cost without treating wide scripts as Latin characters."""
+    return text_token_units(value)
 
 
 def _estimate_coaching_history_tokens(value: str) -> int:
-    units = _coaching_history_token_units(value)
-    return (units + 3) // 4
+    return estimate_text_tokens(value)
 
 
 def _take_history_text_within_budget(value: str, *, token_budget: int, from_end: bool = False) -> str:

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from pydantic_ai.messages import ModelResponse, TextPart
 
 from app.core.models import (
     CurrentFilePayload,
@@ -25,10 +25,13 @@ from app.features.repository import TrainerRepository
 from app.features.verify.models import EvaluationRequest
 from app.features.verify.project_sandbox import _copy_project_to_sandbox_with_reason
 from app.features.verify.verifiers import CodeToolchainPlanner
-from app.llm.agent_binding_codecs import _format_openai_messages, _parse_gemini_response
+from app.llm.agent_binding_codecs import (
+    _format_openai_messages,
+    _parse_gemini_response,
+    _parse_openai_chat_response,
+)
 from app.llm.agent_loop_helpers import _tool_results_signature
 from app.llm.prompt_domains.scenario_and_context_blocks import build_coaching_messages
-from app.llm.provider.pydantic_ai_lane import model_response_to_parsed
 from app.llm.provider.thinking import apply_thinking_policy
 from app.llm.tool_handlers.registry_core import ToolRegistry
 from app.llm.tool_primitives import build_orthogonal_primitive_tools
@@ -113,9 +116,16 @@ def test_multi_model_compat_control_role_gemini_parallel_ids_thinking_and_dsml()
         '<｜DSML｜parameter name="path" string="true">a.py</｜DSML｜parameter>'
         "</｜DSML｜invoke></｜DSML｜function_calls>"
     )
-    parsed_dsml = model_response_to_parsed(
-        ModelResponse(parts=[TextPart(content=dsml_text)]), allow_tool_calls=True
+    fake_response = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content=dsml_text, tool_calls=[]),
+                finish_reason="stop",
+            )
+        ],
+        usage=None,
     )
+    parsed_dsml = _parse_openai_chat_response(fake_response, extract_inline_think=False)
     assert len(parsed_dsml["tool_calls"]) == 1
     assert parsed_dsml["tool_calls"][0]["name"] == "project_read"
 

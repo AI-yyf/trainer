@@ -36,15 +36,16 @@ def record_turn_blob_ref(
     sha256: str,
 ) -> None:
     ws = str(workspace_id or "").strip()
+    sid = str(session_id or "").strip()
     digest = str(sha256 or "").strip().lower()
-    if not ws or len(digest) != 64:
+    if not ws or not sid or len(digest) != 64:
         return
     conn.execute(
         """
         INSERT OR IGNORE INTO turn_blob_refs (workspace_id, session_id, sha256)
         VALUES (?, ?, ?)
         """,
-        (ws, str(session_id or "").strip(), digest),
+        (ws, sid, digest),
     )
 
 
@@ -94,16 +95,51 @@ def _legacy_workspace_owns_blob(conn: sqlite3.Connection, sha256: str, workspace
             refs: set[str] = set()
             collect_blob_refs(parsed, refs)
             if sha256 in refs:
-                record_turn_blob_ref(conn, workspace_id=workspace_id, sha256=sha256)
                 return True
     node_hit = conn.execute(
         "SELECT 1 FROM session_nodes WHERE workspace_id = ? AND blob_ref = ? LIMIT 1",
         (workspace_id, sha256),
     ).fetchone()
     if node_hit is not None:
-        record_turn_blob_ref(conn, workspace_id=workspace_id, sha256=sha256)
         return True
     return False
+
+
+def sync_session_blob_refs(
+    conn: sqlite3.Connection,
+    payload: Any,
+    *,
+    workspace_id: str,
+    session_id: str,
+) -> None:
+    """Replace ``turn_blob_refs`` for one session with refs still live in its payload, nodes, and checkpoints."""
+    ws = str(workspace_id or "").strip()
+    sid = str(session_id or "").strip()
+    if not ws or not sid:
+        return
+    conn.execute(
+        "DELETE FROM turn_blob_refs WHERE workspace_id = ? AND session_id = ?",
+        (ws, sid),
+    )
+    refs: set[str] = set()
+    collect_blob_refs(payload, refs)
+    for row in conn.execute(
+        "SELECT blob_ref FROM session_nodes WHERE workspace_id = ? AND session_id = ? AND blob_ref IS NOT NULL",
+        (ws, sid),
+    ):
+        if isinstance(row["blob_ref"], str) and len(row["blob_ref"]) == 64:
+            refs.add(row["blob_ref"].lower())
+    for row in conn.execute(
+        "SELECT payload FROM agent_turn_checkpoints WHERE workspace_id = ? AND session_id = ?",
+        (ws, sid),
+    ):
+        try:
+            parsed = decode_json_payload(row["payload"])
+        except Exception:
+            continue
+        collect_blob_refs(parsed, refs)
+    for digest in refs:
+        record_turn_blob_ref(conn, workspace_id=ws, session_id=sid, sha256=digest)
 
 
 def blob_owned_by_workspace(conn: sqlite3.Connection, sha256: str, workspace_id: str) -> bool:
