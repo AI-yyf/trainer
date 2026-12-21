@@ -203,13 +203,6 @@ class CardGenerationService(CardGenerationServiceGenerateFromPractice):
         card = self._build_card_from_llm_data(parsed_payload, context, source, card_type)
         if card is None:
             fallback_reason = self._take_llm_failure(context, source, card_type) or "invalid_card"
-            if guided_pack:
-                card = self.generate_card(source, context, allow_llm=False, fallback_reason=fallback_reason)
-            else:
-                raise CardGenerationStreamError(source, reason=fallback_reason)
-        else:
-            card = self._finalize_card(card, source, context, generation_source="model")
-            if guided_pack:
-                guardrail = self.generate_card(source, context, allow_llm=False)
-                card = self._merge_guided_guardrail(card, guardrail)
+            raise CardGenerationStreamError(source, reason=fallback_reason)
+        card = self._finalize_card(card, source, context, generation_source="model")
         yield CardGenerationStreamEvent(card=card)

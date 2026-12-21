@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
-from inspect import isawaitable
+from inspect import isawaitable, iscoroutine
 from typing import Any, cast
 
 logger = logging.getLogger(__name__)
@@ -162,6 +162,8 @@ async def _await_provider_stream_with_cancellation(
     if cancel_event is None:
         return await awaitable
     if cancel_event.is_set():
+        if iscoroutine(awaitable):
+            awaitable.close()
         raise asyncio.CancelledError
 
     operation = asyncio.ensure_future(awaitable)

@@ -47,7 +47,7 @@ logger = logging.getLogger("trainer.llm.harness")
 
 # Modern 1M-context defaults: compact when contextTokens > window - reserve,
 # scaling reserve and keep_recent thresholds proportionally with window size.
-DEFAULT_CONTEXT_WINDOW_TOKENS = 1_000_000
+DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000
 RESERVE_TOKENS = 16_384
 KEEP_RECENT_TOKENS = 20_000
 OVERFLOW_KEEP_RECENT_TOKENS = 8_000
@@ -137,23 +137,26 @@ def extract_provider_usage(response: object | None) -> ProviderUsage | None:
                     return found
         return None
 
+    def _first_not_none(*values: int | None) -> int | None:
+        return next((v for v in values if v is not None), None)
+
     anthropic_cache_read = _int("cache_read_input_tokens")
     anthropic_cache_write = _int("cache_creation_input_tokens")
-    cache_read_tokens = (
-        anthropic_cache_read
-        or _int("cache_read_tokens")
-        or _int("cachedContentTokenCount")
-        or _nested_int(("prompt_tokens_details", "input_tokens_details"), ("cached_tokens", "cache_read_tokens"))
+    cache_read_tokens = _first_not_none(
+        anthropic_cache_read,
+        _int("cache_read_tokens"),
+        _int("cachedContentTokenCount"),
+        _nested_int(("prompt_tokens_details", "input_tokens_details"), ("cached_tokens", "cache_read_tokens")),
     )
-    cache_write_tokens = (
-        anthropic_cache_write
-        or _int("cache_write_tokens")
-        or _nested_int(("prompt_tokens_details", "input_tokens_details"), ("cache_creation_tokens", "cache_write_tokens"))
+    cache_write_tokens = _first_not_none(
+        anthropic_cache_write,
+        _int("cache_write_tokens"),
+        _nested_int(("prompt_tokens_details", "input_tokens_details"), ("cache_creation_tokens", "cache_write_tokens")),
     )
-    reasoning_tokens = (
-        _int("reasoning_tokens")
-        or _int("thoughtsTokenCount")
-        or _nested_int(("completion_tokens_details", "output_tokens_details"), ("reasoning_tokens",))
+    reasoning_tokens = _first_not_none(
+        _int("reasoning_tokens"),
+        _int("thoughtsTokenCount"),
+        _nested_int(("completion_tokens_details", "output_tokens_details"), ("reasoning_tokens",)),
     )
 
     prompt_tokens = _int("prompt_tokens")
@@ -665,11 +668,11 @@ def _serialize_span(messages: list[dict[str, Any]]) -> str:
         role = message_role(message)
         content = str(message.get("content") or "").strip()
         if role == "user":
-            lines.append(f"[User]: {content[:1200]}")
+            lines.append(f"[User]: {truncate_tool_payload(content, limit=1200)}")
             continue
         if role == "assistant":
             if content:
-                lines.append(f"[Assistant]: {content[:1200]}")
+                lines.append(f"[Assistant]: {truncate_tool_payload(content, limit=1200)}")
             tool_calls = message.get("tool_calls") or []
             if isinstance(tool_calls, list) and tool_calls:
                 rendered: list[str] = []
@@ -1028,7 +1031,7 @@ def structured_compaction_summary(
     last_user = ""
     for message in reversed(messages):
         if message_role(message) == "user":
-            last_user = str(message.get("content") or "").strip()[:400]
+            last_user = truncate_tool_payload(str(message.get("content") or "").strip(), limit=400)
             break
 
     cognitive_notes = _collect_cognitive_state_notes(extra, diagnostic_cues, messages)

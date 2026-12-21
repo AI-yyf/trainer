@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -70,7 +71,8 @@ _DEBUG_MARKERS = (
     "step into",
     "step over",
     "exception filter",
-    "变量",
+    "调试变量",
+    "watch variable",
     "调试",
     "断点",
     "调用栈",
@@ -83,7 +85,7 @@ _FUNCTION_MARKERS = (
     "call site",
     "hover",
     "go to definition",
-    "definition",
+    "peek definition",
     "parameter hint",
     "function contract",
     "type hint",
@@ -119,6 +121,12 @@ _CODE_MARKERS = (
     "test case",
     "pytest",
     "fastapi",
+    "asyncio",
+    "coroutine",
+    "httpx",
+    "concurrency",
+    "并发",
+    "协程",
     "code change",
     "engineering practice",
     "engineering workflow",
@@ -315,20 +323,29 @@ def verifier_subject_family(family: LearningFamily | str | None) -> str:
     return "code"
 
 
+_NON_CODE_MATH_TERM_RE = re.compile(
+    r"(?:二次|一次|线性|损失|激活|目标|三角|指数|对数|概率|密度|分布|凸|凹|周期|单调|连续|反|复合|聚合|窗口)函数"
+    r"|(?:随机|自|因|控制|连续|离散|分类|潜)变量"
+    r"|\b(?:loss|linear|quadratic|activation|objective|density|distribution|probability|aggregate|window|trig(?:onometric)?|exponential|logarithmic)\s+function\b",
+    re.IGNORECASE,
+)
+
+
 def classify_learning_subject(*parts: object) -> LearningSubject:
     blob = build_subject_blob(*parts)
     if not blob:
         return LearningSubject("theory", "concept")
+    sanitized = _NON_CODE_MATH_TERM_RE.sub(" ", blob)
 
-    if _has_exact_token(blob, "sse"):
+    if _has_exact_token(sanitized, "sse"):
         return LearningSubject("code", "implementation")
-    if any(marker in blob for marker in _REMOTE_MARKERS):
+    if any(marker in sanitized for marker in _REMOTE_MARKERS):
         return LearningSubject("code", "remote")
-    if any(marker in blob for marker in _DEBUG_MARKERS):
+    if any(marker in sanitized for marker in _DEBUG_MARKERS):
         return LearningSubject("code", "debug")
-    if any(marker in blob for marker in _FUNCTION_MARKERS):
+    if any(marker in sanitized for marker in _FUNCTION_MARKERS):
         return LearningSubject("code", "function")
-    if any(marker in blob for marker in _CODE_MARKERS):
+    if any(marker in sanitized for marker in _CODE_MARKERS):
         return LearningSubject("code", "implementation")
     if any(marker in blob for marker in _DERIVATION_MARKERS):
         return LearningSubject("theory", "derivation")

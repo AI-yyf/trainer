@@ -960,15 +960,16 @@ button.composer__page-context-chip:focus-visible {
   cursor: pointer;
 }
 
-.composer-mode-menu__option:hover,
-.composer-mode-menu__option:focus-visible {
+.composer-mode-menu__option:hover {
   border-color: color-mix(in srgb, var(--line) 50%, transparent);
   background: color-mix(in srgb, var(--bg-2) 84%, transparent);
-  outline: none;
 }
 
 .composer-mode-menu__option:focus-visible {
-  box-shadow: none;
+  border-color: color-mix(in srgb, var(--line) 50%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 84%, transparent);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .composer-mode-menu__option.is-active {

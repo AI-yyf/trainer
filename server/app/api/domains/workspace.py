@@ -262,17 +262,9 @@ def message_confirms_learning_project_folder(message: str | None) -> bool:
     if not lowered:
         return False
     return lowered in {
-        "yes",
-        "ok",
-        "okay",
-        "sure",
         "use this folder",
         "use current folder",
         "yes use it",
-        "同意",
-        "可以",
-        "好",
-        "好的",
         "用这个文件夹",
         "用当前文件夹",
         "就用这个文件夹",
@@ -284,14 +276,12 @@ def message_rejects_learning_project_folder(message: str | None) -> bool:
     if not lowered:
         return False
     return lowered in {
-        "no",
         "no thanks",
         "not now",
-        "skip",
-        "不用",
+        "skip folder",
         "先不用",
-        "不要",
-        "跳过",
+        "不用这个文件夹",
+        "跳过文件夹",
     }
 
 

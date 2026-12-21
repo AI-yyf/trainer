@@ -27,6 +27,7 @@ from .card_templates import (
     _localized_text,
     _normalize_function_guidance_card,
     _practice_defaults,
+    _prefers_chinese,
     _string_list,
 )
 
@@ -66,7 +67,7 @@ def _ensure_practice_contract(
     return card
 
 _MULTI_SCOPE_SEPARATOR = re.compile(
-    r"\s*(?:,|;|\band\b|\bthen\b|\balso\b|\u3001|\uff0c|\uff1b|\u548c|\u4ee5\u53ca|\u5e76\u4e14)\s*",
+    r"\s*(?:,|;|\bthen\b|\balso\b|\u3001|\uff0c|\uff1b)\s*",
     re.IGNORECASE,
 )
 
@@ -175,7 +176,7 @@ def _make_guided_scenario_pack_card_from_catalog(
         return None
 
     def _fallback_pack_focus_label(pack_name: str, language_name: str) -> str:
-        is_chinese = language_name == "zh-CN"
+        is_chinese = _prefers_chinese(language_name)
         if pack_name == _GUIDED_SCENARIO_PACK_REMOTE:
             return "VS Code 远程工作区" if is_chinese else "VS Code remote workspace"
         if pack_name == _GUIDED_SCENARIO_PACK_DEBUG:

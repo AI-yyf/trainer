@@ -514,8 +514,7 @@ function useCoachSettingsCoreState({
     setProviderApiKeyFocusRequested(true);
   }, [providerApiKeyFocusRequest]);
   const scopedLastTest = selectScopedSettingsLastTest(provider.lastTestResult, {
-    workspaceId,
-    providerProfileId: provider.profileId,
+    workspaceId, providerProfileId: provider.profileId, baseUrl: provider.baseUrl, protocol: provider.protocol,
   });
   const scopedProvider = {
     ...provider,

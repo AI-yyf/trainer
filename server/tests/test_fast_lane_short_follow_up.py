@@ -104,6 +104,14 @@ def test_the_lane_mounts_no_tools_and_says_so() -> None:
         provider_config=_config(),
         learner_message="然后呢？",
     )
+    short_solution_ask = _build_agent_tool_context_extra(
+        coach_context={"workspace_id": "w", "session_id": "s"},
+        attachment_delivery={},
+        answer_mode="guided",
+        current_file=ERROR_FILE,
+        provider_config=_config(),
+        learner_message="帮我找一个方案",
+    )
     project_question = _build_agent_tool_context_extra(
         coach_context={"workspace_id": "w", "session_id": "s"},
         attachment_delivery={},
@@ -113,9 +121,11 @@ def test_the_lane_mounts_no_tools_and_says_so() -> None:
         learner_message="讲解一下这个项目",
     )
 
-    assert extra["allowed_tool_names"] == []
-    assert extra["tool_free_fast_lane"] is True
-    assert project_question["allowed_tool_names"]
+    assert len(extra["allowed_tool_names"]) == 15
+    assert "tool_free_fast_lane" not in extra
+    assert len(short_solution_ask["allowed_tool_names"]) == 15
+    assert "tool_free_fast_lane" not in short_solution_ask
+    assert len(project_question["allowed_tool_names"]) == 15
     assert "tool_free_fast_lane" not in project_question
 
 
@@ -165,14 +175,14 @@ async def _run(service: ProviderService, message: str) -> list[dict[str, object]
 async def test_a_nudge_is_answered_in_one_call_without_tools_or_tool_instructions(monkeypatch: pytest.MonkeyPatch) -> None:
     service, calls = _service_with_streaming_provider(monkeypatch)
 
-    events = await _run(service, "然后呢？")
+    events = await _run(service, "帮我找一个方案")
 
     final = next(event for event in events if event["type"] == "final")
     assert final["stop_reason"] == "completed"
     assert len(calls) == 1
     system_message = str(calls[0]["messages"][0]["content"])
-    assert "## Agent Loop & Tools" not in system_message
-    assert not calls[0]["tools"]
+    assert "## Agent Loop & Tools" in system_message
+    assert len(calls[0]["tools"]) == 15
 
 
 @pytest.mark.asyncio

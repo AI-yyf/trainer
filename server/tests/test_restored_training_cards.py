@@ -867,8 +867,8 @@ class TestLearningLoopTruthfulness(unittest.TestCase):
         card = CardGenerationService().generate_card(
             "conversation_gap",
             _ctx(
-                focus_area="timeouts and retries",
-                target_skill="timeouts and retries",
+                focus_area="timeouts, retries",
+                target_skill="timeouts, retries",
             ),
         )
 

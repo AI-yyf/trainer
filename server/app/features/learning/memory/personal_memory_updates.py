@@ -106,6 +106,17 @@ def _memory_tokens(text: str) -> set[str]:
     return tokens
 
 
+_BILINGUAL_ANCHOR_RE = re.compile(r"[a-z0-9][a-z0-9_./-]{2,}")
+_GENERIC_EN_ANCHORS = frozenset(
+    {
+        "the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "have",
+        "has", "had", "not", "but", "can", "will", "use", "using", "user", "learner", "prefer",
+        "prefers", "preferred", "always", "never", "want", "wants", "like", "likes", "mode",
+        "style", "note", "notes", "file", "files", "code", "step", "steps", "plan", "study",
+    }
+)
+
+
 def _memory_jaccard(left: str, right: str) -> float:
     a = _memory_tokens(left)
     b = _memory_tokens(right)
@@ -113,6 +124,22 @@ def _memory_jaccard(left: str, right: str) -> float:
         return 0.0
     union = a | b
     return len(a & b) / len(union)
+
+
+def _is_bilingual_near_duplicate(left: str, right: str) -> bool:
+    """Detect EN/ZH duplicate memories sharing distinctive proper nouns or code paths."""
+    left_norm = _normalize_memory_text(left)
+    right_norm = _normalize_memory_text(right)
+    left_has_cjk = bool(re.search(r"[\u4e00-\u9fff]", left_norm))
+    right_has_cjk = bool(re.search(r"[\u4e00-\u9fff]", right_norm))
+    if left_has_cjk == right_has_cjk:
+        return False
+    left_anchors = {tok for tok in _BILINGUAL_ANCHOR_RE.findall(left_norm) if tok not in _GENERIC_EN_ANCHORS}
+    right_anchors = {tok for tok in _BILINGUAL_ANCHOR_RE.findall(right_norm) if tok not in _GENERIC_EN_ANCHORS}
+    shared = left_anchors & right_anchors
+    if len(shared) >= 2:
+        return True
+    return any("/" in tok or "." in tok for tok in shared)
 
 
 def _merge_evidence_summary(existing: str, incoming: str) -> str:

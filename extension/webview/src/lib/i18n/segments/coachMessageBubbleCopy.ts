@@ -216,16 +216,19 @@ export const THINKING_BLOCK_COPY: Record<
     thoughtTitle: string;
     expand: string;
     collapse: string;
+    loadingDetails: string;
+    loadDetailsFailed: string;
+    retryLoadDetails: string;
   }
 > = {
-  "zh-CN": { thinkingLive: "正在思考…", thoughtFor: "已思考 {t}", thoughtTitle: "思考过程", expand: "展开思考过程", collapse: "收起思考过程" },
-  "en-US": { thinkingLive: "Thinking…", thoughtFor: "Thought for {t}", thoughtTitle: "Thinking", expand: "Show thinking", collapse: "Hide thinking" },
-  "es-ES": { thinkingLive: "Pensando…", thoughtFor: "Pensó durante {t}", thoughtTitle: "Razonamiento", expand: "Mostrar razonamiento", collapse: "Ocultar razonamiento" },
-  "fr-FR": { thinkingLive: "Réflexion…", thoughtFor: "Réfléchi pendant {t}", thoughtTitle: "Réflexion", expand: "Afficher la réflexion", collapse: "Masquer la réflexion" },
-  "de-DE": { thinkingLive: "Denkt nach…", thoughtFor: "Nachgedacht ({t})", thoughtTitle: "Denkprozess", expand: "Denkprozess anzeigen", collapse: "Denkprozess ausblenden" },
-  "ja-JP": { thinkingLive: "思考中…", thoughtFor: "{t} 思考しました", thoughtTitle: "思考プロセス", expand: "思考を表示", collapse: "思考を隠す" },
-  "ko-KR": { thinkingLive: "생각하는 중…", thoughtFor: "{t} 동안 생각함", thoughtTitle: "사고 과정", expand: "사고 과정 보기", collapse: "사고 과정 숨기기" },
-  "pt-BR": { thinkingLive: "Pensando…", thoughtFor: "Pensou por {t}", thoughtTitle: "Raciocínio", expand: "Mostrar raciocínio", collapse: "Ocultar raciocínio" },
+  "zh-CN": { thinkingLive: "正在思考…", thoughtFor: "已思考 {t}", thoughtTitle: "思考过程", expand: "展开思考过程", collapse: "收起思考过程", loadingDetails: "正在加载完整内容…", loadDetailsFailed: "加载完整内容失败。", retryLoadDetails: "重试" },
+  "en-US": { thinkingLive: "Thinking…", thoughtFor: "Thought for {t}", thoughtTitle: "Thinking", expand: "Show thinking", collapse: "Hide thinking", loadingDetails: "Loading full content…", loadDetailsFailed: "Failed to load full content.", retryLoadDetails: "Retry" },
+  "es-ES": { thinkingLive: "Pensando…", thoughtFor: "Pensó durante {t}", thoughtTitle: "Razonamiento", expand: "Mostrar razonamiento", collapse: "Ocultar razonamiento", loadingDetails: "Cargando contenido completo…", loadDetailsFailed: "No se pudo cargar el contenido completo.", retryLoadDetails: "Reintentar" },
+  "fr-FR": { thinkingLive: "Réflexion…", thoughtFor: "Réfléchi pendant {t}", thoughtTitle: "Réflexion", expand: "Afficher la réflexion", collapse: "Masquer la réflexion", loadingDetails: "Chargement du contenu complet…", loadDetailsFailed: "Échec du chargement du contenu complet.", retryLoadDetails: "Réessayer" },
+  "de-DE": { thinkingLive: "Denkt nach…", thoughtFor: "Nachgedacht ({t})", thoughtTitle: "Denkprozess", expand: "Denkprozess anzeigen", collapse: "Denkprozess ausblenden", loadingDetails: "Vollständiger Inhalt wird geladen…", loadDetailsFailed: "Vollständiger Inhalt konnte nicht geladen werden.", retryLoadDetails: "Erneut versuchen" },
+  "ja-JP": { thinkingLive: "思考中…", thoughtFor: "{t} 思考しました", thoughtTitle: "思考プロセス", expand: "思考を表示", collapse: "思考を隠す", loadingDetails: "全文を読み込み中…", loadDetailsFailed: "全文を読み込めませんでした。", retryLoadDetails: "再試行" },
+  "ko-KR": { thinkingLive: "생각하는 중…", thoughtFor: "{t} 동안 생각함", thoughtTitle: "사고 과정", expand: "사고 과정 보기", collapse: "사고 과정 숨기기", loadingDetails: "전체 내용 불러오는 중…", loadDetailsFailed: "전체 내용을 불러오지 못했습니다.", retryLoadDetails: "다시 시도" },
+  "pt-BR": { thinkingLive: "Pensando…", thoughtFor: "Pensou por {t}", thoughtTitle: "Raciocínio", expand: "Mostrar raciocínio", collapse: "Ocultar raciocínio", loadingDetails: "Carregando conteúdo completo…", loadDetailsFailed: "Falha ao carregar o conteúdo completo.", retryLoadDetails: "Tentar novamente" },
 };
 
 export const MEMORY_UPDATE_COPY: Record<

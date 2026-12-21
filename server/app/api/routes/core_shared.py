@@ -418,11 +418,7 @@ def overlay_completed_session_or_turn_response(
         recovered_leftover=recovered_leftover,
     )
     if stamped is not cached_response:
-        remember_completed_request(
-            core.domain.completed_session_requests,
-            request_key,
-            stamped,
-            guard=core.domain.completed_session_requests_guard,
-            durable_store=runtime.repository,
-        )
+        remember_completed_request(core.domain.completed_session_requests, request_key, stamped, guard=core.domain.completed_session_requests_guard, durable_store=runtime.repository)
+    if "snapshot" not in stamped and ("reply" in stamped or "assistant_reply" in stamped):
+        return {**stamped, "snapshot": snapshot.model_dump(mode="json")}
     return stamped

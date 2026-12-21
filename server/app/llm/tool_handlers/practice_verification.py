@@ -318,7 +318,12 @@ async def _handle_verify_practice_current_file(
                         )
                         next_step = "Fix the failing compiler/test checks in the active file, then verify again."
                 except Exception as exc:
-                    logger.debug("Practice pipeline execution skipped: %s", exc)
+                    logger.warning("Practice pipeline execution failed: %s", exc)
+                    status = "needs_review"
+                    passed = False
+                    reason = "evaluator_error"
+                    summary = f"Deterministic evaluator failed unexpectedly ({exc.__class__.__name__}); re-run verification before marking passed."
+                    next_step = "Inspect the active file and rerun verification."
 
     payload = {
         "ok": True,

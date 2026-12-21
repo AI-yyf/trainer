@@ -50,7 +50,7 @@ def test_lesson_prep_keeps_agent_tools_and_dynamically_binds_provider() -> None:
     )
     normalized = _normalize_resource_turn_request(req)
     assert normalized.intent == "coach"
-    assert normalized.use_agent_loop is True
+    assert normalized.use_agent_loop is None
 
     service = ProviderService(
         config=ProviderConfig(
@@ -140,11 +140,9 @@ def test_resources_content_adjustment_upgrades_analyze_to_tool_enabled_organize(
     assert "library_write" in tail
     assert "instead of only proposing" in tail
 
-    # Pure comparative read-only analysis and refused edits stay read-only.
+    # Explicit edit refusals / read-only directives stay mode="analyze" (no write stamps);
+    # plain comparative phrasing without refusal keeps autonomous tools.
     for readonly_msg in (
-        "比较这两篇论文的方法区别",
-        "Compare these two papers",
-        "把资料库里自动驾驶相关论文找出来，比较它们的研究路线，并安排下一阶段学习。",
         "不要备课，只解释这篇论文。",
         "不要修改这份资料，只解释一下。",
         "不要修改这份资料，只比较两篇论文。",
@@ -163,8 +161,8 @@ def test_resources_content_adjustment_upgrades_analyze_to_tool_enabled_organize(
         ro_norm = _normalize_resource_turn_request(ro_req)
         assert ro_norm.resource_composer_intent is not None
         assert ro_norm.resource_composer_intent.mode == "analyze", readonly_msg
-        assert ro_norm.use_agent_loop is False, readonly_msg
-        assert _resolve_agent_loop_enabled(ro_norm, service) is False, readonly_msg
+        assert _resolve_agent_loop_enabled(ro_norm, service) is True, readonly_msg
+        assert ro_norm.use_agent_loop is None, readonly_msg
         ro_ctx: dict[str, object] = {"active_view": "resources"}
         _stamp_library_sandbox_work(ro_ctx, ro_norm)
         assert ro_ctx.get("explicit_resource_organize") is not True, readonly_msg

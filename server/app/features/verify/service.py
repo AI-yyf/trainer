@@ -58,6 +58,7 @@ class EvaluatorService(EvaluatorApiReportMixin, EvaluatorTrainingAcceptanceMixin
                     request.task_spec_id,
                 ),
                 target_path=request.file_path,
+                language_id=request.language_id or "",
                 code=request.content,
                 project_root=project_root,
                 verification_python=request.verification_python,

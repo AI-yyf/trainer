@@ -18,6 +18,8 @@ interface TrainerCapabilityVerdictInput {
   sendBlocked?: boolean;
   lastTestOk?: boolean;
   capabilityTruth?: Partial<ProviderCapabilityTruth>;
+  toolsOverride?: boolean;
+  visionOverride?: boolean;
   imageProtocolSupported?: boolean;
   authority?: {
     authorityScope?: string;
@@ -53,12 +55,20 @@ export function deriveTrainerCapabilityVerdict(
   const streaming =
     transportReady && lastTestOk && input.capabilityTruth?.streamingReady === true;
   const verifiedTools =
-    transportReady && lastTestOk && input.capabilityTruth?.toolsReady === true;
+    input.toolsOverride === false
+      ? false
+      : input.toolsOverride === true
+        ? transportReady
+        : transportReady && lastTestOk && input.capabilityTruth?.toolsReady === true;
   const imageInput =
-    transportReady &&
-    lastTestOk &&
-    input.capabilityTruth?.visionReady === true &&
-    input.imageProtocolSupported === true;
+    input.visionOverride === false
+      ? false
+      : input.visionOverride === true
+        ? transportReady && input.imageProtocolSupported === true
+        : transportReady &&
+          lastTestOk &&
+          input.capabilityTruth?.visionReady === true &&
+          input.imageProtocolSupported === true;
   const authorityEvidence = input.authority?.resourceWriteEvidence;
   const resourceWrite =
     input.authority?.authorityScope === "trainer_sandbox" &&

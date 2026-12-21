@@ -170,7 +170,7 @@ def _is_short_technical_card_text(value: str) -> bool:
     if not normalized or len(normalized) > 64:
         return False
     if re.fullmatch(r"[A-Za-z0-9_./:\\#@()[\]{}<>=+*,'\"`| -]+", normalized):
-        if re.search(r"[.!?]", normalized):
+        if re.search(r"[!?]|\.\s+|\.$", normalized):
             return False
         words = re.findall(r"[A-Za-z]+(?:[-/][A-Za-z0-9]+)*", normalized.lower())
         return bool(words) and len(words) <= 6 and all(
@@ -234,7 +234,10 @@ def _has_requested_locale_prose(data: dict[str, Any], language: str) -> bool:
         f" {prose.replace('ä', 'a').replace('ö', 'o').replace('ü', 'u').replace('ß', 'ss').replace('á', 'a').replace('é', 'e').replace('í', 'i').replace('ó', 'o').replace('ú', 'u').replace('ã', 'a').replace('ç', 'c')} "
     )
     markers = _CARD_LANGUAGE_MARKERS.get(language, ())
-    return sum(marker in normalized for marker in markers) >= 2
+    hits = sum(marker in normalized for marker in markers)
+    if hits >= 2:
+        return True
+    return hits >= 1 and len(prose) <= 80
 
 
 def _has_expected_card_language(

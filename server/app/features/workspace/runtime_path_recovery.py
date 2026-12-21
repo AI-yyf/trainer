@@ -15,6 +15,8 @@ import sqlite3
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import unquote, urlsplit
 
+from ...platform.compression import decode_json_payload, encode_json_payload
+
 logger = logging.getLogger(__name__)
 _LOCATION_FILE = "runtime-location.json"
 _PATH_KEYS = {
@@ -80,22 +82,37 @@ def _rewrite(value: object, roots: list[str], target: Path, *, path_field: bool 
 
 def _legacy_resource_roots(connection: sqlite3.Connection, target: Path) -> list[str]:
     roots: list[str] = []
-    # Extract only the path and hash fields inside SQLite so cold startup never
-    # loads or parses megabytes of resource body JSON on an unmoved snapshot.
+    # Extract legacy plaintext fields in SQLite when possible; transparently decode compressed BLOB envelopes.
     query = (
-        "SELECT workspace_id, "
-        "json_extract(payload, '$.sandbox_path') AS sandbox_path, "
-        "json_extract(payload, '$.source') AS source, "
-        "json_extract(payload, '$.content_hash') AS content_hash "
+        "SELECT workspace_id, typeof(payload) AS ptype, "
+        "CASE WHEN typeof(payload) = 'text' THEN json_extract(payload, '$.sandbox_path') END AS sandbox_path, "
+        "CASE WHEN typeof(payload) = 'text' THEN json_extract(payload, '$.source') END AS source, "
+        "CASE WHEN typeof(payload) = 'text' THEN json_extract(payload, '$.content_hash') END AS content_hash, "
+        "CASE WHEN typeof(payload) = 'blob' THEN payload END AS raw_blob "
         "FROM resources"
     )
     for row in connection.execute(query):
+        if row["ptype"] == "blob" and row["raw_blob"] is not None:
+            parsed_blob = decode_json_payload(row["raw_blob"])
+            if not isinstance(parsed_blob, dict):
+                continue
+            row_fields = {
+                "sandbox_path": parsed_blob.get("sandbox_path"),
+                "source": parsed_blob.get("source"),
+                "content_hash": parsed_blob.get("content_hash"),
+            }
+        else:
+            row_fields = {
+                "sandbox_path": row["sandbox_path"],
+                "source": row["source"],
+                "content_hash": row["content_hash"],
+            }
         workspace = "".join(
             character if character.isalnum() else "-" for character in row["workspace_id"].lower()
         ).strip("-") or "workspace"
-        recorded_hash = str(row["content_hash"] or "")
+        recorded_hash = str(row_fields["content_hash"] or "")
         for field, folder in (("sandbox_path", "sandboxes"), ("source", "inline-resources")):
-            raw = str(row[field] or "")
+            raw = str(row_fields[field] or "")
             parts = _parts(raw)
             if parts is None:
                 continue
@@ -149,16 +166,20 @@ def recover_runtime_paths(database_path: Path, data_dir: Path) -> int:
                 for column in json_columns:
                     quoted = _quote_identifier(column)
                     for row in connection.execute(f"SELECT rowid AS record_id, {quoted} AS value FROM {table}").fetchall():
-                        if not isinstance(row["value"], str) or not row["value"].lstrip().startswith(("{", "[")):
+                        val = row["value"]
+                        if isinstance(val, (bytes, bytearray, memoryview)):
+                            original = decode_json_payload(val)
+                            is_blob = True
+                        elif isinstance(val, str) and val.lstrip().startswith(("{", "[")):
+                            original = json.loads(val)
+                            is_blob = False
+                        else:
                             continue
-                        original = json.loads(row["value"])
                         updated = _rewrite(original, roots, target)
                         if updated == original:
                             continue
-                        connection.execute(
-                            f"UPDATE {table} SET {quoted} = ? WHERE rowid = ?",
-                            (json.dumps(updated, ensure_ascii=False), row["record_id"]),
-                        )
+                        encoded: bytes | str = encode_json_payload(updated) if is_blob else json.dumps(updated, ensure_ascii=False)
+                        connection.execute(f"UPDATE {table} SET {quoted} = ? WHERE rowid = ?", (encoded, row["record_id"]))
                         changed += 1
     # Write only after the database transaction commits. A failed marker write
     # can safely retry; neither hashes nor identities/revisions are regenerated.

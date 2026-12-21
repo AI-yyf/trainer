@@ -297,6 +297,29 @@ def test_concurrent_admission_mode_race_never_poisons_none_or_raises_keyerror(
         with ThreadPoolExecutor(max_workers=8) as pool:
             list(pool.map(_stress, range(8)))
         assert errors == []
+
+        # Part C: 12 concurrent worker threads must never evict or close live connections.
+        pool_errors: list[BaseException] = []
+
+        def _pool_hammer(worker_id: int) -> None:
+            try:
+                for step in range(30):
+                    with rt.repository._connect(immediate=(step % 2 == 0)) as conn:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO user_profile (workspace_id, payload) VALUES (?, ?)",
+                            (f"ws-pool-{worker_id}-{step}", "{}"),
+                        )
+                        row = conn.execute(
+                            "SELECT payload FROM user_profile WHERE workspace_id = ?",
+                            (f"ws-pool-{worker_id}-{step}",),
+                        ).fetchone()
+                        assert row is not None
+            except BaseException as exc:  # pragma: no cover - regression assertion
+                pool_errors.append(exc)
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            list(pool.map(_pool_hammer, range(12)))
+        assert pool_errors == []
     finally:
         rt.resource_service.close()
         rt.repository.close()

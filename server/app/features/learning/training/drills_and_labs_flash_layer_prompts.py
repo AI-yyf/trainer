@@ -114,16 +114,42 @@ def _dice_coefficient(left: str, right: str, *, size: int) -> float:
     return (2.0 * overlap) / total if total else 0.0
 
 
+def _lcs_length(left: str, right: str) -> int:
+    if not left or not right:
+        return 0
+    # Bound DP size for long free-text answers while preserving exact order sensitivity.
+    a, b = left[:120], right[:120]
+    prev = [0] * (len(b) + 1)
+    for ca in a:
+        curr = [0]
+        for j, cb in enumerate(b, start=1):
+            curr.append(prev[j - 1] + 1 if ca == cb else (prev[j] if prev[j] >= curr[-1] else curr[-1]))
+        prev = curr
+    return prev[-1]
+
+
 def _cjk_answer_similarity(expected: str, answer: str) -> float:
     normalized_expected = re.sub(r"[^a-z0-9\u3400-\u9fff]+", "", expected)
     normalized_answer = re.sub(r"[^a-z0-9\u3400-\u9fff]+", "", answer)
-    coefficient = _dice_coefficient(normalized_expected, normalized_answer, size=2)
-    if coefficient < _CJK_TEXT_CORRECT_THRESHOLD:
-        coefficient = max(
-            coefficient,
-            _dice_coefficient(normalized_expected, normalized_answer, size=1),
-        )
-    return coefficient
+    if not normalized_expected or not normalized_answer:
+        return 0.0
+    if normalized_expected == normalized_answer:
+        return 1.0
+    # Accept concise Chinese answers that cleanly contain the key concept phrase.
+    if len(normalized_expected) >= 2 and len(normalized_expected) <= 8 and normalized_expected in normalized_answer:
+        return 1.0
+    if len(normalized_answer) >= 4 and len(normalized_answer) <= 8 and normalized_answer in normalized_expected and len(normalized_answer) * 3 >= len(normalized_expected):
+        return 0.85
+    bigram = _dice_coefficient(normalized_expected, normalized_answer, size=2)
+    # Ordered LCS ratio rejects clause permutations (e.g. A->B vs B->A) while accepting paraphrases.
+    lcs_ratio = (2.0 * _lcs_length(normalized_expected, normalized_answer)) / (
+        min(len(normalized_expected), 120) + min(len(normalized_answer), 120)
+    )
+    if bigram >= _CJK_TEXT_CORRECT_THRESHOLD:
+        return bigram if lcs_ratio >= 0.45 else min(bigram, lcs_ratio)
+    if min(len(normalized_expected), len(normalized_answer)) <= 8 and bigram >= 0.30 and lcs_ratio >= 0.60:
+        return max(bigram, round(lcs_ratio, 4))
+    return bigram if lcs_ratio < 0.68 else max(bigram, round(lcs_ratio, 4))
 
 _NEGATION_TOKENS = frozenset(
     {"not", "never", "no", "none", "neither", "nor", "nothing", "nobody", "without", "cannot"}
@@ -150,11 +176,12 @@ def _answer_tokens(text: str) -> list[str]:
 
 
 def _negated_terms(tokens: list[str], terms: set[str]) -> set[str]:
-    """Terms a negation marker directly governs (within 3 tokens, function words only between)."""
+    """Terms a negation marker directly governs (pre-posed or post-posed modal negation)."""
     negated: set[str] = set()
     for index, token in enumerate(tokens):
         if token not in terms:
             continue
+        found = False
         for back in range(1, 4):
             start = index - back
             if start < 0:
@@ -162,8 +189,21 @@ def _negated_terms(tokens: list[str], terms: set[str]) -> set[str]:
             previous = tokens[start]
             if previous in _NEGATION_TOKENS:
                 negated.add(token)
+                found = True
                 break
             if previous not in _NEGATION_GAP_TOKENS:
+                break
+        if found:
+            continue
+        for fwd in range(1, 4):
+            end = index + fwd
+            if end >= len(tokens):
+                break
+            nxt = tokens[end]
+            if nxt in _NEGATION_TOKENS:
+                negated.add(token)
+                break
+            if nxt not in _NEGATION_GAP_TOKENS:
                 break
     return negated
 
@@ -192,24 +232,40 @@ def _count_cjk_negation_markers(text: str) -> int:
     return sum(1 for char in text if char in _CJK_NEGATION_MARKERS)
 
 
+_CJK_OPPOSING_PAIRS = (
+    ("不要", "应该"), ("不要", "必须"), ("不要", "可以"), ("不要", "要"),
+    ("禁止", "允许"), ("不能", "可以"), ("不应", "应该"), ("不可", "可以"),
+    ("无需", "必须"), ("不会", "会"), ("避免", "优先"),
+)
+
+
 def _cjk_negation_conflict(reference: str, answer: str) -> bool:
+    ref_clauses = [c.strip() for c in re.split(r"[，,；;。！？!?]+", reference) if c.strip()]
+    ans_clauses = [c.strip() for c in re.split(r"[，,；;。！？!?]+", answer) if c.strip()]
+    # Compare opposing pairs only inside overlapping clauses so an extra caveat clause is not flagged.
+    for rc in ref_clauses:
+        for ac in ans_clauses:
+            rc_bi = {rc[i : i + 2] for i in range(max(0, len(rc) - 1))}
+            ac_bi = {ac[i : i + 2] for i in range(max(0, len(ac) - 1))}
+            if not (rc_bi & ac_bi):
+                continue
+            for neg, pos in _CJK_OPPOSING_PAIRS:
+                if (neg in rc and pos in ac and neg not in ac) or (neg in ac and pos in rc and neg not in rc):
+                    return True
+            if _count_cjk_negation_markers(rc) != _count_cjk_negation_markers(ac) and len(rc_bi & ac_bi) >= 2:
+                return True
     limit = min(len(reference), len(answer))
     prefix = 0
     while prefix < limit and reference[prefix] == answer[prefix]:
         prefix += 1
     suffix = 0
-    while (
-        suffix < limit - prefix
-        and reference[len(reference) - 1 - suffix] == answer[len(answer) - 1 - suffix]
-    ):
+    while suffix < limit - prefix and reference[len(reference) - 1 - suffix] == answer[len(answer) - 1 - suffix]:
         suffix += 1
     reference_middle = reference[prefix : len(reference) - suffix]
     answer_middle = answer[prefix : len(answer) - suffix]
     if not reference_middle:
         return False
-    return _count_cjk_negation_markers(reference_middle) != _count_cjk_negation_markers(
-        answer_middle
-    )
+    return _count_cjk_negation_markers(reference_middle) != _count_cjk_negation_markers(answer_middle)
 
 
 def _text_answer_conflicts(

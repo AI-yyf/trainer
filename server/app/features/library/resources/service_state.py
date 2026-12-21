@@ -69,7 +69,7 @@ class ResourceStateMixin(ResourceServiceState):
         self.semantic_memory = semantic_memory
         self.enable_network_fetch = enable_network_fetch
         self.data_root = data_root or repository.database_path.parent
-        self.version_store = ResourceVersionStore(repository.database_path)
+        self.version_store = ResourceVersionStore(repository.database_path, pool=repository)
         self.registry = ResourceRegistry()
         self.ingestor = ResourceIngestor(self.registry, ingest_service)
         self._workspace_path_resolver: Callable[[str], str | None] | None = None
@@ -79,8 +79,9 @@ class ResourceStateMixin(ResourceServiceState):
         self._prepared_canonical: _BoundedLRUDict[str, dict[str, Any]] = _BoundedLRUDict(max_entries=32)
         self._search_cache: _BoundedLRUDict[
             tuple[str, str, int, tuple[tuple[str, Any], ...]],
-            tuple[float, SearchResponse],
+            tuple[float, tuple[tuple[int, int], ...], SearchResponse],
         ] = _BoundedLRUDict(max_entries=128)
+        self._search_cache_generation = 0
         self._search_cache_ttl_seconds = 120.0
         self._search_cache_hits = 0
         self._search_cache_misses = 0

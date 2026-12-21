@@ -7,12 +7,14 @@ import sqlite3
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
-from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 from typing import Literal
 
+from .db_backup import backup_sqlite_database_gz, run_incremental_vacuum
 from .db_version import close_pool_version_probe
+
+__all__ = ["run_incremental_vacuum"]
 
 DEFAULT_SQLITE_TIMEOUT_SECONDS = 5.0
 DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5000
@@ -48,6 +50,9 @@ def configure_sqlite_connection(
     connection.execute(f"PRAGMA busy_timeout = {max(0, int(busy_timeout_ms))}")
     if wal_mode:
         try:
+            page_count_row = connection.execute("PRAGMA page_count").fetchone()
+            if page_count_row is not None and int(page_count_row[0]) == 0:
+                connection.execute("PRAGMA auto_vacuum = INCREMENTAL")
             mode_row = connection.execute("PRAGMA journal_mode").fetchone()
             current_mode = str(mode_row[0]).strip().lower() if mode_row else ""
             if current_mode not in {"wal", "memory"}:
@@ -99,36 +104,13 @@ def backup_sqlite_database(
     reason: str = "migration",
     keep: int = 3,
 ) -> Path | None:
-    """Create a rolling atomic SQLite backup before schema or path migrations."""
-    path_str = str(database_path)
-    if path_str == ":memory:" or path_str.startswith("file:"):
-        return None
-    src_path = Path(database_path)
-    if not src_path.is_file():
-        return None
-    with suppress(OSError):
-        if src_path.stat().st_size == 0:
-            return None
-    safe_reason = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(reason or "migration")).strip("-") or "migration"
-    backup_dir = src_path.parent / ".sqlite-backups"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    dst_path = backup_dir / f"{src_path.stem}-{safe_reason}-{stamp}.sqlite3"
-    src_conn = open_sqlite_connection(src_path, wal_mode=False)
-    dst_conn = sqlite3.connect(dst_path)
-    try:
-        src_conn.backup(dst_conn)
-    finally:
-        dst_conn.close()
-        src_conn.close()
-    existing = sorted(
-        (p for p in backup_dir.glob(f"{src_path.stem}-{safe_reason}-*.sqlite3") if p.is_file()),
-        key=lambda p: p.name,
+    """Create a rolling gzip-compressed atomic SQLite backup before migrations."""
+    return backup_sqlite_database_gz(
+        database_path,
+        reason=reason,
+        keep=keep,
+        open_conn_fn=open_sqlite_connection,
     )
-    for stale in existing[: -max(1, int(keep))]:
-        with suppress(OSError):
-            stale.unlink()
-    return dst_path
 
 
 @contextmanager

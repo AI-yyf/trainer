@@ -98,7 +98,7 @@ class CardLifecycleCoordinatorTransitionCardStatus(CardLifecycleCoordinatorCore)
         if card.card_type == "flash" and new_status == "active" and card.status in {"answered", "needs_primer"}:
             update_fields.update(
                 {
-                    "learner_answer": None,
+                    "learner_answer": "",
                     "learner_selected_option_indices": [],
                     "learner_fill_blank_answers": {},
                     "learner_sort_order": [],

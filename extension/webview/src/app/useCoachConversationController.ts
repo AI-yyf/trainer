@@ -12,6 +12,7 @@ import type { ActiveWorkbenchView,ConversationMessage } from "../lib/types";
  */
 
 const PENDING_MESSAGE_ACTION_TIMEOUT_MS = 30_000;
+const CARD_GENERATION_ACTION_TIMEOUT_MS = 135_000;
 const OPTIMISTIC_TURN_TTL_MS = 120_000;
 
 interface OptimisticTurn {
@@ -211,11 +212,15 @@ export function useCoachConversationController({
       window.clearTimeout(pendingMessageActionTimeoutRef.current);
     }
     if (!key.endsWith(":save-resource")) {
+      const timeoutMs =
+        key.endsWith(":training-card") || key.endsWith(":flash-card")
+          ? CARD_GENERATION_ACTION_TIMEOUT_MS
+          : PENDING_MESSAGE_ACTION_TIMEOUT_MS;
       pendingMessageActionTimeoutRef.current = window.setTimeout(() => {
         pendingMessageActionRef.current = null;
         setPendingMessageAction(null);
         pendingMessageActionTimeoutRef.current = undefined;
-      }, PENDING_MESSAGE_ACTION_TIMEOUT_MS);
+      }, timeoutMs);
     }
     return true;
   }, []);

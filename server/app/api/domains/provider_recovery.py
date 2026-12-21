@@ -34,6 +34,7 @@ from ..provider_payload import (
     provider_protocol_from_payload,
 )
 from ..router_support import (
+    _provider_can_attempt_autonomous_tools,
     _request_requires_agent_tools,
     provider_recovery_resumed_next_step_text,
     provider_recovery_resumed_summary_text,
@@ -135,33 +136,30 @@ def ensure_coach_provider_ready(
         response_language,
     )
     raise HTTPException(status_code=400, detail=detail)
-    raise HTTPException(
-        status_code=400,
-        detail=localized_text(
-            "Trainer needs a saved model provider and API key before a coaching turn can start.",
-            "Trainer \u9700\u8981\u5148\u4fdd\u5b58\u53ef\u7528\u7684 model provider \u548c API key\uff0c\u6559\u7ec3\u5bf9\u8bdd\u624d\u80fd\u5f00\u59cb\u3002",
-            response_language,
-        ),
-    )
 
 
 def ensure_agent_tools_ready(runtime: TrainerRuntime, 
     request: TurnRequest | SessionMessageRequest,
     coaching_service: ProviderService,
 ) -> None:
-    """Reject grounded/tool lanes instead of silently degrading to plain chat."""
+    """Allow verified or attemptable tool lanes; reject only disabled/unsupported."""
     if not _request_requires_agent_tools(request):
         return
     config = getattr(coaching_service, "_config", None)
     local_without_key = not coaching_service.has_api_key and _is_loopback_provider_url(
         getattr(config, "base_url", None)
     )
-    if (
-        (coaching_service.has_api_key or local_without_key)
-        and runtime.provider_connection_verified(coaching_service)
-        and runtime.provider_capability_state_for(coaching_service, "tools") == "verified"
-    ):
-        return
+    if coaching_service.has_api_key or local_without_key:
+        tools_override = getattr(getattr(config, "capabilities", None), "tools_override", None)
+        state = runtime.provider_capability_state_for(coaching_service, "tools")
+        if tools_override is True:
+            return
+        if tools_override is not False and state not in {"unsupported", "disabled"} and (
+            (runtime.provider_connection_verified(coaching_service) and state == "verified")
+            or coaching_service.supports_executable_tools()
+            or _provider_can_attempt_autonomous_tools(coaching_service)
+        ):
+            return
     raise HTTPException(
         status_code=409,
         detail=localized_text(

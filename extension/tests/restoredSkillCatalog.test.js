@@ -274,7 +274,7 @@ test('literature skills prune by subject family in the context', () => {
     const token = trainerSkillTriggerToken(trigger);
 
     const inCode = filterTrainerSkills(token, createContext({ subjectFamily: 'code' }), 12);
-    assert.ok(!inCode.some((skill) => skill.id === id), `${id} must be pruned in code workspaces`);
+    assert.ok(inCode.some((skill) => skill.id === id), `${id} must stay available in code workspaces for papers/RFCs`);
 
     const inLiterature = filterTrainerSkills(token, createContext({ subjectFamily: 'literature' }), 12);
     assert.ok(inLiterature.some((skill) => skill.id === id), `${id} must stay in literature workspaces`);

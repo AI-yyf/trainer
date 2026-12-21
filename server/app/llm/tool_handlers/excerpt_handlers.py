@@ -341,7 +341,9 @@ async def _handle_run_rubric_review(context: ToolContext, args: dict[str, Any]) 
         }
     judge_provider = _workspace_judge_provider(context)
     if judge_provider is not None:
-        review = await StructuredLLMRubricReviewer(judge_provider).review_async(rubric, submission)
+        judge_cfg = getattr(judge_provider, "_config", None)
+        judge_model = str(getattr(judge_cfg, "judge_model", "") or "").strip() or None
+        review = await StructuredLLMRubricReviewer(judge_provider, model=judge_model).review_async(rubric, submission)
     else:
         review = LocalRubricReviewer().review(rubric, submission)
     return {

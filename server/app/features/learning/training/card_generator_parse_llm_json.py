@@ -24,6 +24,7 @@ from .card_templates import (
     _is_zh_card_prose,
     _prefers_chinese,
 )
+from .subject_taxonomy import classify_learning_subject
 
 logger = logging.getLogger(__name__)
 
@@ -91,22 +92,27 @@ def _coerce_option_idx(value: object, options: list[str]) -> int | None:
 
 
 def _has_flash_answer_key(data: dict[str, Any]) -> bool:
-    """True when a flashcard payload carries either text expected_answer or a structured key."""
+    """True when a flashcard payload carries a valid text or structured answer key."""
     expected = data.get("expected_answer")
-    if isinstance(expected, str) and expected.strip():
+    if isinstance(expected, bool) or (isinstance(expected, str) and expected.strip()):
         return True
     options = data.get("options") if isinstance(data.get("options"), list) else data.get("choices")
-    if isinstance(options, list) and options:
-        if data.get("correct_option_index") is not None:
+    opts = [str(o).strip() for o in options if str(o or "").strip()] if isinstance(options, list) else []
+    if opts:
+        if _coerce_option_idx(data.get("correct_option_index"), opts) is not None:
             return True
         indices = data.get("correct_option_indices")
-        if isinstance(indices, list) and len(indices) > 0:
+        if isinstance(indices, list) and any(_coerce_option_idx(x, opts) is not None for x in indices):
             return True
         order = data.get("correct_sort_order")
-        if isinstance(order, list) and len(order) > 0:
-            return True
+        if isinstance(order, list) and len(order) == len(opts):
+            parsed = [_coerce_option_idx(x, opts) for x in order]
+            if all(p is not None for p in parsed) and sorted(p for p in parsed if p is not None) == list(range(len(opts))):
+                return True
     blanks = data.get("fill_blank_answers")
-    if isinstance(blanks, (dict, list)) and bool(blanks):
+    if isinstance(blanks, dict) and any(str(v or "").strip() for v in blanks.values()):
+        return True
+    if isinstance(blanks, list) and any(str(v or "").strip() for v in blanks):
         return True
     return False
 
@@ -139,6 +145,8 @@ def _model_card_from_fields(
         if isinstance(items, list) and all(isinstance(item, str) for item in items):
             fields[name] = list(dict.fromkeys(item.strip() for item in items if item.strip()))
     if card_type == "flash":
+        if isinstance(fields.get("expected_answer"), bool):
+            fields["expected_answer"] = "True" if fields["expected_answer"] else "False"
         opts = fields.get("options") if isinstance(fields.get("options"), list) else []
         blanks_raw = fields.get("fill_blank_answers")
         if isinstance(blanks_raw, list):
@@ -146,9 +154,12 @@ def _model_card_from_fields(
                 str(idx): str(val).strip() for idx, val in enumerate(blanks_raw) if str(val or "").strip()
             }
         elif isinstance(blanks_raw, dict):
-            fields["fill_blank_answers"] = {
+            cleaned_b = {
                 str(k).strip(): str(v).strip() for k, v in blanks_raw.items() if str(k).strip() and str(v or "").strip()
             }
+            if cleaned_b and "0" not in cleaned_b and set(cleaned_b) == {str(i) for i in range(1, len(cleaned_b) + 1)}:
+                cleaned_b = {str(int(k) - 1): v for k, v in cleaned_b.items()}
+            fields["fill_blank_answers"] = cleaned_b
         if opts:
             coerced_idx = _coerce_option_idx(fields.get("correct_option_index"), opts)
             raw_indices = fields.get("correct_option_indices")
@@ -165,10 +176,17 @@ def _model_card_from_fields(
                 coerced_idx = coerced_indices[0]
             if coerced_idx is not None:
                 fields["correct_option_index"] = coerced_idx
-            elif "correct_option_index" in fields:
+            else:
                 fields.pop("correct_option_index", None)
             if coerced_indices:
                 fields["correct_option_indices"] = coerced_indices
+            raw_sort = fields.get("correct_sort_order")
+            if isinstance(raw_sort, list):
+                parsed_sort = [_coerce_option_idx(x, opts) for x in raw_sort]
+                if len(parsed_sort) == len(opts) and all(x is not None for x in parsed_sort) and sorted(x for x in parsed_sort if x is not None) == list(range(len(opts))):
+                    fields["correct_sort_order"] = [x for x in parsed_sort if x is not None]
+                else:
+                    fields.pop("correct_sort_order", None)
         raw_mode = str(fields.get("answer_mode") or "").strip().lower()
         resolved_mode = _FLASH_ANSWER_MODE_ALIASES.get(raw_mode, "")
         if not resolved_mode:
@@ -192,14 +210,21 @@ def _model_card_from_fields(
             elif resolved_mode == "fill_blank" and isinstance(fields.get("fill_blank_answers"), dict):
                 blanks_dict = fields["fill_blank_answers"]
                 fields["expected_answer"] = " | ".join(
-                    blanks_dict[k] for k in sorted(blanks_dict, key=lambda v: int(v) if v.isdigit() else v)
+                    blanks_dict[k]
+                    for k in sorted(
+                        blanks_dict,
+                        key=lambda v: (0, int(v), "") if (v.isascii() and v.isdigit()) else (1, 0, v),
+                    )
                 )
             elif resolved_mode == "sorting" and opts and isinstance(fields.get("correct_sort_order"), list):
                 fields["expected_answer"] = " -> ".join(
                     opts[i] for i in fields["correct_sort_order"] if isinstance(i, int) and 0 <= i < len(opts)
                 )
         if not str(fields.get("knowledge_type") or "").strip():
-            fields["knowledge_type"] = "engineering_concept"
+            subject_info = classify_learning_subject(
+                fields.get("focus_area", ""), fields.get("target_skill", ""), fields.get("question", ""), fields.get("context", ""),
+            )
+            fields["knowledge_type"] = "engineering_concept" if subject_info.family == "code" else "domain_concept"
         if isinstance(fields.get("feedback"), dict):
             fields["feedback"] = {
                 str(k): str(v) for k, v in fields["feedback"].items() if isinstance(k, str) and isinstance(v, str)
@@ -229,7 +254,7 @@ def _model_card_from_fields(
         fields["expected_symbols"] = tested_symbols
         fields["acceptance_criteria"] = [f"`{symbol}`" for symbol in tested_symbols]
     else:
-        fields["acceptance_criteria"] = _acceptance_criteria_for_payload(fields, context)
+        fields["acceptance_criteria"] = _acceptance_criteria_for_payload(fields, context, card_type=card_type)
     try:
         return TrainingCardCandidateSnapshot(**fields)
     except ValidationError as error:
@@ -257,40 +282,73 @@ def _normalize_parsed_llm_payload(payload: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def _parse_llm_json(raw: str) -> dict[str, Any] | None:
-    """Parse JSON from LLM response, tolerating think blocks, prose, and fences."""
+def _strip_reasoning_tags(text: str) -> str:
+    cleaned = re.sub(
+        r"<(?:mm:)?(?:think(?:ing)?|thought|reasoning)\b[^>]*>.*?</(?:mm:)?(?:think(?:ing)?|thought|reasoning)\s*>",
+        " ", text, flags=re.IGNORECASE | re.DOTALL,
+    )
+    cleaned = re.sub(
+        r"<(?:mm:)?(?:think(?:ing)?|thought|reasoning)\b[^>]*>.*$",
+        " ", cleaned, flags=re.IGNORECASE | re.DOTALL,
+    )
+    return re.sub(r"</(?:mm:)?(?:think(?:ing)?|thought|reasoning)\s*>", " ", cleaned, flags=re.IGNORECASE).strip()
 
-    def _try_json(candidate: str) -> dict[str, Any] | None:
-        for attempt_text in (candidate, re.sub(r",\s*([}\]])", r"\1", candidate)):
+
+def _parse_json_candidates(raw: str) -> Any:
+    normalized = _strip_reasoning_tags(raw.strip())
+    if not normalized:
+        return None
+    blocks = [normalized]
+    if normalized.startswith("```"):
+        lines = normalized.splitlines()[1:]
+        while lines and lines[-1].strip() == "```":
+            lines.pop()
+        blocks.append("\n".join(lines).strip())
+    if "```" in normalized:
+        blocks.extend(b.strip() for b in re.findall(r"```(?:json)?\s*([\s\S]*?)```", normalized, flags=re.IGNORECASE))
+    for blk in blocks:
+        for text_try in (blk, re.sub(r",\s*([}\]])(?=(?:[^\"\\]|\\.|\"(?:\\.|[^\"\\])*\")*$)", r"\1", blk)):
             try:
-                result = json.loads(attempt_text)
+                return json.loads(text_try)
             except (json.JSONDecodeError, ValueError):
                 continue
-            if isinstance(result, dict):
-                nested = result.get("card")
-                if isinstance(nested, dict) and not any(k in result for k in ("title", "question", "problem_statement")):
-                    return _normalize_parsed_llm_payload(nested)
-                return _normalize_parsed_llm_payload(result)
+    return None
+
+
+def parse_llm_cards(raw: str) -> list[dict[str, Any]]:
+    """Parse one or more card objects from an LLM JSON response."""
+    parsed = _parse_json_candidates(raw)
+    if isinstance(parsed, list):
+        return [_normalize_parsed_llm_payload(item) for item in parsed if isinstance(item, dict)]
+    if isinstance(parsed, dict):
+        if isinstance(parsed.get("cards"), list):
+            return [_normalize_parsed_llm_payload(item) for item in parsed["cards"] if isinstance(item, dict)]
+        nested = parsed.get("card")
+        if isinstance(nested, dict) and not any(k in parsed for k in ("title", "question", "problem_statement")):
+            return [_normalize_parsed_llm_payload(nested)]
+        return [_normalize_parsed_llm_payload(parsed)]
+    single = _parse_llm_json(raw)
+    return [single] if single is not None else []
+
+
+def _parse_llm_json(raw: str) -> dict[str, Any] | None:
+    """Parse JSON from LLM response, tolerating think blocks, prose, and fences."""
+    def _try_json(candidate: str) -> dict[str, Any] | None:
+        try:
+            result = json.loads(candidate)
+        except (json.JSONDecodeError, ValueError):
+            return None
+        if isinstance(result, dict):
+            nested = result.get("card")
+            if isinstance(nested, dict) and not any(k in result for k in ("title", "question", "problem_statement")):
+                return _normalize_parsed_llm_payload(nested)
+            return _normalize_parsed_llm_payload(result)
         return None
-
-    def _strip_fence(candidate: str) -> str:
-        text = candidate.strip()
-        if not text.startswith("```"):
-            return text
-        lines = text.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        while lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        return "\n".join(lines).strip()
-
     def _extract_first_object(candidate: str) -> str | None:
         start = candidate.find("{")
         if start < 0:
             return None
-        depth = 0
-        in_string = False
-        escaped = False
+        depth, in_string, escaped = 0, False, False
         for index in range(start, len(candidate)):
             char = candidate[index]
             if in_string:
@@ -303,43 +361,28 @@ def _parse_llm_json(raw: str) -> dict[str, Any] | None:
                 continue
             if char == '"':
                 in_string = True
-                continue
-            if char == "{":
+            elif char == "{":
                 depth += 1
             elif char == "}":
                 depth -= 1
                 if depth == 0:
                     return candidate[start : index + 1]
         return None
-
-    text = raw.strip()
-    if not text:
+    normalized = _strip_reasoning_tags(raw.strip())
+    if not normalized:
         return None
-    normalized = re.sub(
-        r"<(?:mm:)?(?:think(?:ing)?|thought|reasoning)\b[^>]*>.*?</(?:mm:)?(?:think(?:ing)?|thought|reasoning)\s*>",
-        " ",
-        text,
-        flags=re.IGNORECASE | re.DOTALL,
-    )
-    normalized = re.sub(
-        r"</?(?:mm:)?(?:think(?:ing)?|thought|reasoning)\b[^>]*>",
-        " ",
-        normalized,
-        flags=re.IGNORECASE | re.DOTALL,
-    ).strip()
-
-    if (direct := _try_json(normalized)) is not None:
-        return direct
-    unfenced = _strip_fence(normalized)
-    if (fenced := _try_json(unfenced)) is not None:
-        return fenced
-    if "```" in normalized:
-        for block in re.findall(r"```(?:json)?\s*([\s\S]*?)```", normalized, flags=re.IGNORECASE):
-            if (parsed := _try_json(block.strip())) is not None:
-                return parsed
-    if first_object := _extract_first_object(unfenced):
-        if (parsed := _try_json(first_object)) is not None:
-            return parsed
+    parsed = _parse_json_candidates(normalized)
+    if isinstance(parsed, dict):
+        if isinstance(parsed.get("cards"), list) and parsed["cards"] and isinstance(parsed["cards"][0], dict):
+            return _normalize_parsed_llm_payload(parsed["cards"][0])
+        nested = parsed.get("card")
+        if isinstance(nested, dict) and not any(k in parsed for k in ("title", "question", "problem_statement")):
+            return _normalize_parsed_llm_payload(nested)
+        return _normalize_parsed_llm_payload(parsed)
+    if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
+        return _normalize_parsed_llm_payload(parsed[0])
+    if (first_object := _extract_first_object(normalized)) is not None:
+        return _try_json(first_object)
     return None
 
 

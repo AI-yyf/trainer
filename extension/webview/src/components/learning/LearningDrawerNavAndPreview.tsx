@@ -1,4 +1,5 @@
 import type { ComposerLanguage, LearningSection } from "../../lib/types";
+import { trainingPolishCopy } from "../training/trainingPolishCopy";
 
 interface LearningDrawerAssistCopy {
   navLabel: string;
@@ -156,11 +157,14 @@ export function LearningDrawerDuePreview({
   items: LearningDrawerDueTopicItem[];
   onStartItem?: (item: LearningDrawerDueTopicItem) => void;
 }) {
-  const visible = items.filter((item) => item.title.trim()).slice(0, 3);
+  const validItems = items.filter((item) => item.title.trim());
+  const visible = validItems.slice(0, 3);
+  const remaining = validItems.length - visible.length;
   if (visible.length === 0) {
     return null;
   }
   const copy = learningDrawerAssistCopy(language);
+  const polish = trainingPolishCopy(language);
   return (
     <ul
       className="learning-drawer__due-preview"
@@ -186,6 +190,11 @@ export function LearningDrawerDuePreview({
           ) : null}
         </li>
       ))}
+      {remaining > 0 ? (
+        <li className="learning-drawer__due-preview-row learning-drawer__due-preview-more muted">
+          {polish.moreDueCount(remaining)}
+        </li>
+      ) : null}
     </ul>
   );
 }

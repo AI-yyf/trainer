@@ -202,16 +202,9 @@ def build_learning_router(runtime: TrainerRuntime, domain: DomainState) -> APIRo
             artifact_path = str(verification_artifact.get("artifact_path") or verification_artifact.get("artifact_uri") or "")
             card_targets = list(getattr(attest_card, "files_to_touch", []) or [])
             if artifact_path and card_targets:
-                from urllib.parse import unquote as _unquote
-                from urllib.parse import urlsplit as _urlsplit
+                from ...features.learning.training.attest_match import artifact_matches_card_targets
 
-                artifact_name = _unquote(_urlsplit(artifact_path).path).rsplit("/", 1)[-1].lower()
-                target_names = {
-                    str(item).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower()
-                    for item in card_targets
-                    if str(item).strip()
-                }
-                if target_names and artifact_name not in target_names:
+                if not artifact_matches_card_targets(artifact_path, card_targets):
                     raise HTTPException(
                         status_code=409,
                         detail={

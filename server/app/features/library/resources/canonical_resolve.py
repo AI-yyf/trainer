@@ -26,6 +26,67 @@ def canonical_writable_root(
             logger.debug("Library root probe failed for %s: %s", workspace_id, exc)
     return managed_workspace_root(data_root, workspace_id)
 
+def _allowed_canonical_roots(
+    data_root: Path,
+    workspace_id: str,
+    *,
+    library_root_path: Path | None = None,
+    workspace_root_path: Path | None = None,
+) -> list[Path]:
+    roots: list[Path] = []
+    if library_root_path is not None:
+        roots.append(library_root_path)
+    managed_root = managed_workspace_root(data_root, workspace_id)
+    if managed_root != library_root_path:
+        roots.append(managed_root)
+    if workspace_root_path is not None and workspace_root_path not in {library_root_path, managed_root}:
+        roots.append(workspace_root_path)
+    return roots
+
+
+def _within_root(candidate: Path, base_root: Path) -> bool:
+    try:
+        candidate.resolve(strict=False).relative_to(base_root.resolve(strict=False))
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _resolve_canonical_path(
+    data_root: Path,
+    workspace_id: str,
+    raw_path: str | None,
+    *,
+    library_root_path: Path | None = None,
+    workspace_root_path: Path | None = None,
+) -> Path | None:
+    cleaned = str(raw_path or "").strip()
+    if not cleaned:
+        return None
+    roots = _allowed_canonical_roots(
+        data_root,
+        workspace_id,
+        library_root_path=library_root_path,
+        workspace_root_path=workspace_root_path,
+    )
+    path = Path(cleaned)
+    if path.is_absolute():
+        return path if any(_within_root(path, root) for root in roots) else None
+    candidates = [root / path for root in roots if _within_root(root / path, root)]
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return candidates[0] if candidates else None
+
+
+def is_path_within_roots(candidate: Path, roots: list[Path]) -> bool:
+    """Return True when ``candidate`` resolves inside at least one root."""
+    return any(_within_root(candidate, root) for root in roots)
+
+
 def resolve_canonical_markdown_file(
     data_root: Path,
     workspace_id: str,
@@ -34,28 +95,15 @@ def resolve_canonical_markdown_file(
     library_root_path: Path | None = None,
     workspace_root_path: Path | None = None,
 ) -> Path | None:
-    """Resolve canonical Markdown path across bound library, managed data root, then legacy workspace."""
-    markdown = str(canonical_markdown_path or "").strip()
-    if not markdown:
-        return None
-    path = Path(markdown)
-    if path.is_absolute():
-        return path
-    candidates: list[Path] = []
-    if library_root_path is not None:
-        candidates.append(library_root_path / path)
-    managed_root = managed_workspace_root(data_root, workspace_id)
-    if managed_root != library_root_path:
-        candidates.append(managed_root / path)
-    if workspace_root_path is not None and workspace_root_path not in {library_root_path, managed_root}:
-        candidates.append(workspace_root_path / path)
-    for candidate in candidates:
-        try:
-            if candidate.is_file():
-                return candidate
-        except OSError:
-            continue
-    return candidates[0] if candidates else None
+    """Resolve canonical Markdown path confined to bound library, managed data root, or legacy workspace."""
+    return _resolve_canonical_path(
+        data_root,
+        workspace_id,
+        canonical_markdown_path,
+        library_root_path=library_root_path,
+        workspace_root_path=workspace_root_path,
+    )
+
 
 def resolve_canonical_original_file(
     data_root: Path,
@@ -65,28 +113,14 @@ def resolve_canonical_original_file(
     library_root_path: Path | None = None,
     workspace_root_path: Path | None = None,
 ) -> Path | None:
-    """Resolve preserved canonical original path (e.g. `.pdf`) across managed roots."""
-    original = str(canonical_original_path or "").strip()
-    if not original:
-        return None
-    path = Path(original)
-    if path.is_absolute():
-        return path
-    candidates: list[Path] = []
-    if library_root_path is not None:
-        candidates.append(library_root_path / path)
-    managed_root = managed_workspace_root(data_root, workspace_id)
-    if managed_root != library_root_path:
-        candidates.append(managed_root / path)
-    if workspace_root_path is not None and workspace_root_path not in {library_root_path, managed_root}:
-        candidates.append(workspace_root_path / path)
-    for candidate in candidates:
-        try:
-            if candidate.is_file():
-                return candidate
-        except OSError:
-            continue
-    return candidates[0] if candidates else None
+    """Resolve preserved canonical original path (e.g. `.pdf`) confined to managed roots."""
+    return _resolve_canonical_path(
+        data_root,
+        workspace_id,
+        canonical_original_path,
+        library_root_path=library_root_path,
+        workspace_root_path=workspace_root_path,
+    )
 
 def inline_resource_root(data_root: Path, workspace_id: str) -> Path:
     return data_root / "inline-resources" / (safe_slug(workspace_id) or "workspace")

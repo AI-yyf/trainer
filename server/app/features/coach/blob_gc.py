@@ -1,0 +1,177 @@
+"""Workspace ownership refs and orphan garbage collection for ``turn_blobs``."""
+
+from __future__ import annotations
+
+import sqlite3
+from typing import Any
+
+from ...platform.compression import decode_json_payload
+from ...platform.db import run_incremental_vacuum
+
+BLOB_REF_SCHEMA: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS turn_blob_refs (
+        workspace_id TEXT NOT NULL,
+        session_id TEXT NOT NULL DEFAULT '',
+        sha256 TEXT NOT NULL,
+        PRIMARY KEY (workspace_id, session_id, sha256)
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_turn_blob_refs_sha256
+    ON turn_blob_refs(sha256);
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_turn_blob_refs_workspace_sha
+    ON turn_blob_refs(workspace_id, sha256);
+    """,
+)
+
+
+def record_turn_blob_ref(
+    conn: sqlite3.Connection,
+    *,
+    workspace_id: str,
+    session_id: str = "",
+    sha256: str,
+) -> None:
+    ws = str(workspace_id or "").strip()
+    digest = str(sha256 or "").strip().lower()
+    if not ws or len(digest) != 64:
+        return
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO turn_blob_refs (workspace_id, session_id, sha256)
+        VALUES (?, ?, ?)
+        """,
+        (ws, str(session_id or "").strip(), digest),
+    )
+
+
+def collect_blob_refs(value: Any, out: set[str]) -> None:
+    """Recursively collect every referenced SHA-256 hex digest inside a JSON structure."""
+    if isinstance(value, dict):
+        blob_id = value.get("__trainer_blob__")
+        if isinstance(blob_id, str) and len(blob_id) == 64:
+            out.add(blob_id.lower())
+        for k, v in value.items():
+            if k.endswith("_blob_ref") and isinstance(v, str) and len(v) == 64:
+                out.add(v.lower())
+            else:
+                collect_blob_refs(v, out)
+    elif isinstance(value, list):
+        for item in value:
+            collect_blob_refs(item, out)
+
+
+def register_payload_blob_refs(
+    conn: sqlite3.Connection,
+    payload: Any,
+    *,
+    workspace_id: str,
+    session_id: str = "",
+) -> None:
+    ws = str(workspace_id or "").strip()
+    if not ws:
+        return
+    refs: set[str] = set()
+    collect_blob_refs(payload, refs)
+    for digest in refs:
+        record_turn_blob_ref(conn, workspace_id=ws, session_id=session_id, sha256=digest)
+
+
+def _legacy_workspace_owns_blob(conn: sqlite3.Connection, sha256: str, workspace_id: str) -> bool:
+    for table, col in (
+        ("sessions", "payload"),
+        ("agent_turn_checkpoints", "payload"),
+        ("request_idempotency_cache", "response_json"),
+    ):
+        for row in conn.execute(f"SELECT {col} AS val FROM {table} WHERE workspace_id = ?", (workspace_id,)):
+            try:
+                parsed = decode_json_payload(row["val"])
+            except Exception:
+                continue
+            refs: set[str] = set()
+            collect_blob_refs(parsed, refs)
+            if sha256 in refs:
+                record_turn_blob_ref(conn, workspace_id=workspace_id, sha256=sha256)
+                return True
+    node_hit = conn.execute(
+        "SELECT 1 FROM session_nodes WHERE workspace_id = ? AND blob_ref = ? LIMIT 1",
+        (workspace_id, sha256),
+    ).fetchone()
+    if node_hit is not None:
+        record_turn_blob_ref(conn, workspace_id=workspace_id, sha256=sha256)
+        return True
+    return False
+
+
+def blob_owned_by_workspace(conn: sqlite3.Connection, sha256: str, workspace_id: str) -> bool:
+    ws = str(workspace_id or "").strip()
+    digest = str(sha256 or "").strip().lower()
+    if not ws or len(digest) != 64:
+        return False
+    row = conn.execute(
+        "SELECT 1 FROM turn_blob_refs WHERE workspace_id = ? AND sha256 = ? LIMIT 1",
+        (ws, digest),
+    ).fetchone()
+    if row is not None:
+        return True
+    return _legacy_workspace_owns_blob(conn, digest, ws)
+
+
+def delete_session_blob_refs(
+    conn: sqlite3.Connection,
+    *,
+    session_id: str,
+    workspace_id: str | None = None,
+) -> None:
+    sid = str(session_id or "").strip()
+    if not sid:
+        return
+    ws = str(workspace_id or "").strip()
+    if ws:
+        conn.execute(
+            "DELETE FROM turn_blob_refs WHERE session_id = ? AND workspace_id = ?",
+            (sid, ws),
+        )
+    else:
+        conn.execute("DELETE FROM turn_blob_refs WHERE session_id = ?", (sid,))
+
+
+def _collect_all_live_blob_refs(conn: sqlite3.Connection) -> set[str]:
+    live: set[str] = set()
+    for row in conn.execute("SELECT DISTINCT sha256 FROM turn_blob_refs"):
+        live.add(str(row["sha256"]).lower())
+    for row in conn.execute("SELECT DISTINCT blob_ref FROM session_nodes WHERE blob_ref IS NOT NULL"):
+        live.add(str(row["blob_ref"]).lower())
+    for table, col in (
+        ("sessions", "payload"),
+        ("agent_turn_checkpoints", "payload"),
+        ("request_idempotency_cache", "response_json"),
+    ):
+        for row in conn.execute(f"SELECT {col} AS val FROM {table}"):
+            try:
+                parsed = decode_json_payload(row["val"])
+            except Exception:
+                continue
+            collect_blob_refs(parsed, live)
+    return live
+
+
+def gc_orphan_turn_blobs(conn: sqlite3.Connection, *, vacuum_pages: int = 64) -> int:
+    """Delete ``turn_blobs`` not referenced by any surviving ref, node, session, checkpoint, or cache."""
+    live = _collect_all_live_blob_refs(conn)
+    all_rows = conn.execute("SELECT sha256 FROM turn_blobs").fetchall()
+    orphans = [str(r["sha256"]) for r in all_rows if str(r["sha256"]).lower() not in live]
+    if not orphans:
+        return 0
+    deleted = 0
+    for idx in range(0, len(orphans), 200):
+        chunk = orphans[idx : idx + 200]
+        placeholders = ",".join("?" for _ in chunk)
+        cur = conn.execute(f"DELETE FROM turn_blobs WHERE sha256 IN ({placeholders})", chunk)
+        deleted += max(0, int(cur.rowcount or 0))
+    if deleted > 0:
+        run_incremental_vacuum(conn, pages=vacuum_pages)
+    return deleted

@@ -884,10 +884,9 @@ function resolvePatchedStreamingState(params: {
   if (prevStreaming.completionAppliedMessageId && prevStreaming.reliabilityOutcome === "success" &&
       prevStreaming.previousAssistantId !== undefined && !incomingStreaming.isStreaming && !incomingStreaming.streamMessageId) {
     const last = lastTranscriptAssistant(nextConversation);
-    if (!last || last.id === prevStreaming.previousAssistantId || !last.body.trim()) {
-      return prevStreaming;
-    }
+    if (!last || last.id === prevStreaming.previousAssistantId || !last.body.trim()) return prevStreaming;
   }
+  if (prevStreaming.streamError && !prevStreaming.isStreaming && !incomingStreaming.isStreaming && !incomingStreaming.streamMessageId && !incomingStreaming.streamError) return { ...prevStreaming, ...retainedMemoryUpdates };
 
   const preserveCancelledPartial = Boolean(
     prevStreaming.completionStopReason === "cancelled" &&

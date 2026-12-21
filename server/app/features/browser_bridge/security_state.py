@@ -34,7 +34,13 @@ logger = logging.getLogger(__name__)
 
 
 class SecurityStateMixin(PersistenceMixin):
-    def _sync_security_state_locked(self, *, force: bool = False) -> None:
+    def _sync_security_state_locked(
+        self,
+        *,
+        force: bool = False,
+        unrevoke_origins: set[str] | None = None,
+        rearm_bootstrap_hashes: set[str] | None = None,
+    ) -> None:
         """Fold the other sidecars' pairing state into this one.
 
         Several windows share one LibraryRoot, and each window runs its own
@@ -132,12 +138,18 @@ class SecurityStateMixin(PersistenceMixin):
             revoked_origins = payload.get("revoked_extension_origins")
             if isinstance(revoked_origins, list):
                 self._remember_revoked_extension_origins_locked(
-                    normalize_extension_origin(item) for item in revoked_origins
+                    origin
+                    for item in revoked_origins
+                    if (origin := normalize_extension_origin(item))
+                    and (not unrevoke_origins or origin not in unrevoke_origins)
                 )
             consumed_bootstraps = payload.get("consumed_bootstrap_hashes")
             if isinstance(consumed_bootstraps, list):
                 self._remember_consumed_bootstrap_hashes_locked(
-                    str(item) for item in consumed_bootstraps
+                    code_hash
+                    for item in consumed_bootstraps
+                    if (code_hash := str(item))
+                    and (not rearm_bootstrap_hashes or code_hash not in rearm_bootstrap_hashes)
                 )
             raw_bootstraps = payload.get("pending_bootstrap_hashes")
             disk_bootstraps: dict[str, dict[str, object]] = {}
@@ -234,13 +246,24 @@ class SecurityStateMixin(PersistenceMixin):
         }
 
 
-    def _write_state_locked(self) -> None:
+    def _write_state_locked(
+        self,
+        *,
+        unrevoke_origins: set[str] | None = None,
+        rearm_bootstrap_hashes: set[str] | None = None,
+    ) -> None:
         try:
             self._data_root.mkdir(parents=True, exist_ok=True)
             with self._state_file_lock():
                 # Re-read under the inter-process lock: a revocation, draft, or
                 # lockout written by another sidecar must survive this replace.
-                self._sync_security_state_locked(force=True)
+                # Only origins/bootstraps explicitly re-consented in this call
+                # are cleared from the reloaded tombstones.
+                self._sync_security_state_locked(
+                    force=True,
+                    unrevoke_origins=unrevoke_origins,
+                    rearm_bootstrap_hashes=rearm_bootstrap_hashes,
+                )
                 payload = {
                     "version": _STATE_VERSION,
                     "credentials": list(self._credentials.values()),

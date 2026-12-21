@@ -53,7 +53,6 @@ _INTERNAL_COACH_META_MARKERS = (
     "\u636e\u6b64\u786e\u5b9a\u8bb2\u89e3",
     "\u8fd8\u6ca1\u6709\u5728\u521a\u624d\u7684\u56de\u590d\u6216\u4ee3\u7801\u91cc\u5f97\u5230\u5370\u8bc1",
     "\u8fd8\u6ca1\u5728\u521a\u624d\u7684\u56de\u590d\u6216\u4ee3\u7801\u91cc\u5f97\u5230\u5370\u8bc1",
-    "\u5148\u786e\u8ba4\u518d\u52a8\u624b",
     "this step has not been verified in the reply or code",
     "so i focused the explanation",
 )
@@ -62,14 +61,9 @@ _INTERNAL_COACH_META_MARKERS = (
 # they open a line/sentence, never when ordinary words like "已读取 " appear
 # naturally mid-sentence.
 _INTERNAL_COACH_NARRATION_LINE_PREFIXES = (
-    "\u6211\u5df2\u8bfb\u53d6",
     "\u5df2\u8bfb\u53d6 ",
     "\u5df2\u8bfb\u53d6\u5b8c\u6bd5",
     "\u5df2\u8bfb\u53d6\u4ee5\u4e0b\u6587\u4ef6",
-    "\u6559\u5b66\u987a\u5e8f\uff1a",
-    "\u6559\u5b66\u987a\u5e8f:",
-    "\u6559\u5b66\u91cd\u70b9\uff1a",
-    "\u6559\u5b66\u91cd\u70b9:",
     "\u5f53\u524d\u963b\u585e\uff1a",
     "\u5f53\u524d\u963b\u585e:",
 )
@@ -706,13 +700,14 @@ def _claims_verified_practice_completion(content: str) -> bool:
             "practice is verified",
             "verified from the current file",
             "verified by current-file evidence",
-            "this passes",
             "meets the acceptance",
             "mark it complete",
             "mark this complete",
             "ready to mark complete",
             "passed the practice",
-            "\u5df2\u901a\u8fc7",
+            "\u7ec3\u4e60\u5df2\u901a\u8fc7",
+            "\u9a8c\u6536\u5df2\u901a\u8fc7",
+            "\u5df2\u901a\u8fc7\u9a8c\u6536",
             "\u9a8c\u8bc1\u5df2\u901a\u8fc7",
             "\u53ef\u4ee5\u6807\u8bb0\u5b8c\u6210",
         )
@@ -1082,13 +1077,13 @@ def _practice_verification_requested_or_claimed(*, message: str, content: str) -
     if _claims_verified_practice_completion(content):
         return True
     lowered = message.lower()
-    return any(
-        phrase in lowered
-        for phrase in (
-            "can i mark", "mark it", "mark this", "verify", "verification",
-            "passed", "complete", "done", "review my practice",
-            "验证", "核验", "验收", "通过", "完成",
-            "评估我的练习", "评审我的练习", "检查我的训练",
+    if re.search(r"\b(?:done|finished)\s+(?:reading|reviewing|looking|checking\s+out)\b|读完|看完", lowered):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:can i mark|mark (?:it|this)|verify|verification|review my practice|i(?:'m| am) done)\b"
+            r"|验证|核验|验收|评估我的练习|评审我的练习|检查我的训练",
+            lowered,
         )
     )
 

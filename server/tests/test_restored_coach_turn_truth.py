@@ -1610,8 +1610,8 @@ def test_rethinkfun_deep_lecture_grants_generous_output_token_budget() -> None:
     # Deep RethinkFun lecture grants headroom so reasoning + derivation + code never truncates.
     # No vendor-name tiering: every provider gets the same lecture budget.
     lecture_prompt = "请用状态流方式彻底讲明白 Scaled Dot-Product Attention 的公式推导与代码实现"
-    assert std_svc._coaching_requested_output_tokens(lecture_prompt) == 4096
-    assert mm_svc._coaching_requested_output_tokens(lecture_prompt) == 4096
+    assert std_svc._coaching_requested_output_tokens(lecture_prompt) == 16384
+    assert mm_svc._coaching_requested_output_tokens(lecture_prompt) == 16384
     assert mm_svc._coaching_requested_output_tokens("帮我核查掌握进度的具体证据", agent_loop_enabled=True) is None
 
 
@@ -1752,7 +1752,7 @@ def test_plain_turn_does_not_add_attachment_block() -> None:
 
 
 def test_smart_token_budget_defaults_and_clamping() -> None:
-    assert DEFAULT_CONTEXT_WINDOW_TOKENS == 1_000_000
+    assert DEFAULT_CONTEXT_WINDOW_TOKENS == 128_000
     assert resolve_smart_history_budget(1_000_000) > (12, 1_800)
     assert resolve_smart_history_budget(128_000)[1] >= 8_000
 

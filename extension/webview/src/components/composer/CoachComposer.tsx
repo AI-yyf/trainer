@@ -16,6 +16,7 @@ import { composerAddCopy,composerLocaleCopy } from "../../lib/i18n/segments/coac
 import { branchCopy } from "../../lib/i18n/segments/branchCopy";
 import { messageRichContentCopy } from "../../lib/i18n/segments/messageRichContentCopy";
 import { extractClipboardImageFiles,formatImageAttachmentDataUrl } from "../../lib/imageAttachments";
+import { useModalFocus } from "../../lib/modalFocus";
 import type { ComposerLanguage,MessageAttachment } from "../../lib/types";
 import { useImageAttachmentStaging } from "../../lib/useImageAttachmentStaging";
 import { SystemState } from "../common/WorkbenchStateBlocks";
@@ -299,6 +300,7 @@ export const CoachComposer = memo(function CoachComposer({
   const sideButtonHandledRef = useRef<number | null>(null);
   const [showAttachmentCapabilityNote, setShowAttachmentCapabilityNote] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<MessageAttachment | null>(null);
+  const lightboxRef = useRef<HTMLDivElement | null>(null);
   const [isDragActive, setIsDragActive] = useState(false);
   const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
   const [isPlusMenuOpen, setIsPlusMenuOpen] = useState(false);
@@ -321,7 +323,7 @@ export const CoachComposer = memo(function CoachComposer({
           .toLowerCase()
           .includes(query);
       })
-      .slice(0, 8);
+      .slice(0, 12);
   }, [mentionItems, mentionMenu]);
   const updateMentionFromCaret = useCallback(
     (nextValue: string, caret: number) => {
@@ -330,7 +332,7 @@ export const CoachComposer = memo(function CoachComposer({
         return;
       }
       const beforeCaret = nextValue.slice(0, caret);
-      const match = /(^|[\s\n])@([^\s@]*)$/.exec(beforeCaret);
+      const match = /(^|[\s\n，。！？；：、（）【】《》“”‘’])@([^\s@]*)$/.exec(beforeCaret);
       if (!match) {
         setMentionMenu(null);
         return;
@@ -561,7 +563,7 @@ export const CoachComposer = memo(function CoachComposer({
     : (COMPOSER_QUEUE_BUTTON_COPY[language] ?? COMPOSER_QUEUE_BUTTON_COPY["en-US"]);
   const showHelperText = Boolean(
     resolvedSummary ||
-      (resolvedHintText && trimmedValue.length > 0 && trimmedValue.length < 24) ||
+      (resolvedHintText && trimmedValue.length > 0) ||
       (resolvedShortcutHint && trimmedValue.length === 0),
   );
   const classes = [
@@ -837,14 +839,11 @@ export const CoachComposer = memo(function CoachComposer({
     }, 0);
   }, []);
 
-  useEffect(() => {
-    if (!previewAttachment) return;
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); setPreviewAttachment(null); }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [previewAttachment]);
+  useModalFocus({
+    containerRef: lightboxRef,
+    active: Boolean(previewAttachment && previewAttachment.dataBase64),
+    onEscape: () => setPreviewAttachment(null),
+  });
 
   const handleTextareaKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1186,12 +1185,12 @@ export const CoachComposer = memo(function CoachComposer({
                     id={`${mentionMenuId}-option-${index}`}
                     type="button"
                     role="option"
-                    aria-selected={index === mentionMenu.activeIndex}
+                    aria-selected={index === activeMentionIndex}
                     // Focus stays in the textarea; aria-activedescendant
                     // points at the active option, so options are not tab stops.
                     tabIndex={-1}
                     className={`composer__mention-item${
-                      index === mentionMenu.activeIndex
+                      index === activeMentionIndex
                         ? " composer__mention-item--active"
                         : ""
                     }`}
@@ -1307,6 +1306,8 @@ export const CoachComposer = memo(function CoachComposer({
           ) : null}
           {previewAttachment && previewAttachment.dataBase64 ? (
             <div
+              ref={lightboxRef}
+              tabIndex={-1}
               className="composer__attachment-lightbox"
               role="dialog"
               aria-modal="true"

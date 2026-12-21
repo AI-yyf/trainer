@@ -446,6 +446,7 @@ class ProviderAgentBinding:
         saw_incomplete = False
         saw_terminal_event = False
         saw_any_event = False
+        final_response: Any = None
         try:
             async for event in _iterate_provider_stream_with_cancellation(
                 response_stream, None, idle_timeout=STREAM_IDLE_TIMEOUT_SECONDS
@@ -519,10 +520,12 @@ class ProviderAgentBinding:
                         tool_call_state.setdefault(index, {"id": "", "name": "", "arguments": ""})["arguments"] = done_args
                 elif event_type == "response.completed":
                     saw_terminal_event = True
+                    final_response = getattr(event, "response", None) or final_response
                     break
                 elif event_type == "response.incomplete":
                     saw_terminal_event = True
                     saw_incomplete = True
+                    final_response = getattr(event, "response", None) or final_response
                     break
                 elif event_type in {"response.failed", "error"}:
                     resp_obj = getattr(event, "response", None)
@@ -540,7 +543,8 @@ class ProviderAgentBinding:
                     else:
                         err_payload["error"] = {"type": event_type, "message": str(getattr(event, "message", "") or "Response failed.")}
                     raise self._sse_error_failure(err_payload, protocol="openai_responses")
-            final_response = await response_stream.get_final_response()
+            if saw_terminal_event:
+                final_response = await response_stream.get_final_response() or final_response
         finally:
             await response_stream_cm.__aexit__(None, None, None)
 
@@ -1334,13 +1338,15 @@ class ProviderAgentBinding:
                     yield ev
                 return
             if not _url_is_anthropic(self._base_url):
-                async for event in self._openai_chat_stream(messages, tools):
-                    yield event
+                async with aclosing(self._openai_chat_stream(messages, tools)) as fallback_stream:
+                    async for event in fallback_stream:
+                        yield event
                 return
         if _looks_like_provider_html_shell(text_buffer):
             if not _url_is_anthropic(self._base_url):
-                async for event in self._openai_chat_stream(messages, tools):
-                    yield event
+                async with aclosing(self._openai_chat_stream(messages, tools)) as fallback_stream:
+                    async for event in fallback_stream:
+                        yield event
                 return
             raise RuntimeError(f"Malformed response: {_malformed_provider_html_shell_detail()}")
 

@@ -33,6 +33,7 @@ from .card_templates import (
     _localized_why_now,
     _match_guided_scenario_pack,
     _replace_mismatched_card_prose,
+    _subject_lane,
 )
 from .guided_packs import (
     _apply_guided_workspace_facts,
@@ -88,7 +89,7 @@ class CardGenerationServiceCore:
         if source == "resource_knowledge" and (
             card.scenario_pack == _GUIDED_SCENARIO_PACK_RESOURCE
             or _match_guided_scenario_pack(
-                context, source=source, allow_resource_content=self._provider is not None,
+                context, source=source, allow_resource_content=self._has_usable_llm_provider(),
             ) is None
         ):
             grounded = _apply_guided_workspace_facts(card, pack=_GUIDED_SCENARIO_PACK_RESOURCE, context=context)
@@ -173,7 +174,7 @@ class CardGenerationServiceCore:
         if not card.updated_at:
             card.updated_at = now
         card = _apply_context_pedagogy_controls(card, context)
-        if not card.acceptance_criteria:
+        if not card.acceptance_criteria and card.card_type == "practice" and _subject_lane(context) == "code":
             card = card.model_copy(update={
                 "acceptance_criteria": derive_acceptance_criteria(
                     card.deliverable,
@@ -244,6 +245,8 @@ class CardGenerationServiceCore:
         return (id(context), source, card_type)
 
     def _remember_llm_failure(self, context: CardGenerationContext, source: str, card_type: str, reason: str) -> None:
+        if len(self._pending_llm_failure_reasons) > 256:
+            self._pending_llm_failure_reasons.clear()
         self._pending_llm_failure_reasons[self._llm_failure_key(context, source, card_type)] = reason
 
     def _take_llm_failure(self, context: CardGenerationContext, source: str, card_type: str) -> str | None:

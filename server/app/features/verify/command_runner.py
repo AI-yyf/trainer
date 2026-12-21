@@ -60,6 +60,8 @@ class SubprocessCommandRunner:
                 stdout = completed.stdout or ""
                 stderr = completed.stderr or ""
             else:
+                if os.path.isabs(executable) and not os.path.exists(executable):
+                    raise FileNotFoundError(2, os.strerror(2), executable)
                 bounded = run_bounded_sandboxed_command(
                     argv,
                     cwd=command.cwd,

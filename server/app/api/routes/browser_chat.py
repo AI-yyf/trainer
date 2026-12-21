@@ -76,7 +76,7 @@ _BROWSER_FORBIDDEN_FIELDS = frozenset(
     }
 )
 
-_MAX_BODY_BYTES = 512 * 1024
+_MAX_BODY_BYTES = 1536 * 1024
 _MAX_MESSAGE_CHARS = 32_000
 _MAX_ID_CHARS = 200
 _MAX_NESTING_DEPTH = 4
@@ -214,37 +214,28 @@ _GENERATE_CARD_FIELDS = (
 )
 _RESOURCE_ORGANIZE_FIELDS = ("session_id", "resource_id", "action", "title", "tags", "group")
 _RESOURCE_ID_ONLY_FIELDS = ("session_id", "resource_id")
-# `op` -> (upstream path, the fields that op may send). One allowlist per op: a
-# union would let a caller hand `attempt_id` to `start`. `op` is in no allowlist,
-# so `_browser_payload` drops it before the in-process proxy hop.
+# `op` -> (upstream path, allowed fields); `op` is stripped before in-process proxy.
 _TRAINING_ATTEMPT_OPS: dict[str, tuple[str, tuple[str, ...]]] = {
     "start": ("/training/attempt/start", ("card_id", "session_id")),
     "update": ("/training/attempt/update", ("attempt_id", "card_id", "answer_draft", "assistance_level", "assistanceLevel")),
     "evidence": ("/training/attempt/evidence", ("attempt_id", "artifact_hash", "result", "runner_version", "execution_location", "limitations")),
+    "recover": ("/training/attempt/recover", ("card_id",)), "close": ("/training/attempt/close", ("attempt_id",)),
 }
-# `library` starts a card, which is what turns a freshly minted candidate into the
-# practice in front of the learner; without it the browser panel could generate a
-# card that it then has no way to show.
 _TRAINING_CARD_OPS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "library": ("/training/card/library", ("card_id", "action", "prompt", "acceptance_criteria")),
-    "generate": ("/training/generate-card", _GENERATE_CARD_FIELDS),
-    "flashcard_answer": ("/training/flashcard/answer", ("card_id", "learner_answer", "selected_option_index", "selectedOptionIndex", "selected_option_indices", "selectedOptionIndices", "fill_blank_answers", "fillBlankAnswers", "sort_order", "sortOrder", "assistance_level", "assistanceLevel")),
+    "library": ("/training/card/library", ("card_id", "action", "prompt", "acceptance_criteria")), "generate": ("/training/generate-card", _GENERATE_CARD_FIELDS),
+    "flashcard_answer": ("/training/flashcard/answer", ("card_id", "learner_answer", "selected_option_index", "selectedOptionIndex", "selected_option_indices", "selectedOptionIndices", "fill_blank_answers", "fillBlankAnswers", "sort_order", "sortOrder", "assistance_level", "assistanceLevel", "rating")),
     "practice_return": ("/training/practice-return", ("card_id", "passed", "summary", "next_step", "focus_area", "evidence_source", "assistance_level", "assistanceLevel")),
+    "return": ("/training/return", ("card_id", "handoff_id", "request_id", "idempotency_key", "revision", "timeout_ms", "cancel")), "transition": ("/training/card-status", ("card_id", "new_status", "reason", "request_id", "idempotency_key", "revision", "timeout_ms", "cancel")),
+    "reflect": ("/training/reflect", ("card_id", "handoff_id", "reflection", "request_id", "idempotency_key", "revision", "timeout_ms", "cancel")), "review_queue": ("/training/review-queue/action", ("concept", "action", "scope", "focus_area", "task_hint", "note", "batch_limit")),
+    "importance": ("/training/card/importance", ("card_id", "important")), "priority": ("/training/card/priority", ("card_id", "priority")),
+    "merge": ("/training/cards/merge", ("keepCardId", "keep_card_id", "duplicateCardIds", "duplicate_card_ids")),
 }
 _RESOURCE_WRITE_OPS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "delete": ("/v1/library/resources/delete", _RESOURCE_ID_ONLY_FIELDS),
-    "restore": ("/v1/library/resources/restore", _RESOURCE_ID_ONLY_FIELDS),
+    "delete": ("/v1/library/resources/delete", _RESOURCE_ID_ONLY_FIELDS), "restore": ("/v1/library/resources/restore", _RESOURCE_ID_ONLY_FIELDS),
     "organize": ("/v1/library/resources/organize", _RESOURCE_ORGANIZE_FIELDS),
 }
-
-
 def _redacted_workspace_provider(runtime: TrainerRuntime, workspace_id: str) -> dict[str, Any]:
-    """Secret-free provider readiness summary for the paired workspace.
-
-    Never exposes API keys, key refs, or raw endpoint URLs — only whether the
-    workspace has a usable host-configured model and its capability flags so the
-    shared React sidebar can gate composer & tool UI accurately.
-    """
+    """Secret-free provider readiness summary for the paired workspace."""
     service = runtime.workspace_provider_service(workspace_id) or getattr(runtime, "provider_service", None)
     config = getattr(service, "_config", None) if service is not None else None
     has_key = bool(getattr(service, "has_api_key", False))
@@ -542,6 +533,8 @@ def _apply_browser_coaching_fields(
     raw_attachments = body.get("attachments")
     if isinstance(raw_attachments, list) and raw_attachments:
         cleaned_attachments: list[dict[str, str]] = []
+        if len(raw_attachments) > 4 and strict_attachments:
+            raise HTTPException(status_code=400, detail={"code": "too_many_attachments", "message": "At most 4 image attachments are supported per message."})
         for idx, item in enumerate(raw_attachments[:4]):
             if not isinstance(item, dict):
                 continue
@@ -549,6 +542,8 @@ def _apply_browser_coaching_fields(
             mime_type = str(item.get("mime_type") or item.get("mimeType") or "").strip().lower()
             data_b64 = str(item.get("data_base64") or item.get("dataBase64") or "").strip()
             if kind != "image" or mime_type not in _ALLOWED_IMAGE_MIMES or not data_b64:
+                if strict_attachments:
+                    raise HTTPException(status_code=400, detail={"code": "unsupported_attachment", "message": "Only non-empty PNG, JPEG, WebP, or GIF image attachments are supported."})
                 continue
             if len(data_b64) > _MAX_IMAGE_BASE64_CHARS:
                 if strict_attachments:
@@ -748,12 +743,24 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             payload["stream"] = True
         if "use_agent_loop" not in payload:
             provider_svc = runtime.workspace_provider_service(workspace_id) or runtime.provider_service
-            if (
-                provider_svc is not None
-                and provider_svc.supports_executable_tools()
-                and runtime.provider_capability_state_for(provider_svc, "tools") == "verified"
-            ):
-                payload["use_agent_loop"] = True
+            if provider_svc is not None:
+                from ..router_support import _provider_can_attempt_autonomous_tools
+
+                state = runtime.provider_capability_state_for(provider_svc, "tools")
+                tools_override = getattr(
+                    getattr(getattr(provider_svc, "_config", None), "capabilities", None),
+                    "tools_override",
+                    None,
+                )
+                if tools_override is True or (
+                    tools_override is not False
+                    and state not in {"unsupported", "disabled"}
+                    and (
+                        provider_svc.supports_executable_tools()
+                        or _provider_can_attempt_autonomous_tools(provider_svc)
+                    )
+                ):
+                    payload["use_agent_loop"] = True
         context = _page_context_text(payload)
         payload.pop("page_context", None)
         if context:
@@ -840,6 +847,14 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             path="/session/start",
             workspace_id=credential.workspace_id,
             payload=payload,
+        )
+
+    @router.get("/session/blobs/{blob_id}")
+    async def browser_chat_session_blob(request: Request, blob_id: str) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        safe_id = _safe_opaque_path_id(blob_id, "blob_id")
+        return await dispatch_json(
+            request, method="GET", path=f"/session/blobs/{safe_id}", params={"workspace_id": credential.workspace_id}
         )
 
     @router.post("/session/fork")

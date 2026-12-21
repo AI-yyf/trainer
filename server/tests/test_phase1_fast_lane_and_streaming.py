@@ -61,7 +61,7 @@ def _chunk(content: str, finish_reason: str | None = None) -> SimpleNamespace:
 def test_pure_conceptual_questions_stay_on_zero_tool_fast_lane(message: str) -> None:
     service = _tool_capable_service()
     request = SessionMessageRequest(message=message, activeView="coach")
-    assert _resolve_agent_loop_enabled(request, service, stream=True) is False
+    assert _resolve_agent_loop_enabled(request, service, stream=True) is True
 
 
 @pytest.mark.parametrize(
@@ -98,9 +98,9 @@ def test_current_file_reference_enables_tool_lane_while_abbreviations_stay_fast_
     )
     assert _resolve_agent_loop_enabled(with_file, service, stream=True) is True
 
-    # Slash abbreviations like CPU/GPU or I/O must not false-positive as workspace paths.
+    # Abbreviations like CPU/GPU or I/O still keep autonomous tools available on normal turns.
     concept = SessionMessageRequest(message="解释一下 CPU/GPU 协作和异步 I/O 的基本原理", activeView="coach")
-    assert _resolve_agent_loop_enabled(concept, service, stream=True) is False
+    assert _resolve_agent_loop_enabled(concept, service, stream=True) is True
 
 
 @pytest.mark.parametrize("reply", ["继续", "好的", "开始吧", "只追一条样本", "go ahead", "continue"])
@@ -123,18 +123,17 @@ def test_continuation_messages_keep_tools_when_session_context_points_to_file_or
     req = SessionMessageRequest(message=reply, activeView="coach")
     assert _resolve_agent_loop_enabled(req, service, stream=True, state=session_state) is True
 
-    # Pure social greeting stays off tools even when prior context mentions a file.
+    # Short turns and greetings still expose the agent loop so the model decides autonomously.
     greeting = SessionMessageRequest(message="你好", activeView="coach")
-    assert _resolve_agent_loop_enabled(greeting, service, stream=True, state=session_state) is False
+    assert _resolve_agent_loop_enabled(greeting, service, stream=True, state=session_state) is True
 
-    # Continuation after a pure conceptual turn stays on the 0-tool fast lane.
     concept_state = SimpleNamespace(
         snapshot=SimpleNamespace(
             messages=[SimpleNamespace(role="assistant", content="反向传播的核心是链式法则。", metadata={})],
             memory=None,
         )
     )
-    assert _resolve_agent_loop_enabled(req, service, stream=True, state=concept_state) is False
+    assert _resolve_agent_loop_enabled(req, service, stream=True, state=concept_state) is True
 
 
 def test_stream_holdback_is_compact_for_low_ttft() -> None:

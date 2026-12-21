@@ -21,7 +21,7 @@ from app.llm.prompt_domains.scenario_and_context_blocks import build_turn_dynami
 
 _INSIGHT = "Ask for the failure state before naming the rule."
 _LABEL = "Accumulated teaching insights"
-_TRUNCATION_MARKER = "… (truncated at 2000 characters)"
+_TRUNCATION_MARKER = "… (truncated middle of 2000-char budget)"
 
 
 class _StubIdentity:

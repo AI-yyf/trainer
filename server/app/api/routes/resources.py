@@ -1140,11 +1140,11 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
                 return resource, warnings
             from pathlib import Path as _Path
 
+            from ...features.library.resources.canonical_resolve import is_path_within_roots
             snapshot_path = _Path(resource.source)
-            if not snapshot_path.is_file():
-                warnings.append(
-                    "docs: This snapshot is stored externally; the docs/ listing was not appended."
-                )
+            allowed = [runtime.repository.database_path.parent, *([b] if (b := runtime.resource_service._resolved_library_root(workspace_id)) is not None else [])]
+            if not is_path_within_roots(snapshot_path, allowed) or not snapshot_path.is_file():
+                warnings.append("docs: This snapshot is stored externally; the docs/ listing was not appended.")
                 return resource, warnings
             text = snapshot_path.read_text(encoding="utf-8", errors="ignore")
             if "Repository docs/ layout" in text:

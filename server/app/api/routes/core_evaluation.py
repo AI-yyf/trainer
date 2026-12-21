@@ -351,11 +351,12 @@ def record_training_practice_evaluation(
             returned_card=return_context,
         )
     phase = str(getattr(request, "training_phase", "") or "").strip().lower()
-    if phase == "verify" or (not phase and bool(report.passed)):
+    verified_exec_pass = bool(report.passed) and report_has_executed_pass(report)
+    if phase == "verify" or (not phase and verified_exec_pass):
         runtime.memory_service.schedule_live_training_card_fsrs_after_verify(
             workspace_id,
             training_card_id=training_card_id,
-            passed=bool(report.passed),
+            passed=verified_exec_pass,
             assistance_level=assistance_level,
         )
     persist_training_card_to_sandbox(runtime, workspace_id, training_card, mark_current=True)
@@ -955,19 +956,16 @@ def register_core_evaluation_routes(
             ),
             str(getattr(request, "content", "") or ""),
         )
-        return report.model_copy(
-            update={
-                "recommendations": [
-                    *list(getattr(report, "recommendations", []) or []),
-                    f"Rubric ({rubric_review.source}): {rubric_review.summary}",
-                ],
-                **(
-                    {"passed": False}
-                    if rubric_review.status == CheckStatus.FAILED
-                    else {}
-                ),
-            }
-        )
+        failed = rubric_review.status == CheckStatus.FAILED
+        note = f"Rubric ({rubric_review.source}): {rubric_review.summary}"
+        updates: dict[str, Any] = {"recommendations": [*list(getattr(report, "recommendations", []) or []), note]}
+        if failed:
+            from ...core.models import EvaluationCheck
+            detail = "\n".join(str(x).strip() for x in (list(getattr(rubric_review, "missing", []) or []) or [rubric_review.summary]) if str(x).strip())
+            updates["passed"] = False
+            updates["summary"] = note
+            updates["semantic_checks"] = [*list(getattr(report, "semantic_checks", []) or []), EvaluationCheck(id="semantic-review", label="semantic-review", status="failed", detail=detail)]
+        return report.model_copy(update=updates)
 
     @router.post("/evaluate/current-file")
     async def evaluate_current_file(request: EvaluateCurrentFileRequest):

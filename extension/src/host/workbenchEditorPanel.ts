@@ -315,6 +315,10 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
       transportScope: () => this.stateTransport.scope,
       transportMaxRevision: () => this.stateTransport.debug.revision,
       syncState: (options) => this.syncState(options),
+      refreshHostAndSync: async (_reason, options) => {
+        await this.onCommandComplete?.();
+        await this.syncState(options);
+      },
       synchronizeAppliedState: async () => {
         await this.syncState();
         return this.stateTransport.whenApplied();

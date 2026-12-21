@@ -536,9 +536,13 @@ async function ensureAlarm() {
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm && alarm.name === FLUSH_ALARM) {
-    void flushQueue({ notify: true });
-    void pollStagedExtensionUpdate();
+  if (alarm?.name === FLUSH_ALARM) { void flushQueue({ notify: true }); void pollStagedExtensionUpdate(); }
+  else if (alarm?.name === AUTO_SYNC_DEFERRED_ALARM) {
+    void (async () => {
+      if (hasVisibleOrBusyUiPort()) return;
+      const cached = await TrainerCapture.loadStatusCache();
+      if (cached && (cached.stagedExtensionVersion || cached.stagedExtensionHash)) await maybeAutoReloadUnpackedExtension(cached, { deferIfUiOpen: true });
+    })();
   }
 });
 

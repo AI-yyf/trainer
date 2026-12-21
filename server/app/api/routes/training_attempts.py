@@ -129,9 +129,21 @@ def build_training_attempts_router(runtime: TrainerRuntime) -> APIRouter:
                     detail="No active training attempt for this card in the workspace.",
                 )
             attempt_id = str(resolved.get("attempt_id") or "")
+        if request.status is not None:
+            allowed_statuses = {"started", "in_progress", "active", "draft", "submitted", "blocked", "abandoned", "closed"}
+            if str(request.status).strip().lower() not in allowed_statuses:
+                raise HTTPException(status_code=422, detail=f"Unsupported attempt status '{request.status}'.")
+        target = store.get_attempt(attempt_id)
+        if target is None:
+            raise HTTPException(status_code=404, detail="Training attempt not found.")
+        owner_ws = str(target.get("workspace_id") or "")
+        req_ws = str(request.workspace_id or "").strip()
+        if req_ws and req_ws != owner_ws:
+            raise HTTPException(status_code=409, detail="The explicit workspace_id does not match the training attempt's workspace.")
+        effective_ws = req_ws or owner_ws
         attempt = store.update_attempt(
             attempt_id,
-            workspace_id=request.workspace_id,
+            workspace_id=effective_ws,
             answer_draft=request.answer_draft,
             assistance_level=request.assistance_level,
             status=request.status,
@@ -141,8 +153,8 @@ def build_training_attempts_router(runtime: TrainerRuntime) -> APIRouter:
         )
         if attempt is None:
             raise HTTPException(status_code=404, detail="Training attempt not found.")
-        if request.workspace_id:
-            persist_skill_projection(request.workspace_id, attempt["attempt_id"])
+        if effective_ws:
+            persist_skill_projection(effective_ws, attempt["attempt_id"])
         return {"ok": True, "attempt": attempt}
 
     @router.post("/training/attempt/evidence")

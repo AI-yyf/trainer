@@ -85,9 +85,9 @@ class CardLifecycleCoordinatorCore:
         current = cls._normalize_learning_phase(current_phase) if current_phase else "learn"
         if status in {"candidate", "needs_primer"}:
             return "learn"
-        if status in {"active", "answered"}:
+        if status == "active":
             return "try"
-        if status in {"implemented", "completed"}:
+        if status in {"answered", "implemented", "completed"}:
             return "verify"
         if status == "reviewed":
             return "reflect"

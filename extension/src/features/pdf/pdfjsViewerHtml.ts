@@ -37,7 +37,7 @@ export function buildPdfViewerHtml(options: {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${options.cspSource} data: blob:; script-src 'nonce-${nonce}' ${options.cspSource}; style-src 'unsafe-inline' ${options.cspSource}; connect-src ${options.cspSource} blob: data:; worker-src ${options.cspSource} blob:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${options.cspSource} data: blob:; font-src ${options.cspSource} data: blob:; script-src 'nonce-${nonce}' ${options.cspSource}; style-src 'unsafe-inline' ${options.cspSource}; connect-src ${options.cspSource} blob: data:; worker-src ${options.cspSource} blob:;" />
   <title>${escapeHtml(options.fileName)}</title>
   <style>
     :root {
@@ -181,10 +181,23 @@ export function buildPdfViewerHtml(options: {
     }
 
     function applyTextLayerHighlights() {
-      const needle = searchQuery.trim().toLowerCase();
-      for (const span of textLayer.querySelectorAll('span')) {
-        const hit = Boolean(needle && (span.textContent || '').toLowerCase().includes(needle));
-        span.classList.toggle('search-hit', hit);
+      const needle = searchQuery.trim().toLowerCase().replace(/\s+/g, ' ');
+      const spans = Array.from(textLayer.querySelectorAll('span'));
+      for (const span of spans) span.classList.remove('search-hit');
+      if (!needle || !spans.length) return;
+      const ranges = [];
+      let combined = '';
+      for (const span of spans) {
+        const piece = (span.textContent || '').toLowerCase();
+        if (combined && piece) combined += ' ';
+        ranges.push({ span, start: combined.length, end: (combined += piece).length });
+      }
+      for (let cursor = 0; cursor <= combined.length - needle.length; ) {
+        const hitStart = combined.indexOf(needle, cursor);
+        if (hitStart < 0) break;
+        const hitEnd = hitStart + needle.length;
+        for (const item of ranges) if (item.end > hitStart && item.start < hitEnd) item.span.classList.add('search-hit');
+        cursor = hitStart + Math.max(1, needle.length);
       }
     }
 
@@ -278,29 +291,29 @@ export function buildPdfViewerHtml(options: {
         applyTextLayerHighlights();
         return;
       }
-      const needle = searchQuery.toLowerCase();
-      for (let p = 1; p <= pdfDoc.numPages; p += 1) {
-        if (token !== searchToken) return;
-        let text = pageTextCache.get(p);
-        if (text === undefined) {
-          const page = await pdfDoc.getPage(p);
+      try {
+        const needle = searchQuery.toLowerCase().replace(/\s+/g, ' ');
+        for (let p = 1; p <= pdfDoc.numPages; p += 1) {
           if (token !== searchToken) return;
-          const content = await page.getTextContent();
-          if (token !== searchToken) return;
-          text = content.items.map((it) => it.str || '').join(' ').toLowerCase();
-          pageTextCache.set(p, text);
+          let text = pageTextCache.get(p);
+          if (text === undefined) {
+            const page = await pdfDoc.getPage(p);
+            if (token !== searchToken) return;
+            const content = await page.getTextContent();
+            if (token !== searchToken) return;
+            text = content.items.map((it) => it.str || '').join(' ').toLowerCase().replace(/\s+/g, ' ');
+            pageTextCache.set(p, text);
+          }
+          if (text.includes(needle)) searchHitPages.push(p);
         }
-        if (text.includes(needle)) searchHitPages.push(p);
+        if (token !== searchToken) return;
+        if (!searchHitPages.length) { searchCount.textContent = config.copy.noMatches; applyTextLayerHighlights(); return; }
+        searchHitCursor = 0;
+        searchCount.textContent = '1 / ' + searchHitPages.length;
+        await renderPage(searchHitPages[0]);
+      } catch (_err) {
+        if (token === searchToken) { searchCount.textContent = config.copy.noMatches; applyTextLayerHighlights(); }
       }
-      if (token !== searchToken) return;
-      if (searchHitPages.length === 0) {
-        searchCount.textContent = config.copy.noMatches;
-        applyTextLayerHighlights();
-        return;
-      }
-      searchHitCursor = 0;
-      searchCount.textContent = '1 / ' + searchHitPages.length;
-      await renderPage(searchHitPages[0]);
     }
 
     async function stepSearch(delta) {

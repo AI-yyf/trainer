@@ -92,8 +92,9 @@ export function createComposedWorkbenchHost(
       editorPanel.adoptOperationScope();
     },
     resolveWebviewUriForPath: (filePath) =>
-      workbench.resolveWebviewUriForPath(filePath) ??
-      editorPanel.resolveWebviewUriForPath(filePath),
+      preferEditorPanelSurface(workbench, editorPanel)
+        ? (editorPanel.resolveWebviewUriForPath(filePath) ?? workbench.resolveWebviewUriForPath(filePath))
+        : (workbench.resolveWebviewUriForPath(filePath) ?? editorPanel.resolveWebviewUriForPath(filePath)),
     openInEditor: (view) => editorPanel.open(view),
     collapseToSidebar: () => editorPanel.collapseToSidebar(),
     isVisible: () => workbench.isVisible() || editorPanel.isVisible(),

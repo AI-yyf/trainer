@@ -99,6 +99,7 @@ export const isTrainingPersistenceCommand = (commandId: string, rawPayload: Reco
   commandId.startsWith("trainer.training.") ||
   commandId.startsWith("trainer.trainingCard.") ||
   commandId.startsWith("trainer.evidence.") ||
+  commandId === trainerCommands.reviewQueueAction ||
   trainingPersistenceRequestId(rawPayload) !== undefined ||
   resourceTrainingHandoffRequest(commandId, rawPayload) !== undefined;
 
@@ -256,131 +257,7 @@ export function buildStreamRequestBody(
   });
 }
 
-export function buildTrainingLaneRequest(
-  commandId: string,
-  rawPayload: Record<string, unknown>,
-  activeSessionId: string,
-  requestId: string,
-  language: ComposerLanguage,
-): { lanePath: string; body: Record<string, unknown> } | null {
-  const cardId = rawPayload.cardId ?? rawPayload.card_id;
-  if (commandId === trainerCommands.trainingAttemptStart) {
-    return {
-      lanePath: "/training/attempts",
-      body: omitUndefined({ op: "start", card_id: cardId, session_id: activeSessionId || undefined }),
-    };
-  }
-  if (commandId === trainerCommands.trainingAttemptUpdate) {
-    return {
-      lanePath: "/training/attempts",
-      body: omitUndefined({
-        op: "update",
-        attempt_id: rawPayload.attemptId ?? rawPayload.attempt_id,
-        card_id: cardId,
-        answer_draft: rawPayload.answerDraft ?? rawPayload.answer_draft,
-        assistance_level:
-          typeof rawPayload.assistanceLevel === "string"
-            ? rawPayload.assistanceLevel
-            : typeof rawPayload.assistance_level === "string"
-              ? rawPayload.assistance_level
-              : undefined,
-      }),
-    };
-  }
-  if (commandId === trainerCommands.trainingAttemptEvidence) {
-    return {
-      lanePath: "/training/attempts",
-      body: omitUndefined({
-        op: "evidence",
-        attempt_id: rawPayload.attemptId ?? rawPayload.attempt_id,
-        artifact_hash: rawPayload.artifactHash ?? rawPayload.artifact_hash,
-        result: String(rawPayload.result ?? ""),
-        runner_version: rawPayload.runnerVersion ?? rawPayload.runner_version,
-        execution_location: rawPayload.executionLocation ?? rawPayload.execution_location,
-        limitations: Array.isArray(rawPayload.limitations) ? rawPayload.limitations : undefined,
-      }),
-    };
-  }
-  if (commandId === trainerCommands.trainingFlashcardAnswer) {
-    return {
-      lanePath: "/training/cards",
-      body: omitUndefined({
-        op: "flashcard_answer",
-        card_id: cardId,
-        learner_answer: rawPayload.learnerAnswer ?? rawPayload.answer ?? "",
-        selected_option_index:
-          typeof rawPayload.selectedOptionIndex === "number" ? rawPayload.selectedOptionIndex : undefined,
-        selected_option_indices: Array.isArray(rawPayload.selectedOptionIndices)
-          ? rawPayload.selectedOptionIndices
-          : undefined,
-        fill_blank_answers: Array.isArray(rawPayload.fillBlankAnswers) ? rawPayload.fillBlankAnswers : undefined,
-        sort_order: Array.isArray(rawPayload.sortOrder) ? rawPayload.sortOrder : undefined,
-        assistance_level: typeof rawPayload.assistanceLevel === "string" ? rawPayload.assistanceLevel : undefined,
-      }),
-    };
-  }
-  if (commandId === trainerCommands.trainingPracticeReturn || commandId === trainerCommands.trainingReturn) {
-    return {
-      lanePath: "/training/cards",
-      body: omitUndefined({
-        op: "practice_return",
-        card_id: cardId,
-        passed: rawPayload.passed !== false,
-        summary: String(rawPayload.summary ?? rawPayload.note ?? ""),
-        next_step: String(rawPayload.nextStep ?? ""),
-        focus_area: String(rawPayload.focusArea ?? ""),
-        evidence_source: "learner_return",
-        assistance_level: typeof rawPayload.assistanceLevel === "string" ? rawPayload.assistanceLevel : undefined,
-      }),
-    };
-  }
-  if (commandId === trainerCommands.trainingCardLibrary) {
-    return {
-      lanePath: "/training/cards",
-      body: omitUndefined({
-        // `action` is the card library's own verb; `op` is the route's.
-        op: "library",
-        card_id: cardId,
-        action: String(rawPayload.action ?? ""),
-        prompt: typeof rawPayload.prompt === "string" ? rawPayload.prompt : undefined,
-        acceptance_criteria: Array.isArray(rawPayload.acceptanceCriteria)
-          ? rawPayload.acceptanceCriteria
-          : Array.isArray(rawPayload.acceptance_criteria)
-            ? rawPayload.acceptance_criteria
-            : undefined,
-      }),
-    };
-  }
-  if (commandId === trainerCommands.trainingGenerateCard) {
-    const requestedSubmode = typeof rawPayload.submode === "string" ? rawPayload.submode.trim() : undefined;
-    const rawCardType = pickString(rawPayload, "cardType", "card_type")?.trim();
-    const resolvedCardType =
-      requestedSubmode === "flash"
-        ? "flash"
-        : rawCardType === "flashcard"
-          ? "flash"
-          : rawCardType || "practice";
-    return {
-      lanePath: "/training/cards",
-      body: omitUndefined({
-        op: "generate",
-        session_id: activeSessionId || undefined,
-        source: String(rawPayload.source ?? "coach_reply"),
-        card_type: resolvedCardType,
-        submode: requestedSubmode || undefined,
-        prompt: typeof rawPayload.prompt === "string" ? rawPayload.prompt : undefined,
-        context_hint: pickString(rawPayload, "contextHint", "context_hint"),
-        focus_area: pickString(rawPayload, "focusArea", "focus_area"),
-        resource_id: pickString(rawPayload, "resourceId", "resource_id"),
-        expected_resource_version: rawPayload.expectedResourceVersion ?? rawPayload.expected_resource_version,
-        plan_binding: rawPayload.planBinding ?? rawPayload.plan_binding,
-        response_language: typeof rawPayload.responseLanguage === "string" ? rawPayload.responseLanguage : language,
-        request_id: requestId,
-      }),
-    };
-  }
-  return null;
-}
+export { buildTrainingLaneRequest } from "./chromeSidePanelTraining";
 
 export function nextSidePanelSyncEnvelope(
   state: { generation: number; revision: number },

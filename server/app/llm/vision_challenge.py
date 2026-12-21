@@ -134,6 +134,17 @@ def normalize_image_mime_and_base64(
     return _PREVIEW_MIME_ALIASES.get(mime, mime), b64
 
 
+def _flatten_image_to_rgb(image: "Image.Image") -> "Image.Image":
+    if image.mode in {"RGBA", "LA", "La", "RGBa", "PA"} or (image.mode == "P" and "transparency" in image.info):
+        rgba = image.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.getchannel("A"))
+        return bg
+    if image.mode.startswith("I;16"):
+        return image.convert("I").point([min(255, i >> 8) for i in range(65536)], mode="L").convert("RGB")
+    return image.convert("RGB") if image.mode != "RGB" else image
+
+
 def _compact_preview_data_url(raw_bytes: bytes) -> tuple[str, str] | None:
     """Create a compact persistent preview thumbnail for large valid attachments."""
     if not raw_bytes or len(raw_bytes) > _MAX_DECODED_PREVIEW_BYTES:
@@ -146,15 +157,7 @@ def _compact_preview_data_url(raw_bytes: bytes) -> tuple[str, str] | None:
             for max_edge, quality in ((1024, 82), (800, 74), (640, 65)):
                 copy = img.copy()
                 copy.thumbnail((max_edge, max_edge))
-                if copy.mode in {"RGBA", "LA"} or (copy.mode == "P" and "transparency" in copy.info):
-                    rgba = copy.convert("RGBA")
-                    bg = Image.new("RGB", rgba.size, (255, 255, 255))
-                    bg.paste(rgba, mask=rgba.getchannel("A"))
-                    rgb = bg
-                elif copy.mode != "RGB":
-                    rgb = copy.convert("RGB")
-                else:
-                    rgb = copy
+                rgb = _flatten_image_to_rgb(copy)
                 buf = io.BytesIO()
                 rgb.save(buf, format="JPEG", quality=quality, optimize=True)
                 encoded = base64.b64encode(buf.getvalue()).decode("ascii")
@@ -164,7 +167,7 @@ def _compact_preview_data_url(raw_bytes: bytes) -> tuple[str, str] | None:
             buf = io.BytesIO()
             smallest = img.copy()
             smallest.thumbnail((512, 512))
-            smallest.convert("RGB").save(buf, format="JPEG", quality=60, optimize=True)
+            _flatten_image_to_rgb(smallest).save(buf, format="JPEG", quality=60, optimize=True)
             encoded = base64.b64encode(buf.getvalue()).decode("ascii")
             if len(encoded) <= _MAX_RAW_PREVIEW_B64_CHARS:
                 return "image/jpeg", encoded

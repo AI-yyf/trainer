@@ -42,6 +42,23 @@ def joined_reply(before: str, more: str) -> str:
     return f"{before.strip()}\n\n{more.strip()}"
 
 
+_PUNCT_NORMALIZE_MAP = str.maketrans({"…": "...", "\u2013": "-", "\u2014": "-"})
+
+
+def _index_after_normalized_prefix(raw_text: str, normalized_prefix: str) -> int | None:
+    """Return index in ``raw_text`` right after ``normalized_prefix`` matches after punctuation folding."""
+    if not normalized_prefix:
+        return 0
+    buf: list[str] = []
+    target_len = len(normalized_prefix)
+    for idx, ch in enumerate(raw_text):
+        buf.append(ch.translate(_PUNCT_NORMALIZE_MAP))
+        joined = "".join(buf)
+        if len(joined) >= target_len:
+            return idx + 1 if joined == normalized_prefix else None
+    return None
+
+
 def unstreamed_suffix(assistant_text: str, streamed_text: str) -> str:
     """The tail of a finished reply that the provider never sent as a delta.
 
@@ -60,6 +77,12 @@ def unstreamed_suffix(assistant_text: str, streamed_text: str) -> str:
     if stripped_streamed and stripped_final.startswith(stripped_streamed):
         idx = assistant_text.find(stripped_streamed)
         return assistant_text[idx + len(stripped_streamed) :] if idx >= 0 else ""
+    norm_streamed = stripped_streamed.translate(_PUNCT_NORMALIZE_MAP)
+    if norm_streamed:
+        leading_ws = len(assistant_text) - len(assistant_text.lstrip())
+        end_rel = _index_after_normalized_prefix(stripped_final, norm_streamed)
+        if end_rel is not None:
+            return assistant_text[leading_ws + end_rel :]
     return ""
 
 

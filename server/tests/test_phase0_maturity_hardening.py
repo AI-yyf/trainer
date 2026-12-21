@@ -65,7 +65,7 @@ def test_backup_sqlite_database_creates_rolling_backup(tmp_path: Path) -> None:
     assert repo.database_path == db_path
     created = [backup_sqlite_database(db_path, reason="upgrade", keep=2) for _ in range(4)]
     assert all(p is not None for p in created)
-    backups = list((tmp_path / ".sqlite-backups").glob("trainer-upgrade-*.sqlite3"))
+    backups = list((tmp_path / ".sqlite-backups").glob("trainer-upgrade-*.sqlite3.gz"))
     assert len(backups) == 2
 
 

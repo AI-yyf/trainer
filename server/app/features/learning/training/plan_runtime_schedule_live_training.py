@@ -106,24 +106,45 @@ class PlanRuntimeCoordinatorScheduleLiveTraining(PlanRuntimeCoordinatorEnqueueWa
             "good": TrainingRating.GOOD,
             "easy": TrainingRating.EASY,
         }
-        independent_pass = bool(passed and is_independent_mastery_eligible(canonical_assistance))
+        requested_rating = str(rating or "").strip().lower()
+        explicit_again = requested_rating == "again"
+        independent_pass = bool(
+            passed and not explicit_again and is_independent_mastery_eligible(canonical_assistance)
+        )
         derived_rating = fsrs_rating_for_outcome(passed, canonical_assistance)
-        if rating is not None and not independent_pass and passed:
+        if explicit_again or not passed:
+            rating_enum = TrainingRating.AGAIN
+        elif rating is not None and not independent_pass and passed:
             rating_enum = TrainingRating.HARD
         else:
-            rating_enum = rating_map.get(str(rating or "").strip().lower()) or rating_map.get(
+            rating_enum = rating_map.get(requested_rating) or rating_map.get(
                 derived_rating, TrainingRating.GOOD if independent_pass else TrainingRating.AGAIN
             )
+        if replaced_without_snapshot and isinstance(existing_payload, dict):
+            existing_due = existing_payload.get("due")
+            return {
+                "card_id": cleaned_card_id,
+                "rating": rating_enum.name.lower(),
+                "assistance_level": canonical_assistance,
+                "independent_mastery_recorded": independent_pass,
+                "interval_days": existing_payload.get("interval", existing_payload.get("scheduled_days")),
+                "next_due": existing_due if isinstance(existing_due, str) else None,
+                "stability": existing_payload.get("stability"),
+                "reps": existing_payload.get("reps"),
+                "lapses": existing_payload.get("lapses"),
+                "elapsed_days": existing_payload.get("elapsed_days", 0),
+                "difficulty": str(getattr(card, "difficulty", "") or "medium").strip().lower(),
+                "fsrs_difficulty": existing_payload.get("difficulty"),
+                "global_promoted": False,
+                "minted_card": False,
+                "mastery_review_at": None,
+                "mastery_concept": None,
+                "skipped_double_advance": True,
+            }
         result = scheduler.process_review(cleaned_card_id, rating_enum)
         updated_state = scheduler.get_card_state(cleaned_card_id)
         if updated_state is None:
             return None
-        if replaced_without_snapshot and isinstance(existing_payload, dict):
-            try:
-                updated_state.reps = max(1, int(existing_payload.get("reps") or 1))
-                result.reps = updated_state.reps
-            except (TypeError, ValueError):
-                pass
         payload = card_state_to_payload(updated_state)
         if isinstance(pre_review_snapshot, dict):
             payload["pre_review_snapshot"] = pre_review_snapshot

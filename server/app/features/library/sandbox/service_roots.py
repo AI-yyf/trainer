@@ -94,6 +94,19 @@ class SandboxRootsMixin(SandboxServiceState):
         candidate = Path(root_path).expanduser().resolve(strict=False)
         if candidate.exists() and not candidate.is_dir():
             raise ValueError("Sandbox root must be a directory path.")
+        if candidate == candidate.parent:
+            raise ValueError("Sandbox root cannot be the filesystem root.")
+        home_dir = Path.home().expanduser().resolve(strict=False)
+        if self._contains_path(candidate, home_dir):
+            raise ValueError("Sandbox root cannot be the home directory or contain it.")
+        data_root = self.data_root.expanduser().resolve(strict=False)
+        if self._contains_path(candidate, data_root):
+            raise ValueError("Sandbox root cannot be the Trainer data directory or contain it.")
+        if self._contains_path(data_root, candidate) and not (
+            self._contains_path(self.sandboxes_root.expanduser().resolve(strict=False), candidate)
+            or self._contains_path((data_root / "projects").resolve(strict=False), candidate)
+        ):
+            raise ValueError("Sandbox root cannot point into internal Trainer data storage.")
         active_workspace_root = self._resolved_workspace_path(workspace_id)
         if active_workspace_root is None:
             return candidate

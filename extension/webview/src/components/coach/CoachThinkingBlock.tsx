@@ -1,7 +1,9 @@
 import { memo, useEffect, useId, useRef, useState } from "react";
 
 import { formatTrailDuration } from "../../../../../shared/src/fileReference";
+import type { LazyBlobPointer } from "../../../../../shared/src/lazyBlob";
 import { THINKING_BLOCK_COPY } from "../../lib/i18n/segments/coachMessageBubbleCopy";
+import { ensureLazyBlobClientInstalled, fetchLazyBlobContent } from "../../lib/lazyBlobClient";
 import type { ComposerLanguage } from "../../lib/types";
 import {
   areMarkdownPluginsReady,
@@ -21,6 +23,8 @@ export interface CoachThinkingBlockProps {
   startedAt?: number;
   /** Settled or latest reasoning duration in milliseconds. */
   durationMs?: number;
+  /** Optional lazy-loaded full reasoning payload fetched on first expand. */
+  lazyBlob?: LazyBlobPointer;
 }
 
 function formatThinkingElapsed(durationMs: number | undefined): string {
@@ -45,9 +49,14 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
   liveThinking = false,
   startedAt,
   durationMs,
+  lazyBlob,
 }: CoachThinkingBlockProps) {
   const copy = THINKING_BLOCK_COPY[language] ?? THINKING_BLOCK_COPY["en-US"];
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const [resolvedLazyText, setResolvedLazyText] = useState<string | null>(null);
+  const [lazyLoading, setLazyLoading] = useState(false);
+  const [lazyFailed, setLazyFailed] = useState(false);
+  const [lazyRetryTick, setLazyRetryTick] = useState(0);
   const [liveElapsedMs, setLiveElapsedMs] = useState<number>(() =>
     startedAt ? Math.max(0, Date.now() - startedAt) : durationMs ?? 0,
   );
@@ -95,6 +104,38 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
 
   const isOpen = manualOpen !== null ? manualOpen : liveThinking;
 
+  useEffect(() => {
+    setResolvedLazyText(null);
+    setLazyFailed(false);
+    setLazyLoading(false);
+  }, [lazyBlob?.blob_id]);
+
+  useEffect(() => {
+    if (!isOpen || !lazyBlob || resolvedLazyText !== null) {
+      return undefined;
+    }
+    let cancelled = false;
+    ensureLazyBlobClientInstalled();
+    setLazyLoading(true);
+    setLazyFailed(false);
+    void fetchLazyBlobContent(lazyBlob.blob_id)
+      .then((content) => {
+        if (!cancelled) {
+          setResolvedLazyText(content);
+          setLazyLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLazyFailed(true);
+          setLazyLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, lazyBlob, resolvedLazyText, lazyRetryTick]);
+
   // Gently follow live reasoning inside the scrollable peek viewport unless
   // the learner manually scrolled upward to read earlier reasoning lines.
   useEffect(() => {
@@ -111,7 +152,7 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
     return () => window.cancelAnimationFrame(raf);
   }, [text, liveThinking, isOpen]);
 
-  const trimmed = text.trim();
+  const trimmed = (resolvedLazyText ?? text).trim();
   const wantsRichThinking = isOpen && Boolean(trimmed) && THINKING_RICH_MARKUP_RE.test(trimmed);
 
   useEffect(() => {
@@ -214,6 +255,21 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
             ) : (
               <div className="coach-thinking-block__content">{trimmed}</div>
             )}
+            {lazyBlob && lazyLoading ? (
+              <p className="coach-thinking-block__meta" role="status">{copy.loadingDetails}</p>
+            ) : null}
+            {lazyBlob && lazyFailed ? (
+              <p className="coach-thinking-block__meta" role="alert">
+                {copy.loadDetailsFailed}{" "}
+                <button
+                  type="button"
+                  className="coach-thinking-block__retry"
+                  onClick={() => setLazyRetryTick((n) => n + 1)}
+                >
+                  {copy.retryLoadDetails}
+                </button>
+              </p>
+            ) : null}
           </div>
         </div>
       </div>

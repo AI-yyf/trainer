@@ -210,6 +210,28 @@ async def stream_tool_batch(
             elapsed_ms = max(0, int((time.perf_counter() - batch_started_at) * 1000))
             for idx_pos, call_item in enumerate(tool_calls):
                 if idx_pos in yielded_positions:
+                    prior = ordered_results[idx_pos]
+                    if prior is not None:
+                        p_id, p_name, p_args, p_llm, p_ui, p_dur = prior
+                        step.tool_results.append({"id": p_id, "name": p_name, "arguments": p_args, "result": p_ui, "duration_ms": p_dur})
+                        history.append(_tool_message(p_id, p_name, p_llm))
+                    continue
+                task_item = tasks[idx_pos]
+                if task_item.done() and not task_item.cancelled() and task_item.exception() is None:
+                    tid, tname, targs, tres, dur = task_item.result()[1:]
+                    t_llm, t_ui = split_tool_result_channels(tname, tres)
+                    if not isinstance(exc, GeneratorExit):
+                        yield {
+                            "type": "tool_result",
+                            "id": tid,
+                            "name": tname,
+                            "ok": bool(t_ui.get("ok")) if isinstance(t_ui, dict) else True,
+                            "result": t_ui,
+                            "step": step.index,
+                            "duration_ms": dur,
+                        }
+                    step.tool_results.append({"id": tid, "name": tname, "arguments": targs, "result": t_ui, "duration_ms": dur})
+                    history.append(_tool_message(tid, tname, t_llm))
                     continue
                 a_name = str(call_item.get("name") or "")
                 a_id = str(call_item.get("id") or a_name)

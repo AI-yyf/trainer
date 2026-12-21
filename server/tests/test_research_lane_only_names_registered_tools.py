@@ -120,8 +120,8 @@ def test_synthesis_transition_keeps_only_registered_names(allowed: list[str] | N
 
     _transition_formal_research_to_synthesis(ctx)
 
-    assert ctx.extra["allowed_tool_names"] == ["save_formal_plan"]
-    assert ctx.extra["denied_tool_names"] == ["project_read", "web_fetch", "library_read"]
+    assert ctx.extra["allowed_tool_names"] == ["save_formal_plan", "library_read"]
+    assert ctx.extra["denied_tool_names"] == ["project_read", "web_fetch"]
     assert set(ctx.extra["allowed_tool_names"]) <= _REGISTERED
     assert set(ctx.extra["denied_tool_names"]) <= _REGISTERED
 
@@ -136,7 +136,7 @@ async def test_formal_search_lane_narrows_to_web_fetch(
 
     search = await registry.invoke(ctx, "web_fetch", dict(_SEARCH_ARGS))
     assert search["ok"] is True, search
-    assert ctx.extra["allowed_tool_names"] == ["web_fetch"]
+    assert ctx.extra["allowed_tool_names"] == ["web_fetch", "library_read"]
     assert "web_fetch" in _exposed_names(registry, ctx)
 
 
@@ -151,7 +151,7 @@ async def test_formal_search_lane_never_locks_the_turn_to_an_unregistered_name(
     assert search["ok"] is True, search
     # Under the old lane this turn kept only the unregistered name, so the
     # registry gate refused web_fetch and the turn had no callable tool left.
-    assert ctx.extra["allowed_tool_names"] == ["web_fetch"]
+    assert ctx.extra["allowed_tool_names"] == ["web_fetch", "library_read"]
     assert "web_fetch" in _exposed_names(registry, ctx)
 
 

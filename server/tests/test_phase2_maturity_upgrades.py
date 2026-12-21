@@ -43,7 +43,7 @@ def test_sqlite_user_version_foreign_keys_shared_pool_and_nested_immediate(tmp_p
 
     repo = TrainerRepository(db_path)
     try:
-        backups = list((tmp_path / ".sqlite-backups").glob("trainer-schema-migration-*.sqlite3"))
+        backups = list((tmp_path / ".sqlite-backups").glob("trainer-schema-migration-*.sqlite3.gz"))
         assert backups, "Expected rolling SQLite backup before migrating v0 database"
 
         with repo.connect() as conn:

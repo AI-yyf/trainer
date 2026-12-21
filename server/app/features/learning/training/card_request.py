@@ -84,19 +84,29 @@ def message_requests_explicit_training_card(message: str | None) -> bool:
         "\u6765\u4e00\u5f20",
         "\u5b89\u6392",
         "\u51fa\u4e00\u5f20",
+        "\u505a\u5f20",
+        "\u52a0\u5230",
+        "\u7559\u7740\u4ee5\u540e\u590d\u4e60",
+        "add this to",
+        "make a",
+        "create a quick",
     )
     direct_training_card_nouns = (
         "\u8bad\u7ec3\u5361",
         "\u7ec3\u4e60\u5361",
         "\u8bad\u7ec3\u9898",
         "\u8bad\u7ec3\u4efb\u52a1",
+        "\u590d\u4e60\u961f\u5217",
     )
     flash_card_nouns = (
         "flash card",
         "flashcard",
+        "quiz card",
+        "card for",
         "\u95ea\u5361",
         "\u95ea\u8bb0\u5361",
         "\u590d\u4e60\u5361",
+        "\u5361\u590d\u4e60",
     )
     card_nouns = (
         *flash_card_nouns,
@@ -155,7 +165,8 @@ def message_requests_rubric_review(message: str | None) -> bool:
 
     english_rubric_patterns = (
         r"\brubric\s+(?:review|check|grade|evaluation)\b",
-        r"\b(?:review|check|grade|evaluate)\s+(?:it|this|the submission|my submission)?\s*(?:against|with|by|using)\s+(?:the\s+)?rubric\b",
+        r"\b(?:review|check|grade|evaluate|score)\s+(?:it|this|the submission|my submission|my answer|my writing|my draft)?\s*(?:against|with|by|using)\s+(?:the\s+)?(?:rubric|criteria|grading criteria|scoring guide)\b",
+        r"\b(?:grade|score)\s+my\s+(?:answer|submission|draft|writing)\b",
         r"\b(?:run|do|perform)\s+(?:the\s+)?rubric\b",
     )
     chinese_rubric_phrases = (
@@ -169,6 +180,11 @@ def message_requests_rubric_review(message: str | None) -> bool:
         "\u5bf9\u7167\u8bc4\u5206\u6807\u51c6",
         "\u5bf9\u7167\u91cf\u89c4",
         "\u951a\u70b9\u8bc4\u5ba1",
+        "\u6309\u8981\u6c42\u6253\u4e2a\u5206",
+        "\u5e2e\u6211\u6279\u6539",
+        "\u6309\u6807\u51c6\u8bc4\u4f30",
+        "\u7b26\u4e0d\u7b26\u5408\u8bc4\u5206\u6807\u51c6",
+        "\u7ed9\u6211\u8bc4\u5206",
     )
     japanese_rubric_phrases = (
         "\u30eb\u30d6\u30ea\u30c3\u30af\u8a55\u4fa1",

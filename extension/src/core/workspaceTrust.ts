@@ -106,6 +106,8 @@ export class WorkspaceTrustGuard {
   private readonly relatedFilesCache = new Map<string, string[]>();
   private readonly relatedFilesByPath = new Map<string, string[]>();
   private readonly inflightRelatedLookups = new Set<string>();
+  private readonly relatedFilesEpoch = new Map<string, number>();
+  private relatedFilesSeq = 0;
 
   setPreferredWorkspaceProject(projectPathOrUri: string | undefined): void {
     const cleaned = projectPathOrUri?.trim() || undefined;
@@ -195,10 +197,8 @@ export class WorkspaceTrustGuard {
       this.lastActiveEditor = undefined;
     }
     if (fsPath) {
-      this.relatedFilesByPath.delete(fsPath);
-      for (const key of this.relatedFilesCache.keys()) {
-        if (key.startsWith(`${fsPath}\0`)) this.relatedFilesCache.delete(key);
-      }
+      this.relatedFilesEpoch.delete(fsPath); this.relatedFilesByPath.delete(fsPath);
+      for (const key of this.relatedFilesCache.keys()) { if (key.startsWith(`${fsPath}\0`)) this.relatedFilesCache.delete(key); }
     }
   }
 
@@ -381,50 +381,46 @@ export class WorkspaceTrustGuard {
     }
     const specifiers = extractRelativeImportSpecifiers(content, document.languageId);
     if (specifiers.length === 0) {
-      this.relatedFilesByPath.delete(fsPath);
-      return [];
+      this.relatedFilesEpoch.delete(fsPath); this.relatedFilesByPath.delete(fsPath); return [];
     }
     const cacheKey = `${fsPath}\0${document.languageId}\0${specifiers.join('\0')}`;
     const cached = this.relatedFilesCache.get(cacheKey);
     if (cached !== undefined) {
-      return cached;
+      this.relatedFilesCache.delete(cacheKey); this.relatedFilesCache.set(cacheKey, cached);
+      this.relatedFilesByPath.delete(fsPath); this.relatedFilesByPath.set(fsPath, cached); return cached;
     }
     if (!this.inflightRelatedLookups.has(cacheKey)) {
-      this.inflightRelatedLookups.add(cacheKey);
-      void this.refreshRelatedFilesAsync(fsPath, cacheKey, path.dirname(fsPath), document.languageId, specifiers);
+      const epoch = ++this.relatedFilesSeq; this.relatedFilesEpoch.set(fsPath, epoch); this.inflightRelatedLookups.add(cacheKey);
+      void this.refreshRelatedFilesAsync(fsPath, cacheKey, epoch, path.dirname(fsPath), document.languageId, specifiers);
     }
     return this.relatedFilesByPath.get(fsPath) ?? [];
   }
 
   private async refreshRelatedFilesAsync(
-    fsPath: string,
-    cacheKey: string,
-    baseDir: string,
-    languageId: string,
-    specifiers: string[],
+    fsPath: string, cacheKey: string, epoch: number, baseDir: string, languageId: string, specifiers: string[],
   ): Promise<void> {
     try {
       const matches = new Set<string>();
       for (const specifier of specifiers) {
-        if (matches.size >= 4) break;
+        if (matches.size >= 4 || this.relatedFilesEpoch.get(fsPath) !== epoch) break;
         const resolved = await resolveRelativeImportPathAsync(baseDir, languageId, specifier);
         if (resolved && resolved !== fsPath) matches.add(resolved);
       }
+      if (this.relatedFilesEpoch.get(fsPath) !== epoch) return;
       const result = Array.from(matches).slice(0, 4);
-      if (this.relatedFilesCache.size >= 32) {
+      this.relatedFilesCache.delete(cacheKey);
+      while (this.relatedFilesCache.size >= 32) {
         const oldest = this.relatedFilesCache.keys().next().value;
-        if (oldest !== undefined) this.relatedFilesCache.delete(oldest);
+        if (oldest !== undefined) this.relatedFilesCache.delete(oldest); else break;
       }
       this.relatedFilesCache.set(cacheKey, result);
-      if (this.relatedFilesByPath.size >= 64 && !this.relatedFilesByPath.has(fsPath)) {
+      this.relatedFilesByPath.delete(fsPath);
+      while (this.relatedFilesByPath.size >= 64) {
         const oldestPath = this.relatedFilesByPath.keys().next().value;
-        if (oldestPath !== undefined) this.relatedFilesByPath.delete(oldestPath);
+        if (oldestPath !== undefined) this.relatedFilesByPath.delete(oldestPath); else break;
       }
       this.relatedFilesByPath.set(fsPath, result);
-    } catch {
-      // Best-effort background enrichment; never block or throw on the extension host main thread.
-    } finally {
-      this.inflightRelatedLookups.delete(cacheKey);
-    }
+    } catch { /* Best-effort background enrichment; never block or throw on the extension host main thread. */ }
+    finally { this.inflightRelatedLookups.delete(cacheKey); }
   }
 }

@@ -582,7 +582,6 @@ export const trainerSkillCatalog: TrainerSkillCatalogItem[] = [
     id: "close-reading-selection",
     trigger: "$精读",
     section: "Coach",
-    when: (context) => context.subjectFamily !== "code",
     title: {
       "zh-CN": "精读文本",
       "en-US": "Close reading",
@@ -620,7 +619,6 @@ export const trainerSkillCatalog: TrainerSkillCatalogItem[] = [
     id: "imitation-writing",
     trigger: "$仿写",
     section: "Coach",
-    when: (context) => context.subjectFamily !== "code",
     title: {
       "zh-CN": "仿写练习",
       "en-US": "Imitation writing",
@@ -658,7 +656,6 @@ export const trainerSkillCatalog: TrainerSkillCatalogItem[] = [
     id: "annotate-selection",
     trigger: "$批注",
     section: "Coach",
-    when: (context) => context.subjectFamily !== "code",
     title: {
       "zh-CN": "批注",
       "en-US": "Annotate",
@@ -696,7 +693,6 @@ export const trainerSkillCatalog: TrainerSkillCatalogItem[] = [
     id: "literary-theory-concept",
     trigger: "$文论概念",
     section: "Coach",
-    when: (context) => context.subjectFamily !== "code",
     title: {
       "zh-CN": "文论概念",
       "en-US": "Literary theory concept",

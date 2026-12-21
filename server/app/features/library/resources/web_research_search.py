@@ -41,7 +41,7 @@ class WebSearchSearchMixin(WebSearchClientState):
             try:
                 results = self._apply_site_constraint(searcher(cleaned, limit=limit), cleaned)
                 if results:
-                    return results
+                    return self._rerank_for_query_script(results, cleaned)
             except ControlledFetchError as exc:
                 failures.append(exc)
             except Exception as exc:
@@ -119,10 +119,39 @@ class WebSearchSearchMixin(WebSearchClientState):
         bing_query = re.sub(r"\bsite:([^\s]+)", r"\1", query, flags=re.IGNORECASE)
         if self._site_constraint_domains(query):
             bing_query = f"{bing_query} official documentation"
-        html = self._fetch_text(
-            f"https://www.bing.com/search?q={urllib.parse.quote_plus(bing_query)}"
-        )
+        bing_url = f"https://www.bing.com/search?q={urllib.parse.quote_plus(bing_query)}"
+        if any("\u4e00" <= ch <= "\u9fff" for ch in bing_query):
+            bing_url += "&setlang=zh-hans&mkt=zh-CN"
+        html = self._fetch_text(bing_url)
         return self._parse_bing_results(html, limit)
+
+    @staticmethod
+    def _rerank_for_query_script(results: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
+        """Keep CJK-relevant results above pure-English acronym collisions for Chinese queries."""
+        if not any("\u4e00" <= ch <= "\u9fff" for ch in query):
+            return results
+        cjk_runs = re.findall(r"[\u4e00-\u9fff]{2,}", query)
+        cjk_grams = {
+            run[i : i + 2]
+            for run in cjk_runs
+            for i in range(max(1, len(run) - 1))
+        }
+
+        def _score(item: dict[str, Any]) -> tuple[int, int]:
+            hay = f"{item.get('title') or ''} {item.get('snippet') or ''}"
+            has_cjk_hit = 1 if any("\u4e00" <= ch <= "\u9fff" for ch in hay) else 0
+            gram_hits = sum(1 for g in cjk_grams if g in hay)
+            return (has_cjk_hit, gram_hits)
+
+        ranked = sorted(
+            enumerate(results),
+            key=lambda pair: (*_score(pair[1]), -pair[0]),
+            reverse=True,
+        )
+        return [
+            {**item, "rank": idx + 1}
+            for idx, (_, item) in enumerate(ranked)
+        ]
 
     def _search_wikipedia(self, query: str, limit: int) -> list[dict[str, Any]]:
         cleaned = " ".join(query.split()).strip()

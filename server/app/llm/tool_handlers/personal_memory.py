@@ -394,7 +394,7 @@ def _normalize_learner_text(value: str) -> str:
 def _verified_learner_quote(context: ToolContext, raw_quote: str) -> str:
     """Return the quote only when it is the learner's own words from this turn."""
     quote = _normalize_learner_text(raw_quote)
-    if len(quote) < _MIN_LEARNER_QUOTE_CHARS:
+    if sum(2 if "\u3400" <= ch <= "\u9fff" else 1 for ch in quote) < _MIN_LEARNER_QUOTE_CHARS:
         return ""
     extra = context.extra if isinstance(context.extra, dict) else {}
     message = _normalize_learner_text(str(extra.get("learner_message") or ""))

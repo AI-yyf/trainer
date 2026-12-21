@@ -1052,8 +1052,9 @@
 }
 
 .resources-knowledge__trash > summary:focus-visible {
-  outline: none;
-  box-shadow: none;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: 4px;
 }
 
 .resources-knowledge__trash > summary > span {
@@ -1199,15 +1200,11 @@
   box-shadow: inset 1px 0 0 color-mix(in srgb, var(--fg-0) 10%, transparent);
 }
 
-.resource-library-row.is-actionable:hover,
-.resource-library-row.is-actionable:focus-visible,
-.resource-library-row:focus-within,
-.resource-library-row:hover {
+.resource-library-row.is-actionable:hover, .resource-library-row.is-actionable:focus-visible, .resource-library-row:focus-within, .resource-library-row:hover {
   background: color-mix(in srgb, var(--bg-1) 70%, var(--bg-0));
   border-color: color-mix(in srgb, var(--line) 46%, transparent);
-  outline: none;
-  box-shadow: none;
 }
+.resource-library-row.is-actionable:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
 .resource-library-row__copy {
   min-width: 0;

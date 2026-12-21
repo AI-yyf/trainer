@@ -131,6 +131,8 @@ def _prefer_same_topic_practice_candidate(
     top_card = top_entry["card"]
     if top_card.card_type != "flash":
         return None
+    if top_card.created_from in {"review_due", "dependency_mastery"}:
+        return None
     for entry in eligible:
         candidate = entry["card"]
         if candidate.card_type != "practice":
@@ -149,7 +151,11 @@ def _recency_sort_value(card: TrainingCardCandidateSnapshot) -> float:
         if not cleaned:
             continue
         try:
-            return datetime.fromisoformat(cleaned.replace("Z", "+00:00")).timestamp()
+            parsed = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                from datetime import timezone
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.timestamp()
         except ValueError:
             continue
     return 0.0
@@ -247,7 +253,11 @@ def _infer_blockers(
 
     # Flash cards require expected_answer (standard_answer) and hint_ladder
     if card.card_type == "flash":
-        if not _has_content(card.expected_answer):
+        has_structured_key = bool(
+            (card.options and (card.correct_option_index is not None or card.correct_option_indices or card.correct_sort_order))
+            or card.fill_blank_answers
+        )
+        if not _has_content(card.expected_answer) and not has_structured_key:
             reasons.append(_localized_text(
                 "flash reference answer is missing",
                 "闪卡缺少参考答案",

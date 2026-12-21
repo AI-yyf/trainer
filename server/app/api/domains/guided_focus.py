@@ -188,7 +188,6 @@ def guided_lane_visible_marker_map() -> dict[str, tuple[str, ...]]:
             "credential",
             "credential mode",
             "credential move",
-            "host",
             "host label",
             "workspace label",
             "远程工作区",
@@ -219,7 +218,6 @@ def guided_lane_visible_marker_map() -> dict[str, tuple[str, ...]]:
         "function_guidance": (
             "function contract",
             "call site",
-            "hover",
             "signature help",
             "go to definition",
             "查看定义",
@@ -1128,8 +1126,6 @@ def guided_lane_visible_reply_is_generic(value: object) -> bool:
     if not cleaned:
         return True
     lowered = re.sub(r"\s+", " ", cleaned).casefold()
-    if len(cleaned) <= 10:
-        return True
     generic_replies = {
         "ok",
         "okay",
@@ -1177,7 +1173,11 @@ def guided_lane_visible_reply_has_foreign_markers(
         if lane == normalized_scenario:
             continue
         for marker in markers:
-            if marker.casefold() in lowered:
+            candidate = marker.casefold()
+            if candidate.isascii():
+                if re.search(rf"(?<![a-z0-9_]){re.escape(candidate)}(?![a-z0-9_])", lowered):
+                    return True
+            elif candidate in lowered:
                 return True
     return False
 

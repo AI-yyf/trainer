@@ -29,7 +29,6 @@ from ..learner_code_guard import (
 from ..library_practice import (
     build_library_practice,
     library_practice_requested,
-    remove_model_practice,
 )
 from ..prompts import build_coaching_messages as _real_build_coaching_messages
 from ..provider_protocols import normalize_provider_response
@@ -205,6 +204,9 @@ def postprocess_coaching_reply(
             note=learner_code_note(chinese=_prefers_chinese(response_language)),
         ).strip()
     if not reply:
+        if coach_context is not None and service.peek_last_reply_failure() is None and library_practice_requested(message, coach_context):
+            if practice := build_library_practice(coach_context, response_language):
+                return practice
         return service._fallback_empty_reply(
             profile=profile,
             message=message,
@@ -249,6 +251,9 @@ def finalize_coaching_reply(
                 error=ValueError(detail),
             )
             return service.provider_failure_reply("malformed_response", detail, response_language)
+        if coach_context is not None and library_practice_requested(message, coach_context):
+            if practice := build_library_practice(coach_context, response_language):
+                return practice
         return service._fallback_empty_reply(
             profile=profile,
             message=message,
@@ -267,11 +272,6 @@ def finalize_coaching_reply(
         coach_context=coach_context,
         grounded_completion=grounded_completion,
     )
-    if coach_context is not None and library_practice_requested(message, coach_context):
-        practice = build_library_practice(coach_context, response_language)
-        if practice and service.peek_last_reply_failure() is None:
-            analysis = remove_model_practice(reply)
-            return "\n\n".join(part for part in (analysis, practice) if part)
     return reply
 
 

@@ -50,7 +50,6 @@ import {
   type WorkbenchCtxAfterE3
 } from "./App";
 import {
-  RESOURCE_COMPOSER_MAX_IDS,
   joinInlineMeta,
   pickFirstText,
   pickLanguageAlignedTrainingList,
@@ -386,8 +385,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     const scope = composerResourceScopeFor(view);
     const implicit = view === "resources" ? selectedResourceContextIds : [];
     return [...new Set([...(layout.composerResourceRefs?.[scope] ?? []), ...implicit])]
-      .filter((id) => data.resources.some((resource) => resource.id === id))
-      .slice(0, RESOURCE_COMPOSER_MAX_IDS);
+      .filter((id) => data.resources.some((resource) => resource.id === id));
   };
   const activeComposerResourceIds = composerResourceIdsFor(activeView);
   const handleComposerMentionSelect = (item: ComposerMentionItem) => {
@@ -554,7 +552,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     trainingState?.dueReviews?.length ? trainingState.dueReviews : data.memory.dueReviews;
   const trainingReviewItems = useMemo<TrainingReviewItem[]>(
     () =>
-      authoritativeDueReviews.slice(0, 4).map((item, index) => ({
+      authoritativeDueReviews.map((item, index) => ({
         id: `training-review-${index}-${item.concept}`,
         title: reviewConceptLabel(item.concept) ?? t.reviewQueue,
         concept: item.concept,
@@ -1032,10 +1030,9 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
   const trainingComposerReflectMode = trainingComposerPhase === "reflect";
   const trainingComposerReturnMode = trainingComposerPhase === "return";
   const inlinePracticeAwaitingComposerSubmission =
-    activeView === "coach" &&
-    hasTrainingCard &&
-    !inlinePracticeCollapsed &&
-    (trainingComposerUsesAnswerMode || trainingComposerReflectMode);
+    activeView === "coach" && hasTrainingCard && !inlinePracticeCollapsed &&
+    (trainingComposerUsesAnswerMode || trainingComposerManualPracticeMode || trainingComposerReflectMode ||
+      (trainingCardType === "flash" && effectiveSelectedTrainingCardStatus === "needs_primer" && normalizedTrainingFlashChoices.length === 0));
   useEffect(() => {
     const pending = pendingTrainingHandoffSubmissionRef.current;
     if (!pending || pending.cardId !== trainingState?.selectedCardId) {

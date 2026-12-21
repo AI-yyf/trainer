@@ -480,12 +480,11 @@ export async function getCurrentFilePayload(
     payload?.contextDetail ??
     (workingSetMode === 'focused' ? 'focused' : workingSetMode === 'broad' ? 'full' : 'balanced');
   const primaryExcerpt = buildPrimaryExcerpt(editor.document, selection, contextDetail);
-  const diagnostics = !selectionOnly && includeDiagnostics
-    ? vscode.languages.getDiagnostics(editor.document.uri).map(
-        (item) =>
-          `[${diagnosticSeverityLabel(item.severity)}] line ${item.range.start.line + 1}: ${item.message}`,
-      )
+  const rawDiags = !selectionOnly && includeDiagnostics
+    ? [...vscode.languages.getDiagnostics(editor.document.uri)].sort((a, b) => a.severity - b.severity)
     : undefined;
+  const diagnostics = rawDiags?.map((item) => `[${diagnosticSeverityLabel(item.severity)}] line ${item.range.start.line + 1}: ${item.message}`);
+  if (rawDiags && rawDiags.length > 20 && diagnostics) diagnostics.splice(19, diagnostics.length - 19, `[info] ... ${rawDiags.length - 19} more diagnostics omitted`);
   const [relatedFiles, languageContext] = await Promise.all([
     !selectionOnly && includeRelatedFiles
       ? resolveRelatedFiles(context, editor.document, contextDetail, workingSetMode)
@@ -613,17 +612,13 @@ function extractImportReferences(
   };
 
   if (languageId === 'python') {
-    for (const match of content.matchAll(/^\s*from\s+([.\w]+)\s+import\s+/gm)) {
-      push(match[1], 'relative import');
-    }
+    for (const match of content.matchAll(/^\s*from\s+([.\w]+)\s+import\s+/gm)) push(match[1], 'relative import');
+    for (const match of content.matchAll(/^\s*import\s+([\w.]+)/gm)) results.push({ specifier: match[1], reason: 'import' });
     return results;
   }
-
-  for (const match of content.matchAll(/from\s+["']([^"']+)["']/g)) {
-    push(match[1], 'import');
-  }
-  for (const match of content.matchAll(/import\s*\(\s*["']([^"']+)["']\s*\)/g)) {
-    push(match[1], 'dynamic import');
+  for (const match of content.matchAll(/from\s+["']([^"']+)["']|require\s*\(\s*["']([^"']+)["']\s*\)|import\s*\(\s*["']([^"']+)["']\s*\)|^\s*#include\s+"([^"]+)"|^\s*mod\s+(\w+)\s*;/gm)) {
+    const spec = match[1] || match[2] || match[3] || match[4] || (match[5] ? `./${match[5]}.rs` : '');
+    if (spec && (spec.startsWith('.') || Boolean(match[4]))) results.push({ specifier: spec, reason: 'import' });
   }
   return results;
 }
@@ -740,7 +735,6 @@ export function usesSessionMessageRoute(
 ): boolean {
   return (
     (!payload?.intent || payload.intent === 'coach') &&
-    payload?.resourceComposerIntent?.mode !== 'analyze' &&
     (!payload?.activeView || payload.activeView === 'coach')
   );
 }

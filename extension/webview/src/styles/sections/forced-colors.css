@@ -28,19 +28,14 @@
 
 @media (forced-colors: active) {
   /* 1. Focus rings drawn as a shadow, a tint or a border. */
-  .coach-conversation-view .message-bubble__icon-action:focus-visible,
-  .coach-conversation-view .message-bubble__more-item:focus-visible,
   .composer-history-search input:focus-visible,
-  .composer-mode-menu__option:focus-visible,
   .composer-context-chip:focus-visible,
   .composer-presencebar__provider:focus-visible,
   .composer-provider-list__item:focus-visible,
   .composer-thinking__mode:focus-visible,
   .resources-knowledge__icon-button:focus-visible,
-  .resources-knowledge__trash > summary:focus-visible,
   .resources-knowledge__sandbox > summary:focus-visible,
-  .resources-search input:focus-visible,
-  .resource-library-row.is-actionable:focus-visible {
+  .resources-search input:focus-visible {
     outline: 2px solid CanvasText;
     outline-offset: 1px;
   }

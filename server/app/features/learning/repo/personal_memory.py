@@ -45,6 +45,10 @@ PERSONAL_MEMORY_SCHEMA: tuple[str, ...] = (
     ON personal_memory_items(owner_id, scope, status);
     """,
     """
+    CREATE INDEX IF NOT EXISTS idx_personal_memory_scope
+    ON personal_memory_items(scope);
+    """,
+    """
     CREATE VIRTUAL TABLE IF NOT EXISTS personal_memory_fts
     USING fts5(
         memory_id UNINDEXED,

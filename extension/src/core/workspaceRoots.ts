@@ -55,14 +55,17 @@ function isPathWithin(candidate: string, root: string): boolean {
   if (looksLikeWindowsAbsolutePath(candidate) || looksLikeWindowsAbsolutePath(root)) {
     const candidateLower = path.win32.normalize(candidate).toLowerCase();
     const rootLower = path.win32.normalize(root).toLowerCase();
-    return candidateLower === rootLower || candidateLower.startsWith(`${rootLower}\\`);
+    const prefix = rootLower.endsWith('\\') ? rootLower : `${rootLower}\\`;
+    return candidateLower === rootLower || candidateLower.startsWith(prefix);
   }
   if (process.platform === 'win32') {
     const candidateLower = candidate.toLowerCase();
     const rootLower = root.toLowerCase();
-    return candidateLower === rootLower || candidateLower.startsWith(`${rootLower}${path.sep}`);
+    const prefix = rootLower.endsWith(path.sep) ? rootLower : `${rootLower}${path.sep}`;
+    return candidateLower === rootLower || candidateLower.startsWith(prefix);
   }
-  return candidate === root || candidate.startsWith(`${root}${path.sep}`);
+  const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+  return candidate === root || candidate.startsWith(prefix);
 }
 
 export function resolveWorkspaceFolderPathForFile(filePath: string | undefined): string | undefined {

@@ -637,17 +637,12 @@ def test_the_personal_service_is_installed_with_fetching_on() -> None:
     """
     module = _installer_module()
     runtime = Path("/tmp/trainer-browser-runtime")
-
-    job = module.personal_launch_agent_job(runtime)
-
-    assert job == {
-        "Label": "local.trainer.browser",
-        "ProgramArguments": [str(runtime / "trainer-sidecar"), "--standalone", "--port", "34880"],
-        "EnvironmentVariables": {"TRAINER_ENABLE_NETWORK_FETCH": "1"},
-        "RunAtLoad": True,
-        "KeepAlive": True,
-        "ThrottleInterval": 10,
-        "Umask": 0o077,
+    logs = runtime.parent / "logs"
+    assert module.personal_launch_agent_job(runtime) == {
+        "Label": "local.trainer.browser", "ProgramArguments": [str(runtime / "trainer-sidecar"), "--standalone", "--port", "34880"],
+        "EnvironmentVariables": {"TRAINER_ENABLE_NETWORK_FETCH": "1"}, "RunAtLoad": True, "KeepAlive": True,
+        "StandardOutPath": str(logs / "sidecar.out.log"), "StandardErrorPath": str(logs / "sidecar.err.log"),
+        "ThrottleInterval": 10, "Umask": 0o077,
     }
 
 
@@ -818,14 +813,12 @@ def _previous_job_whose_arguments_are_not_a_list(tmp_path: Path) -> bytes:
 def _expected_job(home: Path) -> dict[str, object]:
     """The job this build installs, written out rather than produced by the code under test."""
     runtime = home / ".trainer" / "browser" / "runtime"
+    logs = runtime.parent / "logs"
     return {
-        "Label": "local.trainer.browser",
-        "ProgramArguments": [str(runtime / "trainer-sidecar"), "--standalone", "--port", "34880"],
-        "EnvironmentVariables": {"TRAINER_ENABLE_NETWORK_FETCH": "1"},
-        "RunAtLoad": True,
-        "KeepAlive": True,
-        "ThrottleInterval": 10,
-        "Umask": 0o077,
+        "Label": "local.trainer.browser", "ProgramArguments": [str(runtime / "trainer-sidecar"), "--standalone", "--port", "34880"],
+        "EnvironmentVariables": {"TRAINER_ENABLE_NETWORK_FETCH": "1"}, "RunAtLoad": True, "KeepAlive": True,
+        "StandardOutPath": str(logs / "sidecar.out.log"), "StandardErrorPath": str(logs / "sidecar.err.log"),
+        "ThrottleInterval": 10, "Umask": 0o077,
     }
 
 

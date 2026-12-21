@@ -277,13 +277,12 @@ class LearningOutcomesCoordinatorOutcomeRecord(LearningOutcomesCoordinatorPracti
         bind_evidence_to_current_plan: bool,
         assistance_level: str,
     ) -> None:
-        normalized_checks = state.normalized_checks
         normalized_missing = state.normalized_missing
         normalized_outcome = state.normalized_outcome
         repetition = state.repetition
         structured = state.structured
         is_failure = normalized_outcome in self._memory._transfer._GLOBAL_FAILURE_OUTCOMES or bool(
-            normalized_missing or normalized_checks
+            normalized_missing
         )
         repeated_failure = is_failure and repetition >= 2
         recent_outcomes = sorted(

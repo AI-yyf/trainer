@@ -96,6 +96,23 @@ export async function dispatchSidebarMessage(
       return;
     }
 
+    if (message.type === 'session/fetchBlob') {
+      const { INTERNAL_FETCH_SESSION_BLOB_COMMAND } = await import('../commands/session/sessionBlobCommand');
+      const res = await host.commandRegistry.execute(INTERNAL_FETCH_SESSION_BLOB_COMMAND, message.payload);
+      const data = res.data as { content?: string } | undefined;
+      await host.postMessage({
+        type: 'session/blob',
+        payload: {
+          requestId: message.payload.requestId,
+          blobId: message.payload.blobId,
+          ok: res.ok && typeof data?.content === 'string',
+          ...(typeof data?.content === 'string' ? { content: data.content } : {}),
+          ...(!res.ok ? { error: res.message ?? 'Failed to load blob.' } : {}),
+        },
+      });
+      return;
+    }
+
     if (message.type === 'request/bootstrap') {
       host.outputChannel.appendLine('[webview] lifecycle request/bootstrap');
       await host.refreshHostAndSync('request/bootstrap', { forceFull: true });

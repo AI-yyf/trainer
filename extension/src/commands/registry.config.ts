@@ -76,6 +76,7 @@ import {
   libraryFoldersDeleteCommand,
 } from './libraryFolderCommands';
 import { projectStructureCommand } from './projectStructureCommands';
+import { fetchSessionBlobCommand, INTERNAL_FETCH_SESSION_BLOB_COMMAND } from './session/sessionBlobCommand';
 import {
   createGlobalPlanCommand,
   generatePlanCommand,
@@ -521,12 +522,9 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
     },
     {
       commandId: COMMAND_IDS.deleteSession,
-      register: (ctx, payload) =>
-        deleteSessionCommand(ctx, payload as Parameters<typeof deleteSessionCommand>[1]),
+      register: (ctx, payload) => deleteSessionCommand(ctx, payload as Parameters<typeof deleteSessionCommand>[1]),
     },
-    {
-      commandId: COMMAND_IDS.exportChat,
-      register: (ctx, payload) => exportChatCommand(ctx, payload),
-    },
+    { commandId: COMMAND_IDS.exportChat, register: (ctx, payload) => exportChatCommand(ctx, payload) },
+    { commandId: INTERNAL_FETCH_SESSION_BLOB_COMMAND, register: (ctx, payload) => fetchSessionBlobCommand(ctx, payload) },
   ];
 }

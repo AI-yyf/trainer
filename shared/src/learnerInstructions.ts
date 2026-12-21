@@ -34,7 +34,7 @@ export function learnerActionText(message: string): string {
 }
 
 const NON_LEARNING_PLAN_CLAUSE =
-  /(?:测试|迁移|发布|部署|上线|回滚|重构|执行|应急|项目|排期|开发|营销|商业|运营|扩容|升级|灾备)计划|\b(?:test|testing|migration|release|deployment|rollout|rollback|execution|refactoring|project|sprint|business|marketing|incident|recovery|capacity|upgrade)\s+plan\b/iu;
+  /(?:测试|迁移|发布|部署|上线|回滚|重构|执行|应急|项目|排期|开发|营销|商业|运营|扩容|升级|灾备|备份|缓存|容灾)计划|\b(?:test|testing|migration|release|deployment|rollout|rollback|execution|refactoring|project|sprint|business|marketing|incident|recovery|backup|caching|cache|capacity|upgrade)\s+plan\b/iu;
 const EXPLICIT_LEARNING_PLAN_CONTEXT =
   /学习|训练|课程|教学|正式计划|阶段计划|save_formal_plan|learning_action|\b(?:learning|study|training|curriculum|course|formal)\s+plan\b/iu;
 

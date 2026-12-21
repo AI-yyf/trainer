@@ -245,6 +245,8 @@ class FSRSTrainerCardScheduler:
         state = self._fsrs_state_from_name(card_state.state)
         stability = card_state.stability if card_state.stability > 0 else None
         difficulty = card_state.difficulty if card_state.difficulty > 0 else None
+        if state in {State.Review, State.Relearning} and stability is None:
+            state = State.Learning
         return Card(
             state=state,
             step=max(0, int(card_state.step or 0)),

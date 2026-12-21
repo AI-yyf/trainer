@@ -112,7 +112,7 @@ def _guided_domain_blob(
 ) -> str:
     parts: list[str] = [message]
     if current_file:
-        for key in ("path", "language_id", "content"):
+        for key in ("path", "language_id"):
             value = current_file.get(key)
             if isinstance(value, str) and value.strip():
                 parts.append(value.strip())

@@ -19,6 +19,7 @@ from .card_templates import (
     _prefers_chinese,
     _resource_knowledge_evidence,
     _string_list,
+    _subject_lane,
 )
 from .guided_packs import (
     _apply_guided_workspace_facts,
@@ -282,8 +283,20 @@ def _synthesize_acceptance_criteria(
     return valid
 
 
-def _acceptance_criteria_for_payload(data: dict[str, Any], context: CardGenerationContext) -> list[str]:
-    """Normalize the ``acceptance_criteria`` field of one LLM card payload."""
+def _acceptance_criteria_for_payload(
+    data: dict[str, Any], context: CardGenerationContext, *, card_type: str = "practice",
+) -> list[str]:
+    """Normalize ``acceptance_criteria`` without forcing code criteria on flashcards or theory."""
+    if card_type != "practice":
+        raw = data.get("acceptance_criteria")
+        return [item.strip() for item in raw if isinstance(item, str) and item.strip()][:_ACCEPTANCE_MAX_CRITERIA] if isinstance(raw, list) else []
+    if _subject_lane(context) != "code":
+        raw = data.get("acceptance_criteria")
+        cleaned = [item.strip() for item in raw if isinstance(item, str) and item.strip()] if isinstance(raw, list) else []
+        if cleaned:
+            return cleaned[:_ACCEPTANCE_MAX_CRITERIA]
+        rubric = _string_list(data.get("grading_rubric"))
+        return rubric[:_ACCEPTANCE_MAX_CRITERIA]
     return _synthesize_acceptance_criteria(
         data.get("acceptance_criteria"),
         context,
@@ -328,7 +341,7 @@ def _build_prompt(context: CardGenerationContext, source: str, card_type: str) -
             "Do not quiz the learner about resource IDs, provenance, trust labels, or a filename. "
             "Do not add facts that the excerpt does not support."
         )
-    if card_type == "practice":
+    if card_type == "practice" and _subject_lane(context) == "code":
         prompt += (
             "\n\nAcceptance criteria: the JSON must include an \"acceptance_criteria\" array of "
             "exactly 3-5 short items derived from the deliverable and grading rubric. Every item MUST "
@@ -336,6 +349,11 @@ def _build_prompt(context: CardGenerationContext, source: str, card_type: str) -
             "\"使用 `symbol` …\" / \"定义 `symbol` …\" / \"通过 `symbol` …\" "
             "(English: \"Use `symbol` ...\" / \"Define `symbol` ...\" / \"Via `symbol` ...\"). "
             "Items without a backticked symbol are discarded and replaced."
+        )
+    elif card_type == "practice":
+        prompt += (
+            "\n\nAcceptance criteria: include an \"acceptance_criteria\" array of 2-4 concise, "
+            "observable criteria appropriate to this non-coding subject (no python/pytest/SyntaxError boilerplate)."
         )
     if source != "resource_knowledge" and context.current_file_path and (
         context.current_file_content or context.current_file_excerpt or context.current_file_selection

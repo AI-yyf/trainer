@@ -192,22 +192,26 @@ class WorkspaceMigrationRepository:
             (context_id,),
         ).fetchall()
         for row in session_rows:
-            payload = json.loads(row["payload"])
+            from ....platform.compression import decode_json_payload, encode_json_payload
+
+            payload = decode_json_payload(row["payload"])
             payload["workspace_id"] = context_id
             connection.execute(
                 "UPDATE sessions SET payload = ? WHERE session_id = ?",
-                (json.dumps(payload), row["session_id"]),
+                (encode_json_payload(payload), row["session_id"]),
             )
         memory = connection.execute(
             "SELECT payload FROM structured_memory WHERE workspace_id = ?",
             (context_id,),
         ).fetchone()
         if memory is not None:
-            payload = json.loads(memory["payload"])
+            from ....platform.compression import decode_json_payload, encode_json_payload
+
+            payload = decode_json_payload(memory["payload"])
             workspace = payload.get("workspace")
             if isinstance(workspace, dict):
                 workspace["workspace_id"] = context_id
             connection.execute(
                 "UPDATE structured_memory SET payload = ? WHERE workspace_id = ?",
-                (json.dumps(payload), context_id),
+                (encode_json_payload(payload), context_id),
             )

@@ -641,12 +641,16 @@ function buildTrainingContextHint(
     focusArea?: string;
     targetSkill?: string;
     prompt?: string;
+    contextHint?: string;
   },
   currentFile: TrainingCurrentFilePayload | undefined,
 ): string {
   const parts: string[] = [];
   if (payload.prompt?.trim()) {
     parts.push(payload.prompt.trim());
+  }
+  if (payload.contextHint?.trim() && payload.contextHint.trim() !== payload.prompt?.trim()) {
+    parts.push(payload.contextHint.trim());
   }
   if (payload.focusArea?.trim()) {
     parts.push(`Focus area: ${payload.focusArea.trim()}`);
@@ -967,7 +971,7 @@ export async function trainingGenerateCardCommand(
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
   const lang = resolveHostCommandLanguage(context);
-  const { source, cardType, submode, focusArea, targetSkill, resourceId, prompt, planBinding,
+  const { source, cardType, submode, focusArea, targetSkill, resourceId, prompt, contextHint, responseLanguage: payloadResponseLanguage, planBinding,
     expectedResourceVersion, requestId: payloadRequestId } =
     extractGenerateCardPayload(payload);
   const resourceTrainingBlock = resourceTrainingGate(context, source, resourceId);
@@ -982,7 +986,7 @@ export async function trainingGenerateCardCommand(
   // If submode is "flash" or source targets due reviews, keep cardType as "flash"
   const finalCardType = submode === "flash" || source === "review_due" || source === "review_queue" ? "flash" : cardType;
   const currentFile = getCurrentTrainingFilePayload(context);
-  const responseLanguage = getTrainingResponseLanguage(context);
+  const responseLanguage = payloadResponseLanguage ?? getTrainingResponseLanguage(context);
   const streamingState = readTrainerStreamingState(context);
   const activeOwnerStream = activeTrainingCardStreams.get(context);
   const coachStreamActive = hasActiveCoachStream(context);
@@ -1081,6 +1085,7 @@ export async function trainingGenerateCardCommand(
           focusArea,
           targetSkill,
           prompt,
+          contextHint,
         },
         currentFile,
       ),
@@ -1755,44 +1760,25 @@ function extractCardStatusPayload(
   };
 }
 
-function extractGenerateCardPayload(
-  payload: unknown,
-): {
-  planBinding?: TrainingPlanBinding;
-  expectedResourceVersion?: ResourceVersionPin;
-  source: string;
-  cardType: string;
-  submode: string;
-  focusArea?: string;
-  targetSkill?: string;
-  resourceId?: string;
-  prompt?: string;
-  requestId?: string;
+function extractGenerateCardPayload(payload: unknown): {
+  planBinding?: TrainingPlanBinding; expectedResourceVersion?: ResourceVersionPin;
+  source: string; cardType: string; submode: string; focusArea?: string; targetSkill?: string;
+  resourceId?: string; prompt?: string; contextHint?: string; responseLanguage?: string; requestId?: string;
 } {
   const p = payload as {
-    planBinding?: TrainingPlanBinding;
-    expectedResourceVersion?: ResourceVersionPin;
-    source?: string;
-    cardType?: string;
-    submode?: string;
-    focusArea?: string;
-    targetSkill?: string;
-    resourceId?: string;
-    resource_id?: string;
-    prompt?: string;
-    requestId?: string;
-    request_id?: string;
+    planBinding?: TrainingPlanBinding; expectedResourceVersion?: ResourceVersionPin;
+    source?: string; cardType?: string; submode?: string; focusArea?: string; targetSkill?: string;
+    resourceId?: string; resource_id?: string; prompt?: string; contextHint?: string; context_hint?: string;
+    responseLanguage?: string; response_language?: string; requestId?: string; request_id?: string;
   } | undefined;
+  const prompt = readNonEmptyString(p?.prompt);
+  const contextHint = readNonEmptyString(p?.contextHint) ?? readNonEmptyString(p?.context_hint);
   return {
-    planBinding: p?.planBinding,
-    expectedResourceVersion: p?.expectedResourceVersion,
-    source: p?.source ?? "conversation_gap",
-    cardType: p?.cardType ?? "practice",
-    submode: p?.submode ?? "",
-    focusArea: p?.focusArea,
-    targetSkill: p?.targetSkill,
-    resourceId: p?.resourceId ?? p?.resource_id,
-    prompt: p?.prompt,
+    planBinding: p?.planBinding, expectedResourceVersion: p?.expectedResourceVersion,
+    source: p?.source ?? "conversation_gap", cardType: p?.cardType ?? "practice", submode: p?.submode ?? "",
+    focusArea: p?.focusArea, targetSkill: p?.targetSkill, resourceId: p?.resourceId ?? p?.resource_id,
+    prompt: prompt ?? contextHint, contextHint,
+    responseLanguage: readNonEmptyString(p?.responseLanguage) ?? readNonEmptyString(p?.response_language),
     requestId: readNonEmptyString(p?.requestId) ?? readNonEmptyString(p?.request_id),
   };
 }

@@ -2811,7 +2811,7 @@ def test_nonofficial_anthropic_intake_hides_unneeded_agent_tools() -> None:
         provider_config=provider,
     )
 
-    assert extra["allowed_tool_names"] == []
+    assert "project_read" in extra["allowed_tool_names"] and "web_fetch" in extra["allowed_tool_names"]
 
 
 def test_nonofficial_anthropic_intake_keeps_tools_for_resource_grounding() -> None:
@@ -3855,7 +3855,7 @@ async def test_agentic_reply_keeps_coach_only_tools_off_in_direct_mode(
     assert "context" in captured
     context = captured["context"]
     assert context.extra["answer_mode"] == "direct"
-    assert context.extra["allow_coach_only_tools"] is False
+    assert context.extra["allow_coach_only_tools"] is True
 
 
 @pytest.mark.asyncio
@@ -6706,8 +6706,8 @@ def test_coach_cleanup_strips_process_narration_and_self_check_lines() -> None:
     assert code in cleaned
     assert "据此确定讲解重点" not in cleaned
     assert "已读取" not in cleaned
-    assert "教学顺序" not in cleaned
-    assert "教学重点" not in cleaned
+    assert "教学顺序：先看入口，再看锁。" in cleaned
+    assert "教学重点：锁保护的是不变量。" in cleaned
     assert "当前阻塞" not in cleaned
-    assert "先确认再动手" not in cleaned
+    assert "这一步还没在刚才的回复或代码里得到印证" not in cleaned
     assert "锁保护的是 Queue._items 的不变量。" in cleaned

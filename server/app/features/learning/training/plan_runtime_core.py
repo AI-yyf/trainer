@@ -166,13 +166,11 @@ class PlanRuntimeCoordinatorCore:
         """Clear the active formal plan binding and emit ``EVENT_PLAN_CLEARED`` atomically."""
         structured = self._memory._structured_for(workspace_id)
         structured._active_training_card_routing = None
+        structured._workspace.pop(PLAN_RUNTIME_KEY, None)
         structured.update_workspace(
-            **{
-                PLAN_RUNTIME_KEY: None,
-                "selected_card_id": "",
-                "selected_card_status": "",
-                "latest_training_next_hop": {},
-            }
+            selected_card_id="",
+            selected_card_status="",
+            latest_training_next_hop={},
         )
 
         def _record_plan_cleared(tx: Any) -> None:

@@ -13,9 +13,10 @@ PASSAGE_LENGTH = 1800
 PASSAGES_PER_RESOURCE = 3
 PAGE_MENTION = re.compile(r"\bpage\s+(\d{1,5})\b|第\s*(\d{1,5})\s*页", re.IGNORECASE)
 _PREPARATION_REQUEST = re.compile(
-    r"(?:请(?:帮我)?|帮我|协助我)(?:完成|做好|做一次)?备课|"
+    r"(?:请(?:帮我)?|帮我|协助我|我要)(?:完成|做好|做一次)?备课|"
+    r"备一下课|准备.{0,12}(?:讲课内容|课件)|"
     r"(?:请|帮我|请帮我)?(?:为|围绕)[^。！？\n]{1,90}(?:备课|准备(?:完整)?教学材料)|"
-    r"\b(?:prepare|draft|create|help me (?:prepare|plan)) (?:a |the |my )?(?:lesson\b|teaching materials\b|research brief\b|lesson prep\b)|"
+    r"\b(?:prepare|draft|create|put together|build|help me (?:prepare|plan|prep)) (?:a |the |my )?(?:lesson\b|teaching (?:materials|slides)\b|research brief\b|study brief\b|lesson prep\b|for class\b)|"
     r"\bprepara(?:r)? (?:una |la )?(?:clase|lección|material didáctico)\b|"
     r"\bprépare(?:r|z)? (?:un |le |une |la )?(?:cours|leçon|support pédagogique)\b|"
     r"\b(?:erstelle|bereite)\b[^.!?\n]{0,65}\b(?:unterricht|lehrmaterial)\b|"
@@ -55,7 +56,9 @@ class BriefPassage:
     def locate(self, quote: str, *, expected_line: int | None = None) -> AssetSourceReference | None:
         """Resolve a verbatim quote, allowing whitespace from copy/paste or extraction."""
         words = quote.split()
-        if not 12 <= len(" ".join(words)) <= 500:
+        joined = " ".join(words)
+        weighted = sum(2 if "\u3400" <= ch <= "\u9fff" else 1 for ch in joined)
+        if weighted < 12 or len(joined) > 500:
             return None
         matches = re.finditer(r"\s+".join(re.escape(word) for word in words), self.text)
         found: tuple[re.Match[str], int] | None = None

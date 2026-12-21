@@ -1,10 +1,8 @@
 import { trainerCommands } from "../../../../../shared/src/commands";
-import {
-  inferProviderModelAdaptation,
-  isNonChatModel,
-} from "../../../../../shared/src/providerModelAdaptation";
+import { inferProviderModelAdaptation, isNonChatModel } from "../../../../../shared/src/providerModelAdaptation";
 import { filterProviderModelOptions } from "../../../../../shared/src/providerModelPolicy";
-import { providerBaseUrlIsLocalService } from "../../../../../shared/src/providerStatus";
+import { providerBaseUrlIsLocalService, providerHasVisionCapability } from "../../../../../shared/src/providerStatus";
+import { selectScopedSettingsLastTest } from "../../../../../shared/src/settingsCapabilityGovernance";
 import {
   buildThinkingConfigForPreset,
   classifyProviderThinkingSupport,
@@ -280,16 +278,17 @@ export function ComposerModelMenu({
     copy.chatModel;
   const visionLabel = VISION_LABEL[composerLanguage];
   const activeModelName = (providerConfig.resolvedModel || providerConfig.model || "").trim();
+  const wsData = useWorkbenchState.getState().data;
+  const scopedLastTest = selectScopedSettingsLastTest(providerConfig.lastTestResult, {
+    workspaceId: wsData.memory.workspace?.workspaceId ?? wsData.workspaceTrainingState?.workspaceId ?? providerConfig.lastTestResult?.workspaceId,
+    providerProfileId: providerConfig.profileId, baseUrl: providerConfig.baseUrl, protocol: providerConfig.protocol,
+  });
   const modelHasVision = (model: string): boolean => {
-    if (isNonChatModel(model)) {
-      return false;
-    }
+    if (isNonChatModel(model)) return false;
     const modelCapability = providerConfig.modelCapabilities?.[model]?.vision;
-    if (typeof modelCapability === "boolean") {
-      return modelCapability;
-    }
+    if (typeof modelCapability === "boolean") return modelCapability;
     if (model.trim().toLowerCase() === activeModelName.toLowerCase()) {
-      return providerConfig.capabilities.vision === true;
+      return providerHasVisionCapability({ capabilities: providerConfig.capabilities, lastTestResult: scopedLastTest });
     }
     return inferProviderModelAdaptation({ model }).supportsVision;
   };

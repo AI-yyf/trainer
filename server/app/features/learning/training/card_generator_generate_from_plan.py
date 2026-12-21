@@ -32,7 +32,7 @@ class CardGenerationServiceGenerateFromPlan(CardGenerationServiceTryLlmGeneratio
         self, context: CardGenerationContext, *, allow_llm: bool = True,
     ) -> TrainingCardCandidateSnapshot:
         card_type = context.card_type or "flash"
-        if allow_llm and (llm_card := self._try_llm_generation(context, "plan_requirement", card_type)) is not None:
+        if allow_llm and self._has_usable_llm_provider() and (llm_card := self._try_llm_generation(context, "plan_requirement", card_type)) is not None:
             if context.plan_stage_id:
                 llm_card.plan_links = [context.plan_stage_id]
             return llm_card
@@ -50,7 +50,12 @@ class CardGenerationServiceGenerateFromPlan(CardGenerationServiceTryLlmGeneratio
 
         if card_type == "practice":
             skill = context.target_skill or context.focus_area or "plan skill"
-            is_code = _subject_lane(context) == "code"
+            skills_ext = Path(str(context.current_file_path or "")).suffix.lower()
+            is_code = (
+                _subject_lane(context) == "code"
+                or bool(_plan_file_symbols(context))
+                or skills_ext in {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".c", ".cc", ".cpp", ".java"}
+            )
             plan_deliverable = (
                 _loc("One small patch or learner-authored artifact tied to the current plan stage.", "一个与当前计划阶段直接相关的小补丁或学习产物。")
                 if is_code
@@ -97,8 +102,11 @@ class CardGenerationServiceGenerateFromPlan(CardGenerationServiceTryLlmGeneratio
                     _loc("Can you point to one concrete proof that the move works?", "你能不能指出一个具体证据，来证明这一步有效？"),
                 ],
                 grading_rubric=plan_rubric,
-                acceptance_criteria=_plan_acceptance_criteria(context, symbols) or derive_acceptance_criteria(
-                    plan_deliverable, plan_rubric, context.target_skill or context.focus_area or "", language=lang,
+                acceptance_criteria=(
+                    _plan_acceptance_criteria(context, symbols)
+                    or derive_acceptance_criteria(plan_deliverable, plan_rubric, context.target_skill or context.focus_area or "", language=lang)
+                    if is_code
+                    else list(plan_rubric)
                 ),
                 expected_symbols=symbols,
                 files_to_touch=[Path(str(context.current_file_path)).name] if str(context.current_file_path or "").strip() else [],
@@ -223,7 +231,7 @@ class CardGenerationServiceGenerateFromPlan(CardGenerationServiceTryLlmGeneratio
             )
         trust_state = _derive_resource_trust_state(context)
         reliability_note = _resource_reliability_note(context, context.response_language)
-        if allow_llm and (llm_card := self._try_llm_generation(context, "resource_knowledge", card_type)) is not None:
+        if usable_provider and (llm_card := self._try_llm_generation(context, "resource_knowledge", card_type)) is not None:
             llm_card.trust_state = cast(TrainingCardTrustState, trust_state)
             if reliability_note:
                 llm_card.why_now = f"{llm_card.why_now} {reliability_note}".strip() if llm_card.why_now else reliability_note

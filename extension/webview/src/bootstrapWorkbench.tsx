@@ -17,6 +17,7 @@ import "./styles/sections/reset-base.css";
 import "./styles/sections/utilities.css";
 import "./styles/sections/buttons.css";
 import "./styles/sections/app-shell.css";
+import "./styles/sections/templates.css";
 import "./styles/sections/views-panes.css";
 import "./styles/sections/section-blocks.css";
 import "./styles/sections/menu-lists.css";
@@ -28,6 +29,7 @@ import "./styles/sections/message-table.css";
 import "./styles/sections/mermaid-block.css";
 import "./styles/sections/artifact-card.css";
 import "./styles/sections/coach-conversation-view.css";
+import "./styles/sections/coach-empty-state.css";
 import "./styles/sections/coach-plan-view.css";
 import "./styles/sections/board.css";
 import "./styles/sections/coach-settings-view.css";
@@ -48,9 +50,7 @@ import "./styles/sections/resources-workbench-w1-collapsesection-collections-row
 import "./styles/sections/plan-view-staging-w3-w1-stage-collapsesections-with-the.css";
 import "./styles/sections/settings-ia-rebuild-status-summary-bar-section-anchors.css";
 import "./styles/sections/message-bubble-refinement-pass-premium-surfaces-calmer-hierarchy.css";
-import "./styles/sections/coach-empty-state.css";
 import "./styles/sections/panel-surface.css";
-import "./styles/sections/templates.css";
 // Last, so its overrides win over every ring and tint defined above.
 import "./styles/sections/forced-colors.css";
 

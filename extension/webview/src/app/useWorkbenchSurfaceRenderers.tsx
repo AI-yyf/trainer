@@ -38,7 +38,7 @@ import {
   ArrowRightIcon,
   ChevronRightIcon
 } from "../components/icons";
-import { TrainingCardLibrary,trainingCardLibraryAwaitsDecision,trainingCardLibraryHeadline,type TrainingCardLibraryAction } from "../components/training/TrainingCardLibrary";
+import { TrainingCardLibrary,trainingCardLibraryHeadline,type TrainingCardLibraryAction } from "../components/training/TrainingCardLibrary";
 import { composerDockDraftScope, primaryDestinationForRoute } from "../lib/composerDock";
 import {
   appUiCopy
@@ -94,7 +94,6 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     resourceOrganizationPending,
     resourceRestoreContext,
     trainingReviewQueueRequested,
-    beginTrainingReview,
     syncStatus,
     setActiveView,
     openLearningDrawer,
@@ -531,11 +530,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       payload: { commandId: trainerCommands.activateCoachSession, payload: { sessionId } },
     });
   }, []);
-  // A deep link (`vscode://…/training?cardId=`) names the practice to continue
-  // with — the browser side panel's "continue in VS Code". "training" is the
-  // coach view with the practice drawer open, and the restore that names the
-  // card has already put that on screen; switch to the card exactly as the
-  // surface's own "switch to this card" does, and only once.
+  // Deep link (`vscode://…/training?cardId=`) switches once to the named card.
   const requestedTrainingCardId = useWorkbenchState((state) => state.requestedTrainingCardId);
   useEffect(() => {
     if (!requestedTrainingCardId) {
@@ -589,11 +584,6 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
   const hasLibrary = (!isBrowserPreview || !browserPreviewFixture) && libraryCards.some(
     (card) => !card.mergedInto && card.status !== "archived" && card.reviewState !== "rejected",
   );
-  // A card the learner never acted on is the answer to a request they just
-  // made. It has to stay visible even while another practice holds the
-  // foreground, or the learner asked for a practice that exists only in the
-  // ledger.
-  const libraryAwaitsDecision = trainingCardLibraryAwaitsDecision(libraryCards);
 
   const renderCoachConversationPane = (
     className: string,
@@ -647,8 +637,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       turnNextStepRequiresConfirmation: coachTurnNextStepRequiresConfirmation,
       resources: data.resources,
       footer:
-        !embedded && (hasTrainingCard || hasLibrary ||
-          (trainingReviewQueueRequested && trainingReviewItems.length > 0)) ? (
+        !embedded && (hasTrainingCard || hasLibrary || trainingReviewQueueRequested) ? (
           <div
             className="inline-practice-slot"
             data-inline-practice="true"
@@ -1147,14 +1136,11 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       ? trainingHandoffComposerTextCopy.returnSummary
       : laneAwareComposerSummary;
   const allowEmptyTrainingReturnSubmission =
-    composerUsesTrainingFlow &&
+    (composerUsesTrainingFlow || (activeView === "coach" && hasTrainingCard && !inlinePracticeCollapsed)) &&
     trainingComposerReturnMode &&
     trainingHandoffReturnRequired &&
     Boolean(activeTrainingCardId);
-  // Compact single-card action surface (Phase-C training slice): the Start/
-  // Verify buttons are rendered inside TrainingWorkbenchView from the
-  // eight-language surface labels; the card reports status transitions and
-  // verification requests through the handler below.
+  // Single-card Start/Verify buttons live inside TrainingWorkbenchView.
   const handleVerifyCurrentFileFromCard = () => {
     if (data.workspace?.isRemoteWorkspace && !isBrowserPreview) {
       // The controller owns the running guard, panel state and request identity.
@@ -1169,10 +1155,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     }
     handleVerifyTrainingFromIde();
   };
-  // P1.4 candidate management: merge / mark important / priority. The host
-  // command posts one management call to the sidecar; the card record and the
-  // ledger stay server-owned. In preview the commands are observed but not
-  // executed by the fixture.
+  // Candidate management (merge / important / priority) stays server-owned.
   const handleTrainingLibraryAction = (
     cardId: string,
     action: TrainingCardLibraryAction,
@@ -1228,7 +1211,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
   );
 
   const showComposerTrainingVerify =
-    activeView === "training" &&
+    (activeView === "training" || (activeView === "coach" && !inlinePracticeCollapsed)) &&
     Boolean(hasTrainingCard) &&
     trainingCardType === "practice" &&
     trainingPracticeVerificationMode === "file" &&
@@ -1726,7 +1709,16 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           onMarkImportant={inline ? undefined : handleMarkCandidateImportant}
           onSetPriority={inline ? undefined : handleSetCandidatePriority}
           onMergeDuplicates={inline ? undefined : handleMergeCandidateDuplicates}
-          onVerifyCurrentFile={handleVerifyCurrentFileFromCard}
+          onVerifyCurrentFile={trainingPracticeVerificationMode === "file" ? handleVerifyCurrentFileFromCard : undefined}
+          onSubmitFlashcardAnswer={async (payload) => {
+            try {
+              await requestTrainingPersistence(trainerCommands.trainingFlashcardAnswer, { ...payload });
+              return true;
+            } catch (error) {
+              setOperationMessage({ tone: "error", message: sanitizeErrorSurfaceText(error instanceof Error ? error.message : String(error), layout.composerLanguage) }, "training");
+              return false;
+            }
+          }}
           // In the browser side panel the check cannot run: one way back into
           // the editor stands in for it, landing on this practice and its file.
           continueInVsCode={
@@ -1857,7 +1849,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           // reachable from the learning drawer's practice section.
           reviewItems={trainingReviewItems}
           onReviewQueueAction={(payload) => {
-            if (payload.action === "accept") beginTrainingReview();
+            if (payload.action === "accept") closeLearningDrawer();
             handleReviewQueueAction(payload);
           }}
           reviewSummary={pickFirstText(
@@ -1876,16 +1868,8 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           />
         </Suspense>
         {!inline && hasRenderableTrainingCard ? cardLibrary : null}
-        {/*
-          In the conversation the library folds away while a practice the
-          learner selected holds the foreground — but only while one is
-          actually selected. A next-hop card shell can be renderable without a
-          selected card, and then the library is the only place the next step
-          ("open practice") exists: hiding it strands the card the learner just
-          saved. An unhandled candidate always stays visible.
-        */}
-        {inline && hasRenderableTrainingCard && (libraryAwaitsDecision || !activeTrainingCardId)
-          ? cardLibrary : null}
+        {/* Keep collapsible library reachable inline alongside active cards. */}
+        {inline && hasRenderableTrainingCard && hasLibrary ? cardLibrary : null}
       </section>
     );
   };

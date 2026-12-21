@@ -326,7 +326,7 @@ function contentPriority(relativePath: string): number {
   if (lower.endsWith('.md')) {
     return 10 + depth;
   }
-  if (lower.endsWith('.py') || lower.endsWith('.ts') || lower.endsWith('.tsx')) {
+  if (/\.(?:py|ts|tsx|js|jsx|go|rs|c|cc|cpp|h|hpp|java|kt|swift)$/.test(lower)) {
     return 20 + depth;
   }
   return 40 + depth;

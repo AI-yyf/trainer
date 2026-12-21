@@ -75,7 +75,6 @@ from ..domains.workspace import (
     apply_host_workspace_trust_attestation,
     current_workspace_id,
     force_new_session_requested,
-    fork_session,
     message_confirms_learning_project_folder,
     message_rejects_learning_project_folder,
     normalize_trainer_root_path,
@@ -103,6 +102,7 @@ from .core_shared import (
     overlay_completed_session_or_turn_response,
     trigger_memory_distillation,
 )
+from .session_branch import register_session_branch_routes
 
 if TYPE_CHECKING:
     from .core import CoreRouteDeps
@@ -1542,77 +1542,6 @@ def _register_checkpoint_turn_and_control_routes(
         return {"ok": queued, "session_id": session_id, "queued": queued}
 
 
-def _register_session_branch_route(
-    router: APIRouter,
-    runtime: TrainerRuntime,
-    core: CoreRouteDeps,
-) -> None:
-    """Branch a conversation for a side question (``POST /session/fork``)."""
-
-    @router.post("/session/fork", response_model=None)
-    async def session_fork(payload: dict) -> dict[str, object]:
-        """Branch a conversation at one of its messages, for a side question.
-
-        On the event loop, where a turn also writes the transcript: the
-        in-flight check and the copy of the snapshot are then one step, and a
-        reply cannot be half-written into the branch between the two.
-        """
-        requested_session_id = str(
-            payload.get("session_id") or payload.get("sessionId") or ""
-        ).strip()
-        if not requested_session_id:
-            raise HTTPException(
-                status_code=422,
-                detail="session_id is required to branch a conversation.",
-            )
-        resolved_workspace_id = current_workspace_id(
-            runtime,
-            session_id=requested_session_id,
-            workspace_id=str(
-                payload.get("workspace_id") or payload.get("workspaceId") or ""
-            ).strip()
-            or None,
-        )
-        resolved_workspace_id = (
-            runtime.repository.resolve_context_id(resolved_workspace_id) or resolved_workspace_id
-        )
-        if runtime.is_turn_in_flight(requested_session_id):
-            raise HTTPException(
-                status_code=409,
-                detail="Wait for the reply to finish before branching the conversation.",
-            )
-        anchor_message_id = str(
-            payload.get("anchor_message_id") or payload.get("anchorMessageId") or ""
-        ).strip() or None
-        state = fork_session(
-            runtime,
-            session_id=requested_session_id,
-            workspace_id=resolved_workspace_id,
-            anchor_message_id=anchor_message_id,
-        )
-        if state is None:
-            raise HTTPException(
-                status_code=404,
-                detail="The conversation or the message to branch from was not found.",
-            )
-        snapshot = current_snapshot(
-            core.domain,
-            session_id=state.session_id,
-            workspace_id=resolved_workspace_id,
-        )
-        snapshot_dict = snapshot.model_dump(mode="json")
-        projection_dict = resolve_and_apply_workspace_projection(
-            runtime.event_ledger,
-            resolved_workspace_id,
-            snapshot_dict,
-        )
-        return {
-            "session_id": state.session_id,
-            "workspace_id": resolved_workspace_id,
-            "snapshot": snapshot_dict,
-            **({"workspace_projection": projection_dict} if projection_dict is not None else {}),
-        }
-
 def register_core_session_routes(
     router: APIRouter,
     runtime: TrainerRuntime,
@@ -1622,7 +1551,7 @@ def register_core_session_routes(
     """Register snapshot, health, session, checkpoint, turn, cancel, and steer routes."""
     session_message = _register_snapshot_and_session_lifecycle_routes(router, runtime, core)
     _register_session_management_routes(router, runtime)
-    _register_session_branch_route(router, runtime, core)
+    register_session_branch_routes(router, runtime, core)
     _register_checkpoint_turn_and_control_routes(
         router,
         runtime,

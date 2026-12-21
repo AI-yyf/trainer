@@ -846,7 +846,11 @@ class ProviderService(ProviderReplyStateMixin):
         if self._provider_has_declared_thinking(self._config) or (
             model and model in self._reasoning_observed_models
         ):
-            return {"step_timeout": math.inf, "first_step_timeout": math.inf}
+            return {
+                "step_timeout": math.inf,
+                "first_step_timeout": math.inf,
+                "first_output_restart_seconds": 0.0,
+            }
         return {}
 
     def _provider_client_max_retries(self, provider: ProviderConfig | None = None) -> int:
@@ -1170,14 +1174,10 @@ class ProviderService(ProviderReplyStateMixin):
         agentic turns without inflating fast Q&A or hardcoding vendor names."""
         generous_model = self._has_thinking_headroom()
         if (coach_context or {}).get("formal_plan_mutation") is True:
-            base = FORMAL_PLAN_OUTPUT_TOKENS
-            if generous_model:
-                return max(base, DEFAULT_COACHING_MAX_OUTPUT_TOKENS)
+            base = max(FORMAL_PLAN_OUTPUT_TOKENS, DEFAULT_COACHING_MAX_OUTPUT_TOKENS)
             return self.recommended_generation_max_tokens(base)
         if analysis_requested or _is_rethinkfun_lecture_request(message):
-            base = LECTURE_OUTPUT_TOKENS
-            if generous_model:
-                return max(base, DEFAULT_COACHING_MAX_OUTPUT_TOKENS)
+            base = max(LECTURE_OUTPUT_TOKENS, DEFAULT_COACHING_MAX_OUTPUT_TOKENS)
             return self.recommended_generation_max_tokens(base)
         if agent_loop_enabled and generous_model:
             return DEFAULT_COACHING_MAX_OUTPUT_TOKENS

@@ -59,7 +59,7 @@ DEFAULT_CALL_TIMEOUT_SECONDS = 30.0
 DEFAULT_CLOSE_GRACE_SECONDS = 2.0
 MAX_LIST_PAGES = 8
 MAX_TOOLS_PER_SERVER = 256
-MAX_TOOL_NAME_LENGTH = 128
+MAX_TOOL_NAME_LENGTH = 64
 MAX_TOOL_DESCRIPTION_LENGTH = 1024
 MAX_DETAIL_LENGTH = 400
 
@@ -327,6 +327,7 @@ class McpStdioClient:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                limit=4 * 1024 * 1024,
                 env=env,
             )
         except (FileNotFoundError, PermissionError, OSError, ValueError) as exc:
@@ -495,8 +496,8 @@ class McpStdioClient:
 
     def _dispatch(self, message: dict[str, Any]) -> None:
         response_id = message.get("id")
-        if response_id is None:
-            return  # notification from the server; nothing to route
+        if response_id is None or isinstance(response_id, bool):
+            return  # notification or malformed boolean id; nothing to route
         try:
             key = int(response_id)
         except (TypeError, ValueError):

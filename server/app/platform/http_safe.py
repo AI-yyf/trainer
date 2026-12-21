@@ -196,7 +196,7 @@ def validate_public_url_components(url: str) -> tuple[str, str, str, int, str]:
 
     default_port = 443 if scheme == "https" else 80
     try:
-        port = parsed.port or default_port
+        port = default_port if parsed.port is None else parsed.port
     except ValueError as exc:
         raise HttpValidationError("invalid_port", "URL port is invalid.") from exc
     if not 1 <= port <= 65535:
@@ -216,6 +216,24 @@ def validate_public_url_components(url: str) -> tuple[str, str, str, int, str]:
     normalized_url = urlunsplit((scheme, host_for_url, path, parsed.query, ""))
     request_target = urlunsplit(("", "", path, parsed.query, ""))
     return normalized_url, scheme, host, port, request_target
+
+
+FAKE_IP_BLOCKED_DETAIL = (
+    "URL host resolved to a local fake-IP TUN proxy address (198.18.0.0/15). "
+    "Configure an explicit HTTP proxy or enable direct DNS for this domain; "
+    "non-public SSRF blocking remains enabled."
+)
+
+
+def format_tls_error_detail(prefix: str, exc: BaseException) -> str:
+    raw = str(
+        getattr(exc, "verify_message", None)
+        or getattr(exc, "reason", None)
+        or exc
+        or exc.__class__.__name__
+    ).strip()
+    short = raw[:160].replace("\n", " ")
+    return f"{prefix} ({short})." if short else f"{prefix}."
 
 
 def redact_url_secrets(url: str) -> str:

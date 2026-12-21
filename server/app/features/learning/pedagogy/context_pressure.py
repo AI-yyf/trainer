@@ -349,16 +349,11 @@ def pressure_adapts_without_inventing_live_objects(
 
     preference = _casefold(user_preference)
     preference_adapts = preference in PREFERENCE_HINT_KINDS or preference in PREFERENCE_RAISE_KINDS
-    low_trust = (
-        evidence_confidence is not None and float(evidence_confidence) < LOW_EVIDENCE_TRUST
-    )
     gated = (
         normalize_time_budget(time_budget) == "tight"
         or normalize_task_urgency(task_urgency) == "high"
-        or normalize_project_complexity(project_complexity) == "complex"
         or _casefold(current_ability) == "struggling"
         or preference_adapts
-        or low_trust
     )
     if not gated:
         return False

@@ -366,8 +366,8 @@ export function deriveTrainingExecutionState(
   // Explicit handoff requirements describe what the learner must do next.
   if (persistedPhase && !returned && !returnRequired && !reflectionRequired) {
     composerPhase =
-      persistedPhase === "try" && input.cardType === "flash" && !flashAnswered && !verified && !blocked
-        ? "answer"
+      persistedPhase === "try" && input.cardType === "flash" && !verified && !blocked
+        ? (flashAnswered ? "verify" : "answer")
         : persistedPhase;
   }
 

@@ -72,11 +72,18 @@ def test_dependency_keyword_pass_writes_no_recall_evidence(tmp_path: Path) -> No
 
         body = _answer(client, keyword_card, "fastapi is a bad idea here")
 
-        assert body["correct"] is True
-        assert body["attempt"]["keyword_fallback"] is True
-        assert body["attempt"]["feedback"]["recall_credited"] is False
-        assert body["recall_evidence"] is None
-        assert _recall_attempts(runtime, keyword_card) == []
+        assert body["correct"] is False
+        assert body["attempt"]["keyword_fallback"] is False
+        assert body["recall_evidence"] is not None
+        assert body["recall_evidence"]["delayed_recall"] is False
+        assert body["recall_evidence"]["rating"] == "again"
+        attempts = _recall_attempts(runtime, keyword_card)
+        assert len(attempts) == 1
+        assert attempts[0]["status"] == "returned"
+        assert runtime.attempt_store is not None
+        evidence = runtime.attempt_store.list_evidence(attempts[0]["attempt_id"])
+        assert len(evidence) == 1
+        assert evidence[0]["result"] == "failed"
 
 
 def test_real_answer_still_records_recall_evidence(tmp_path: Path) -> None:

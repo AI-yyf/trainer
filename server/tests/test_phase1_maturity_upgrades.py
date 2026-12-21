@@ -202,8 +202,9 @@ def test_flashcard_blocks_one_char_cheat_and_keyword_fallback_does_not_boost_mas
         ),
     )
     kw_attempt = memory.submit_flashcard_answer(ws_id, "card-2", learner_answer="fastapi")
-    assert kw_attempt.keyword_fallback is True
-    assert "fastapi-routing" not in memory._structured_for(ws_id)._mastery
+    assert kw_attempt.correct is False
+    assert kw_attempt.keyword_fallback is False
+    assert memory._structured_for(ws_id)._mastery["fastapi-routing"].score == 0.0
     assert memory._structured_for(ws_id)._dependency_mastery.get("fastapi") is None
 
 

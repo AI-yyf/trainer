@@ -95,7 +95,10 @@ _NOTE_NOUNS = (
 )
 
 _NOTE_EXPLICIT_EN = (
-    r"\b(?:record|save|write\s+down|capture)\s+(?:this\s+as\s+)?(?:a|an|one)?\s*(?:learning|coach|teaching|lecture)?\s*notes?\b",
+    r"\b(?:record|save|write\s+down|capture|jot\s+down|log)\s+(?:this\s+as\s+)?(?:a|an|one)?\s*(?:quick\s+|short\s+)?(?:learning|coach|teaching|lecture)?\s*(?:notes?|insight)\b",
+    r"\b(?:note|jot)\s+this\s+down\b",
+    r"\b(?:add|save|put)\s+this\s+(?:in|into|to)\s+(?:my\s+)?(?:learning\s+)?notes?\b",
+    r"\btake\s+a\s+note\s+(?:about|on)\s+this\b",
     r"\bremember\s+this\s+as\s+a\s+(?:learning\s+)?note\b",
     r"\bsave\s+(?:this|that|it|the\s+lecture|the\s+explanation)\s+(?:as\s+a\s+(?:learning|lecture)?\s*note|to\s+(?:my\s+)?(?:library|resources))\b",
 )
@@ -106,6 +109,16 @@ _NOTE_EXPLICIT_ZH = (
     "\u4fdd\u5b58\u4e00\u6761\u5b66\u4e60\u7b14\u8bb0",
     "\u5e2e\u6211\u8bb0\u4e00\u6761\u7b14\u8bb0",
     "\u8bb0\u4e00\u6761\u5b66\u4e60\u7b14\u8bb0",
+    "\u5e2e\u6211\u8bb0\u4e0b\u6765",
+    "\u8bb0\u4e0b\u6765",
+    "\u8bb0\u4e00\u4e0b",
+    "\u8bb0\u5230\u6211\u7684\u7b14\u8bb0",
+    "\u52a0\u8fdb\u5b66\u4e60\u7b14\u8bb0",
+    "\u5e2e\u6211\u8bb0\u4e2a\u7b14\u8bb0",
+    "\u5199\u4e2a\u7b14\u8bb0",
+    "\u5b58\u6210\u5b66\u4e60\u7b14\u8bb0",
+    "\u5b58\u5230\u7b14\u8bb0\u91cc",
+    "\u505a\u6210\u7b14\u8bb0",
     "\u6574\u7406\u6210\u7b14\u8bb0",
     "\u6574\u7406\u6210\u8bb2\u7a3f",
     "\u5b58\u8fdb\u8d44\u6599\u5e93",
@@ -125,8 +138,9 @@ _LECTURE_SAVE_REJECTED = (
 )
 
 _LECTURE_SAVE_MULTILINGUAL = (
-    r"\b(?:save|store|export|turn)\s+(?:this|that|it|the\s+lecture|the\s+explanation|above)\b.{0,48}\b(?:library|resources?|markdown|\.md|lecture\s+note)\b",
-    r"\b(?:save|create|write)\s+(?:a|an|this)?\s*(?:lecture|study)\s+note\b",
+    r"\b(?:save|store|export|turn|put)\s+(?:this|that|it|the\s+(?:lecture|explanation|summary|guide)|above)\b.{0,48}\b(?:library|resources?|notes?|markdown|\.md|lecture\s+note)\b",
+    r"\b(?:save|create|write)\s+(?:a|an|this)?\s*(?:lecture|study)\s+(?:note|guide)\b",
+    r"\bwrite\s+a\s+note\s+in\s+(?:my\s+)?library\b",
     r"\b(?:guardar|guarda|almacenar)\b.{0,36}\b(?:nota|apunte|recursos|biblioteca|markdown|\.md)\b",
     r"\b(?:enregistrer|enregistre|sauvegarder|sauvegarde)\b.{0,36}\b(?:note|fiche|ressources|bibliothèque|markdown|\.md)\b",
     r"\b(?:speichern|speichere|ablegen)\b.{0,36}\b(?:notiz|mitschrift|ressourcen|bibliothek|markdown|\.md)\b",
@@ -149,6 +163,11 @@ _LECTURE_SAVE_PHRASES = (
     "\u6c89\u6dc0\u5230\u8d44\u6599\u5e93",
     "\u5b58\u6210\u7b14\u8bb0",
     "\u5b58\u6210\u8bb2\u7a3f",
+    "\u5b58\u4e00\u4e0b",
+    "\u590d\u4e60\u6587\u6863",
+    "\u5b66\u4e60\u6307\u5357",
+    "\u6559\u7a0b\u653e\u8fdb",
+    "\u5f52\u6863\u8d77\u6765",
     "备课简报",
     "生成备课",
     "做一份备课",
@@ -164,18 +183,18 @@ _LECTURE_SAVE_PHRASES = (
 )
 
 _HARD_FEEDBACK = re.compile(
-    r"^(?:你(?:这次|刚才|上次)?(?:的)?(?:讲解|解释|回答)(?:得)?|"
+    r"(?:你(?:这次|刚才|上次)?(?:的)?(?:讲解|解释|回答)(?:得)?|"
     r"(?:这个|这次|刚才的)(?:讲解|解释|回答))\s*(?:太|有点太)(?:复杂|难懂|抽象|晦涩)"
-    r"|^(?:(?:your|that|the previous|this)\s+(?:explanation|answer)\s+(?:was|is|felt)\s+"
+    r"|(?:(?:your|that|the previous|this)\s+(?:explanation|answer)\s+(?:was|is|felt)\s+"
     r"|you explained (?:it|that)\s+)(?:a (?:bit|little)\s+)?too\s+"
     r"(?:complicated|complex|abstract|technical|hard to (?:understand|follow))\b",
     re.IGNORECASE,
 )
 
 _EASY_FEEDBACK = re.compile(
-    r"^(?:你(?:这次|刚才|上次)?(?:的)?(?:讲解|解释|回答)(?:得)?|"
+    r"(?:你(?:这次|刚才|上次)?(?:的)?(?:讲解|解释|回答)(?:得)?|"
     r"(?:这个|这次|刚才的)(?:讲解|解释|回答))\s*(?:太|有点太)(?:简单|浅显|基础)"
-    r"|^(?:your|that|the previous|this)\s+(?:explanation|answer)\s+(?:was|is|felt)\s+"
+    r"|(?:your|that|the previous|this)\s+(?:explanation|answer)\s+(?:was|is|felt)\s+"
     r"(?:a (?:bit|little)\s+)?too\s+(?:simple|basic|shallow)\b",
     re.IGNORECASE,
 )
@@ -218,7 +237,10 @@ def message_requests_explicit_learning_note(message: str | None) -> bool:
     lowered = " ".join(str(message or "").strip().lower().split())
     if not lowered or any(re.search(pattern, lowered) for pattern in _NOTE_EXPLICIT_REJECTED):
         return False
-    if any(noun in lowered for noun in _NOTE_NOUNS) and lowered.startswith(_NOTE_EXPLANATION_PREFIXES):
+    if any(noun in lowered for noun in _NOTE_NOUNS) and (
+        lowered.startswith(_NOTE_EXPLANATION_PREFIXES)
+        or re.match(r"^(?:can|could|would)\s+you\s+(?:explain|describe|tell\s+me)\b", lowered)
+    ):
         return False
     if any(re.search(pattern, lowered) for pattern in _NOTE_EXPLICIT_EN):
         return True
@@ -262,7 +284,7 @@ def explanation_feedback(
         if _feedback_destination_scope(entry.metadata.get("active_view")) != scope or not entry.content.strip():
             continue
         if entry.role == "assistant" and not reply_id:
-            if entry.metadata.get("intent") != "coach" or entry.metadata.get("stream_state") in {
+            if entry.metadata.get("intent") not in {None, "", "coach", "resources", "plan"} or entry.metadata.get("stream_state") in {
                 "interrupted",
                 "failed",
                 "in_progress",

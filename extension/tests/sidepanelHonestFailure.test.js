@@ -28,11 +28,19 @@ const TRAINING_LANES = new Map([
   ['trainer.training.attempt.start', ['/training/attempts', 'start']],
   ['trainer.training.attempt.update', ['/training/attempts', 'update']],
   ['trainer.training.attempt.evidence', ['/training/attempts', 'evidence']],
+  ['trainer.training.attempt.recover', ['/training/attempts', 'recover']],
+  ['trainer.training.attempt.close', ['/training/attempts', 'close']],
   ['trainer.training.flashcardAnswer', ['/training/cards', 'flashcard_answer']],
   ['trainer.training.practiceReturn', ['/training/cards', 'practice_return']],
-  ['trainer.training.return', ['/training/cards', 'practice_return']],
+  ['trainer.training.return', ['/training/cards', 'return']],
+  ['trainer.training.reflect', ['/training/cards', 'reflect']],
   ['trainer.training.generateCard', ['/training/cards', 'generate']],
+  ['trainer.training.reviewQueueAction', ['/training/cards', 'review_queue']],
   ['trainer.trainingCard.libraryAction', ['/training/cards', 'library']],
+  ['trainer.trainingCard.transition', ['/training/cards', 'transition']],
+  ['trainer.trainingCard.markImportant', ['/training/cards', 'importance']],
+  ['trainer.trainingCard.setPriority', ['/training/cards', 'priority']],
+  ['trainer.trainingCard.merge', ['/training/cards', 'merge']],
 ]);
 
 // Commands `handleCommandExecute` implements itself; everything else in the
@@ -63,6 +71,7 @@ const SUPPORTED_COMMAND_IDS = new Set([
   'trainer.browserCapture.status',
   'trainer.resource.export',
   'trainer.chat.export',
+  'trainer.reviewQueue.action',
   'trainer.config.openWorkspace',
   'trainer.user.profile.save',
   'trainer.user.skills.save',
@@ -228,7 +237,7 @@ test('a training/evidence command with no browser lane is acknowledged ok:false 
     );
   }
 
-  assert.ok(unsupported >= 10, 'most training/evidence commands have no browser lane');
+  assert.ok(unsupported >= 2, 'remaining training/evidence commands have no browser lane');
   assert.equal(messages.size, 1, 'the failure message is stable across commands');
 });
 
@@ -240,9 +249,8 @@ test('a durable training command is answered on the persistence channel whatever
   // The card library has a browser lane: accepting and starting a card is a
   // server-owned write, and the panel has to be able to make it. The other two
   // have no lane, so they must be acknowledged as failed rather than as saved.
-  const laneBackedCommands = [trainerCommands.trainingCardLibrary];
+  const laneBackedCommands = [trainerCommands.trainingCardLibrary, trainerCommands.trainingCardStatusTransition];
   const hostOnlyCommands = [
-    trainerCommands.trainingCardStatusTransition,
     trainerCommands.evaluateCurrentFile,
   ];
   for (const commandId of [...laneBackedCommands, ...hostOnlyCommands]) {

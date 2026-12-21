@@ -407,8 +407,8 @@
 }
 
 .coach-conversation-view .message-bubble__icon-action:focus-visible {
-  outline: none;
-  box-shadow: none;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
 }
 
 .coach-conversation-view .message-bubble__icon-action:active {
@@ -488,11 +488,8 @@
 .coach-conversation-view .message-bubble__more-item:focus-visible {
   background: color-mix(in srgb, var(--bg-2) 84%, transparent);
   color: var(--fg-0);
-}
-
-.coach-conversation-view .message-bubble__more-item:focus-visible {
-  outline: none;
-  box-shadow: none;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .coach-conversation-view .message-bubble__more-item:disabled {

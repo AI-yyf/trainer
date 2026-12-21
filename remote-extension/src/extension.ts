@@ -59,7 +59,8 @@ function spawnVerificationProcess(
   cwd: string | undefined,
 ) {
   const detached = process.platform !== 'win32';
-  const wrapped = wrapLinuxBwrapVerification(spec.executable, spec.args, cwd);
+  const rootFolder = vscode.workspace.workspaceFolders?.[0]?.uri;
+  const wrapped = wrapLinuxBwrapVerification(spec.executable, spec.args, cwd, rootFolder?.scheme === 'file' ? rootFolder.fsPath : undefined);
   const child = spawn(wrapped.executable, wrapped.args, {
     cwd, env: spec.env ? { ...process.env, ...spec.env } : process.env, shell: false, stdio: ['ignore', 'pipe', 'pipe'], detached,
   });
@@ -495,7 +496,8 @@ const DENIED_CHECKER_OPTIONS = new Set([
   '--incremental', '--tsbuildinfo', '--update', '--updatesnapshot', '--write',
   '--write-file', '--save', '--apply', '--report-dir', '--report-directory',
   '--report-filename', '--coverage-dir', '--coverage-directory',
-  '--basetemp', '--cache-dir', '--override-ini', '-o',
+  '--junitxml', '--junit-xml', '--cov-report', '--txt-report', '--html-report', '--createstub',
+  '--basetemp', '--cache-dir', '--override-ini', '-o', '-b', '-w', '-d',
 ]);
 
 const TRUSTED_POSIX_VERIFY_DIRS = new Set([
@@ -705,10 +707,7 @@ function validatePythonVerificationArgs(args: string[]): void {
           );
         }
         const moduleArgs = attached.length > 0 ? args.slice(i + 1) : args.slice(i + 2);
-        if (
-          (moduleName === 'black' || moduleName === 'isort') &&
-          !moduleArgs.some((entry) => entry === '--check' || entry === '--diff')
-        ) {
+        if ((moduleName === 'black' || moduleName === 'isort') && !moduleArgs.some((entry) => entry === '--check' || entry === '--diff')) {
           throw new Error(`Verification python -m ${moduleName} requires --check or --diff.`);
         }
         validateCheckerArgs(moduleName, moduleArgs);
@@ -768,25 +767,19 @@ function pythonInvokesPytestModule(args: string[]): boolean {
  * their own validators; this covers every other runner on the allowlist.
  */
 function validateCheckerArgs(binary: string, args: string[]): void {
-  if (binary === 'tsc' && !args.some((arg) => arg === '--noEmit' || arg === '--noEmit=true')) {
+  const sep = args.indexOf('--');
+  const flagArgs = sep >= 0 ? args.slice(0, sep) : args;
+  if (binary === 'ruff' && flagArgs.find((entry) => !entry.startsWith('-')) === 'format' && !flagArgs.some((entry) => entry === '--check' || entry === '--diff')) {
+    throw new Error('Verification ruff format requires --check or --diff.');
+  }
+  if (binary === 'tsc' && !flagArgs.some((arg) => arg === '--noEmit' || arg === '--noEmit=true')) {
     throw new Error('Verification tsc run must pass --noEmit: a type check that emits is not a check.');
   }
-  for (const arg of args) {
-    if (arg === '--') {
-      break;
-    }
-    if (!arg.startsWith('-')) {
-      continue;
-    }
-    const normalized = arg.startsWith('--')
-      ? `--${arg.slice(2, arg.indexOf('=') < 0 ? undefined : arg.indexOf('=')).replace(/_/g, '-').toLowerCase()}`
-      : arg.toLowerCase();
-    if (DENIED_CHECKER_OPTIONS.has(normalized)) {
-      throw new Error(`Verification option that writes to the workspace is not allowed: ${normalized}.`);
-    }
-    if (!arg.startsWith('--') && /^-[a-zA-Z]*[uo]/.test(arg)) {
-      throw new Error(`Verification option that writes to the workspace is not allowed: ${arg}.`);
-    }
+  for (const arg of flagArgs) {
+    if (!arg.startsWith('-')) continue;
+    const normalized = arg.startsWith('--') ? `--${arg.slice(2, arg.indexOf('=') < 0 ? undefined : arg.indexOf('=')).replace(/_/g, '-').toLowerCase()}` : arg.toLowerCase();
+    if (DENIED_CHECKER_OPTIONS.has(normalized)) throw new Error(`Verification option that writes to the workspace is not allowed: ${normalized}.`);
+    if (!arg.startsWith('--') && /^-[a-zA-Z]*[uo]/.test(arg.toLowerCase())) throw new Error(`Verification option that writes to the workspace is not allowed: ${arg}.`);
   }
 }
 
@@ -1057,10 +1050,9 @@ async function resolveProjectPythonExecutable(
         if (binRel === '..' || binRel.startsWith(`..${path.sep}`) || path.isAbsolute(binRel)) {
           continue;
         }
-        await fs.access(
-          candidate,
-          process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK,
-        );
+        const realCandidate = await fs.realpath(candidate);
+        if (!(await fs.stat(realCandidate)).isFile() || !/^python(?:\d+(?:\.\d+)*)?(?:\.exe)?$/i.test(path.basename(realCandidate))) continue;
+        await fs.access(candidate, process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
         return candidate;
       } catch {
         continue;
@@ -1098,7 +1090,7 @@ async function verifyStart(value: unknown): Promise<RemoteCompanionResponse['ver
     args,
     cwd: cwdUri.fsPath,
     timeout_ms: typeof rawSpec.timeout_ms === 'number' && rawSpec.timeout_ms > 0
-      ? Math.floor(rawSpec.timeout_ms)
+      ? Math.min(Math.floor(rawSpec.timeout_ms), 2_147_483_647)
       : undefined,
     env,
   };

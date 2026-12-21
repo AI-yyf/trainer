@@ -254,6 +254,7 @@ class DrillsAndLabsCoordinator(DrillsAndLabsCoordinatorSubmitFlashcardAnswer):
                     concept=primary_concept,
                     focus_area=focus_area or primary_concept,
                     task_hint=task_hint,
+                    card_generator=getattr(self._memory, "_card_generator", None),
                 )
                 materialized_card = True
         if action == "reset" or (action == "accept" and not materialized_card):

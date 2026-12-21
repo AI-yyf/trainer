@@ -340,13 +340,13 @@ def _register_training_card_routes(
             raise HTTPException(status_code=422, detail="Use current-file verification before marking a training card implemented or completed.")
         if request.new_status == "active" and request.reason == "continue_in_vs_code":
             target = runtime.memory_service.get_card(request.workspace_id, request.card_id)
-            if target is not None and target.review_state == "saved" and target.status != "archived":
+            if target is not None and target.review_state in {"saved", "pending"} and target.status != "archived":
                 try:
-                    if target.status == "answered":
+                    if target.review_state == "pending":
+                        training_card_library_action(core.domain, CardLibraryActionRequest(workspace_id=request.workspace_id, card_id=request.card_id, action="save"))
+                    if target.status in {"answered", "needs_primer"}:
                         runtime.memory_service.transition_card_status(request.workspace_id, request.card_id, "active", reason="continue_in_vs_code")
-                    return training_card_library_action(
-                        core.domain, CardLibraryActionRequest(workspace_id=request.workspace_id, card_id=request.card_id, action="start"),
-                    )
+                    return training_card_library_action(core.domain, CardLibraryActionRequest(workspace_id=request.workspace_id, card_id=request.card_id, action="start"))
                 except ValueError as exc:
                     raise HTTPException(status_code=409, detail=str(exc)) from exc
         reliability = runtime.memory_service.latest_training_reliability(request.workspace_id)
@@ -477,7 +477,9 @@ def _register_training_card_routes(
             generate_payload["api_key"] = request.api_key
         if request.last_test_result:
             generate_payload["lastTestResult"] = request.last_test_result
-        coaching_service = build_coaching_service(runtime, generate_payload)
+        coaching_service = runtime.overlay_last_test_on_service(build_coaching_service(runtime, generate_payload))
+        if coaching_service is not None:
+            runtime.adopt_request_provider_evidence(request, coaching_service)
         last_test = request.last_test_result
         if isinstance(last_test, dict) and last_test.get("ok") is True:
             config = getattr(coaching_service, "_config", None)

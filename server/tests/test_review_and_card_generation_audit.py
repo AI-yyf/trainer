@@ -380,7 +380,7 @@ def test_flashcard_answer_grading_retry_rating_clamping_and_card_status_activati
         ws_reopened = _ws_dict(runtime, workspace_id)
         reopened_card = runtime.memory_service.get_card(workspace_id, mcq_id)
         assert ws_reopened["selected_card_id"] == mcq_id and ws_reopened["selected_card_status"] == "active"
-        assert reopened_card is not None and reopened_card.learner_answer is None and not reopened_card.learner_selected_option_indices
+        assert reopened_card is not None and reopened_card.learner_answer == "" and not reopened_card.learner_selected_option_indices
 
         # Pending unsaved card must still be blocked on non-handoff status transitions
         runtime.memory_service.upsert_card(

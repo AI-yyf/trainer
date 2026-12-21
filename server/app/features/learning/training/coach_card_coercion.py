@@ -188,7 +188,10 @@ def synthesize_expected_answer(
     if answer_mode == "fill_blank" and fill_blank_answers:
         ordered = [
             fill_blank_answers[key]
-            for key in sorted(fill_blank_answers, key=lambda v: int(v) if v.isdigit() else v)
+            for key in sorted(
+                fill_blank_answers,
+                key=lambda v: (0, int(v), "") if (v.isascii() and v.isdigit()) else (1, 0, v),
+            )
         ]
         if ordered:
             return " | ".join(ordered)
@@ -211,7 +214,33 @@ def resolve_workspace_card_language(
             return saved
     except Exception as exc:
         logger.debug("Falling back to default card language for %s: %s", workspace_id, exc)
-    return "zh-CN"
+    return "en-US"
+
+
+def validate_flash_answer_key(
+    *,
+    answer_mode: str,
+    options: list[str],
+    correct_option_index: int | None,
+    correct_option_indices: list[int],
+    fill_blank_answers: dict[str, str],
+    correct_sort_order: list[int],
+) -> str | None:
+    """Return an error message if a structured flashcard lacks a valid gradable key."""
+    n = len(options)
+    if answer_mode in {"single_choice", "true_false"}:
+        if n < 2 or correct_option_index is None or not (0 <= correct_option_index < n):
+            return f"{answer_mode} requires >= 2 options and a valid 0-based correct_option_index."
+    elif answer_mode == "multiple_choice":
+        if n < 2 or not correct_option_indices or any(i < 0 or i >= n for i in correct_option_indices):
+            return "multiple_choice requires >= 2 options and valid 0-based correct_option_indices."
+    elif answer_mode == "sorting":
+        if n < 2 or sorted(correct_sort_order) != list(range(n)):
+            return "sorting requires >= 2 options and a full 0-based permutation in correct_sort_order."
+    elif answer_mode == "fill_blank":
+        if not fill_blank_answers:
+            return "fill_blank requires non-empty fill_blank_answers."
+    return None
 
 
 def initialize_card_fsrs_state(

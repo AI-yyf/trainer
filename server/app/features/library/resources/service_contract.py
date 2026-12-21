@@ -40,7 +40,8 @@ class ResourceServiceState:
     _prepared_canonical: _BoundedLRUDict[str, dict[str, Any]]
     _resource_restore_locks: dict[tuple[str, str], RLock]
     _resource_restore_locks_guard: Lock
-    _search_cache: _BoundedLRUDict[tuple[str, str, int, tuple[tuple[str, Any], ...]], tuple[float, SearchResponse]]
+    _search_cache: _BoundedLRUDict[tuple[str, str, int, tuple[tuple[str, Any], ...]], tuple[float, tuple[tuple[int, int], ...], SearchResponse]]
+    _search_cache_generation: int
     _search_cache_hits: int
     _search_cache_misses: int
     _search_cache_ttl_seconds: float

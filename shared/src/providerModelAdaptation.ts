@@ -231,7 +231,11 @@ const NON_CHAT_MODEL_MARKERS = [
 
 export function isNonChatModel(model: string): boolean {
   const lower = model.trim().toLowerCase();
-  return Boolean(lower) && NON_CHAT_MODEL_MARKERS.some((marker) => lower.includes(marker));
+  if (!lower) return false;
+  if (/(?:chat|assistant|instruct|coder|router|reason|llm)/i.test(lower) && !/(?:embed|embedding|tts|whisper|rerank|moderation|dall-e)/i.test(lower)) {
+    return false;
+  }
+  return NON_CHAT_MODEL_MARKERS.some((marker) => lower.includes(marker));
 }
 
 /** Prefer an actual chat model from a fetched /models list. */

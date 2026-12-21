@@ -11,6 +11,7 @@ import { recordSidecarReadyMs, recordSidecarStart } from './runtimeMetrics';
 import { SidecarHttpClient } from './httpClient';
 import { killProcessTree } from '../host/sidecarManager'; import { enrichMacQuarantineHint } from './macosQuarantineRecovery';
 import { sidecarPortFallbackMessage } from './hostProgressCopy'; import { resolveHostCommandLanguage } from '../commands/hostCommandCopy';
+import { directoryIsEmpty, hasTrainerDatabaseFile, isNestedPath, isUsableLocalDataDirectory, normalizeDirectoryPath, pathsEqual } from './sidecarDataDirHelpers';
 import type { ManagedDataFolderView, SidecarDetailCode, SidecarStatus } from './types';
 
 interface LaunchCandidate {
@@ -186,7 +187,6 @@ export class SidecarProcessManager implements vscode.Disposable {
       ? configuredPath
       : undefined;
     const effectivePath = localConfiguredPath ?? defaultPath;
-    fs.mkdirSync(effectivePath, { recursive: true });
     return {
       configuredPath: localConfiguredPath,
       effectivePath,
@@ -499,17 +499,19 @@ export class SidecarProcessManager implements vscode.Disposable {
     return this.missedHealthProbes < SIDECAR_DEFAULTS.maxMissedHealthProbes;
   }
 
-  async stop(): Promise<void> {
-    // Record the stop intent BEFORE awaiting startPromise so a launch still
-    // inside resolveLaunchPort() aborts instead of spawning an orphan child.
-    this.requestedStops += 1;
-    if (!this.managedDataSwitch) {
-      this.standaloneStops += 1;
+  async stop(internalRetry = false): Promise<void> {
+    if (!internalRetry) {
+      // Record the stop intent BEFORE awaiting startPromise so a launch still
+      // inside resolveLaunchPort() aborts instead of spawning an orphan child.
+      this.requestedStops += 1;
+      if (!this.managedDataSwitch) {
+        this.standaloneStops += 1;
+      }
     }
     if (!this.process && this.startPromise) {
       await this.startPromise.catch(() => undefined);
       if (this.process) {
-        await this.stop();
+        await this.stop(true);
         return;
       }
     }
@@ -525,16 +527,20 @@ export class SidecarProcessManager implements vscode.Disposable {
     }
 
     const child = this.process;
-    const termination = this.terminateChild(child);
-    this.terminatingChild = child;
-    this.terminatingPromise = termination;
     let didExit: boolean;
-    try {
-      didExit = await termination;
-    } finally {
-      if (this.terminatingPromise === termination) {
-        this.terminatingPromise = undefined;
-        this.terminatingChild = undefined;
+    if (this.terminatingPromise && this.terminatingChild === child) {
+      didExit = await this.terminatingPromise;
+    } else {
+      const termination = this.terminateChild(child);
+      this.terminatingChild = child;
+      this.terminatingPromise = termination;
+      try {
+        didExit = await termination;
+      } finally {
+        if (this.terminatingPromise === termination) {
+          this.terminatingPromise = undefined;
+          this.terminatingChild = undefined;
+        }
       }
     }
 
@@ -907,6 +913,7 @@ export class SidecarProcessManager implements vscode.Disposable {
           this.process = undefined;
           this.removeHostExitHook();
         }
+        this.clearPidRecord(child.pid);
         this.updateStatus({
           lifecycle: 'stopped',
           host: SIDECAR_DEFAULTS.host,
@@ -933,6 +940,7 @@ export class SidecarProcessManager implements vscode.Disposable {
         this.process = undefined;
         this.removeHostExitHook();
       }
+      this.clearPidRecord(child.pid);
       throw new Error(enrichedDetail);
     }
 
@@ -1566,33 +1574,6 @@ function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function hasTrainerDatabaseFile(directory: string): boolean {
-  return (
-    fs.existsSync(path.join(directory, 'trainer.sqlite3')) ||
-    fs.existsSync(path.join(directory, 'trainer.db'))
-  );
-}
-
-function isUsableLocalDataDirectory(candidate?: string): boolean {
-  const normalized = String(candidate || '').trim();
-  if (!normalized || normalized.includes('://')) {
-    return false;
-  }
-  if (
-    process.platform === 'win32' &&
-    (normalized.startsWith('/') || normalized.startsWith('\\')) &&
-    !normalized.startsWith('\\\\')
-  ) {
-    return false;
-  }
-  try {
-    fs.mkdirSync(normalized, { recursive: true });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function systemPythonCommands(): Array<Pick<LaunchCandidate, 'label' | 'command'>> {
   if (process.platform === 'win32') {
     return [{ label: 'system-python', command: 'python' }];
@@ -1714,68 +1695,6 @@ function normalizeOptionalDirectoryPath(value: string | undefined): string | und
 function normalizeOptionalRootId(value: string | undefined): string | undefined {
   const normalized = value?.trim();
   return normalized || undefined;
-}
-
-function normalizeDirectoryPath(value: string): string {
-  return path.resolve(value.trim());
-}
-
-function pathsEqual(left: string, right: string): boolean {
-  return comparableDirectoryPath(left) === comparableDirectoryPath(right);
-}
-
-function isNestedPath(basePath: string, candidatePath: string): boolean {
-  const relative = path.relative(comparableDirectoryPath(basePath), comparableDirectoryPath(candidatePath));
-  return (
-    Boolean(relative) &&
-    relative !== '..' &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
-  );
-}
-
-function comparableDirectoryPath(value: string): string {
-  const normalized = normalizeDirectoryPath(value);
-  if (process.platform === 'win32') {
-    return normalized.toLowerCase();
-  }
-  return posixCanonicalPathForComparison(normalized);
-}
-
-function posixCanonicalPathForComparison(normalized: string): string {
-  try {
-    return fs.realpathSync(normalized);
-  } catch {
-    // The leaf may not exist yet (a migration target); canonicalize the
-    // closest existing ancestor so aliases still compare as one directory.
-    let current = normalized;
-    for (let depth = 0; depth < 32; depth += 1) {
-      const parent = path.dirname(current);
-      if (parent === current) {
-        break;
-      }
-      current = parent;
-      try {
-        const realParent = fs.realpathSync(current);
-        const suffix = path.relative(current, normalized);
-        return suffix ? path.join(realParent, suffix) : realParent;
-      } catch {
-        continue;
-      }
-    }
-    return normalized;
-  }
-}
-
-function directoryIsEmpty(targetPath: string): boolean {
-  if (!fs.existsSync(targetPath)) {
-    return true;
-  }
-  try {
-    return fs.readdirSync(targetPath).length === 0;
-  } catch {
-    return false;
-  }
 }
 
 async function findAvailablePort(

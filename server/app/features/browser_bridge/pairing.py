@@ -83,8 +83,10 @@ class PairingMixin(DraftsMixin):
             self._pair_lockout_epoch += 1
             self._pair_failed_attempts = 0
             self._pair_lockout_active = False
+            rearm_bootstraps: set[str] | None = None
             if normalized_code.startswith(BOOTSTRAP_PAIR_PREFIX):
                 code_hash = _hashed(normalized_code)
+                rearm_bootstraps = {code_hash}
                 self._consumed_bootstrap_hashes = [
                     item for item in self._consumed_bootstrap_hashes if item != code_hash
                 ]
@@ -96,7 +98,7 @@ class PairingMixin(DraftsMixin):
                     "expires_at": registration.expires_at,
                     "expires_in": registration.expires_in,
                 }
-            self._write_state_locked()
+            self._write_state_locked(rearm_bootstrap_hashes=rearm_bootstraps)
         return registration
 
     def _prune_expired_codes_locked(self, now: float) -> None:
@@ -206,9 +208,11 @@ class PairingMixin(DraftsMixin):
                 **asdict(credential),
                 "last_used_at": None,
             }
+            unrevoke_origins: set[str] | None = None
             if trusted_origin:
                 self._trust_extension_origin_locked(trusted_origin)
-            self._write_state_locked()
+                unrevoke_origins = {trusted_origin}
+            self._write_state_locked(unrevoke_origins=unrevoke_origins)
         self._publish_event(credential.workspace_id, "pairing_changed", paired=True)
         return credential, token
 
@@ -239,7 +243,7 @@ class PairingMixin(DraftsMixin):
             if normalized in self._trusted_extension_origins:
                 return True
             self._trust_extension_origin_locked(normalized)
-            self._write_state_locked()
+            self._write_state_locked(unrevoke_origins={normalized})
         return True
 
     def is_trusted_extension_origin(self, origin: str) -> bool:

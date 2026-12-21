@@ -173,6 +173,11 @@ Return JSON with these keys:
   "question": string,
   "context": string,
   "answer_mode": string,
+  "options": [string],
+  "correct_option_index": integer,
+  "correct_option_indices": [integer],
+  "fill_blank_answers": {{"0": string}},
+  "correct_sort_order": [integer],
   "expected_answer": string,
   "problem_statement": string,
   "suggested_workspace_action": string,
@@ -370,7 +375,7 @@ def _agent_loop_core_instructions() -> str:
         "When tools are needed, continue until settled; stop once evidence is sufficient. "
         "The project's file list is already in your context; call `project_read(action='list')` only for subdirs or truncated trees.\n"
         "- Domains: `<ProjectRoot>` is strictly read-only (`project_read`, `project_verify`); "
-        "`<LibraryRoot>` is your study sandbox (`library_read`, `library_write`, `library_organize`, `save_lecture_note`, `library_exec`, `web_fetch`) with FTS5 & `.trash/`; "
+        "`<LibraryRoot>` is your study sandbox (`library_read`, `library_write`, `library_organize`, `save_lecture_note` [explicit save requests only; otherwise `library_write`], `library_exec`, `web_fetch`) with FTS5 & `.trash/`; "
         "dedicated learning tools (`learning_inspect`, `save_formal_plan`, `record_learning_note`, `remember_personal_memory`, `manage_learning_task`, `invoke_skill`, `generate_image`) manage state.\n"
         "- `remember_personal_memory` is learner-confirmed only when `learner_quote` matches verbatim.\n"
         "- Narration: preface any tool call briefly in the learner's language and emit the tool call in the same turn.\n"
@@ -424,15 +429,10 @@ def _agent_loop_plan_instructions() -> str:
 def _agent_loop_training_instructions() -> str:
     return (
         "\n\n## Training Skill\n"
-        "- `project_verify(action='verify_practice', ...)` - verify a hands-on training card against the active "
-        "IDE file, diagnostics, and acceptance signals before you say practice passed.\n"
-        "- `project_verify(action='rubric_review' | 'compare_anchor', ...)` - verify host-gated rubric checks "
-        "or compare an imitation submission with an anchor passage when applicable.\n"
-        "- `record_learning_note(...)` - persist one durable observation only when the learner "
-        "explicitly asked to record or save a learning note. Never mint a note on a normal "
-        "coach, understand, diagnose, or learn-first turn.\n"
-        "- Training cards are minted only through the host Training surface, never directly in chat; "
-        "if the learner asks for a card in chat, outline a focused practice candidate without inventing a card ID."
+        "- `project_verify(action='verify_practice', ...)` - verify code practice against the active file/diagnostics before claiming pass.\n"
+        "- `project_verify(action='rubric_review' | 'compare_anchor', ...)` - run host-gated rubric or anchor checks when applicable.\n"
+        "- `record_learning_note(...)` - save one durable note only when explicitly asked.\n"
+        "- When the learner asks for a flashcard, quiz, or practice card, call `manage_learning_task(action='create_review_card' | 'create_practice_card', ...)` with real grounded content and valid 0-based keys; never invent a `card_id` or placeholder text. After explaining a key concept with no active card (unless told not to quiz), you may briefly offer 1 targeted card."
     )
 
 
@@ -704,14 +704,11 @@ def _growth_loop_honesty_block(coach_context: dict[str, Any] | None) -> str:
     ]
     if pressure_blocks:
         lines.append(
-            "High urgency or tight time budget with no live plan/task/card: hint-only. "
+            "Adaptation guard active with no live plan/task/card: hint-only. "
             "Do not invent or mint a LearningPlan, TaskSpec, or training card."
         )
     if coach_context.get("explicit_training_card_request") is True:
-        lines.append(
-            "The learner asked for a practice card in chat: stay hint-only. "
-            "Do not invent a card_id; minting is POST /training/generate-card only."
-        )
+        lines.append("Only claim a card was created after `manage_learning_task` succeeds. Do not invent a card_id.")
     if recovered_step:
         lines.append(f"The next step is the recovered current step: {recovered_step}.")
     elif first_look_next:

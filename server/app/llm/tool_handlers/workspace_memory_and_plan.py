@@ -744,10 +744,14 @@ def _explicit_formal_plan_stage_count(message: object) -> int | None:
     text = str(message or "").lower()
     chinese_counts = {char: index for index, char in enumerate("一二三四五六七八九十", 1)}
     counts: set[int] = set()
-    for match in re.finditer(r"(?<![\d第])([1-9]|1[0-2]|[一二三四五六七八九十])\s*个?\s*阶段", text):
+    for match in re.finditer(r"(?<![\d第])([1-9]|1[0-9]|2[0-4]|[一二三四五六七八九十])\s*个?\s*阶段", text):
+        if re.search(r"(?:之前|原来|以前|曾经|旧的?)\s*(?:有|是)?\s*(?:个|一个)?\s*$", text[max(0, match.start() - 12):match.start()]):
+            continue
         value = match.group(1)
         counts.add(int(value) if value.isdigit() else chinese_counts[value])
-    for match in re.finditer(r"\b(1[0-2]|[1-9])\s*[- ]?\s*stages?\b", text):
+    for match in re.finditer(r"\b(2[0-4]|1[0-9]|[1-9])\s*[- ]?\s*stages?\b", text):
+        if re.search(r"\b(?:had|was|previously|before|used to have)\s+(?:a|an|the)?\s*$", text[max(0, match.start() - 20):match.start()]):
+            continue
         counts.add(int(match.group(1)))
     return next(iter(counts)) if len(counts) == 1 else None
 
@@ -800,12 +804,8 @@ async def _handle_save_formal_plan(context: ToolContext, args: dict[str, Any]) -
     raw_stages = args.get("stages")
     if not isinstance(raw_stages, list) or not raw_stages:
         return {"ok": False, "error": "stages_required", "detail": "At least one plan stage is required."}
-    if len(raw_stages) > 12:
-        return {
-            "ok": False,
-            "error": "too_many_stages",
-            "detail": f"Formal plans support at most 12 stages (got {len(raw_stages)}); consolidate related stages before saving.",
-        }
+    if len(raw_stages) > 24:
+        return {"ok": False, "error": "too_many_stages", "detail": f"Formal plans support at most 24 stages (got {len(raw_stages)}); consolidate related stages before saving."}
 
     stages: list[PlanStage] = []
     for index, raw_stage in enumerate(raw_stages):
@@ -1043,21 +1043,18 @@ _LANGUAGE_HINTS = {
 
 
 async def _handle_run_diagnostics(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    """Quick static checks against a file: byte count, line count, simple
-    structural lints. This is intentionally conservative — we never execute
-    user code; we just give the agent grounded facts about the file."""
+    """Quick read-only static checks against a workspace file (no execution)."""
+    from ...platform.binary_io import binary_diagnostics_payload, detect_binary_kind
+    from ..library_exec_process import (
+        sidecar_runtime_relpath_reason,
+        sidecar_secret_read_deny_reason,
+    )
     from .registry_core import extra_current_file
 
     path_raw = str(args.get("path") or "").strip()
     if not path_raw:
         return {"ok": False, "error": "missing_path"}
-    from ..library_exec_process import (
-        sidecar_runtime_relpath_reason,
-        sidecar_secret_read_deny_reason,
-    )
-
-    lexical_reason = sidecar_runtime_relpath_reason(path_raw)
-    if lexical_reason is not None:
+    if (lexical_reason := sidecar_runtime_relpath_reason(path_raw)) is not None:
         return {"ok": False, "error": "protected_sidecar_path", "detail": lexical_reason}
     root = _resolve_workspace_root(context)
     text: str | None = None
@@ -1071,9 +1068,11 @@ async def _handle_run_diagnostics(context: ToolContext, args: dict[str, Any]) ->
             if active_reason is not None:
                 return {"ok": False, "error": "protected_sidecar_path", "detail": active_reason}
         if target is not None and target.is_file():
+            resolved_relpath = str(target.relative_to(root)).replace("\\", "/")
+            if (bkind := detect_binary_kind(target)) is not None:
+                return binary_diagnostics_payload(target, relpath=resolved_relpath, kind=bkind)
             try:
                 text = target.read_text(encoding="utf-8", errors="replace")
-                resolved_relpath = str(target.relative_to(root)).replace("\\", "/")
                 suffix = target.suffix.lower()
                 language = next((lang for lang, exts in _LANGUAGE_HINTS.items() if suffix in exts), None)
             except Exception as exc:

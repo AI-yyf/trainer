@@ -95,7 +95,8 @@ export function estimateImageAttachmentBytes(item: Pick<MessageAttachment, "byte
 
 export function isBrowserSidePanelSurface(): boolean {
   if (typeof window === "undefined") return false;
-  if ((window as unknown as { __TRAINER_SURFACE__?: unknown }).__TRAINER_SURFACE__ === "sidepanel") return true;
+  const surface = (window as unknown as { __TRAINER_SURFACE__?: unknown }).__TRAINER_SURFACE__;
+  if (surface === "browser-sidepanel" || surface === "sidepanel") return true;
   return (window.location?.protocol ?? "") === "chrome-extension:" || /\/sidepanel\.html$/i.test(window.location?.pathname ?? "");
 }
 

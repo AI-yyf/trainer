@@ -299,7 +299,7 @@ type TrainerWebviewMessageBody =
       payload: { draftId: string };
     }
   | { type: 'command/execute'; payload: { commandId: string; payload?: unknown } }
-  | { type: 'provider/cancelTest'; payload: { requestId: string } }
+  | { type: 'provider/cancelTest'; payload: { requestId: string } } | { type: 'session/fetchBlob'; payload: { requestId: string; blobId: string } }
   | { type: 'session/sendMessage'; payload: SessionMessagePayload }
   | { type: 'session/sendStreamMessage'; payload: StreamMessagePayload }
   | { type: 'session/cancelStreamMessage'; payload?: { messageId?: string } }
@@ -527,7 +527,7 @@ type HostMessageBody =
   | { type: 'operation/lifecycle'; payload: { identity: WebviewOperationIdentity; phase: WebviewOperationPhase } }
   | { type: 'state/syncStatus'; payload: { status: WebviewSyncStatus; generation: number } }
   | { type: 'stageMaterials/settled'; payload: { workspaceId: string; planId: string; stageId: string } }
-  | { type: 'skills/draftResult'; payload: { requestId: string; ok: boolean; draft?: unknown; message?: string } }
+  | { type: 'skills/draftResult'; payload: { requestId: string; ok: boolean; draft?: unknown; message?: string } } | { type: 'session/blob'; payload: { requestId: string; blobId: string; ok: boolean; content?: string; error?: string } }
   | { type: 'bootstrap'; payload: BootstrapData; sync?: WebviewSyncEnvelope }
   | { type: 'state/patch'; payload: Partial<BootstrapData>; sync?: WebviewSyncEnvelope }
   | {

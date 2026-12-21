@@ -660,11 +660,9 @@ def _transition_formal_research_to_synthesis(context: ToolContext) -> None:
         if isinstance(denied_raw, (list, tuple, set))
         else []
     )
-    context.extra["denied_tool_names"] = list(
-        dict.fromkeys([*denied, "web_fetch", "library_read"])
-    )
-    # Synthesis keeps one dedicated commit tool: save_formal_plan.
-    context.extra["allowed_tool_names"] = ["save_formal_plan"]
+    context.extra["denied_tool_names"] = list(dict.fromkeys([*denied, "web_fetch"]))
+    # Keep library_read available so synthesis can check local notes alongside saving the plan.
+    context.extra["allowed_tool_names"] = ["save_formal_plan", "library_read"]
 
 
 async def _handle_search_learning_materials(
@@ -867,7 +865,7 @@ async def _handle_search_learning_materials(
         # The next call must be web_fetch(action='assess_evidence'), so the lane is
         # exactly web_fetch. Narrowing to a name the registry does not expose would
         # leave the formal plan turn with no callable tool at all.
-        context.extra["allowed_tool_names"] = ["web_fetch"]
+        context.extra["allowed_tool_names"] = ["web_fetch", "library_read"]
     context.extra[state_key] = state
     return {
         "ok": True,
@@ -972,11 +970,11 @@ async def _handle_assess_research_evidence(
         standard_errors.append(
             "evidence_standard.freshness_requirement must be historical, stable, current, or latest"
         )
-    if len(applicability_scope) < 16:
+    if sum(3 if "\u3400" <= c <= "\u9fff" else 1 for c in applicability_scope) < 16:
         standard_errors.append(
             "evidence_standard.applicability_scope must state the scope and boundary"
         )
-    if len(stopping_rule) < 20:
+    if sum(3 if "\u3400" <= c <= "\u9fff" else 1 for c in stopping_rule) < 20:
         standard_errors.append(
             "evidence_standard.stopping_rule must explain the task-adapted stop rule"
         )
@@ -1005,7 +1003,7 @@ async def _handle_assess_research_evidence(
             continue
         if status not in {"satisfied", "unresolved", "not_applicable"}:
             standard_errors.append(f"{dimension}: invalid quality-check status")
-        if len(rationale) < 16:
+        if sum(3 if "\u3400" <= c <= "\u9fff" else 1 for c in rationale) < 16:
             standard_errors.append(f"{dimension}: quality-check rationale is too short")
         unknown_source_ids = [
             identifier for identifier in source_ids if identifier not in available_source_ids
@@ -1104,7 +1102,7 @@ async def _handle_assess_research_evidence(
         unknown_ids = [identifier for identifier in source_ids if identifier not in source_by_id]
         if status not in {"covered", "missing"}:
             integrity_errors.append(f"{facet}: status must be covered or missing")
-        if len(rationale) < 12:
+        if sum(3 if "\u3400" <= c <= "\u9fff" else 1 for c in rationale) < 12:
             integrity_errors.append(f"{facet}: rationale is too short to audit")
         if unknown_ids:
             integrity_errors.append(f"{facet}: unknown source IDs {unknown_ids}")
@@ -1121,7 +1119,7 @@ async def _handle_assess_research_evidence(
                     f"{facet}: quote source {quote_source_id!r} is not a cited fetched source"
                 )
                 continue
-            if len(quote) < 8 or len(quote) > 280:
+            if sum(2 if "\u3400" <= c <= "\u9fff" else 1 for c in quote) < 8 or len(quote) > 280:
                 integrity_errors.append(f"{facet}: evidence quote length is not auditable")
                 continue
             source = source_by_id[quote_source_id]
@@ -1129,8 +1127,9 @@ async def _handle_assess_research_evidence(
                 str(source.get(key) or "")
                 for key in ("title", "snippet", "evidence_excerpt")
             )
-            normalized_source_text = " ".join(source_text.casefold().split())
-            if quote.casefold() not in normalized_source_text:
+            _q_norm = str.maketrans("“”‘’", '""\'\'')
+            normalized_source_text = " ".join(source_text.translate(_q_norm).casefold().split())
+            if quote.translate(_q_norm).casefold() not in normalized_source_text:
                 integrity_errors.append(
                     f"{facet}: evidence quote is not present in source {quote_source_id}"
                 )
@@ -1304,9 +1303,8 @@ def _validate_public_http_url(value: Any) -> tuple[str | None, str | None]:
         port = parsed.port
     except ValueError:
         return None, "URL port is invalid."
-    default_port = 443 if parsed.scheme.lower() == "https" else 80
-    if port is not None and port != default_port:
-        return None, "Only standard HTTP and HTTPS ports are allowed."
+    if port is not None and not (1 <= port <= 65535):
+        return None, "URL port is invalid."
     if hostname.casefold() in {"localhost", "localhost.localdomain"}:
         return None, "Only public URL hosts are allowed."
     try:

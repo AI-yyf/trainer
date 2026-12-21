@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from ....core.models import ResourceRecord
+from ....platform.compression import decode_text_envelope, encode_text_envelope
 
 RESOURCES_SCHEMA: tuple[str, ...] = (
     """
@@ -16,6 +17,10 @@ RESOURCES_SCHEMA: tuple[str, ...] = (
         workspace_id TEXT NOT NULL,
         payload TEXT NOT NULL
     );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_resources_workspace_id
+    ON resources(workspace_id);
     """,
     """
     CREATE TABLE IF NOT EXISTS resource_tombstones (
@@ -47,7 +52,7 @@ class LibraryResourceRepository:
         on_commit_in_tx: Callable[[sqlite3.Connection], None] | None = None,
     ) -> None:
         with self._connect(immediate=True) as connection:
-            payload = resource.model_dump_json()
+            payload = encode_text_envelope(resource.model_dump_json())
             updated = connection.execute(
                 """
                 UPDATE resources
@@ -73,7 +78,7 @@ class LibraryResourceRepository:
                 "SELECT payload FROM resources WHERE workspace_id = ? ORDER BY rowid DESC",
                 (workspace_id,),
             ).fetchall()
-        return [ResourceRecord.model_validate_json(row["payload"]) for row in rows]
+        return [ResourceRecord.model_validate_json(decode_text_envelope(row["payload"])) for row in rows]
 
     def get_resource(self, workspace_id: str, resource_id: str) -> ResourceRecord | None:
         with self._connect() as connection:
@@ -85,7 +90,7 @@ class LibraryResourceRepository:
                 """,
                 (workspace_id, resource_id),
             ).fetchone()
-        return ResourceRecord.model_validate_json(row["payload"]) if row else None
+        return ResourceRecord.model_validate_json(decode_text_envelope(row["payload"])) if row else None
 
     def list_all_resources(self, workspace_id: str | None = None) -> list[ResourceRecord]:
         cleaned = (workspace_id or "").strip()
@@ -99,7 +104,7 @@ class LibraryResourceRepository:
                 rows = connection.execute(
                     "SELECT payload FROM resources ORDER BY rowid DESC"
                 ).fetchall()
-        return [ResourceRecord.model_validate_json(row["payload"]) for row in rows]
+        return [ResourceRecord.model_validate_json(decode_text_envelope(row["payload"])) for row in rows]
 
     def get_resource_by_id(self, resource_id: str) -> ResourceRecord | None:
         cleaned = (resource_id or "").strip()
@@ -115,7 +120,7 @@ class LibraryResourceRepository:
                 """,
                 (cleaned,),
             ).fetchone()
-        return ResourceRecord.model_validate_json(row["payload"]) if row else None
+        return ResourceRecord.model_validate_json(decode_text_envelope(row["payload"])) if row else None
 
     def delete_resource(self, workspace_id: str, resource_id: str) -> bool:
         with self._connect() as connection:
@@ -153,8 +158,8 @@ class LibraryResourceRepository:
                 (
                     workspace_id,
                     resource.id,
-                    resource.model_dump_json(),
-                    json.dumps(deletion_payload, default=str, sort_keys=True),
+                    encode_text_envelope(resource.model_dump_json()),
+                    encode_text_envelope(json.dumps(deletion_payload, default=str, sort_keys=True)),
                     deleted_at,
                 ),
             )
@@ -184,8 +189,8 @@ class LibraryResourceRepository:
             ).fetchone()
         if row is None:
             return None
-        payload = json.loads(str(row["deletion_payload"]))
-        return ResourceRecord.model_validate_json(row["payload"]), payload if isinstance(payload, dict) else {}
+        payload = json.loads(decode_text_envelope(row["deletion_payload"]))
+        return ResourceRecord.model_validate_json(decode_text_envelope(row["payload"])), payload if isinstance(payload, dict) else {}
 
     def list_deleted_resources(self, workspace_id: str) -> list[tuple[ResourceRecord, str]]:
         """Return only tombstones owned by the requested workspace."""
@@ -200,7 +205,7 @@ class LibraryResourceRepository:
                 (workspace_id,),
             ).fetchall()
         return [
-            (ResourceRecord.model_validate_json(row["payload"]), str(row["deleted_at"]))
+            (ResourceRecord.model_validate_json(decode_text_envelope(row["payload"])), str(row["deleted_at"]))
             for row in rows
         ]
 
@@ -234,7 +239,7 @@ class LibraryResourceRepository:
                 INSERT INTO resources (resource_id, workspace_id, payload)
                 VALUES (?, ?, ?)
                 """,
-                (resource.id, workspace_id, resource.model_dump_json()),
+                (resource.id, workspace_id, encode_text_envelope(resource.model_dump_json())),
             )
             connection.execute(
                 """

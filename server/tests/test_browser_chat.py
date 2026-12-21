@@ -713,20 +713,20 @@ def test_browser_status_candidates_and_bootstrap_report_version_and_runtime_mode
         assert bootstrap_res.json()["runtime_mode"] == "standalone"
 
 
-def test_browser_chat_stream_does_not_409_when_tools_capability_is_unverified(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    """When a workspace provider declares tools=True and has verified connection/streaming
-    but has not yet recorded tools=verified, /browser/chat/message/stream must still stream
-    (200 OK) rather than returning HTTP 409 Conflict."""
+def test_browser_chat_stream_does_not_409_when_tools_capability_is_unverified(tmp_path: Path, monkeypatch) -> None:
+    """Unverified tools capability must still stream 200 OK instead of HTTP 409 Conflict."""
     workspace_id = "workspace-browser-tools-unverified"
     reply = "先读这个页面里的核心递推关系。"
 
     async def _fake_stream(*_args, **_kwargs):
         yield reply
 
-    monkeypatch.setattr(ProviderService, "coaching_reply_stream", _fake_stream)
+    async def _fake_agent_stream(*_args, **_kwargs):
+        for ev in ({"type": "delta", "delta": reply}, {"type": "final", "content": reply, "tool_calls": [], "stop_reason": "completed"}):
+            yield ev
+
+    for name, fn in (("coaching_reply_stream", _fake_stream), ("coaching_reply_agentic_stream", _fake_agent_stream)):
+        monkeypatch.setattr(ProviderService, name, fn)
 
     with build_client(tmp_path) as client:
         runtime = _runtime(client)

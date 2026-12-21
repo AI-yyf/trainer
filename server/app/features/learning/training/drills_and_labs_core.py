@@ -109,7 +109,12 @@ class DrillsAndLabsCoordinatorCore:
                 layer_label = t(en_lbl, zh_lbl)
                 q_en, q_zh, a_en, a_zh = _FLASH_LAYER_PROMPTS[layer]
                 question = t(q_en, q_zh).format(target=target, dep=dependency_name)
-                expected_answer = t(a_en, a_zh)
+                dep_facts = ", ".join(
+                    item.strip()
+                    for item in (dependency_name, target, *dependency.apis[:2], *dependency.scenarios[:2])
+                    if str(item or "").strip()
+                )
+                expected_answer = dep_facts or t(a_en, a_zh)
                 card = TrainingCardCandidateSnapshot(
                     card_id=f"skill-{dependency_key}-{layer}-{index}",
                     card_type="flash",

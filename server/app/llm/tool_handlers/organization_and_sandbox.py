@@ -570,12 +570,10 @@ async def _handle_organize_resources(context: ToolContext, args: dict[str, Any])
         raw_operations = args.get("operations")
         if not isinstance(raw_operations, list) or not raw_operations:
             return {"ok": False, "error": "operations_required", "detail": "Provide at least one organization operation."}
+        if len(raw_operations) > 20:
+            return {"ok": False, "error": "too_many_operations", "detail": f"At most 20 operations per call (got {len(raw_operations)}); split into batches."}
         try:
-            operations = [
-                _organization_operation_payload(item, index=index)
-                for index, item in enumerate(raw_operations[:20])
-                if isinstance(item, dict)
-            ]
+            operations = [_organization_operation_payload(item, index=index) for index, item in enumerate(raw_operations) if isinstance(item, dict)]
         except ValueError as exc:
             return {"ok": False, "error": "invalid_operation", "detail": str(exc)}
         if not operations:
@@ -1185,15 +1183,11 @@ async def _handle_read_sandbox_file(context: ToolContext, args: dict[str, Any]) 
         return {"ok": False, "error": "invalid_path", "detail": str(exc)}
     from ..library_exec_process import (
         read_file_nofollow,
-        validate_library_target_path,
     )
+    from ..library_exec_validator import resolve_library_read_target_with_label
 
     root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
-    resolved_target, err_code, err_detail = validate_library_target_path(
-        root,
-        relative,
-        mode="read",
-    )
+    relative, resolved_target, err_code, err_detail = resolve_library_read_target_with_label(root, relative, None)
     if err_code is not None or resolved_target is None:
         return {
             "ok": False,
@@ -1310,14 +1304,11 @@ async def _handle_index_sandbox_file(context: ToolContext, args: dict[str, Any])
         relative = _safe_sandbox_relative_path(args.get("path"), field_name="path")
     except ValueError as exc:
         return {"ok": False, "error": "invalid_path", "detail": str(exc)}
-    from ..library_exec_process import validate_library_target_path
+
+    from ..library_exec_validator import resolve_library_read_target_with_label
 
     root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
-    resolved_target, err_code, err_detail = validate_library_target_path(
-        root,
-        relative,
-        mode="read",
-    )
+    relative, resolved_target, err_code, err_detail = resolve_library_read_target_with_label(root, relative, None)
     if err_code is not None or resolved_target is None:
         return {
             "ok": False,

@@ -661,7 +661,9 @@ export async function activate(
         syncProviderLastTestScope();
         void trustAndRoots.enqueueRootSwitch(async ({ isStale }) => {
           await bootstrapCache.flush();
-          await persistWorkspaceSessionId(extensionContext, previousWorkspaceFolder, previousSessionId);
+          if (previousSessionId) {
+            await persistWorkspaceSessionId(extensionContext, previousWorkspaceFolder, previousSessionId);
+          }
           if (isStale()) {
             return;
           }
@@ -781,7 +783,9 @@ export async function activate(
 
       void trustAndRoots.enqueueRootSwitch(async ({ isStale }) => {
         await bootstrapCache.flush();
-        await persistWorkspaceSessionId(extensionContext, previousWorkspaceFolder, previousSessionId);
+        if (previousSessionId) {
+          await persistWorkspaceSessionId(extensionContext, previousWorkspaceFolder, previousSessionId);
+        }
         if (isStale()) return;
         await updateDerivedHostState();
         const restoredSessionId = getPersistedWorkspaceSessionId(

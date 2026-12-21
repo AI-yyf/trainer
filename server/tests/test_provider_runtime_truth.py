@@ -326,7 +326,7 @@ async def test_coaching_reply_stream_retries_truncation_only_before_visible_text
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("mode", "provider_limit", "expected_tokens"), [
-    ("analyze", None, 4096),
+    ("analyze", None, 16384),
     ("analyze", 1536, 1536),
     ("search", None, 16384),
 ])

@@ -170,10 +170,7 @@ def _payload_admission_modes(payload: Mapping[str, Any]) -> list[str]:
         container = payload.get(key)
         if not isinstance(container, Mapping):
             continue
-        for mode_key in ADMISSION_CONTAINER_MODE_KEYS:
-            normalized = _normalized_mode(container.get(mode_key))
-            if normalized is not None:
-                modes.append(normalized)
+        modes.extend(n for mk in ADMISSION_CONTAINER_MODE_KEYS if (n := _normalized_mode(container.get(mk))) is not None)
     return modes
 
 
@@ -300,16 +297,29 @@ def _authoritative_server_admission_mode(
     if not callable(getter):
         return None
     candidates: list[str] = []
+    p_map = payload if isinstance(payload, Mapping) else {}
     for raw_ws in (
         request.headers.get("x-trainer-workspace-id"),
         request.query_params.get("workspace_id"),
         request.query_params.get("workspaceId"),
-        payload.get("workspace_id") if isinstance(payload, Mapping) else None,
-        payload.get("workspaceId") if isinstance(payload, Mapping) else None,
+        p_map.get("workspace_id"),
+        p_map.get("workspaceId"),
     ):
         ws = str(raw_ws or "").strip()
         if ws and ws not in candidates:
             candidates.append(ws)
+    get_session = getattr(runtime, "get_session", None)
+    if callable(get_session):
+        for raw_sid in (request.query_params.get("session_id"), request.query_params.get("sessionId"), p_map.get("session_id"), p_map.get("sessionId")):
+            sid = str(raw_sid or "").strip()
+            if sid:
+                try:
+                    sess = get_session(sid)
+                    s_ws = str(getattr(sess, "workspace_id", "") or "").strip() if sess is not None else ""
+                    if s_ws and s_ws not in candidates:
+                        candidates.append(s_ws)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    logger.debug("Authoritative admission session lookup skipped: %s", exc)
     auth_header = str(request.headers.get("authorization") or "").strip()
     if auth_header.lower().startswith("bearer "):
         token = auth_header[7:].strip()
@@ -328,10 +338,7 @@ def _authoritative_server_admission_mode(
         mode = getter(ws)
         if isinstance(mode, str) and mode in READ_ONLY_ADMISSION_MODES:
             resolved_modes.append(mode)
-    for read_only_mode in READ_ONLY_ADMISSION_MODE_PRIORITY:
-        if read_only_mode in resolved_modes:
-            return read_only_mode
-    return None
+    return [mode for read_only_mode in READ_ONLY_ADMISSION_MODE_PRIORITY if (mode := read_only_mode) in resolved_modes][0] if any(m in resolved_modes for m in READ_ONLY_ADMISSION_MODE_PRIORITY) else None
 
 
 def request_would_persist_browse_state(

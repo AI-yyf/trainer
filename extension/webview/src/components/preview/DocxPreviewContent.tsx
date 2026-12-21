@@ -303,9 +303,12 @@ export default function DocxPreviewContent({
             className="docx-preview__fallback-html"
             dangerouslySetInnerHTML={{ __html: fallbackHtml }}
           />
-        ) : (
-          <div className="docx-preview__document" ref={containerRef} />
-        )}
+        ) : null}
+        <div
+          className="docx-preview__document"
+          ref={containerRef}
+          hidden={Boolean(fallbackHtml)}
+        />
       </div>
       <div className="docx-preview__footer">
         <span>{title}</span>

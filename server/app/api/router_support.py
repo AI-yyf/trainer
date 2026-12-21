@@ -493,10 +493,6 @@ _READONLY_DIRECTIVE_CLAUSE_RE = re.compile(
     r"(?:only|just)\s+(?:explain|compare|analy[sz]e|summari[sz]e|discuss)\b)",
     re.IGNORECASE,
 )
-_COMPARATIVE_ANALYSIS_RE = re.compile(
-    r"比较|对比(?!表)|分析.{0,24}(?:区别|差异|异同)|\b(?:compare|contrast)\b",
-    re.IGNORECASE,
-)
 _CLAUSE_SPLIT_RE = re.compile(r"[，,;；。!?！？\n]+")
 _LEADING_CONNECTOR_RE = re.compile(
     r"^(?:(?:然后|再|并且?|但是|而是)|(?:and\s+then|then|and|but|instead)\b)\s*",
@@ -547,7 +543,7 @@ def _is_readonly_resource_analysis(message: str) -> bool:
         and all(_READONLY_DIRECTIVE_CLAUSE_RE.match(clause) for clause in non_refusal)
     ):
         return True
-    return bool(non_refusal) and bool(_COMPARATIVE_ANALYSIS_RE.search(", ".join(non_refusal)))
+    return False
 
 
 def _request_is_closed_book(
@@ -621,20 +617,11 @@ def _resolve_agent_loop_enabled(
     state: Any | None = None,
 ) -> bool:
     """Choose the tool loop only for requests that need executable tool authority."""
-    composer = request.resource_composer_intent
-    message_text = str(getattr(request, "message", "") or "")
     attachments = list(getattr(request, "attachments", None) or [])
     has_non_image_attachments = any(getattr(a, "kind", "image") != "image" for a in attachments)
     has_image_only_attachments = bool(attachments) and not has_non_image_attachments
     if has_image_only_attachments and bool(coaching_service.has_usable_credential()):
         return True
-    if (
-        composer is not None
-        and composer.mode == "analyze"
-        and not preparation_requested(message_text)
-        and _is_readonly_resource_analysis(message_text)
-    ):
-        return False
     if getattr(request, "use_agent_loop", None) is False:
         return False
     if isinstance(payload, dict) and (
@@ -668,9 +655,7 @@ def _resolve_agent_loop_enabled(
     if remote_workspace_turn and can_attempt_tools:
         return True
     if formal_plan_turn:
-        # A formal plan is a model-authored mutation. Never silently downgrade
-        # it to the local planner when the caller omitted useAgentLoop.
-        return provider_supports_tools
+        return can_attempt_tools
     if _request_is_plan_agent_turn(request, payload):
         explicit_flag = request.use_agent_loop
         if explicit_flag is None and isinstance(payload, dict):
@@ -680,41 +665,19 @@ def _resolve_agent_loop_enabled(
                 explicit_flag = payload.get("useAgentLoop")
         if explicit_flag is False:
             return False
-        return provider_supports_tools
+        return can_attempt_tools
     if _request_is_library_agent_turn(request, payload):
         if _request_is_closed_book(request, payload):
             return False
-        # Resources/library turns run on the unified executable tool lane so
-        # the coach can read, edit, reformat, organize, and index `<LibraryRoot>`
-        # directly instead of talking about it — including keyed, known
-        # tool-capable models before an optional Settings -> Test probe.
         return can_attempt_tools
     if attachments:
         return can_attempt_tools if has_non_image_attachments else bool(coaching_service.has_usable_credential())
     if request.use_agent_loop is not None:
-        # Explicit Agent requests must have a verified tools capability in both
-        # buffered and streaming paths. The previous non-streaming branch
-        # accepted any keyed provider, then failed later inside tool binding.
-        return bool(request.use_agent_loop) and provider_supports_tools
-    message_text = str(getattr(request, "message", "") or "")
-    has_current_file = getattr(request, "current_file", None) is not None
+        return bool(request.use_agent_loop) and can_attempt_tools
     if can_attempt_tools:
-        if (
-            _message_requests_single_composer_truth_or_note(message_text)
-            or _message_benefits_from_autonomous_tools(
-                message_text,
-                has_current_file=has_current_file,
-            )
-            or _session_continuation_benefits_from_tools(message_text, state)
-        ):
-            return True
-        if not provider_supports_tools:
-            from ..features.learning.pedagogy.turn_decision import is_exploratory_or_research_query
-
-            if is_exploratory_or_research_query(message_text):
-                return True
-    # Plan discussion and Training feedback stay on the model stream unless the
-    # host asked for tools. Resources/library work is handled above.
+        # Expose the agent loop autonomously on every non-closed-book turn
+        # instead of stripping tools via message-length or keyword heuristics.
+        return not _request_is_closed_book(request, payload)
     return False
 
 
@@ -768,8 +731,11 @@ def _provider_can_attempt_autonomous_tools(coaching_service: ProviderService) ->
     config = getattr(coaching_service, "_config", None)
     if config is None:
         return False
-    if getattr(getattr(config, "capabilities", None), "tools_override", None) is False:
+    tools_override = getattr(getattr(config, "capabilities", None), "tools_override", None)
+    if tools_override is False:
         return False
+    if tools_override is True:
+        return True
     haystack = " ".join(
         str(part or "")
         for part in (
@@ -1071,25 +1037,13 @@ def _normalize_resource_turn_request(request: TurnRequest) -> TurnRequest:
             # closed with needs_sources when the library is not pre-populated.
             "intent": "coach",
             "formal_plan_mutation": False,
-            "use_agent_loop": True if request.use_agent_loop is None else request.use_agent_loop,
         })
         return request
     if composer is not None and composer.mode == "analyze":
+        upd: dict[str, Any] = {"intent": "coach", "formal_plan_mutation": False}
         if not _is_readonly_resource_analysis(request.message):
-            return request.model_copy(update={
-                "resource_composer_intent": ResourceComposerIntent(
-                    mode="organize",
-                    resourceIds=composer.resource_ids or request.resource_ids,
-                ),
-                "intent": "coach",
-                "formal_plan_mutation": False,
-                "use_agent_loop": True if request.use_agent_loop is None else request.use_agent_loop,
-            })
-        return request.model_copy(update={
-            "intent": "coach",
-            "formal_plan_mutation": False,
-            "use_agent_loop": False if request.use_agent_loop is None else request.use_agent_loop,
-        })
+            upd["resource_composer_intent"] = ResourceComposerIntent(mode="organize", resourceIds=composer.resource_ids or request.resource_ids)
+        return request.model_copy(update=upd)
     if request.intent != "resources":
         return request
     return request.model_copy(update={"intent": "coach"})

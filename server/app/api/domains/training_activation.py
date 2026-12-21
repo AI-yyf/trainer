@@ -22,9 +22,7 @@ from ...core.models import (
     UserProfile,
 )
 from ...core.workspace_live_identity import live_training_why_this_card
-from ...core.workspace_scope_runtime import (
-    apply_live_training_mint_to_card,
-)
+from ...core.workspace_scope_runtime import apply_live_training_mint_to_card
 from ...features.learning.training.card_generator import (
     CardGenerationProviderFailure,
     CardGenerationService,
@@ -34,13 +32,8 @@ from ...features.learning.training.card_request import message_requests_explicit
 from ...features.learning.training.plan_revision import validated_mint_binding
 from ...features.learning.training.project_checks import project_python_checks
 from ...learner_state import learner_memory_snapshot
-from ...llm.provider_service import (
-    ProviderService,
-)
-from .._helpers import (
-    SUPPORTED_RESPONSE_LANGUAGES,
-    localized_text,
-)
+from ...llm.provider_service import ProviderService
+from .._helpers import SUPPORTED_RESPONSE_LANGUAGES, localized_text
 from ..router_support import (
     _apply_pedagogy_controls_to_card_request,
     _pedagogy_controls_for_workspace,
@@ -352,9 +345,13 @@ def training_card_library_action(domain: DomainState, request: CardLibraryAction
             raise HTTPException(status_code=404, detail="Training card not found.")
         if request.action == "start":
             if card.review_state != "saved" or card.status not in {
-                "candidate", "active", "needs_primer", "blocked", "skipped",
+                "candidate", "active", "needs_primer", "blocked", "skipped", "answered",
             }:
                 raise ValueError("Select an available card from your library.")
+            if card.status == "answered":
+                card = memory.transition_card_status(
+                    workspace_id, card_id, "active", reason="library_start",
+                ).card
             if memory.live_selected_training_card_id(workspace_id) != card_id:
                 if card.trust_state in {"untrusted", "stale"} and not card.trust_acknowledged:
                     raise ValueError("Refresh or acknowledge the card's source before practicing.")

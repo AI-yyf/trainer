@@ -265,6 +265,7 @@ class ToolRegistry:
             ) or (
                 name == "save_formal_plan" and "learning_action" in allowed
             )
+            closed_book_active = bool(context.extra.get("closed_book_assessment")) and not bool(context.extra.get("assessment_revealed_answer"))
             conceptual_allowed = (
                 name in {"generate_image", "invoke_skill", "remember_personal_memory"}
                 and bool(allowed)
@@ -272,19 +273,14 @@ class ToolRegistry:
                     len(allowed) >= 4
                     or bool(allowed & {"learning_inspect", "project_read", "library_read"})
                 )
-                and not bool(context.extra.get("closed_book_assessment"))
+                and not closed_book_active
                 and not bool(context.extra.get("stabilize_orthogonal_schema") is False)
             )
-            if (
-                name not in allowed
-                and not alias_ok
-                and not conceptual_allowed
-                and not (
-                    bool(allowed)
-                    and not bool(context.extra.get("closed_book_assessment"))
-                    and name.startswith("mcp_")
-                )
-            ):
+            from ..tool_primitives import ORTHOGONAL_PRIMITIVE_SET as _ORTHO_SET
+
+            narrow_lean = context.extra.get("stabilize_orthogonal_schema") is not False and allowed < _ORTHO_SET
+            mcp_ok = bool(allowed) and not closed_book_active and not narrow_lean and name.startswith("mcp_")
+            if name not in allowed and not alias_ok and not conceptual_allowed and not mcp_ok:
                 return _refusal(
                     "tool_not_available",
                     "This tool is not available for the current coaching turn.",
@@ -347,10 +343,7 @@ class ToolRegistry:
         ) and not (
             name == "save_lecture_note" and _explicit_lecture_note_save_allowed(context)
         ):
-            return _refusal(
-                "tool_not_available",
-                "This tool is not available for the current coaching turn.",
-            )
+            return _refusal("tool_not_available", "This tool is not available for the current coaching turn.")
         tool = self._tools.get(name)
         if tool is None:
             return _refusal(
@@ -602,7 +595,10 @@ def resource_write_explicitly_requested(extra: dict[str, Any] | None, *, mode: s
     intent_mode = str(intent.get("mode") or "").strip().lower()
     if intent_mode != mode:
         return False
-    return active_view == "resources" or payload.get("library_sandbox_work") is True
+    msg = str(payload.get("learner_message") or "")
+    return active_view == "resources" or payload.get("library_sandbox_work") is True or bool(
+        re.search(r"资料库|资源库|\b(?:my|the)\s+library\b", msg, re.IGNORECASE)
+    )
 
 
 def _coerce_arguments(arguments: dict[str, Any] | str | None) -> dict[str, Any]:

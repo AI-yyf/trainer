@@ -85,6 +85,12 @@ def routing_learner_state(runtime: TrainerRuntime, workspace_id: str) -> dict[st
     }
 
 
+def _summary_content_text(value: object) -> str:
+    if isinstance(value, dict) and "__trainer_blob__" in value:
+        return str(value.get("preview") or "").strip()
+    return str(value or "").strip()
+
+
 def summarize_session_list_payload(payload: dict[str, object]) -> dict[str, object] | None:
     snapshot = payload.get("snapshot")
     messages = list(snapshot.get("messages") or []) if isinstance(snapshot, dict) else []
@@ -94,7 +100,7 @@ def summarize_session_list_payload(payload: dict[str, object]) -> dict[str, obje
             for message in reversed(messages)
             if isinstance(message, dict)
             and message.get("role") == "user"
-            and str(message.get("content") or "").strip()
+            and _summary_content_text(message.get("content"))
         ),
         None,
     )
@@ -104,19 +110,18 @@ def summarize_session_list_payload(payload: dict[str, object]) -> dict[str, obje
             for message in reversed(messages)
             if isinstance(message, dict)
             and message.get("role") == "assistant"
-            and str(message.get("content") or "").strip()
+            and _summary_content_text(message.get("content"))
         ),
         None,
     )
     custom_title = str(payload.get("title") or "").strip()
     custom_summary = str(payload.get("summary") or "").strip()
-    summary = str(
+    summary = (
         custom_title
         or custom_summary
-        or (latest_user_message or {}).get("content")
-        or (latest_assistant_message or {}).get("content")
-        or payload.get("workspace_name")
-        or ""
+        or _summary_content_text((latest_user_message or {}).get("content"))
+        or _summary_content_text((latest_assistant_message or {}).get("content"))
+        or str(payload.get("workspace_name") or "").strip()
     ).strip()
     if not summary and not messages:
         return None

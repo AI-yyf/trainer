@@ -403,7 +403,7 @@ type WebviewActionBody =
   | { type: "request/bootstrap" }
   | { type: "settings/primeProviderModels" }
   | { type: "command/execute"; payload: { commandId: string; payload?: unknown } }
-  | { type: "provider/cancelTest"; payload: { requestId: string } }
+  | { type: "provider/cancelTest"; payload: { requestId: string } } | { type: "session/fetchBlob"; payload: { requestId: string; blobId: string } }
   | { type: "session/sendMessage"; payload: SessionMessageRequest }
   | { type: "session/sendStreamMessage"; payload: StreamMessageRequest }
   | { type: "session/cancelStreamMessage"; payload?: { messageId?: string } }
@@ -475,7 +475,7 @@ type HostMessageBody =
   | { type: "operation/lifecycle"; payload: { identity: WebviewOperationIdentity; phase: WebviewOperationPhase } }
   | { type: "state/syncStatus"; payload: { status: WebviewSyncStatus; generation: number } }
   | { type: "stageMaterials/settled"; payload: { workspaceId: string; planId: string; stageId: string } }
-  | { type: "skills/draftResult"; payload: { requestId: string; ok: boolean; draft?: { trigger: string; title: string; detail: string; prompt: string; source: "model" | "template" }; message?: string } }
+  | { type: "skills/draftResult"; payload: { requestId: string; ok: boolean; draft?: { trigger: string; title: string; detail: string; prompt: string; source: "model" | "template" }; message?: string } } | { type: "session/blob"; payload: { requestId: string; blobId: string; ok: boolean; content?: string; error?: string } }
   | { type: "insights/localUsageResult"; payload: { requestId: string; ok: boolean; insights?: LocalUsageInsights; message?: string } }
   | {
       type: "browserCapture/statusResult";

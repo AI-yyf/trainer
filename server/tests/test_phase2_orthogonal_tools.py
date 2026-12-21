@@ -391,7 +391,7 @@ async def test_formal_plan_research_synthesis_and_loop_repair_via_orthogonal_pri
         },
     )
     assert assess_res["ok"] is True
-    assert ctx.extra["allowed_tool_names"] == ["save_formal_plan"]
+    assert ctx.extra["allowed_tool_names"] == ["save_formal_plan", "library_read"]
 
     # Test CoachAgentLoop repair turn when model forgets to call save_formal_plan first:
     calls = {"n": 0}
@@ -1049,34 +1049,22 @@ async def test_library_exec_seatbelt_denies_network_and_host_secrets_and_fails_c
 
 
 def test_progressive_tool_exposure_trims_greetings_and_pure_concept_lectures() -> None:
-    """Greetings drop all tools and pure conceptual RethinkFun queries mount only 3 read-only tools."""
-    # Pure greetings get zero tool schemas to save tokens and avoid tool-call leakage.
-    assert select_orthogonal_tools_for_turn({}, "你好") == []
-    assert select_orthogonal_tools_for_turn({}, "hi!") == []
-    assert select_orthogonal_tools_for_turn({}, "谢谢") == []
-
-    # Multi-turn confirmations and follow-ups must NEVER lose tool access.
+    """All non-closed-book turns mount the full 15-tool array regardless of message length or phrasing."""
+    assert len(select_orthogonal_tools_for_turn({}, "你好")) == 15
+    assert len(select_orthogonal_tools_for_turn({}, "hi!")) == 15
+    assert len(select_orthogonal_tools_for_turn({}, "谢谢")) == 15
     assert len(select_orthogonal_tools_for_turn({}, "好的")) == 15
     assert len(select_orthogonal_tools_for_turn({}, "ok")) == 15
     assert len(select_orthogonal_tools_for_turn({}, "收到")) == 15
     assert len(select_orthogonal_tools_for_turn({"has_prior_turns": True}, "你好")) == 15
     assert len(select_orthogonal_tools_for_turn({"has_prior_turns": True}, "谢谢")) == 15
-
-    # Pure conceptual / RethinkFun lecture turns without file/action/web cues mount only read-only tools.
-    assert select_orthogonal_tools_for_turn({}, "RoPE的方式是干嘛的") == [
-        "project_read",
-        "library_read",
-        "learning_inspect",
-    ]
-    assert select_orthogonal_tools_for_turn({}, "讲透 Transformer 注意力缩放因子的原理") == [
-        "project_read",
-        "library_read",
-        "learning_inspect",
-    ]
-
-    # Once a file, web search, mutation, or active file context is present, full 15 tools mount.
+    assert len(select_orthogonal_tools_for_turn({}, "帮我找一个方案")) == 15
+    assert len(select_orthogonal_tools_for_turn({}, "RoPE的方式是干嘛的")) == 15
+    assert len(select_orthogonal_tools_for_turn({}, "讲透 Transformer 注意力缩放因子的原理")) == 15
     assert len(select_orthogonal_tools_for_turn({}, "讲透 app.py 里的 RoPE 原理")) == 15
     assert len(select_orthogonal_tools_for_turn({}, "帮我联网搜索 RoPE 论文并讲明白")) == 15
+    assert len(select_orthogonal_tools_for_turn({"closed_book_assessment": True}, "帮我找一个方案")) == 3
+    assert len(select_orthogonal_tools_for_turn({"closed_book_assessment": True, "assessment_revealed_answer": True}, "帮我找一个方案")) == 15
     assert (
         len(
             select_orthogonal_tools_for_turn(

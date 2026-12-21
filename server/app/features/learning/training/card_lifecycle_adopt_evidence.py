@@ -182,13 +182,10 @@ class CardLifecycleCoordinatorAdoptEvidence(CardLifecycleCoordinatorMergeTrainin
             and adopted.outcome == "pass"
             and adopted.verified
         ):
+            target_stage_id = adopted.target_plan_stage_id or plan.current_stage_id
             active_index = next(
-                (
-                    index
-                    for index, stage in enumerate(plan.stages)
-                    if stage.id == (adopted.target_plan_stage_id or plan.current_stage_id) or stage.status == "active"
-                ),
-                0,
+                (i for i, stage in enumerate(plan.stages) if stage.id == target_stage_id),
+                next((i for i, stage in enumerate(plan.stages) if stage.status == "active"), 0),
             )
             if 0 <= active_index < len(plan.stages):
                 active_stage = plan.stages[active_index]

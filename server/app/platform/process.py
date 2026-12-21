@@ -19,6 +19,19 @@ import psutil
 _CMD_METACHAR_RE = re.compile(r"[&|^%<>\r\n]")
 _NODE_CMD_ENTRY_RE = re.compile(r'node(?:\.exe)?"?\s+"?%?~?dp0%?\\?([^"\r\n]+\.(?:m?js|cjs))"?', re.IGNORECASE)
 
+# Host helpers that route work through system daemons outside Seatbelt network denies.
+SEATBELT_BRIDGING_HELPERS: tuple[str, ...] = (
+    "/usr/bin/open",
+    "/usr/bin/osascript",
+    "/bin/launchctl",
+    "/usr/bin/launchctl",
+    "/usr/bin/security",
+    "/usr/bin/pbcopy",
+    "/usr/bin/pbpaste",
+    "/usr/bin/automator",
+    "/usr/bin/shortcuts",
+)
+
 
 def terminate_process_tree(pid: int, *, timeout: float = 2.0) -> None:
     """Terminate ``pid`` and all recursive descendants even if the leader already exited."""

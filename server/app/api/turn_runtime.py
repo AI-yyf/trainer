@@ -532,10 +532,4 @@ class TurnRuntime:
         )
         response_data = publish_fn(response_data)
         st.stream_singleflight_published = True
-        yield sse_complete_frame(
-            self.core.domain,
-            tokens=st.token_count,
-            response_data=response_data,
-            stream_id=stream_id,
-            provider_failure_detected=st.provider_failure_detected,
-        )
+        yield sse_complete_frame(self.core.domain, tokens=st.token_count, response_data=response_data, stream_id=stream_id, provider_failure_detected=st.provider_failure_detected, repository=self.runtime.repository, workspace_id=workspace_id, session_id=state.session_id)

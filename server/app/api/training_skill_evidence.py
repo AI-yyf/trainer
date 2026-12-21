@@ -249,6 +249,6 @@ def record_executed_training_evidence(
         limitations=evidence_limitations,
         **resource_fields,
     )
-    if is_return_context:
+    if is_return_context and result == "passed":
         store.close_attempt(attempt["attempt_id"], workspace_id=workspace_id)
     persist_skill_projection(runtime, workspace_id, attempt["attempt_id"])

@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Any
 
 from ...core.models import UserProfile
-from ..library_practice import library_analysis_question, library_practice_requested
 from .messages_and_turn_signals import (
     _build_learner_context_block,
     _coerce_due_reviews,
@@ -842,17 +841,20 @@ _TEACHING_INSIGHTS_MAX_CHARS = 2_000
 
 
 def _clip_teaching_insights(text: str) -> str:
-    """Keep the head of the projection, cut at a line boundary, and say so."""
+    """Keep 65%/35% head+tail of the projection so newest appended insights survive."""
     if len(text) <= _TEACHING_INSIGHTS_MAX_CHARS:
         return text
-    clipped = text[:_TEACHING_INSIGHTS_MAX_CHARS]
-    last_newline = clipped.rfind("\n")
-    if last_newline > 0:
-        clipped = clipped[:last_newline]
-    return (
-        f"{clipped.rstrip()}\n"
-        f"… (truncated at {_TEACHING_INSIGHTS_MAX_CHARS} characters)"
-    )
+    head_budget = int(_TEACHING_INSIGHTS_MAX_CHARS * 0.65)
+    tail_budget = _TEACHING_INSIGHTS_MAX_CHARS - head_budget
+    head = text[:head_budget]
+    head_nl = head.rfind("\n")
+    if head_nl > head_budget // 2:
+        head = head[:head_nl]
+    tail = text[-tail_budget:]
+    tail_nl = tail.find("\n")
+    if 0 <= tail_nl < tail_budget // 2:
+        tail = tail[tail_nl + 1 :]
+    return f"{head.rstrip()}\n… (truncated middle of {_TEACHING_INSIGHTS_MAX_CHARS}-char budget)\n{tail.lstrip()}"
 
 
 def _build_teaching_insights_block(
@@ -1431,11 +1433,7 @@ def build_coaching_messages(
                 history_limit=history_limit,
                 history_token_budget=history_token_budget,
             )
-        analyze_user_message = (
-            library_analysis_question(message)
-            if library_practice_requested(message, coach_context)
-            else message
-        )
+        analyze_user_message = message
         analyze_page_context = str((coach_context or {}).get("browser_page_context") or "").strip()
         if analyze_page_context:
             analyze_user_message = f"{analyze_user_message.strip()}\n\n{analyze_page_context}".strip()

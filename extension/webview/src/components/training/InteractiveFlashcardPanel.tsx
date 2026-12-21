@@ -13,6 +13,7 @@ import {
   type FlashRecallRating,
   type NormalizedFlashAnswerMode,
 } from "./interactiveFlashcardCopy";
+import { trainingPolishCopy } from "./trainingPolishCopy";
 
 export interface FlashcardAnswerSubmission {
   cardId: string;
@@ -35,7 +36,7 @@ export interface InteractiveFlashcardPanelProps {
     TrainingCardCandidate,
     "cardId" | "type" | "answerMode" | "choices" | "expectedAnswer" | "learnerAnswer" | "status" | "question"
   >;
-  onSubmitAnswer?: (payload: FlashcardAnswerSubmission) => void;
+  onSubmitAnswer?: (payload: FlashcardAnswerSubmission) => void | Promise<boolean>;
   onRetryCard?: (cardId: string) => void;
 }
 
@@ -83,7 +84,8 @@ export function normalizeFlashAnswerMode(
 function detectBlankCount(promptText: string | undefined): number {
   const text = (promptText ?? "").trim();
   if (!text) return 1;
-  const matches = text.match(/_{3,}|\{\d+\}|\[blank\]|（\s*）|\(\s*\)/gi);
+  // Avoid counting empty call parens like `def foo():` or `asyncio.run()` as blanks.
+  const matches = text.match(/_{3,}|\{\d+\}|\[blank\]|（\s*）|(?<![A-Za-z0-9_])\(\s*\)/gi);
   if (!matches || matches.length === 0) return 1;
   return Math.min(6, matches.length);
 }
@@ -121,21 +123,30 @@ export function InteractiveFlashcardPanel({
     [activeCard?.question, mode, promptText],
   );
 
+  const choicesKey = choices.join("\u0000");
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
   const [blankValues, setBlankValues] = useState<string[]>([]);
   const [sortOrder, setSortOrder] = useState<number[]>([]);
   const [lastSubmission, setLastSubmission] = useState<FlashcardAnswerSubmission | null>(null);
   const [recordedRating, setRecordedRating] = useState<FlashRecallRating | null>(null);
+  const [localBusy, setLocalBusy] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const effectiveBusy = busy || localBusy;
 
   useEffect(() => {
     setSelectedIndex(null);
     setSelectedIndices([]);
     setBlankValues(Array.from({ length: Math.max(1, blankCount) }, () => ""));
     setSortOrder(choices.map((_, index) => index));
+    setSubmitError(null);
+  }, [resolvedCardId, blankCount, choicesKey]);
+
+  useEffect(() => {
     setLastSubmission(null);
     setRecordedRating(null);
-  }, [resolvedCardId, blankCount, choices.length]);
+    setSubmitError(null);
+  }, [resolvedCardId]);
 
   const cardStatus = activeCard && "status" in activeCard ? activeCard.status : undefined;
   const effectiveStatus = (selectedCardStatus ?? cardStatus ?? "").trim().toLowerCase();
@@ -145,12 +156,25 @@ export function InteractiveFlashcardPanel({
     !isOpenAttempt &&
     (effectiveStatus === "answered" || effectiveStatus === "reviewed" || isRetryRequired);
 
-  const dispatchSubmission = (payload: FlashcardAnswerSubmission) => {
-    if (!payload.cardId) return;
+  const dispatchSubmission = async (payload: FlashcardAnswerSubmission): Promise<boolean> => {
+    if (!payload.cardId || effectiveBusy) return false;
     setLastSubmission(payload);
+    setSubmitError(null);
     if (onSubmitAnswer) {
-      onSubmitAnswer(payload);
-      return;
+      setLocalBusy(true);
+      try {
+        const ok = await onSubmitAnswer(payload);
+        if (ok === false) {
+          setSubmitError(trainingPolishCopy(language).flashSubmitFailed);
+          return false;
+        }
+        return true;
+      } catch {
+        setSubmitError(trainingPolishCopy(language).flashSubmitFailed);
+        return false;
+      } finally {
+        setLocalBusy(false);
+      }
     }
     postMessage({
       type: "command/execute",
@@ -159,13 +183,14 @@ export function InteractiveFlashcardPanel({
         payload,
       },
     });
+    return true;
   };
 
   const handleSubmitStructured = () => {
-    if (!resolvedCardId || busy) return;
+    if (!resolvedCardId || effectiveBusy) return;
     if (mode === "single_choice" || mode === "true_false") {
       if (selectedIndex === null || selectedIndex < 0 || selectedIndex >= choices.length) return;
-      dispatchSubmission({
+      void dispatchSubmission({
         cardId: resolvedCardId,
         selectedOptionIndex: selectedIndex,
         learnerAnswer: choices[selectedIndex] ?? "",
@@ -175,7 +200,7 @@ export function InteractiveFlashcardPanel({
     if (mode === "multiple_choice") {
       const sorted = [...selectedIndices].sort((left, right) => left - right);
       if (sorted.length === 0) return;
-      dispatchSubmission({
+      void dispatchSubmission({
         cardId: resolvedCardId,
         selectedOptionIndices: sorted,
         learnerAnswer: sorted.map((index) => choices[index] ?? "").filter(Boolean).join("; "),
@@ -191,7 +216,7 @@ export function InteractiveFlashcardPanel({
         if (value) cleaned.push(value);
       }
       if (cleaned.length === 0) return;
-      dispatchSubmission({
+      void dispatchSubmission({
         cardId: resolvedCardId,
         fillBlankAnswers,
         learnerAnswer: cleaned.join(" | "),
@@ -201,7 +226,7 @@ export function InteractiveFlashcardPanel({
     if (mode === "sorting") {
       const order = sortOrder.length === choices.length ? sortOrder : choices.map((_, index) => index);
       if (order.length === 0) return;
-      dispatchSubmission({
+      void dispatchSubmission({
         cardId: resolvedCardId,
         sortOrder: order,
         learnerAnswer: order.map((index) => choices[index] ?? "").filter(Boolean).join(" -> "),
@@ -210,23 +235,25 @@ export function InteractiveFlashcardPanel({
   };
 
   const handleRateRecall = (rating: FlashRecallRating) => {
-    if (!resolvedCardId || busy || isRetryRequired) return;
-    setRecordedRating(rating);
+    if (!resolvedCardId || effectiveBusy || isRetryRequired) return;
     const learnerAnswer = activeCard?.learnerAnswer?.trim() || lastSubmission?.learnerAnswer?.trim() || "";
-    dispatchSubmission({
+    void dispatchSubmission({
       cardId: resolvedCardId,
       learnerAnswer,
       rating,
+    }).then((ok) => {
+      if (ok) setRecordedRating(rating);
     });
   };
 
   const handleRetry = () => {
-    if (!resolvedCardId || busy) return;
+    if (!resolvedCardId || effectiveBusy) return;
     setSelectedIndex(null);
     setSelectedIndices([]);
     setBlankValues(Array.from({ length: Math.max(1, blankCount) }, () => ""));
     setSortOrder(choices.map((_, index) => index));
     setRecordedRating(null);
+    setSubmitError(null);
     if (onRetryCard) {
       onRetryCard(resolvedCardId);
       return;
@@ -306,7 +333,7 @@ export function InteractiveFlashcardPanel({
           selectedIndices={selectedIndices}
           blankValues={blankValues}
           sortOrder={sortOrder}
-          busy={busy}
+          busy={effectiveBusy}
           canSubmit={canSubmitStructured}
           copy={copy}
           onSelectSingle={setSelectedIndex}
@@ -315,6 +342,12 @@ export function InteractiveFlashcardPanel({
           onMoveSort={moveSortItem}
           onSubmit={handleSubmitStructured}
         />
+      ) : null}
+
+      {submitError ? (
+        <p className="training-flash-panel__error" role="alert" data-flash-error="true">
+          {submitError}
+        </p>
       ) : null}
 
       {showInteractiveControls && mode === "text" ? response : null}
@@ -326,7 +359,7 @@ export function InteractiveFlashcardPanel({
           displayedExpectedAnswer={displayedExpectedAnswer}
           isRetryRequired={isRetryRequired}
           recordedRating={recordedRating}
-          busy={busy}
+          busy={effectiveBusy}
           onRetry={handleRetry}
           onRateRecall={handleRateRecall}
         />

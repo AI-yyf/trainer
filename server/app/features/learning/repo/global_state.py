@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from ....core.models import GlobalMemory, TeachingKnowledgeAsset
+from ....platform.compression import decode_json_payload, encode_json_payload
 from ....platform.db import ensure_column
 from .structured_state import _merge_structured_state
 
@@ -163,7 +163,7 @@ class LearningGlobalStateRepository:
                 "SELECT payload, revision FROM structured_memory WHERE workspace_id = ?",
                 (workspace_id,),
             ).fetchone()
-            stored = json.loads(row["payload"]) if row else None
+            stored = decode_json_payload(row["payload"]) if row else None
             current_revision = int(row["revision"]) if row else 0
             revision = current_revision + 1
             merged = payload
@@ -177,7 +177,7 @@ class LearningGlobalStateRepository:
                     payload = excluded.payload,
                     revision = excluded.revision
                 """,
-                (workspace_id, json.dumps(merged), revision),
+                (workspace_id, encode_json_payload(merged), revision),
             )
             if on_commit_in_tx is not None:
                 on_commit_in_tx(connection)
@@ -203,7 +203,7 @@ class LearningGlobalStateRepository:
             ).fetchone()
         if not row:
             return None
-        return json.loads(row["payload"]), int(row["revision"])
+        return decode_json_payload(row["payload"]), int(row["revision"])
 
     def load_structured_memory(self, workspace_id: str) -> dict[str, Any] | None:
         entry = self.load_structured_memory_entry(workspace_id)
@@ -217,7 +217,7 @@ class LearningGlobalStateRepository:
                 ORDER BY rowid DESC
                 """
             ).fetchall()
-        return [(str(row["workspace_id"]), json.loads(row["payload"])) for row in rows]
+        return [(str(row["workspace_id"]), decode_json_payload(row["payload"])) for row in rows]
 
     def _backfill_structured_memory_columns(self, connection: sqlite3.Connection) -> None:
         # Existing databases predate the structured-memory revision.

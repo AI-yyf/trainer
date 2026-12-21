@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from ....core.models import ResourceRecord as ApiResourceRecord
@@ -21,6 +22,17 @@ from .service_contract import ResourceServiceState
 
 class ResourceSearchMixin(ResourceServiceState):
     """Search, indexed text reads and the result cache."""
+
+    def _search_index_stamp(self, workspace_id: str) -> tuple[tuple[int, int], ...]:
+        base = self._search_index_path(workspace_id)
+        stamps: list[tuple[int, int]] = []
+        for candidate in (base, Path(f"{base}-wal")):
+            try:
+                st = candidate.stat()
+                stamps.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                stamps.append((0, 0))
+        return tuple(stamps)
 
     def search_resources(
         self,
@@ -55,20 +67,26 @@ class ResourceSearchMixin(ResourceServiceState):
             tuple(sorted((k, v) for k, v in asdict(filters).items() if v)),
         )
         now = time.monotonic()
+        stamp = self._search_index_stamp(workspace_id)
         with self._state_lock:
             cached = self._search_cache.get(cache_key)
-            if cached is not None and now - cached[0] <= self._search_cache_ttl_seconds:
+            if cached is not None and cached[1] == stamp and now - cached[0] <= self._search_cache_ttl_seconds:
                 self._search_cache.move_to_end(cache_key)
                 self._search_cache_hits += 1
-                return cached[1]
+                return cached[2]
+            if cached is not None and cached[1] != stamp:
+                self._search_cache.pop(cache_key, None)
             self._search_cache_misses += 1
+            generation = self._search_cache_generation
         index = self._search_index(workspace_id)
         response = index.search(query, filters=filters, top_k=max(1, min(top_k, 50)))
         enrich_search_locations(index, response, query)
         enrich_search_filing(self.repository.list_all_resources(), response)
         mark_stale_search_versions(workspace_id, self.version_store, response)
+        after_stamp = self._search_index_stamp(workspace_id)
         with self._state_lock:
-            self._search_cache[cache_key] = (now, response)
+            if self._search_cache_generation == generation and after_stamp == stamp:
+                self._search_cache[cache_key] = (now, after_stamp, response)
         return response
 
     def read_canonical_text(self, workspace_id: str, resource_id: str) -> str | None:
@@ -110,4 +128,5 @@ class ResourceSearchMixin(ResourceServiceState):
     def invalidate_search_cache(self, workspace_id: str | None = None) -> None:
         del workspace_id
         with self._state_lock:
+            self._search_cache_generation += 1
             self._search_cache.clear()

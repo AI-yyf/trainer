@@ -1,4 +1,4 @@
-import { memo,useEffect,useMemo,useRef,type ReactNode } from "react";
+import { memo,useEffect,useMemo,useRef,useState,type ReactNode } from "react";
 import { NextAction, VerificationResult } from "../common/WorkbenchStateBlocks";
 import { templateCopy } from "../../lib/i18n/appUiCopy";
 
@@ -28,7 +28,8 @@ import {
 import type { ComposerLanguage,TrainingCardCandidate,TrainingCardType,TrainingReliability } from "../../lib/types";
 import { MessageRichContent } from "../coach/MessageRichContent";
 import { ArrowRightIcon, ChevronLeftIcon } from "../icons";
-import { InteractiveFlashcardPanel } from "./InteractiveFlashcardPanel";
+import { InteractiveFlashcardPanel, type FlashcardAnswerSubmission } from "./InteractiveFlashcardPanel";
+import { trainingPolishCopy } from "./trainingPolishCopy";
 import { RemoteVerificationPanel } from "./RemoteVerificationPanel";
 import { remoteVerifyCopy } from "./remoteVerificationCopy";
 
@@ -163,6 +164,7 @@ interface TrainingWorkbenchViewProps {
   onHintReveal?: (hintLevel: number) => void;
   revealedHints?: number;
   onNextCard?: () => void;
+  onSubmitFlashcardAnswer?: (payload: FlashcardAnswerSubmission) => void | Promise<boolean>;
   leftoverNote?: string;
   primaryAction?: ReactNode;
   actions?: ReactNode;
@@ -603,6 +605,7 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
   onHintReveal,
   revealedHints = 0,
   onNextCard,
+  onSubmitFlashcardAnswer,
   leftoverNote,
   primaryAction,
   actions,
@@ -675,19 +678,18 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
       ),
     [reviewItems, language],
   );
+  const [showAllReviews, setShowAllReviews] = useState(false);
   const cappedReviewGroups = useMemo(() => {
-    let budget = 4;
+    let budget = showAllReviews ? Number.POSITIVE_INFINITY : 4;
     const groups: Array<{ focusArea: string; items: TrainingReviewItem[] }> = [];
     for (const group of reviewFocusGroups) {
-      if (budget <= 0) {
-        break;
-      }
+      if (budget <= 0) break;
       const items = group.items.slice(0, budget);
       budget -= items.length;
       groups.push({ focusArea: group.focusArea, items });
     }
     return groups;
-  }, [reviewFocusGroups]);
+  }, [reviewFocusGroups, showAllReviews]);
   const t = resolveWorkbenchCopy(language);
   const operationMessage = useWorkbenchState((state) => state.operationMessage);
   const cardGenerationPending = useWorkbenchState((state) => state.streaming.isStreaming);
@@ -862,8 +864,8 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
   // item) instead of the " - " joined run-on paragraph.
   const deliverablesListNode = resolvedDeliverables.length > 1 ? (
     <ul className="training-card-list" data-training-deliverables="true">
-      {resolvedDeliverables.map((item) => (
-        <li key={item}>{item}</li>
+      {resolvedDeliverables.map((item, idx) => (
+        <li key={`${idx}-${item}`}>{item}</li>
       ))}
     </ul>
   ) : null;
@@ -923,8 +925,8 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
           <div data-training-card-fact="self-check">
             <span className="template-metadata">{trainingWorkbenchText(language, "selfCheckLabel")}</span>
             <ul className="training-card-list" data-training-self-check="true">
-              {resolvedSelfCheck.map((item) => (
-                <li key={item}>{item}</li>
+              {resolvedSelfCheck.map((item, idx) => (
+                <li key={`${idx}-${item}`}>{item}</li>
               ))}
             </ul>
           </div>
@@ -933,8 +935,8 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
           <div data-training-card-fact="common-mistakes">
             <span className="template-metadata">{trainingWorkbenchText(language, "commonMistakesLabel")}</span>
             <ul className="training-card-list" data-training-common-mistakes="true">
-              {resolvedCommonMistakes.map((item) => (
-                <li key={item}>{item}</li>
+              {resolvedCommonMistakes.map((item, idx) => (
+                <li key={`${idx}-${item}`}>{item}</li>
               ))}
             </ul>
           </div>
@@ -964,54 +966,21 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
       {mismatchRecovery && onCardStatusTransition ? (
         <div className="training-card-recovery" role="alert" data-training-card-recovery="true">
           <p>{trainingWorkbenchText(language, "mismatchCardHint")}</p>
-          <button
-            type="button"
-            className="button button--micro"
-            data-training-card-recovery-switch="true"
-            onClick={() =>
-              onCardStatusTransition(
-                mismatchRecovery.cardId,
-                "active",
-                trainingWorkbenchText(language, "mismatchRecoveryReason"),
-              )
-            }
-          >
+          <button type="button" className="button button--micro" data-training-card-recovery-switch="true"
+            onClick={() => onCardStatusTransition(mismatchRecovery.cardId, "active", trainingWorkbenchText(language, "mismatchRecoveryReason"))}>
             {trainingWorkbenchText(language, "mismatchSwitchLabel")}
           </button>
         </div>
       ) : null}
       {leftoverStoredNote ? (
         <>
-          <p
-            className="coach-plan-view__leftover-note"
-            data-training-leftover-note="true"
-            role="status"
-            aria-live="polite"
-          >
-            {leftoverStoredNote}
-          </p>
-          {primaryAction ? (
-            <div
-              className="training-current__actions training-current__actions--primary"
-              role="group"
-              aria-label={t.openCoach}
-            >
-              {primaryAction}
-            </div>
-          ) : null}
+          <p className="coach-plan-view__leftover-note" data-training-leftover-note="true" role="status" aria-live="polite">{leftoverStoredNote}</p>
+          {primaryAction ? <div className="training-current__actions training-current__actions--primary" role="group" aria-label={t.openCoach}>{primaryAction}</div> : null}
         </>
       ) : !hasPrimaryLoop && emptyState ? (
         <>
           {emptyState}
-          {actions ? (
-            <div
-              className="training-current__actions"
-              role="group"
-              aria-label={t.openCoach}
-            >
-              {actions}
-            </div>
-          ) : null}
+          {actions ? <div className="training-current__actions" role="group" aria-label={t.openCoach}>{actions}</div> : null}
         </>
       ) : (
         <>
@@ -1071,7 +1040,7 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                   isFlashCard && needsPrimerState ? <>
                     <MessageRichContent body={flashPrompt || cardOnlyTask} language={language} />
                     {cardOnlyBlockerDistinct ? <VerificationResult language={language} verdict="failed" summary={cardOnlyBlockerDistinct} /> : null}
-                    <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} />
+                    <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onSubmitAnswer={onSubmitFlashcardAnswer} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} />
                     {hintLadder.length > 0 ? <HintLadderReveal hints={hintLadder} revealed={revealedHints} onReveal={onHintReveal} language={language} /> : null}
                   </> : <>
                     <MessageRichContent body={learnFirstDetail ?? cardOnlyTask ?? ""} language={language} />
@@ -1110,7 +1079,7 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                         }
                       />
                       ) : null}
-                      {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : response}
+                      {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onSubmitAnswer={onSubmitFlashcardAnswer} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : response}
                     </>
                   )}
                   {hintLadder.length > 0 ? <HintLadderReveal hints={hintLadder} revealed={revealedHints} onReveal={onHintReveal} language={language} /> : null}
@@ -1118,7 +1087,7 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                   {trainingExecutionState.verified || trainingExecutionState.blocked ? (
                     <VerificationResult language={language} verdict={trainingExecutionState.verified ? "passed" : "failed"} summary={latestVerifiedResult || latestLearningBlocker} />
                   ) : <MessageRichContent body={cardOnlyVerification || practiceSectionNote} language={language} />}
-                  {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : onVerifyCurrentFile ? (
+                  {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onSubmitAnswer={onSubmitFlashcardAnswer} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : practiceVerificationMode === "file" && onVerifyCurrentFile ? (
                     continueInVsCode ? (
                       // One honest entry instead of a control that cannot run here.
                       <NextAction
@@ -1135,7 +1104,7 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                   {trainingExecutionState.verified ? (
                     <VerificationResult language={language} verdict="passed" summary={latestVerifiedResult} />
                   ) : null}
-                  {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : null}
+                  {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onSubmitAnswer={onSubmitFlashcardAnswer} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : null}
                   {response}
                   {isFlashCard ? nextCardButton : null}
                 </> : <>
@@ -1196,11 +1165,20 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
             ) : null}
           </section>
 
-          {reviewQueueOpenRequest && (reviewItems.length > 0 || reviewSummary?.trim()) ? (
+          {reviewQueueOpenRequest ? (
             <details ref={reviewQueueRef} className="training-details" data-training-review-queue="true" open={reviewQueueOpenRequest}>
               <summary>{trainingWorkbenchText(language, "followUpReview")}</summary>
 
-              {reviewSummary && reviewItems.length === 0 ? <p className="training-details__summary">{reviewSummary}</p> : null}
+              {reviewItems.length === 0 ? (
+                <div className="training-review-empty" data-training-review-empty="true">
+                  <p className="training-details__summary">{reviewSummary?.trim() || trainingPolishCopy(language).emptyReviewQueue}</p>
+                  {onNextCard ? (
+                    <button type="button" className="button button--primary button--compact" disabled={cardGenerationPending} onClick={onNextCard}>
+                      {trainingPolishCopy(language).generateReviewCard}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
 
               {cappedReviewGroups.length > 0 ? (
                 <div className="training-review-stack">
@@ -1267,6 +1245,11 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                   ))}
                 </div>
               ) : null}
+              {reviewItems.length > 4 ? (
+                <button type="button" className="button button--ghost button--compact" data-review-expand="true" onClick={() => setShowAllReviews((prev) => !prev)}>
+                  {showAllReviews ? trainingPolishCopy(language).collapseReviews : trainingPolishCopy(language).showAllReviews(reviewItems.length)}
+                </button>
+              ) : null}
             </details>
           ) : null}
         </>
@@ -1298,7 +1281,7 @@ function HintLadderReveal({
       {revealed > 0 ? (
         <ul className="training-hint-reveal__list">
           {hints.slice(0, revealed).map((hint, index) => (
-            <li key={hint}>
+            <li key={`${index}-${hint}`}>
               <span className="training-hint-reveal__index">{index + 1}</span>
               {hint}
             </li>

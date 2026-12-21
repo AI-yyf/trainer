@@ -254,7 +254,7 @@ async def test_formal_plan_lane_still_hands_over_to_synthesis(tmp_path: Path) ->
         ctx, "web_fetch", _assess_payload("sufficient", term_numbers_missing=False)
     )
     assert assess["ok"] is True, assess
-    assert ctx.extra["allowed_tool_names"] == ["save_formal_plan"]
+    assert ctx.extra["allowed_tool_names"] == ["save_formal_plan", "library_read"]
     assert ctx.extra["_formal_research_synthesizing"] is True
     assert "web_fetch" in list(ctx.extra.get("denied_tool_names") or [])
     assert "save_formal_plan" in str(assess["instruction"])

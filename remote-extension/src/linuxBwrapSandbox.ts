@@ -32,20 +32,39 @@ function detectUsableLinuxBwrap(): string | null {
 
 /**
  * Wrap remote Linux verification inside `bwrap` with `--unshare-net` and a
- * kernel read-only mount over the workspace `cwd` when `bwrap` is usable.
+ * kernel read-only mount over the resolved workspace root (and `cwd` when
+ * outside or distinct) when `bwrap` is usable.
  */
 export function wrapLinuxBwrapVerification(
   executable: string,
   args: string[],
   cwd: string | undefined,
+  workspaceRoot?: string,
 ): { executable: string; args: string[] } {
-  if (!cwd) {
+  if (!cwd && !workspaceRoot) {
     return { executable, args };
   }
   const bwrap = detectUsableLinuxBwrap();
   if (!bwrap) {
     return { executable, args };
   }
+  const roPaths: string[] = [];
+  for (const raw of [workspaceRoot, cwd]) {
+    if (!raw || !fs.existsSync(raw)) continue;
+    let resolved = raw;
+    try {
+      resolved = fs.realpathSync(raw);
+    } catch {
+      resolved = raw;
+    }
+    for (const candidate of [resolved, raw]) {
+      if (!roPaths.includes(candidate)) roPaths.push(candidate);
+    }
+  }
+  if (roPaths.length === 0) {
+    return { executable, args };
+  }
+  const bindArgs = roPaths.flatMap((dir) => ['--ro-bind', dir, dir]);
   return {
     executable: bwrap,
     args: [
@@ -54,9 +73,7 @@ export function wrapLinuxBwrapVerification(
       '--dev-bind',
       '/',
       '/',
-      '--ro-bind',
-      cwd,
-      cwd,
+      ...bindArgs,
       '--',
       executable,
       ...args,

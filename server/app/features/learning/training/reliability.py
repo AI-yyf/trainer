@@ -109,10 +109,7 @@ class TrainingReliabilityCoordinator:
         if record is None:
             raise LookupError("No training reliability request is available to cancel.")
         if request_id.strip() and str(record.get("request_id") or "") != request_id.strip():
-            if command_id and str(record.get("command_id") or "") != command_id:
-                raise LookupError("The cancel request does not match the current training save.")
-            if card_id and str(record.get("card_id") or "") != card_id:
-                raise LookupError("The cancel request does not match the current training card.")
+            raise LookupError("The cancel request does not match the current training save.")
         cancelled = request_cancel(record)
         return self._save_training_reliability(resolved, structured, cancelled)
 
@@ -257,6 +254,13 @@ class TrainingReliabilityCoordinator:
                     result = work()
             except Exception as exc:
                 structured = self._memory._structured_for(resolved)
+                persisted_now = self._load_training_reliability(structured)
+                if (
+                    persisted_now is not None
+                    and str(persisted_now.get("request_id") or "") == str(record.get("request_id") or "")
+                    and str(persisted_now.get("phase") or "") == "cancelled"
+                ):
+                    raise
                 failed = mark_failed(record, str(exc))
                 failed_dedupe = record_dedupe_entry(
                     self._load_training_dedupe(structured),

@@ -276,14 +276,19 @@ def try_adjust_answered_flashcard_rating(
     if memory is None:
         return None
     card = memory.get_card(workspace_id, card_id)
-    if card is None or card.status not in {"answered", "reviewed"}:
+    if (
+        card is None
+        or card.card_type != "flash"
+        or card.review_state != "saved"
+        or card.status not in {"answered", "reviewed"}
+    ):
         return None
     submitted_text = str(learner_answer or "").strip()
     existing_text = str(card.learner_answer or "").strip()
-    if submitted_text and existing_text and submitted_text != existing_text:
+    if submitted_text and submitted_text != existing_text:
         return None
     last_feedback = dict(card.last_feedback) if isinstance(card.last_feedback, dict) else {}
-    passed = bool(last_feedback.get("correct", True))
+    passed = bool(last_feedback.get("correct", False)) and last_feedback.get("recall_credited", True) is not False
     canonical_assistance = resolve_recall_assistance_level(
         runtime, workspace_id, card_id, assistance_level
     )

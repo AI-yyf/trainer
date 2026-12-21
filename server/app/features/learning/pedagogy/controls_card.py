@@ -16,16 +16,26 @@ def _localized(en: str, zh: str, language: str | None) -> str:
     return zh if _casefold(language).startswith("zh") else en
 
 
-def _resize_hint_ladder(hints: list[str], count: int, language: str | None) -> list[str]:
-    extras = [
-        _localized("Name the smallest failing check first.", "先点名最小的失败检查。", language),
-        _localized("Change one boundary, then re-run that check.", "只改一条边界，然后重跑那条检查。", language),
-        _localized(
-            "Write expected vs actual for that one check before widening.",
-            "先写下这一条检查的期望与实际，再扩大范围。",
-            language,
-        ),
-    ]
+def _resize_hint_ladder(
+    hints: list[str], count: int, language: str | None, *, is_code_practice: bool = True,
+) -> list[str]:
+    extras = (
+        [
+            _localized("Name the smallest failing check first.", "先点名最小的失败检查。", language),
+            _localized("Change one boundary, then re-run that check.", "只改一条边界，然后重跑那条检查。", language),
+            _localized(
+                "Write expected vs actual for that one check before widening.",
+                "先写下这一条检查的期望与实际，再扩大范围。",
+                language,
+            ),
+        ]
+        if is_code_practice
+        else [
+            _localized("Recall the core definition or rule in your own words first.", "先用自己的话回忆核心定义或规则。", language),
+            _localized("Test your explanation against one concrete example or boundary.", "再结合一个具体例子或边界核对你的解释。", language),
+            _localized("Name the most likely misconception before finalizing.", "定稿前先指出最容易混淆的误区。", language),
+        ]
+    )
     cleaned = [item for item in hints if _text(item)]
     if len(cleaned) >= count:
         return cleaned[:count]
@@ -53,9 +63,13 @@ def apply_controls_to_card(card: Any, controls: PedagogyControls | None, *, lang
     if card is None or controls is None:
         return card
     hints = list(getattr(card, "hint_ladder", None) or [])
+    is_code_practice = (
+        str(getattr(card, "card_type", "practice")) == "practice"
+        and str(getattr(card, "learning_family", "code")) == "code"
+    )
     update: dict[str, Any] = {
         "difficulty": controls.difficulty,
-        "hint_ladder": _resize_hint_ladder(hints, controls.hint_count, language),
+        "hint_ladder": _resize_hint_ladder(hints, controls.hint_count, language, is_code_practice=is_code_practice),
     }
     action = _text(getattr(card, "suggested_workspace_action", ""))
     if controls.code_reveal == "withhold" and action:
@@ -131,7 +145,7 @@ def streak_adapts_without_inventing_live_objects(
 
     if int(failure_streak or 0) >= 2 and not live_plan and not live_task:
         return True
-    if int(success_streak or 0) >= 2 and not live_card:
+    if int(success_streak or 0) >= 2 and not live_plan and not live_task and not live_card:
         return True
     return False
 

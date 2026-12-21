@@ -24,12 +24,14 @@ from datetime import UTC, datetime
 from urllib.parse import unquote, urljoin, urlsplit
 
 from .platform.http_safe import (
+    FAKE_IP_BLOCKED_DETAIL,
     HttpValidationError,
     is_fake_ip_address,
     is_non_public_ip,
     parse_literal_ip,
     validate_public_url_components,
 )
+from .platform.http_safe import format_tls_error_detail as _format_tls_detail
 
 DEFAULT_TIMEOUT_SECONDS = 12.0
 DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -153,16 +155,8 @@ def _target_origin(target: _ResolvedTarget) -> tuple[str, str, int]:
     return (target.scheme.lower(), target.host.lower(), int(target.port))
 
 
-def _strip_cross_origin_headers(
-    headers: Mapping[str, str],
-    *,
-    scheme_downgrade: bool,
-) -> dict[str, str]:
-    stripped = (
-        _CROSS_ORIGIN_STRIPPED_HEADERS | {"referer"}
-        if scheme_downgrade
-        else _CROSS_ORIGIN_STRIPPED_HEADERS
-    )
+def _strip_cross_origin_headers(headers: Mapping[str, str], *, scheme_downgrade: bool) -> dict[str, str]:
+    stripped = _CROSS_ORIGIN_STRIPPED_HEADERS | {"referer"} if scheme_downgrade else _CROSS_ORIGIN_STRIPPED_HEADERS
     return {
         name: value
         for name, value in headers.items()
@@ -456,9 +450,8 @@ class ControlledHttpFetcher:
                 address = ipaddress.ip_address(ip_text)
             except ValueError as exc:
                 raise ControlledFetchError("invalid_resolution", "URL host resolved to an invalid address.") from exc
-            if _is_non_public_address(address):
-                if not (allow_fake_ip and _is_fake_ip_address(address)):
-                    raise ControlledFetchError("blocked_address", "URL host resolved to a non-public address.")
+            if _is_non_public_address(address) and not (allow_fake_ip and _is_fake_ip_address(address)):
+                raise ControlledFetchError("blocked_address", FAKE_IP_BLOCKED_DETAIL if _is_fake_ip_address(address) else "URL host resolved to a non-public address.")
             normalized_sockaddr = tuple(sockaddr)
             identity = (family, normalized_sockaddr)
             if identity in seen:
@@ -540,7 +533,7 @@ class ControlledHttpFetcher:
                 return context.wrap_socket(sock, server_hostname=proxy.host)
             except ssl.SSLError as exc:
                 sock.close()
-                raise ControlledFetchError("tls_failed", "Proxy TLS handshake failed.") from exc
+                raise ControlledFetchError("tls_failed", _format_tls_detail("Proxy TLS handshake failed", exc)) from exc
             except OSError as exc:
                 sock.close()
                 raise ControlledFetchError("connection_failed", "Proxy TLS connection failed.") from exc
@@ -589,7 +582,7 @@ class ControlledHttpFetcher:
                 raise ControlledFetchError("timeout", "Proxy HTTPS tunnel timed out.") from exc
             except ssl.SSLError as exc:
                 sock.close()
-                raise ControlledFetchError("tls_failed", "URL TLS validation failed.") from exc
+                raise ControlledFetchError("tls_failed", _format_tls_detail("URL TLS validation failed", exc)) from exc
             except OSError as exc:
                 sock.close()
                 raise ControlledFetchError("connection_failed", "Proxy HTTPS tunnel failed.") from exc
@@ -668,7 +661,7 @@ class ControlledHttpFetcher:
         except socket.timeout as exc:
             raise ControlledFetchError("timeout", "URL request timed out.") from exc
         except ssl.SSLError as exc:
-            raise ControlledFetchError("tls_failed", "URL TLS validation failed.") from exc
+            raise ControlledFetchError("tls_failed", _format_tls_detail("URL TLS validation failed", exc)) from exc
         except (http.client.HTTPException, OSError, ValueError) as exc:
             raise ControlledFetchError("request_failed", "URL request failed.") from exc
         finally:

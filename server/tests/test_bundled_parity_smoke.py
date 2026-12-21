@@ -506,7 +506,7 @@ def test_bundled_session_message_accepts_simple_provider_override_without_api_ke
                     json={
                         "session_id": session_id,
                         "message": "Help me land the first thin slice.",
-                        "response_language": "en-US",
+                        "response_language": "en-US", "use_agent_loop": False,
                         "provider": {
                             "name": "preview-provider",
                             "baseUrl": "https://api.openai.com/v1",

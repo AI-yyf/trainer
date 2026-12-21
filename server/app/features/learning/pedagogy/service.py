@@ -7,6 +7,7 @@ did, while each file stays readable.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ....core.models import (
@@ -98,7 +99,12 @@ class PedagogyService(PedagogyAssets):
             evidence.append(
                 f"due_reviews:{max(memory_snapshot.due_review_count, len(memory_snapshot.due_reviews))}"
             )
-        diag_count = len(request.current_file.diagnostics) if request.current_file is not None else 0
+        raw_diags = request.current_file.diagnostics if request.current_file is not None else []
+        diag_count = sum(
+            1 for d in raw_diags
+            if not re.match(r"^(?:warn(?:ing)?|info|hint|style|lint)\b", str(d or "").strip().lower())
+            and not (isinstance(d, dict) and str(d.get("severity") or "").lower() in {"warning", "info", "information", "hint"})
+        )
         weakness_count = len(memory_snapshot.weaknesses) if memory_snapshot else 0
         frustration_level = min(1.0, round(0.15 * diag_count + 0.12 * max(0, attempt_count_recent - 1), 2))
         needs_rescue = diag_count >= 3 or attempt_count_recent >= 4 or frustration_level >= 0.7

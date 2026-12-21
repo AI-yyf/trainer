@@ -289,7 +289,7 @@ def test_explicit_function_guidance_first_turn_stays_out_of_onboarding() -> None
             json={
                 "session_id": session_id,
                 "message": "In VS Code, coach me through understanding a function contract with hover, signature help, and Go to Definition. Keep it concrete.",
-                "response_language": "en-US",
+                "response_language": "en-US", "use_agent_loop": False,
                 "provider": {
                     "name": "preview-provider",
                     "baseUrl": "https://api.openai.com/v1",

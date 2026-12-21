@@ -30,10 +30,15 @@ function unrefIfPossible(timer) {
   return timer;
 }
 
+const AUTO_SYNC_DEFERRED_ALARM = 'trainer-auto-sync-deferred';
+
 function clearDeferredReloadTimer() {
   if (deferredReloadTimer !== null) {
     clearTimeout(deferredReloadTimer);
     deferredReloadTimer = null;
+  }
+  if (typeof chrome !== 'undefined' && chrome.alarms?.clear) {
+    void chrome.alarms.clear(AUTO_SYNC_DEFERRED_ALARM).catch?.(() => undefined);
   }
 }
 
@@ -172,6 +177,14 @@ function notifyUiPortsUpdateState(pending) {
 function scheduleDeferredUpdateCheck(delayMs) {
   clearDeferredReloadTimer();
   if (!pendingUpdateNotice) return;
+  const resolvedMs = Number.isFinite(delayMs) ? Math.max(50, delayMs) : AUTO_SYNC_DISCONNECT_GRACE_MS;
+  if (typeof chrome !== 'undefined' && chrome.alarms?.create && resolvedMs >= 5000) {
+    try {
+      chrome.alarms.create(AUTO_SYNC_DEFERRED_ALARM, { when: Date.now() + resolvedMs });
+    } catch (_error) {
+      // Ignore alarms API errors in constrained test harnesses.
+    }
+  }
   deferredReloadTimer = unrefIfPossible(
     setTimeout(() => {
       deferredReloadTimer = null;
@@ -182,7 +195,7 @@ function scheduleDeferredUpdateCheck(delayMs) {
           await maybeAutoReloadUnpackedExtension(cached, { deferIfUiOpen: true });
         }
       })();
-    }, Number.isFinite(delayMs) ? delayMs : AUTO_SYNC_DISCONNECT_GRACE_MS)
+    }, resolvedMs)
   );
 }
 
@@ -275,6 +288,8 @@ async function hydratePendingUpdateNotice() {
 
 function registerAutoSyncPort(port) {
   if (!port || !AUTO_SYNC_UI_PORT_NAMES.has(String(port.name || ''))) return false;
+  if (port.sender) runtimePanelActivities.delete(runtimeSenderKey(port.sender));
+  if (String(port.name) === 'trainer-sidepanel') runtimePanelActivities.delete('sidepanel');
   connectedUiPorts.set(port, {
     name: String(port.name),
     streaming: false,
@@ -305,6 +320,8 @@ function registerAutoSyncPort(port) {
   port.onDisconnect?.addListener(() => {
     connectedUiPorts.delete(port);
     if (port.sender) runtimePanelActivities.delete(runtimeSenderKey(port.sender));
+    if (String(port.name) === 'trainer-sidepanel') runtimePanelActivities.delete('sidepanel');
+    pruneRuntimePanelActivities(Date.now());
     if (!hasVisibleOrBusyUiPort()) {
       void hydratePendingUpdateNotice().then((notice) => {
         if (notice && !hasVisibleOrBusyUiPort()) scheduleDeferredUpdateCheck(AUTO_SYNC_DISCONNECT_GRACE_MS);

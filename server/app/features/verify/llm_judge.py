@@ -167,7 +167,9 @@ def analyze_semantic_requirements(
 
 def _quote_is_grounded(quote: str, submission: str) -> bool:
     cleaned = str(quote or "").strip()
-    if len(cleaned) < 2:
+    if len(cleaned) < 4:
+        return False
+    if cleaned.lower() in {"this", "that", "with", "from", "have", "will", "true", "false", "none"}:
         return False
     if cleaned in submission:
         return True

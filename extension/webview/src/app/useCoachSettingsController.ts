@@ -223,6 +223,8 @@ export function useProviderReadinessState({
   const settingsLastTestScope = {
     workspaceId: settingsWorkspaceId,
     providerProfileId: data.providerConfig.profileId,
+    baseUrl: data.providerConfig.baseUrl,
+    protocol: data.providerConfig.protocol,
   };
   const scopedProviderLastTest = selectScopedSettingsLastTest(
     data.providerConfig.lastTestResult,
@@ -257,10 +259,9 @@ export function useProviderReadinessState({
         apiKeyConfigured: data.providerConfig.apiKeyConfigured,
         sendBlocked: providerSendState.blocked,
         lastTestOk: scopedProviderLastTest?.ok === true,
-        capabilityTruth: scopedSettingsCapabilityTruth(data.providerConfig.lastTestResult, {
-          workspaceId: settingsWorkspaceId,
-          providerProfileId: data.providerConfig.profileId,
-        }),
+        capabilityTruth: scopedSettingsCapabilityTruth(data.providerConfig.lastTestResult, settingsLastTestScope),
+        toolsOverride: data.providerConfig.capabilities?.toolsOverride,
+        visionOverride: data.providerConfig.capabilities?.visionOverride,
         imageProtocolSupported: providerImageInputState.supported,
         authority: workspaceAuthority,
         workspaceManaged: false,
@@ -277,41 +278,33 @@ export function useProviderReadinessState({
     ],
   );
 
+  const providerToolsOverride = data.providerConfig.capabilities?.toolsOverride;
+  const chatToolsEvidence = scopedProviderLastTest?.capabilityEvidence?.find((e) => e.name.trim().toLowerCase() === "tools");
+  const providerToolsExplicitlyUnsupported = providerToolsOverride === false || (
+    providerToolsOverride !== true &&
+    (chatToolsEvidence?.state === "unsupported" || chatToolsEvidence?.state === "disabled" || scopedProviderLastTest?.toolsReady === false) &&
+    data.providerConfig.capabilities?.tools !== true
+  );
   const providerCanCoachNow = !providerSendState.blocked;
-  const providerSupportsFormalPlanTools = providerHasVerifiedToolsProbe({
-    lastTestResult: scopedProviderLastTest,
-  });
+  const providerSupportsFormalPlanTools = providerToolsOverride === false ? false
+    : providerToolsOverride === true ? providerCanCoachNow
+    : providerToolsExplicitlyUnsupported ? false
+    : providerHasVerifiedToolsProbe({ lastTestResult: scopedProviderLastTest }) || (providerCanCoachNow && data.providerConfig.capabilities?.tools === true);
   const providerCanMutateFormalPlan = capabilityVerdict.formalPlan;
 
   const formalPlanCapabilityMessage = useMemo(() => {
     const messages: Record<ComposerLanguage, string> = {
       "zh-CN": "正式计划需要支持工具调用的模型。请在设置中选择并测试支持 tools 的 Provider。",
-      "en-US":
-        "A formal plan needs a provider that supports tool calls. Choose and test a tools-capable provider in Settings.",
-      "es-ES":
-        "El plan formal necesita un proveedor con llamadas a herramientas. Elige y prueba uno compatible en Ajustes.",
-      "fr-FR":
-        "Le plan formel exige un fournisseur compatible avec les appels d'outils. Choisissez-en un et testez-le dans Réglages.",
-      "de-DE":
-        "Ein formeller Plan benötigt einen Provider mit Tool-Aufrufen. Wählen und testen Sie einen passenden Provider in Einstellungen.",
-      "ja-JP":
-        "正式な計画にはツール呼び出し対応の Provider が必要です。設定で対応 Provider を選び、テストしてください。",
-      "ko-KR":
-        "정식 계획에는 도구 호출을 지원하는 Provider가 필요합니다. 설정에서 지원 Provider를 선택하고 테스트하세요.",
-      "pt-BR":
-        "Um plano formal precisa de um provider com chamadas de ferramenta. Escolha e teste um provider compatível em Configurações.",
+      "en-US": "A formal plan needs a provider that supports tool calls. Choose and test a tools-capable provider in Settings.",
+      "es-ES": "El plan formal necesita un proveedor con llamadas a herramientas. Elige y prueba uno compatible en Ajustes.",
+      "fr-FR": "Le plan formel exige un fournisseur compatible avec les appels d'outils. Choisissez-en un et testez-le dans Réglages.",
+      "de-DE": "Ein formeller Plan benötigt einen Provider mit Tool-Aufrufen. Wählen und testen Sie einen passenden Provider in Einstellungen.",
+      "ja-JP": "正式な計画にはツール呼び出し対応の Provider が必要です。設定で対応 Provider を選び、テストしてください。",
+      "ko-KR": "정식 계획에는 도구 호출을 지원하는 Provider가 필요합니다. 설정에서 지원 Provider를 선택하고 테스트하세요.",
+      "pt-BR": "Um plano formal precisa de um provider com chamadas de ferramenta. Escolha e teste um provider compatível em Configurações.",
     };
     return messages[composerLanguage];
   }, [composerLanguage]);
-
-  const chatToolsEvidence = scopedProviderLastTest?.capabilityEvidence?.find(
-    (entry) => entry.name.trim().toLowerCase() === "tools",
-  );
-  const providerToolsExplicitlyUnsupported =
-    (chatToolsEvidence?.state === "unsupported" ||
-      chatToolsEvidence?.state === "disabled" ||
-      scopedProviderLastTest?.toolsReady === false) &&
-    data.providerConfig.capabilities?.tools !== true;
 
   const agentToolsCapabilityMessage = useMemo(() => {
     const messages: Record<ComposerLanguage, string> = {

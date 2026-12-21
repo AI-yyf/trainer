@@ -31,6 +31,10 @@ from .core.config import Settings
 from .core.models import ProviderConfig
 from .main import create_app
 from .platform.keychain import load_standalone_api_key
+from .standalone_provider import (
+    build_standalone_provider_config,
+    extract_standalone_provider_extras,
+)
 
 # How long the printed pairing code can be redeemed. The credential it buys is
 # long-lived and remembers the browser, so this only matters the first time.
@@ -64,6 +68,7 @@ class StandaloneOptions:
     extension_dir: Path | None = None
     personal: bool = False
     ignore_system_proxy: bool = False
+    provider_extras: dict[str, Any] = field(default_factory=dict)
 
 
 def port_is_free(host: str, port: int) -> bool:
@@ -214,7 +219,13 @@ def parse_args(argv: list[str] | None = None) -> StandaloneOptions:
             or not isinstance(config.get("ignoreSystemProxy", False), bool)
         ):
             parser.error(f"Invalid model connection in {config_path}")
+        try:
+            private_extras = extract_standalone_provider_extras(config)
+        except ValueError as exc:
+            parser.error(f"Invalid model connection in {config_path}: {exc}")
         private_config = config
+    else:
+        private_extras = {}
     extension_dir = Path.home() / ".trainer" / "browser-capture" if personal else None
     if args.extension_dir:
         extension_dir = Path(args.extension_dir).expanduser().resolve()
@@ -237,6 +248,7 @@ def parse_args(argv: list[str] | None = None) -> StandaloneOptions:
         api_key=resolved_api_key,
         provider_extra_headers=_extra_headers(args.provider_extra_headers),
         extension_dir=extension_dir,
+        provider_extras=private_extras,
     )
 
 
@@ -264,25 +276,17 @@ def _provider_config(options: StandaloneOptions) -> ProviderConfig | None:
     """The model connection, when the learner supplied a whole one."""
     if not (options.provider_base_url and options.provider_model and options.api_key):
         return None
-    payload: dict[str, Any] = {
-        "name": "standalone-provider",
-        "baseUrl": options.provider_base_url,
-        # Only this reference belongs in the public provider configuration.
-        "apiKeyRef": "trainer.standalone",
-        "ignoreSystemProxy": options.ignore_system_proxy,
-        "model": options.provider_model,
-        **(
-            {"requestDefaults": {"extra_headers": dict(options.provider_extra_headers)}}
-            if options.provider_extra_headers
-            else {}
-        ),
-    }
-    if options.provider_protocol:
-        payload["protocol"] = options.provider_protocol
     try:
-        return ProviderConfig.model_validate(payload)
+        return build_standalone_provider_config(
+            base_url=options.provider_base_url,
+            model=options.provider_model,
+            protocol=options.provider_protocol,
+            ignore_system_proxy=options.ignore_system_proxy,
+            extra_headers=options.provider_extra_headers,
+            provider_extras=options.provider_extras,
+        )
     except ValidationError as exc:
-        raise SystemExit(f"Unknown --provider-protocol: {options.provider_protocol}") from exc
+        raise SystemExit(f"Invalid provider configuration: {exc}") from exc
 
 
 async def check_standalone_provider(

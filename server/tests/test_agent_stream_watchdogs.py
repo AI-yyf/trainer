@@ -363,7 +363,7 @@ def test_the_default_budgets_and_their_bounds() -> None:
     loop = _production_loop()
 
     assert loop.stream_idle_timeout == CoachAgentLoop.DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS == 60.0
-    assert loop.first_output_restart_seconds == CoachAgentLoop.DEFAULT_FIRST_OUTPUT_RESTART_SECONDS == 20.0
+    assert loop.first_output_restart_seconds == CoachAgentLoop.DEFAULT_FIRST_OUTPUT_RESTART_SECONDS == 90.0
     off = _production_loop(stream_idle_timeout=0, first_output_restart_seconds=0)
     assert off.stream_idle_timeout == 0 and off.first_output_restart_seconds == 0
     huge = _production_loop(stream_idle_timeout=10_000, first_output_restart_seconds=10_000)

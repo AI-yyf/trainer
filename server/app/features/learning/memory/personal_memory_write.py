@@ -19,6 +19,7 @@ from ....core.models import (
 from .personal_memory_items import PersonalMemoryItems
 from .personal_memory_updates import (
     _PROVENANCE_RANK,
+    _is_bilingual_near_duplicate,
     _make_memory_id,
     _memory_jaccard,
     _merge_evidence_summary,
@@ -80,14 +81,29 @@ class PersonalMemoryWrite(PersonalMemoryItems):
                         and norm_existing_title
                         and norm_incoming_title != norm_existing_title
                     )
+                    negation_markers = (
+                        "不喜欢", "不爱", "不要", "不用", "不希望", "不需要", "不能", "不想", "不是", "不再", "避免",
+                        "don't", "do not", "doesn't", "does not", "didn't", "did not", "won't", "will not",
+                        "can't", "cannot", "never", "not ", "no longer",
+                    )
+                    incoming_negated = any(m in norm_incoming_content for m in negation_markers)
+                    existing_negated = any(m in norm_existing_content for m in negation_markers)
+                    polarity_conflict = incoming_negated != existing_negated
                     containment = (
-                        (norm_existing_content in norm_incoming_content or norm_incoming_content in norm_existing_content)
+                        not polarity_conflict
+                        and (norm_existing_content in norm_incoming_content or norm_incoming_content in norm_existing_content)
                         and min(len(norm_existing_content), len(norm_incoming_content))
                         >= 0.6 * max(len(norm_existing_content), len(norm_incoming_content), 1)
                     )
                     if exact_match or (
                         not distinct_explicit_titles
-                        and (similarity >= 0.65 or (same_title and similarity >= 0.40) or containment)
+                        and not polarity_conflict
+                        and (
+                            similarity >= 0.65
+                            or (same_title and similarity >= 0.40)
+                            or containment
+                            or _is_bilingual_near_duplicate(cleaned_content, existing.content)
+                        )
                     ):
                         existing_rank = _PROVENANCE_RANK.get(existing.provenance, 1)
                         merged_provenance: PersonalMemoryProvenance = (

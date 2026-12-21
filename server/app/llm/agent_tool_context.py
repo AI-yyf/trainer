@@ -8,56 +8,15 @@ learner-pressure / streak / resume-hint annotations.
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlsplit
 
 from ..core.models import ProviderConfig
 from ..features.providers.skills.runtime import extract_custom_skills
 from .prompts import normalize_answer_policy
 from .provider.redaction import _compact_text
-from .provider_protocols import normalize_provider_protocol
 
 _FORMAL_PLAN_TOOLS = (
     "learning_inspect", "save_formal_plan", "manage_learning_task", "project_read", "library_read", "web_fetch",
 )
-
-
-def _compatibility_intake_is_tool_free(
-    *,
-    provider_config: ProviderConfig | None,
-    coach_context: dict[str, Any] | None,
-    attachment_delivery: dict[str, Any],
-    current_file: dict[str, object] | None,
-) -> bool:
-    if provider_config is None or not isinstance(coach_context, dict):
-        return False
-    if normalize_provider_protocol(getattr(provider_config, "protocol", None)) != "anthropic_messages":
-        return False
-    hostname = (urlsplit(str(getattr(provider_config, "base_url", "") or "")).hostname or "").lower()
-    if hostname.endswith("anthropic.com"):
-        return False
-    if str(coach_context.get("relationship_stage") or "").strip() != "intake":
-        return False
-    if not str(coach_context.get("first_turn_priority") or "").startswith(
-        "orient, reassure, clarify learner goal"
-    ):
-        return False
-    if str(coach_context.get("scenario") or "").strip() not in {
-        "remote_workspace",
-        "debug_loop",
-        "function_guidance",
-    }:
-        return False
-    if current_file or attachment_delivery.get("attachments_present"):
-        return False
-    if coach_context.get("auto_resource_lookup") is True:
-        return False
-    if any(
-        isinstance(coach_context.get(key), list) and coach_context[key]
-        for key in ("resource_fragments", "requested_resources")
-    ):
-        return False
-    active_view = str(coach_context.get("active_view") or "").strip().lower()
-    return active_view in {"", "coach"}
 
 
 #: A nudge ("然后呢？", "下一步？", "这样对吗？") is at most this many characters. Longer messages
@@ -274,7 +233,7 @@ def _build_agent_tool_context_extra(
     extra: dict[str, Any] = {
         "attachments_will_send": bool(attachment_delivery.get("attachments_delivered_to_model")),
         "answer_mode": normalized_answer_mode,
-        "allow_coach_only_tools": normalized_answer_mode in {"guided", "balanced"},
+        "allow_coach_only_tools": normalized_answer_mode in {"guided", "balanced", "direct"},
         **({"has_prior_turns": True} if has_prior_turns else {}),
     }
     if provider_config is not None:
@@ -318,14 +277,6 @@ def _build_agent_tool_context_extra(
         if "allowed_tool_names" not in extra:
             if _provider_disallows_tools(provider_config, attachment_delivery, tools_supported):
                 extra["allowed_tool_names"] = []
-            elif short_follow_up_next_to_live_error(
-                message=resolved_learner_message,
-                current_file=current_file if isinstance(current_file, dict) else None,
-                coach_context=None,
-                attachments_present=bool(attachment_delivery.get("attachments_present")),
-            ):
-                extra["allowed_tool_names"] = []
-                extra["tool_free_fast_lane"] = True
             else:
                 from .tool_primitives import select_orthogonal_tools_for_turn
 
@@ -365,6 +316,7 @@ def _build_agent_tool_context_extra(
         # an explicit host decision about the turn's verification lane; the
         # model can never assert it.
         "rubric_review_allowed",
+        "text_submission",
         "completed_training_return_feedback",
         # Host-declared subject family (P1 #9). Practice verification routes on
         # it; it is a fact about the workspace, so it only ever arrives from the
@@ -378,6 +330,8 @@ def _build_agent_tool_context_extra(
     ):
         _add_if_present(key, coach_context.get(key))
 
+    if "text_submission" not in extra:
+        _add_if_present("text_submission", coach_context.get("textSubmission"))
     runtime_ref = coach_context.get("__runtime__") or coach_context.get("_runtime")
     if runtime_ref is not None:
         extra["_runtime"] = runtime_ref
@@ -462,16 +416,6 @@ def _build_agent_tool_context_extra(
 
     if _provider_disallows_tools(provider_config, attachment_delivery, tools_supported):
         extra["allowed_tool_names"] = []
-    elif _compatibility_intake_is_tool_free(
-        provider_config=provider_config, coach_context=coach_context, attachment_delivery=attachment_delivery, current_file=current_file,
-    ):
-        extra["allowed_tool_names"] = []
-    elif short_follow_up_next_to_live_error(
-        message=resolved_learner_message, current_file=current_file if isinstance(current_file, dict) else None,
-        coach_context=coach_context, attachments_present=bool(attachment_delivery.get("attachments_present")),
-    ):
-        extra["allowed_tool_names"] = []
-        extra["tool_free_fast_lane"] = True
     elif "allowed_tool_names" not in extra:
         from .tool_primitives import select_orthogonal_tools_for_turn
 

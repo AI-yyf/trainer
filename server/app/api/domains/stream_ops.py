@@ -286,17 +286,7 @@ def reliability_outcome_from_payload(
     return "success"
 
 
-def sse_complete_frame(domain: DomainState, 
-    *,
-    tokens: int,
-    response_data: dict[str, object],
-    stream_id: str,
-    outcome: str | None = None,
-    request_id: str | None = None,
-    provider_live_usable: bool = True,
-    provider_failure_detected: bool = False,
-    snapshot_fields: str = "slim",
-) -> str:
+def sse_complete_frame(domain: DomainState, *, tokens: int, response_data: dict[str, object], stream_id: str, outcome: str | None = None, request_id: str | None = None, provider_live_usable: bool = True, provider_failure_detected: bool = False, snapshot_fields: str = "slim", repository: object | None = None, workspace_id: str = "", session_id: str = "") -> str:
     resolved_outcome = outcome or reliability_outcome_from_payload(
         response_data,
         provider_live_usable=provider_live_usable,
@@ -342,15 +332,15 @@ def sse_complete_frame(domain: DomainState,
             "memory_updates",
             "reasoning_duration_ms",
         )
-        attached = {
-            key: value for key, value in attached.items() if key in slim_keep
-        }
-        attached["snapshot_revision"] = slim_revision
-        attached["snapshot_dirty"] = ["snapshot"]
-    return (
-        "event: complete\n"
-        f"data: {json.dumps({'tokens': tokens, 'response': attached, 'stream_id': stream_id, 'reliability': attached.get('reliability')}, ensure_ascii=False)}\n\n"
-    )
+        if attached.get("agent_meta") == attached.get("agent"):
+            attached.pop("agent_meta", None)
+        from ...features.coach.storage_engine import strip_heavy_fields_for_transport
+        attached = {key: (strip_heavy_fields_for_transport(val, repository=repository, workspace_id=workspace_id, session_id=session_id) if key in {"agent", "agent_meta"} else val) for key, val in attached.items() if key in slim_keep}
+        attached["snapshot_revision"], attached["snapshot_dirty"] = slim_revision, ["snapshot"]
+    frame_data = json.dumps({'tokens': tokens, 'response': attached, 'stream_id': stream_id, 'reliability': attached.get('reliability')}, ensure_ascii=False)
+    from ...features.coach.telemetry import emit_turn_telemetry
+    emit_turn_telemetry(stream_id=stream_id, outcome=resolved_outcome, sse_bytes=len(frame_data.encode("utf-8")), attached=attached)
+    return f"event: complete\ndata: {frame_data}\n\n"
 
 
 def turn_request_from_stream_payload(

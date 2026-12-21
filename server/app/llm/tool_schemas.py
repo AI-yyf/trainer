@@ -55,7 +55,7 @@ def build_focused_tool_definitions(
             parameters={
                 "type": "object",
                 "properties": {
-                    "action": _enum("Op.", ["inspect_current", "list", "read", "modules", "symbol", "impact"]),
+                    "action": _enum("Op.", ["inspect_current", "list", "read", "grep", "modules", "symbol", "impact"]),
                     "path": _string("Relative path."),
                     "directory": _string("Subdir (list)."),
                     "pattern": _string("Glob (list)."),
@@ -165,7 +165,7 @@ def build_focused_tool_definitions(
         ),
         ToolDefinition(
             name="save_lecture_note",
-            description="Save a Markdown study/lecture note to <LibraryRoot>.",
+            description="Save a structured Markdown study/lecture note to <LibraryRoot> (only when explicitly asked to save a lecture note; use library_write for general library files).",
             parameters={
                 "type": "object",
                 "properties": {
@@ -292,19 +292,16 @@ def build_focused_tool_definitions(
         ),
         ToolDefinition(
             name="manage_learning_task",
-            description="Create interactive review/practice cards, schedule FSRS reviews, or advance formal-plan tasks.",
+            description="Cards, reviews, or plan tasks.",
             parameters={
                 "type": "object",
                 "properties": {
-                    "action": _enum(
-                        "Op.",
-                        ["specify_task", "next_task", "create_review_card", "create_practice_card", "schedule_review"],
-                    ),
-                    "natural_language_goal": _string("Task goal."),
-                    "focus_area": _string("Focus topic."),
+                    "action": _enum("Op.", ["specify_task", "next_task", "create_review_card", "create_practice_card", "schedule_review"]),
+                    "natural_language_goal": {"type": "string"},
+                    "focus_area": {"type": "string"},
                     "title": {"type": "string"},
-                    "question": _string("Card question or prompt."),
-                    "answer_mode": _enum("Quiz mode.", ["single_choice", "multiple_choice", "true_false", "fill_blank", "sorting", "text"]),
+                    "question": {"type": "string"},
+                    "answer_mode": _enum("Mode.", ["single_choice", "multiple_choice", "true_false", "fill_blank", "sorting", "text"]),
                     "options": {"type": "array", "items": {"type": "string"}},
                     "correct_option_index": {"type": "integer"},
                     "correct_option_indices": {"type": "array", "items": {"type": "integer"}},
@@ -315,9 +312,25 @@ def build_focused_tool_definitions(
                     "deliverable": {"type": "string"},
                     "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
                     "concept": {"type": "string"},
-                    "review_action": _enum("Review op.", ["accept", "done", "snooze", "skip", "reset"]),
-                    "rating": _enum("FSRS rating.", ["again", "hard", "good", "easy"]),
-                    "difficulty": _enum("Difficulty.", ["easy", "medium", "hard"]),
+                    "card_id": {"type": "string"},
+                    "review_action": _enum("Review.", ["accept", "done", "snooze", "skip", "reset"]),
+                    "rating": _enum("Rating.", ["again", "hard", "good", "easy"]),
+                    "verified_recall": {"type": "boolean"},
+                    "note": {"type": "string"},
+                    "task_hint": {"type": "string"},
+                    "problem_statement": {"type": "string"},
+                    "context": {"type": "string"},
+                    "scenario": {"type": "string"},
+                    "target_skill": {"type": "string"},
+                    "suggested_workspace_action": {"type": "string"},
+                    "self_check": {"type": "array", "items": {"type": "string"}},
+                    "expected_symbols": {"type": "array", "items": {"type": "string"}},
+                    "feedback": {"type": "object"},
+                    "common_mistakes": {"type": "array", "items": {"type": "string"}},
+                    "why_now": {"type": "string"},
+                    "files_to_touch": {"type": "array", "items": {"type": "string"}},
+                    "verification_steps": {"type": "array", "items": {"type": "string"}},
+                    "difficulty": _enum("Level.", ["easy", "medium", "hard"]),
                 },
                 "required": ["action"],
             },
@@ -325,12 +338,12 @@ def build_focused_tool_definitions(
         ),
         ToolDefinition(
             name="invoke_skill",
-            description="Load a builtin or custom coaching skill methodology (read-only).",
+            description="Load a coaching skill methodology (read-only).",
             parameters={
                 "type": "object",
                 "properties": {
                     "skill_id": _string("Skill id or name."),
-                    "task_note": _string("Optional task context."),
+                    "task_note": _string("Optional context."),
                 },
                 "required": ["skill_id"],
             },
@@ -338,7 +351,7 @@ def build_focused_tool_definitions(
         ),
         ToolDefinition(
             name="generate_image",
-            description="Generate an explanatory diagram or figure for the current reply.",
+            description="Generate an explanatory diagram for the reply.",
             parameters={
                 "type": "object",
                 "properties": {

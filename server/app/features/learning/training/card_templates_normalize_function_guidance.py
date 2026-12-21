@@ -98,8 +98,6 @@ def _normalize_function_guidance_terms(text: str) -> str:
         ("悬停", "hover"),
         ("查看定义", "definition"),
         ("跳转定义", "definition"),
-        ("定义", "definition"),
-        ("引用", "references"),
         ("参数提示", "signature help"),
         ("自动补全", "autocomplete"),
     )

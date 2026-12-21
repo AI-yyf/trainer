@@ -115,7 +115,14 @@ def timeout_recovery_should_replace_content(content: str) -> bool:
     text = content.strip()
     if not text:
         return True
-    return len(text) < 120
+    lowered = text.lower()
+    if lowered.startswith(("this turn timed out", "本轮请求在", "请求超时")):
+        return True
+    if len(text) >= 120:
+        return False
+    # Preserve concise complete answers (e.g. a 35-char root-cause fix ending
+    # with terminal punctuation or code); replace only bare incomplete fragments.
+    return not (text.endswith(("。", "！", "？", ".", "!", "?", "`", ")")) and len(text) >= 16)
 
 def has_successful_agent_tool_result(tool_events: list[dict[str, Any]] | None) -> bool:
     """Whether this turn contains a real, successful tool outcome.

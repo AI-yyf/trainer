@@ -79,6 +79,7 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
         mismatches: list[str] = []
         correct = False
         keyword_fallback = False
+        conflicts = False
         if answer_mode in {"single_choice", "true_false"} and not selected_indices and answer_text and card.options:
             letter = answer_text.rstrip(".)：:").strip().upper()
             if len(letter) == 1 and "A" <= letter <= "Z":
@@ -116,15 +117,40 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
             if not correct:
                 mismatches.append("sort_order")
         elif answer_mode == "fill_blank" and expected_blanks:
-            ordered_keys = sorted(expected_blanks, key=lambda v: int(v) if v.isdigit() else v)
+            ordered_keys = sorted(
+                expected_blanks,
+                key=lambda v: (0, int(v), "") if (v.isascii() and v.isdigit()) else (1, 0, v),
+            )
+            expected_keys = set(ordered_keys)
+            submitted_keys = set(submitted_blanks)
+            zero_based_keys = {str(i) for i in range(len(ordered_keys))}
+            one_based_keys = {str(i + 1) for i in range(len(ordered_keys))}
+            direct_hit = bool(submitted_keys & expected_keys)
+            use_one_based_fallback = bool(
+                submitted_keys
+                and (
+                    (expected_keys == zero_based_keys and submitted_keys <= one_based_keys and "0" not in submitted_keys and str(len(ordered_keys)) in submitted_keys)
+                    or (not direct_hit and submitted_keys <= one_based_keys)
+                )
+            )
+            use_zero_based_fallback = bool(
+                not use_one_based_fallback
+                and submitted_keys
+                and (
+                    (expected_keys == one_based_keys and submitted_keys <= zero_based_keys and "0" in submitted_keys)
+                    or (not direct_hit and submitted_keys <= zero_based_keys)
+                )
+            )
             matched = 0
             for pos, key in enumerate(ordered_keys):
                 expected_val = re.sub(r"\s+", " ", expected_blanks[key].lower()).strip("`\"'")
-                actual_raw = submitted_blanks.get(key)
-                if actual_raw is None and str(pos) in submitted_blanks:
-                    actual_raw = submitted_blanks[str(pos)]
-                if actual_raw is None and str(pos + 1) in submitted_blanks:
-                    actual_raw = submitted_blanks[str(pos + 1)]
+                actual_raw = (
+                    submitted_blanks.get(str(pos + 1))
+                    if use_one_based_fallback
+                    else submitted_blanks.get(str(pos))
+                    if use_zero_based_fallback
+                    else submitted_blanks.get(key)
+                )
                 actual_val = re.sub(r"\s+", " ", str(actual_raw or "").lower()).strip("`\"'")
                 if actual_val and actual_val == expected_val:
                     matched += 1
@@ -153,14 +179,15 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
             expected_in_answer = bool(expected and len(expected) >= 2 and expected in answer)
             containment = bool(answer_in_expected or expected_in_answer)
             stop_words = {"a", "an", "and", "are", "for", "in", "is", "of", "on", "or", "the", "to", "use", "with"}
+            short_domain_terms = {"db", "io", "os", "gc", "id", "kv", "ui", "ml", "ai", "lr", "df"}
             expected_tokens = {
-                token for token in re.split(r"[^a-z0-9]+", expected) if len(token) > 2 and token not in stop_words
+                token for token in re.split(r"[^a-z0-9]+", expected) if (len(token) > 2 or token in short_domain_terms) and token not in stop_words
             }
             answer_tokens = {
-                token for token in re.split(r"[^a-z0-9]+", answer) if len(token) > 2 and token not in stop_words
+                token for token in re.split(r"[^a-z0-9]+", answer) if (len(token) > 2 or token in short_domain_terms) and token not in stop_words
             }
             overlap = len(expected_tokens & answer_tokens)
-            overlap_threshold = max(3, (len(expected_tokens) + 1) // 2)
+            overlap_threshold = max(1, min(3, len(expected_tokens)), (len(expected_tokens) + 1) // 2) if expected_tokens else 1
             conflicts = _text_answer_conflicts(expected, answer, expected_tokens, answer_tokens)
             correct = bool(
                 exact
@@ -169,9 +196,6 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
                     and (containment or (expected_tokens and overlap >= overlap_threshold))
                 )
             )
-            if not correct and card.dependency_key:
-                keyword_fallback = card.dependency_key.replace("-", "") in answer.replace(" ", "")
-                correct = keyword_fallback
             score = 1.0 if correct else 0.0
             if not correct and (_contains_cjk_answer_text(expected) or _contains_cjk_answer_text(answer)):
                 coefficient = _cjk_answer_similarity(expected, answer)
@@ -219,11 +243,11 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
             "retry_required": not correct,
             "recall_credited": not keyword_fallback,
             "mismatches": mismatches,
-            "expected_option_indices": expected_indices,
+            "expected_option_indices": [] if not correct else expected_indices,
             "selected_option_indices": selected_indices,
-            "expected_sort_order": expected_sort_order,
+            "expected_sort_order": [] if not correct else expected_sort_order,
             "submitted_sort_order": submitted_sort_order,
-            "expected_fill_blank_answers": expected_blanks,
+            "expected_fill_blank_answers": {} if not correct else expected_blanks,
             "submitted_fill_blank_answers": submitted_blanks,
         }
         updated_card = card.model_copy(
@@ -257,10 +281,15 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
             dependency_key = _normalize_dependency_key(card.dependency_key)
             current = structured._dependency_mastery.get(dependency_key) or {}
             current_stage = str(current.get("mastery_stage") or "understood")
+            dep_norm = dependency_key.replace("-", "")
+            ans_compact = answer_text.lower().replace(" ", "")
             substantive_dep_pass = credited_correct or (
-                correct and len(answer_text.split()) >= 4
-            )
-            next_stage = "recalled" if substantive_dep_pass else current_stage
+                not conflicts
+                and dep_norm in ans_compact
+                and len(answer_text.split()) >= 5
+                and bool(card.target_skill and card.target_skill.lower() in answer_text.lower())
+            ) if answer_mode == "text" and card.answer_mode == "text" else credited_correct
+            next_stage = self._preserve_highest_mastery_stage(current_stage, "recalled") if substantive_dep_pass else current_stage
             if substantive_dep_pass:
                 structured.upsert_dependency_mastery(
                     dependency_key,

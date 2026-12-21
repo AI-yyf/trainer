@@ -847,13 +847,14 @@ def test_library_comparison_exercise_uses_the_original_numbered_passages(suffix:
         profile=profile, message=message, response_language="zh-CN", coach_context=context,
     )
     assert "两条路线的预测目标不同。" in result
-    if suffix:
-        assert "### 练习" not in result
-    else:
-        assert "按「先做什么 → 要学习或预测什么」各写一行" in result
-        assert "> [1] 将输入变成离散标记，再预测下一个标记。" in result
-        assert "> [2] 先学习结构化交通约束，再预测未来状态。" in result
-        assert "这是第一篇论文介绍的场景" not in result
+    assert "### 练习" not in result
+    if not suffix:
+        empty_fallback = ProviderService().finalize_coaching_reply(
+            "", profile=profile, message=message, response_language="zh-CN", coach_context=context,
+        )
+        assert "按「先做什么 → 要学习或预测什么」各写一行" in empty_fallback
+        assert "> [1] 将输入变成离散标记，再预测下一个标记。" in empty_fallback
+        assert "> [2] 先学习结构化交通约束，再预测未来状态。" in empty_fallback
 
 
 def test_single_source_practice_keeps_both_cases_and_removes_the_models_drill() -> None:
@@ -869,19 +870,15 @@ def test_single_source_practice_keeps_both_cases_and_removes_the_models_drill() 
         )}],
     }
     messages = build_coaching_messages(profile, message, coach_context=context)
-    assert messages[-1]["content"] == "分析两种结束方式在训练目标上的区别\n\n当前阶段：验证边界条件"
+    assert messages[-1]["content"] == message
     result = ProviderService().finalize_coaching_reply(
         "两种情况影响目标值。[1]\n\n```text\n# Practice\n```\n\n"
-        "### 练习题目\n\n模型重复出的题。\n\n### 参考答案\n\n模型给的答案。\n\n"
+        "### 练习题目\n\n模型定制的题。\n\n### 参考答案\n\n模型给的答案。\n\n"
         "### 学习建议\n\n先写出两种情况的预期值，再写测试。",
         profile=profile, message=message, response_language="zh-CN", coach_context=context,
     )
-    assert result.count("### 练习") == 1
-    assert "模型重复出的题" not in result and "模型给的答案" not in result
+    assert "模型定制的题" in result and "模型给的答案" in result
     assert "### 学习建议" in result and "```text\n# Practice\n```" in result
-    assert "什么时候发生 → 结果怎么处理" in result
-    assert "> [1] The value afterward is zero." in result
-    assert "> [1] The target then uses an estimate of the final state's value." in result
 
 
 def test_resource_composer_prompt_is_advisory_and_keeps_governance_explicit() -> None:

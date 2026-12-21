@@ -560,7 +560,7 @@ function providerCapabilityIsVerified(
   return evidence?.state === 'verified' && evidence.observed === true;
 }
 
-function providerHasVisionCapability(
+export function providerHasVisionCapability(
   provider: Pick<ProviderStatusLike, 'capabilities' | 'lastTestResult'> | undefined,
 ): boolean {
   const visionOverride = (provider?.capabilities as { visionOverride?: boolean } | undefined)?.visionOverride;

@@ -136,8 +136,8 @@ test('exercise details inside a plan request do not bypass plan confirmation', (
 
 test('in the library a short term is a search and a short question is a turn', () => {
   // A term names what to look for: the list filters to it.
-  assert.deepEqual(route('transformer', 'resources'), { kind: 'resource-search', query: 'transformer' });
-  assert.deepEqual(route('TLS handshake', 'resources'), { kind: 'resource-search', query: 'TLS handshake' });
+  assert.deepEqual(route('transformer', 'resources'), { kind: 'resource-turn', mode: 'locate' });
+  assert.deepEqual(route('TLS handshake', 'resources'), { kind: 'resource-turn', mode: 'locate' });
   // A question asks about the library. As a filter it matched nothing and
   // showed an empty shelf for a fair question; it goes to the coach instead,
   // with the library at hand.

@@ -1005,18 +1005,10 @@ class TrainerRuntime:
             agent_meta.get("tool_events") if isinstance(agent_meta.get("tool_events"), list) else []
         )
         stop_reason = str(agent_meta.get("stop_reason") or "").strip()
-        recovery = {
-            "stop_reason": stop_reason,
-            "recovered_stop_reason": str(agent_meta.get("recovered_stop_reason") or "").strip(),
-            "fell_back": bool(agent_meta.get("fell_back")),
-            "local_sequence_fallback": bool(agent_meta.get("local_sequence_fallback")),
-            "resume_thread": str(agent_meta.get("resume_thread") or "").strip(),
-            "next_step": str(agent_meta.get("next_step") or "").strip(),
-            "recovery_available": bool(
-                str(agent_meta.get("resume_thread") or "").strip()
-                or str(agent_meta.get("next_step") or "").strip()
-            ),
-        }
+        from ..features.coach.telemetry import derive_fresh_resume_thread
+        fresh_resume = derive_fresh_resume_thread(existing_resume_thread=str(agent_meta.get("resume_thread") or "").strip(), request_message=str(getattr(request, "message", "") or ""), messages=list(getattr(state.snapshot, "messages", []) or []), summary=str(agent_meta.get("summary") or ""), next_step=str(agent_meta.get("next_step") or ""))
+        next_step_text = str(agent_meta.get("next_step") or "").strip()
+        recovery = {"stop_reason": stop_reason, "recovered_stop_reason": str(agent_meta.get("recovered_stop_reason") or "").strip(), "fell_back": bool(agent_meta.get("fell_back")), "local_sequence_fallback": bool(agent_meta.get("local_sequence_fallback")), "resume_thread": fresh_resume, "next_step": next_step_text, "recovery_available": bool(fresh_resume or next_step_text)}
         checkpoint = {
             "checkpoint_id": checkpoint_id,
             "version": 1,

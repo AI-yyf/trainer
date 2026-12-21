@@ -1,3 +1,4 @@
+import { handleSidePanelFetchBlob } from "./chromeSidePanelBlob";
 import { trainerCommands } from "../../../../shared/src/commands";
 import { normalizeUserRelationshipMaturity } from "../../../../shared/src/models";
 import {
@@ -16,8 +17,7 @@ import {
 import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalog";
 import { parseToolCallArguments } from "../../../../shared/src/turnProcessTimeline";
 import type { WebviewSyncEnvelope } from "../../../../shared/src/webviewSync";
-import { extractSidePanelCompleteExtras, parseSidecarHttpError } from "./sidePanelStreamHelpers";
-import { createSidePanelAutoSyncBridge, extractSseStagedUpdateHint } from "./sidePanelAutoSyncBridge";
+import { extractSidePanelCompleteExtras, parseSidecarHttpError } from "./sidePanelStreamHelpers"; import { createSidePanelAutoSyncBridge, extractSseStagedUpdateHint } from "./sidePanelAutoSyncBridge";
 import type { ChromeExtensionGlobals, ChromeTabLike } from "./chromeExtensionApi";
 import {
   buildStreamRequestBody,
@@ -1000,12 +1000,8 @@ export function createChromeSidePanelTransport(
       lastRecoveredCredential = "";
 
       const snapshot = (await response.json()) as Record<string, unknown>;
-      // A newer session switch started while this one was in flight. Its
-      // answer owns the panel: applying this one would show the older
-      // conversation and send the next message to the wrong session.
-      if (sessionSwitchEpoch !== switchEpoch) {
-        return undefined;
-      }
+      // A newer switch started while this one was in flight; drop the stale response.
+      if (sessionSwitchEpoch !== switchEpoch) return undefined;
       const expectedVersion = expectedExtensionVersion();
       const sidecarVersion = nonEmptyString(snapshot.sidecar_version ?? snapshot.sidecarVersion) ?? "";
       const runtimeMode = (nonEmptyString(snapshot.runtime_mode ?? snapshot.runtimeMode) ?? "").toLowerCase();
@@ -1034,8 +1030,10 @@ export function createChromeSidePanelTransport(
         syncRevision = 0;
       }
       if (resolvedSession) await saveStoredSessionId(resolvedSession);
+      const owningEpoch = sessionSwitchEpoch;
       const workspaceProviderRecord = asRecord(snapshot.workspace_provider);
       const takenMeta = await takeStagedSelection();
+      if (sessionSwitchEpoch !== owningEpoch) return undefined;
       const activeSel = effectiveSelection();
       const basePayload = mapSidecarSnapshotToBootstrapData(snapshot, {
         workspaceId: auth.workspaceId,
@@ -1044,9 +1042,8 @@ export function createChromeSidePanelTransport(
         activeTab: activeSel && tab ? { ...tab, selection: activeSel.selection } : tab,
         workspaceProvider: workspaceProviderRecord as RedactedWorkspaceProviderSummary | undefined,
       });
-      const userOverlay = await hydrateHumanCentricUserData(auth, basePayload).catch(
-        (): Partial<BootstrapData> => ({}),
-      );
+      const userOverlay = await hydrateHumanCentricUserData(auth, basePayload).catch((): Partial<BootstrapData> => ({}));
+      if (sessionSwitchEpoch !== owningEpoch) return undefined;
       const payload = finalizeBootstrapPayload(basePayload, {
         overlay: userOverlay,
         thinkingConfigFallback: workspaceProviderRecord?.thinkingConfig ?? workspaceProviderRecord?.thinking_config,
@@ -1209,15 +1206,19 @@ export function createChromeSidePanelTransport(
     const parentSessionId = activeSessionId;
     if (!parentSessionId) return false;
     sessionSwitchEpoch += 1;
+    const forkEpoch = sessionSwitchEpoch;
     const forked = await fetchSidecarJson<{ session_id?: unknown }>(auth, "/browser/chat/session/fork", {
       method: "POST",
       cache: "no-store",
       body: omitUndefined({ session_id: parentSessionId, anchor_message_id: branchFrom.anchorMessageId }),
     });
+    if (sessionSwitchEpoch !== forkEpoch) return false;
     const branchSessionId = String(forked?.session_id ?? "").trim();
     if (!branchSessionId) return false;
     await fetchBootstrapSnapshot(branchSessionId, { follow: false });
+    const postBootstrapEpoch = sessionSwitchEpoch;
     await saveStoredSessionId(branchSessionId);
+    if (sessionSwitchEpoch !== postBootstrapEpoch) return false;
     emitHostMessage({
       type: "ui/sessionForked",
       payload: {
@@ -1315,6 +1316,7 @@ export function createChromeSidePanelTransport(
       });
       if (!response.ok || !response.body) {
         const detail = await response.text().catch(() => "");
+        if (!isStreamStillCurrent()) return;
         const httpErr = parseSidecarHttpError(detail, response.status, activeBridgeCopy().streamFailed);
         emitHostMessage({ type: "stream/error", payload: { messageId, ...httpErr, retryable: response.status >= 500 || response.status === 429 } });
         return;
@@ -2326,6 +2328,9 @@ export function createChromeSidePanelTransport(
         return;
       case "request/bootstrap":
         await fetchBootstrapSnapshot(activeSessionId || undefined);
+        return;
+      case "session/fetchBlob":
+        await handleSidePanelFetchBlob((action as { payload?: { requestId?: string; blobId?: string } }).payload, requirePairedAuth, fetchSidecarJson, emitHostMessage);
         return;
       case "session/sendStreamMessage":
       case "session/sendMessage":

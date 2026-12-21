@@ -68,6 +68,24 @@ async def _handle_read_workspace_file(context: ToolContext, args: dict[str, Any]
             listed["resolved_from"] = "read_directory"
         return listed
     if target is not None and target.is_file():
+        from ...platform.binary_io import detect_binary_kind, safe_binary_metadata
+
+        binary_kind = detect_binary_kind(target)
+        if binary_kind is not None:
+            meta = safe_binary_metadata(target, binary_kind)
+            return {
+                "ok": True,
+                "path": str(target.relative_to(root)) if root is not None else str(target),
+                "absolute_path": str(target),
+                "source": "workspace_disk",
+                **meta,
+                "truncated": False,
+                "line_count": 0,
+                "detail": (
+                    f"Binary {binary_kind} file ({meta['byte_size']} bytes). "
+                    "Refused UTF-8 text decoding to prevent corruption."
+                ),
+            }
         try:
             text = target.read_text(encoding="utf-8", errors="replace")
         except Exception as exc:

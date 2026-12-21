@@ -58,16 +58,11 @@ const EXPLICIT_READONLY_CLAUSE =
 const USER_LIBRARY_ANALYSIS_REFERENCE =
   /资料库|资源库|我的资料|已上传的?(?:资料|文档|文件)|\b(?:my|the|this|our|trainer)\s+(?:resource\s+)?library\b|\b(?:saved|uploaded|linked)\s+(?:resources?|papers?|documents?)\b/iu;
 const USER_LIBRARY_SEARCH_REFERENCE =
-  /资料库|资源库|我的资料|已上传|相关(?:论文|资料|文献|资源)|论文|文献|\b(?:my|the|this|our|trainer)\s+(?:resource\s+)?library\b|\b(?:saved|uploaded|linked)\s+(?:resources?|papers?|documents?)\b|\blibrary\s+(?:papers?|resources?|files?|documents?)\b/iu;
+  /资料库|资源库|我的资料|已上传|相关(?:资料|文献|资源)|\b(?:my|the|this|our|trainer)\s+(?:resource\s+)?library\b|\b(?:saved|uploaded|linked)\s+(?:resources?|papers?|documents?)\b|\blibrary\s+(?:papers?|resources?|files?|documents?)\b/iu;
 const USER_LIBRARY_TURN_REFERENCE =
-  /资料库|资源库|我的资料|这些资料|这几篇|相关论文|\b(?:my|the|this|our|trainer)\s+(?:resource\s+)?library\b|\b(?:saved|uploaded|linked)\s+(?:resources?|papers?|documents?)\b|\blibrary\s+(?:papers?|resources?|files?|documents?|folders?)\b/iu;
+  /资料库|资源库|我的资料|这些资料|这几篇|\b(?:my|the|this|our|trainer)\s+(?:resource\s+)?library\b|\b(?:saved|uploaded|linked)\s+(?:resources?|papers?|documents?)\b|\blibrary\s+(?:papers?|resources?|files?|documents?|folders?)\b/iu;
 // Resources already has a dedicated top filter box ("筛选资料"). In the bottom
-// composer, only bare 1-2 word Latin/acronym topic lookups ("transformer",
-// "TLS handshake") filter the list; any Chinese/English sentence or natural
-// edit/format/question goes straight to the coach with full <LibraryRoot> tools.
-const BARE_LIBRARY_SEARCH_TERM = /^[A-Za-z0-9][A-Za-z0-9._+-]*(?: [A-Za-z0-9._+-]+)?$/u;
-const NON_SEARCH_ENGLISH_WORD =
-  /\b(?:this|that|these|those|it|them|my|our|your|me|what|which|who|whose|why|how|when|where|is|are|was|were|do|does|did|can|could|should|would|will|please)\b/iu;
+// composer, bare terms go straight to the coach with full <LibraryRoot> tools.
 
 function splitInstructionClauses(text: string): string[] {
   return text
@@ -168,15 +163,6 @@ export function resolveUnifiedComposerIntent(
       return { kind: "resource-turn", mode: "organize" };
     }
     if (/闪卡|知识卡|\bflashcards?\b/iu.test(actionText)) return { kind: "resource-turn", mode: "cards" };
-    if (
-      view === "resources" &&
-      clean.length >= 2 &&
-      clean.length <= 36 &&
-      BARE_LIBRARY_SEARCH_TERM.test(clean) &&
-      !NON_SEARCH_ENGLISH_WORD.test(clean)
-    ) {
-      return { kind: "resource-search", query: clean };
-    }
     if (view === "resources" || actionText.length > 0) return { kind: "resource-turn", mode: "locate" };
   }
   return { kind: "message" };

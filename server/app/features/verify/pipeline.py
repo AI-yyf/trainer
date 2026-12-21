@@ -120,6 +120,14 @@ class EvaluationPipeline:
                     original_target = raw_target.resolve()
                 original_abs = str(original_target)
                 if not code:
+                    if (
+                        project_root is None
+                        or not project_root.is_dir()
+                        or not _path_is_within(original_target, project_root)
+                    ):
+                        raise ValueError(
+                            "Verification target file must reside within the active project root when content is omitted."
+                        )
                     code = original_target.read_text(encoding="utf-8")
                 if (
                     project_root is not None
@@ -148,6 +156,7 @@ class EvaluationPipeline:
                             hypothesis_target=request.hypothesis_target,
                             verification_python=request.verification_python,
                             cache_dir=request.cache_dir,
+                            language_id=request.language_id,
                         )
                         target = sandbox_target
                         reported_target = original_abs
@@ -194,6 +203,7 @@ class EvaluationPipeline:
                         hypothesis_target=request.hypothesis_target,
                         verification_python=request.verification_python,
                         cache_dir=request.cache_dir,
+                        language_id=request.language_id,
                     )
                     target = sandbox_target
                     reported_target = original_abs
@@ -225,11 +235,20 @@ class EvaluationPipeline:
                     hypothesis_target=request.hypothesis_target,
                     verification_python=request.verification_python,
                     cache_dir=request.cache_dir,
+                    language_id=request.language_id,
                 )
 
             planned = self.plan_commands(request)
             _uncached_sequential = frozenset(
-                {"python-script", "c-compile", "cpp-compile", "c-run", "cpp-run"}
+                {
+                    "python-script",
+                    "c-compile",
+                    "cpp-compile",
+                    "c-run",
+                    "cpp-run",
+                    "cmake-configure",
+                    "cmake-build",
+                }
             )
             commands = [command for command in planned if command.name not in _uncached_sequential]
             sandbox = request.workspace or ""
@@ -251,8 +270,12 @@ class EvaluationPipeline:
             for seq_cmd in planned:
                 if seq_cmd.name not in _uncached_sequential:
                     continue
-                if seq_cmd.name in {"c-run", "cpp-run"}:
-                    compile_name = "c-compile" if seq_cmd.name == "c-run" else "cpp-compile"
+                if seq_cmd.name in {"c-run", "cpp-run", "cmake-build"}:
+                    compile_name = (
+                        "cmake-configure"
+                        if seq_cmd.name == "cmake-build"
+                        else ("c-compile" if seq_cmd.name == "c-run" else "cpp-compile")
+                    )
                     compile_ok = any(
                         c.name == compile_name and c.status == CheckStatus.PASSED
                         for c in checks

@@ -148,7 +148,11 @@ function summaryFromCardObject(
       card.why_now,
     140,
   );
-  const options = Array.isArray(card.options) ? card.options : undefined;
+  const options = Array.isArray(card.choices)
+    ? card.choices
+    : Array.isArray(card.options)
+      ? card.options
+      : undefined;
   const meta =
     options && options.length >= 2
       ? copy.choicesCount(options.length)

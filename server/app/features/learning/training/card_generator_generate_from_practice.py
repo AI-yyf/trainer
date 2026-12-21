@@ -42,11 +42,9 @@ def _default_card_type_for_source(source: str, context: CardGenerationContext) -
     explicit = context.card_type if "card_type" in context.model_fields_set else None
     if explicit in {"practice", "flash"}:
         return explicit
-    if source in {"review_due", "coach_action_flashcard_create"}:
+    if source in _FLASH_DEFAULT_SOURCES or source in {"review_due", "coach_action_flashcard_create"}:
         return "flash"
-    if context.card_type in {"practice", "flash"}:
-        return context.card_type
-    return "flash" if source in _FLASH_DEFAULT_SOURCES else "practice"
+    return context.card_type if context.card_type in {"practice", "flash"} else "practice"
 
 
 class CardGenerationServiceGenerateFromPractice(CardGenerationServiceGenerateFromPlan):
@@ -55,7 +53,7 @@ class CardGenerationServiceGenerateFromPractice(CardGenerationServiceGenerateFro
         self, context: CardGenerationContext, *, allow_llm: bool = True,
     ) -> TrainingCardCandidateSnapshot:
         card_type = context.card_type or "practice"
-        if allow_llm and (llm_card := self._try_llm_generation(context, "practice_feedback", card_type)) is not None:
+        if allow_llm and self._has_usable_llm_provider() and (llm_card := self._try_llm_generation(context, "practice_feedback", card_type)) is not None:
             return llm_card
         if card_type == "practice" and (guided_pack := _match_guided_scenario_pack(context, source="practice_feedback")):
             return _make_guided_scenario_pack_card(
@@ -100,7 +98,11 @@ class CardGenerationServiceGenerateFromPractice(CardGenerationServiceGenerateFro
                     _loc("Is the improvement specific and visible?", "这次改进是否足够具体，而且看得见？"),
                 ],
                 grading_rubric=rubric,
-                acceptance_criteria=derive_acceptance_criteria(deliverable, rubric, context.target_skill or context.focus_area or "", language=lang),
+                acceptance_criteria=(
+                    derive_acceptance_criteria(deliverable, rubric, context.target_skill or context.focus_area or "", language=lang)
+                    if is_code
+                    else list(rubric)
+                ),
                 stuck_recovery=_loc("Re-read the original feedback carefully and implement one fix at a time.", "重新仔细阅读原始反馈，一次只做一个修复。"),
                 reflection_prompt=_loc("What did the feedback reveal about your understanding?", "这次反馈暴露了你理解里的什么问题？"),
                 difficulty="medium",
@@ -155,7 +157,7 @@ class CardGenerationServiceGenerateFromPractice(CardGenerationServiceGenerateFro
         self, context: CardGenerationContext, *, allow_llm: bool = True,
     ) -> TrainingCardCandidateSnapshot:
         card_type = _default_card_type_for_source("review_due", context)
-        if allow_llm and (llm_card := self._try_llm_generation(context, "review_due", card_type)) is not None:
+        if allow_llm and self._has_usable_llm_provider() and (llm_card := self._try_llm_generation(context, "review_due", card_type)) is not None:
             return llm_card
         if card_type == "flash" and (guided_pack := _match_guided_scenario_pack(context, source="review_due")):
             return _make_guided_scenario_pack_card(
@@ -221,7 +223,11 @@ class CardGenerationServiceGenerateFromPractice(CardGenerationServiceGenerateFro
                 if str(normalized["question"]).strip() and _has_flash_answer_key(normalized):
                     return _model_card_from_fields(normalized, context, "coach_action_flashcard_create", "flash")
         flash_ctx = context.model_copy(update={"card_type": "flash"})
-        return self._generate_from_conversation_gap(flash_ctx, allow_llm=allow_llm)
+        try:
+            return self._generate_from_conversation_gap(flash_ctx, allow_llm=allow_llm)
+        finally:
+            if (nested_reason := self._take_llm_failure(flash_ctx, "conversation_gap", "flash")):
+                self._remember_llm_failure(context, "coach_action_flashcard_create", "flash", nested_reason)
 
     def _generate_stub(self, context: CardGenerationContext, *, allow_llm: bool = True) -> TrainingCardCandidateSnapshot:
         return self._make_fallback_card("conversation_gap", context)

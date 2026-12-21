@@ -48,6 +48,7 @@ export interface EditorPanelDispatchHost {
   transportScope(): WebviewSyncCursor;
   transportMaxRevision(): number;
   syncState(options?: { forceFull?: boolean }): Promise<void>;
+  refreshHostAndSync?(reason: string, options?: { forceFull?: boolean }): Promise<void>;
   synchronizeAppliedState(): Promise<boolean>;
   onCommandComplete(): Promise<void>;
   postMessage(message: HostMessage): Promise<boolean>;
@@ -259,8 +260,29 @@ async function dispatchEditorPanelInner(
         cancelProviderTest(message.payload.requestId);
         return;
       }
+      case 'session/fetchBlob': {
+        const { INTERNAL_FETCH_SESSION_BLOB_COMMAND } = await import('../commands/session/sessionBlobCommand');
+        const res = await host.commandRegistry.execute(INTERNAL_FETCH_SESSION_BLOB_COMMAND, message.payload);
+        const data = res.data as { content?: string } | undefined;
+        await host.postMessage({
+          type: 'session/blob',
+          payload: {
+            requestId: message.payload.requestId,
+            blobId: message.payload.blobId,
+            ok: res.ok && typeof data?.content === 'string',
+            ...(typeof data?.content === 'string' ? { content: data.content } : {}),
+            ...(!res.ok ? { error: res.message ?? 'Failed to load blob.' } : {}),
+          },
+        });
+        return;
+      }
       case 'request/bootstrap':
-        await host.syncState({ forceFull: true });
+        if (host.refreshHostAndSync) {
+          await host.refreshHostAndSync('request/bootstrap', { forceFull: true });
+        } else {
+          await host.onCommandComplete();
+          await host.syncState({ forceFull: true });
+        }
         return;
       case 'ui/collapseToSidebar':
         await host.collapseToSidebar();

@@ -74,6 +74,11 @@ const DROP_HOST_TAGS = new Set([
   "meta",
   "base",
   "foreignobject",
+  "template",
+  "noscript",
+  "noembed",
+  "noframes",
+  "xmp",
 ]);
 
 const GLOBAL_ATTRS = new Set([

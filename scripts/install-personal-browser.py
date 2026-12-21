@@ -26,10 +26,13 @@ def personal_launch_agent_job(runtime: Path) -> dict[str, object]:
     so explicitly instead of inheriting the sidecar's server default, which
     would make every capture fail.
     """
+    logs_dir = runtime.parent / "logs"
     return {
         "Label": PERSONAL_SERVICE_LABEL,
         "ProgramArguments": [str(runtime / "trainer-sidecar"), "--standalone", "--port", PERSONAL_SERVICE_PORT],
         "EnvironmentVariables": {"TRAINER_ENABLE_NETWORK_FETCH": "1"},
+        "StandardOutPath": str(logs_dir / "sidecar.out.log"),
+        "StandardErrorPath": str(logs_dir / "sidecar.err.log"),
         "RunAtLoad": True,
         "KeepAlive": True,
         "ThrottleInterval": 10,
@@ -232,10 +235,11 @@ def main() -> None:
     trainer = Path.home() / ".trainer"
     personal = trainer / "browser"
     runtime = personal / "runtime"
+    logs_dir = personal / "logs"
     capture = trainer / "browser-capture"
     # Only this login may walk into this tree: the pairing token, the captured pages
     # and the sidecar itself all live here, and mkdir's mode covers the leaf only.
-    for directory in (trainer, personal, runtime, capture):
+    for directory in (trainer, personal, runtime, logs_dir, capture):
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Reserve this installation for the personal service even during first startup.
     # The sidecar atomically publishes its actual port and pairing token when ready.
@@ -247,9 +251,12 @@ def main() -> None:
                 seed,
             )
         os.replace(seed.name, descriptor)
-    # rsync replaces each file atomically, including the running native binary.
+    # Keep rsync before plist replacement and launchd registration to preserve
+    # the test_standalone.py failure-atomicity contract (launchctl is untouched
+    # on rsync or plist write failure). Use --delay-updates where supported?
+    # Note: macOS openrsync/rsync atomic temp-file swap minimizes mid-read windows.
     try:
-        subprocess.run(["/usr/bin/rsync", "-a", "--delete", f"{native}/", f"{runtime}/"], check=True)
+        subprocess.run(["/usr/bin/rsync", "-a", "--delete", "--delay-updates", f"{native}/", f"{runtime}/"], check=True)
         subprocess.run([
             "/usr/bin/rsync", "-a", "--delete", "--exclude=browser-home.json", "--exclude=bootstrap-pair.json",
             f"{bundle}/", f"{capture}/",
@@ -266,7 +273,7 @@ def main() -> None:
         # the sync rather than before it — and after a failed one too, because half of
         # it may already be this build's. Tightening is best effort: an OSError here
         # would replace the sentence above with a traceback, which is worse.
-        for directory in (trainer, personal, runtime, capture):
+        for directory in (trainer, personal, runtime, logs_dir, capture):
             try:
                 os.chmod(directory, 0o700)
             except OSError:

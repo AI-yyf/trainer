@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from ....core.models import (
     CardGenerationContext,
 )
@@ -65,8 +67,14 @@ def _match_guided_scenario_pack(
     ):
         return _GUIDED_SCENARIO_PACK_REMOTE
 
+    non_code_math = re.compile(
+        r"(?:二次|一次|线性|损失|激活|目标|三角|指数|对数|概率|密度|分布|聚合|窗口)函数"
+        r"|\b(?:loss|linear|quadratic|activation|objective|density|distribution|probability|aggregate|window)\s+function\b",
+        re.IGNORECASE,
+    )
+    sanitized_blob = non_code_math.sub(" ", blob)
     if any(
-        token in blob
+        token in sanitized_blob
         for token in (
             "breakpoint",
             "launch.json",
@@ -76,15 +84,14 @@ def _match_guided_scenario_pack(
             "step into",
             "step over",
             "exception breakpoint",
-            "debug",
             "调试",
             "断点",
         )
-    ):
+    ) or bool(re.search(r"\bdebug(?:ger|ging)?\b", sanitized_blob)):
         return _GUIDED_SCENARIO_PACK_DEBUG
 
     if any(
-        token in blob
+        token in sanitized_blob
         for token in (
             "signature help",
             "parameter hint",
@@ -101,7 +108,6 @@ def _match_guided_scenario_pack(
             "find all references",
             "intellisense",
             "autocomplete",
-            "function",
             "函数提示",
             "参数提示",
             "函数签名",

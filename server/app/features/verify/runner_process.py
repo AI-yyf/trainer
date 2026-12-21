@@ -30,6 +30,11 @@ from ...platform.process import (
     windows_appcontainer_bin as _windows_appcontainer_bin,
 )
 from ...platform.win_job_object import WindowsProcessJobObject
+from .sandbox_profiles import (
+    build_seatbelt_profile,
+    prepare_sandbox_temp_env,
+    safe_writable_cache_dirs,
+)
 
 DEFAULT_EVALUATOR_STREAM_CAP_BYTES = 2 * 1024 * 1024
 _READ_CHUNK_BYTES = 64 * 1024
@@ -48,17 +53,13 @@ class BoundedRunResult:
     sandbox_backend: str = "none"
 
 
-def _sbpl_escape(path: Path | str) -> str:
-    return str(path).replace("\\", "\\\\").replace('"', '\\"')
-
-
 def _sensitive_host_dirs_to_isolate(
     *,
-    resolved_project: Path,
+    resolved_project: Path | None,
     cwd: str | None,
 ) -> list[Path]:
-    """Host credential/runtime dirs that project_verify subprocesses must never read or write."""
-    allowed_roots: list[Path] = [resolved_project]
+    """Host credential/runtime dirs that verification subprocesses must never read or write."""
+    allowed_roots: list[Path] = [resolved_project] if resolved_project is not None else []
     if cwd:
         with contextlib.suppress(OSError):
             allowed_roots.append(Path(cwd).resolve())
@@ -93,88 +94,74 @@ def _wrap_readonly_project_sandbox_with_backend(
     *,
     cwd: str | None,
     project_root: str | None,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[list[str], str]:
     """Wrap evaluator tool execution and return ``(argv, sandbox_backend)``."""
-    if not project_root:
-        return argv, "none"
-    try:
-        resolved_project = Path(project_root).resolve()
-    except OSError:
-        return argv, "none"
-    if not resolved_project.is_dir():
+    resolved_project: Path | None = None
+    resolved_cwd: Path | None = None
+    if project_root:
+        try:
+            resolved_project = Path(project_root).resolve()
+        except OSError:
+            return argv, "none"
+        if not resolved_project.is_dir():
+            return argv, "none"
+    if cwd:
+        try:
+            candidate_cwd = Path(cwd).resolve()
+        except OSError:
+            candidate_cwd = None
+        if candidate_cwd is not None and candidate_cwd.is_dir():
+            resolved_cwd = candidate_cwd
+    if resolved_project is None and resolved_cwd is None:
         return argv, "none"
 
     isolated_dirs = _sensitive_host_dirs_to_isolate(
         resolved_project=resolved_project,
-        cwd=cwd,
+        cwd=str(resolved_cwd) if resolved_cwd is not None else cwd,
+    )
+    cache_dirs = safe_writable_cache_dirs(
+        env,
+        resolved_project=resolved_project,
+        isolated_dirs=isolated_dirs,
+        cwd=str(resolved_cwd) if resolved_cwd is not None else cwd,
     )
 
     sb = _macos_seatbelt_bin()
     if sb:
-        lines = [
-            "(version 1)",
-            "(allow default)",
-            "(deny network*)",
-            '(deny file-read* (subpath "/private/var/folders"))',
-            '(deny file-read* (subpath "/var/folders"))',
-            f'(allow file-read* (subpath "{_sbpl_escape(resolved_project)}"))',
-            f'(deny file-write* (subpath "{_sbpl_escape(resolved_project)}"))',
-        ]
-        ancestor_targets: list[Path] = [resolved_project]
-        if cwd:
-            with contextlib.suppress(OSError):
-                resolved_cwd = Path(cwd).resolve()
-                lines.append(f'(allow file-read* (subpath "{_sbpl_escape(resolved_cwd)}"))')
-                ancestor_targets.append(resolved_cwd)
-        seen_ancestors: set[str] = set()
-        for target_root in ancestor_targets:
-            node = target_root.parent
-            while True:
-                key = str(node)
-                if key not in seen_ancestors:
-                    seen_ancestors.add(key)
-                    lines.append(f'(allow file-read-metadata (literal "{_sbpl_escape(node)}"))')
-                if node.parent == node:
-                    break
-                node = node.parent
-        for secret_path in isolated_dirs:
-            lines.append(f'(deny file-read* file-write* (subpath "{_sbpl_escape(secret_path)}"))')
-        return [sb, "-p", "\n".join(lines), *argv], "macos_seatbelt"
+        profile = build_seatbelt_profile(
+            resolved_project=resolved_project,
+            resolved_cwd=resolved_cwd,
+            isolated_dirs=isolated_dirs,
+            safe_cache_dirs=cache_dirs,
+        )
+        return [sb, "-p", profile, *argv], "macos_seatbelt"
 
     bwrap = _linux_bwrap_bin()
     if bwrap:
-        wrapped: list[str] = [
-            bwrap,
-            "--die-with-parent",
-            "--unshare-net",
-            "--dev-bind",
-            "/",
-            "/",
-            "--ro-bind",
-            str(resolved_project),
-            str(resolved_project),
-        ]
+        wrapped: list[str] = [bwrap, "--die-with-parent", "--unshare-net", "--dev-bind", "/", "/"]
+        if resolved_project is not None:
+            wrapped.extend(["--ro-bind", str(resolved_project), str(resolved_project)])
+        if resolved_cwd is not None:
+            wrapped.extend(["--bind", str(resolved_cwd), str(resolved_cwd)])
         for secret_path in isolated_dirs:
             if secret_path.is_dir():
                 wrapped.extend(["--tmpfs", str(secret_path)])
             elif secret_path.is_file():
                 wrapped.extend(["--ro-bind", "/dev/null", str(secret_path)])
+        for cache_path in cache_dirs:
+            if cache_path.is_dir():
+                wrapped.extend(["--bind", str(cache_path), str(cache_path)])
         wrapped.extend(["--", *argv])
         return wrapped, "linux_bwrap"
 
     win_sandbox = _windows_appcontainer_bin()
     if win_sandbox:
-        win_wrapped: list[str] = [
-            win_sandbox,
-            "--mode",
-            "project-verify",
-            "--ro",
-            str(resolved_project),
-        ]
-        if cwd:
-            with contextlib.suppress(OSError):
-                resolved_cwd = Path(cwd).resolve()
-                win_wrapped.extend(["--rw", str(resolved_cwd), "--cwd", str(resolved_cwd)])
+        win_wrapped: list[str] = [win_sandbox, "--mode", "project-verify"]
+        if resolved_project is not None:
+            win_wrapped.extend(["--ro", str(resolved_project)])
+        if resolved_cwd is not None:
+            win_wrapped.extend(["--rw", str(resolved_cwd), "--cwd", str(resolved_cwd)])
         win_wrapped.extend(["--", *argv])
         return win_wrapped, "windows_appcontainer"
 
@@ -213,7 +200,7 @@ def _drain_stream(
     cap_bytes: int,
     overflow_flag: list[bool],
     on_overflow: threading.Event,
-    proc: subprocess.Popen[bytes],
+    terminate_fn: object,
     chunks: list[bytes],
 ) -> None:
     reader = getattr(pipe, "read", None)
@@ -237,7 +224,8 @@ def _drain_stream(
             if seen_total > hard_stop_bytes and not overflow_flag[0]:
                 overflow_flag[0] = True
                 on_overflow.set()
-                _terminate_process_group(proc)
+                if callable(terminate_fn):
+                    terminate_fn()
                 break
     except (OSError, ValueError):
         return
@@ -262,60 +250,44 @@ def run_bounded_sandboxed_command(
         argv,
         cwd=cwd,
         project_root=project_root,
+        env=env,
+    )
+    child_env = prepare_sandbox_temp_env(
+        env,
+        cwd=cwd,
+        project_root=project_root,
+        sandbox_backend=sandbox_backend,
     )
     launch_argv = _prepare_windows_launch_argv(launch_argv)
     with WindowsProcessJobObject() as win_job:
         if os.name == "nt":  # pragma: no cover - Windows only
             proc = subprocess.Popen(
-                launch_argv,
-                cwd=cwd,
-                env=dict(env),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                launch_argv, cwd=cwd, env=child_env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
             )
             win_job.assign_process(proc)
         else:
             proc = subprocess.Popen(
-                launch_argv,
-                cwd=cwd,
-                env=dict(env),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=True,
+                launch_argv, cwd=cwd, env=child_env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
             )
+        term_lock = threading.Lock()
+        leader_reaped = [False]
+
+        def _terminate_once() -> None:
+            with term_lock:
+                if leader_reaped[0]:
+                    return
+                _terminate_process_group(proc)
+
         stdout_chunks: list[bytes] = []
         stderr_chunks: list[bytes] = []
         stdout_overflow = [False]
         stderr_overflow = [False]
         overflow_event = threading.Event()
-
-        t_out = threading.Thread(
-            target=_drain_stream,
-            kwargs={
-                "pipe": proc.stdout,
-                "cap_bytes": max_stream_bytes,
-                "overflow_flag": stdout_overflow,
-                "on_overflow": overflow_event,
-                "proc": proc,
-                "chunks": stdout_chunks,
-            },
-            daemon=True,
-        )
-        t_err = threading.Thread(
-            target=_drain_stream,
-            kwargs={
-                "pipe": proc.stderr,
-                "cap_bytes": max_stream_bytes,
-                "overflow_flag": stderr_overflow,
-                "on_overflow": overflow_event,
-                "proc": proc,
-                "chunks": stderr_chunks,
-            },
-            daemon=True,
-        )
+        t_out = threading.Thread(target=_drain_stream, kwargs={"pipe": proc.stdout, "cap_bytes": max_stream_bytes, "overflow_flag": stdout_overflow, "on_overflow": overflow_event, "terminate_fn": _terminate_once, "chunks": stdout_chunks}, daemon=True)
+        t_err = threading.Thread(target=_drain_stream, kwargs={"pipe": proc.stderr, "cap_bytes": max_stream_bytes, "overflow_flag": stderr_overflow, "on_overflow": overflow_event, "terminate_fn": _terminate_once, "chunks": stderr_chunks}, daemon=True)
         t_out.start()
         t_err.start()
 
@@ -324,14 +296,15 @@ def run_bounded_sandboxed_command(
             proc.wait(timeout=timeout_seconds)
         except subprocess.TimeoutExpired:
             timed_out = True
-            _terminate_process_group(proc)
+            _terminate_once()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(timeout=_DRAIN_WAIT_SECONDS)
-
+        if overflow_event.is_set() or timed_out or proc.poll() is None:
+            _terminate_once()
+        with term_lock:
+            leader_reaped[0] = proc.poll() is not None
         t_out.join(timeout=_DRAIN_WAIT_SECONDS)
         t_err.join(timeout=_DRAIN_WAIT_SECONDS)
-        if timed_out or overflow_event.is_set() or proc.poll() is None:
-            _terminate_process_group(proc)
 
     stdout_text = b"".join(stdout_chunks).decode("utf-8", errors="replace")
     stderr_text = b"".join(stderr_chunks).decode("utf-8", errors="replace")

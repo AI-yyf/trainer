@@ -29,6 +29,7 @@ from .card_templates import (
     _practice_defaults,
     _prefers_chinese,
     _provider_failure_reason,
+    _subject_lane,
 )
 from .guided_packs import (
     _guided_context_for_pack,
@@ -43,6 +44,8 @@ class CardGenerationServiceTryLlmGeneration(CardGenerationServiceCore):
         if source == "resource_knowledge":
             context = _guided_context_for_pack(_GUIDED_SCENARIO_PACK_RESOURCE, context)
         user_content = "Generate the training card now."
+        if str(context.context_hint or "").strip():
+            user_content += f"\nLearner request / context:\n{str(context.context_hint).strip()[:1600]}"
         resource_evidence = context.resource_knowledge_evidence
         if source == "resource_knowledge" and resource_evidence is not None and resource_evidence.excerpt:
             user_content += (
@@ -143,7 +146,7 @@ class CardGenerationServiceTryLlmGeneration(CardGenerationServiceCore):
                     _parse_llm_json(raw), context, source, card_type,
                 )
                 if card is not None:
-                    return card
+                    return card.model_copy(update={"generation_source": "model", "generation_status": "complete", "generation_recoverable": False})
                 failure_reason = failure_reason_opt or "invalid_card"
                 logger.warning("LLM response failed validation (%s) for source=%s (attempt %d)", failure_reason, source, attempt)
             self._record_llm_generation_failure(context, source, card_type, failure_reason)
@@ -229,11 +232,15 @@ class CardGenerationServiceTryLlmGeneration(CardGenerationServiceCore):
             self_check=practice_defaults["self_check"],
             validation_method=practice_defaults["validation_method"],
             grading_rubric=practice_defaults["grading_rubric"],
-            acceptance_criteria=derive_acceptance_criteria(
-                practice_defaults["deliverable"],
-                practice_defaults["grading_rubric"],
-                context.target_skill or context.focus_area or "",
-                language=language,
+            acceptance_criteria=(
+                derive_acceptance_criteria(
+                    practice_defaults["deliverable"],
+                    practice_defaults["grading_rubric"],
+                    context.target_skill or context.focus_area or "",
+                    language=language,
+                )
+                if _subject_lane(context) == "code"
+                else list(practice_defaults["grading_rubric"])
             ),
             learner_deliverables=practice_defaults["learner_deliverables"],
             verification_steps=practice_defaults["verification_steps"],

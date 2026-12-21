@@ -34,8 +34,11 @@ def _guided_function_anchor(context: CardGenerationContext, path: str) -> str:
     for pattern in (
         r"\b(?:async\s+)?function\s+([A-Za-z_$][\w$]*)",
         r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>",
+        r"^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(",
+        r"^\s*func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(",
+        r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)\s*[<(]",
     ):
-        match = re.search(pattern, source)
+        match = re.search(pattern, source, flags=re.MULTILINE)
         if match:
             symbol = match.group(1)
             return _localized_8(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import re
 import sqlite3
@@ -74,8 +73,10 @@ def recover_legacy_root_registrations(repository: TrainerRepository) -> int:
             if any(item is None for item in (project_row, profile_row, memory_row, session_row)):
                 logger.warning("Legacy Trainer project registration is incomplete; repair skipped.")
                 continue
+            from ...platform.compression import decode_json_payload
+
             project = TrainerProject.model_validate_json(project_row["payload"])
-            legacy_memory = json.loads(memory_row["payload"])
+            legacy_memory = decode_json_payload(memory_row["payload"])
             memory = repository.load_structured_memory(context.context_id) or legacy_memory
             workspace = dict(memory.get("workspace") or {})
             old_workspace = legacy_memory.get("workspace") or {}
@@ -94,7 +95,7 @@ def recover_legacy_root_registrations(repository: TrainerRepository) -> int:
             profile = repository.get_profile(context.context_id) or UserProfile.model_validate_json(
                 profile_row["payload"]
             )
-            session = repository.load_session(context.agent_session_id) or json.loads(session_row["payload"])
+            session = repository.load_session(context.agent_session_id) or decode_json_payload(session_row["payload"])
             try:
                 repository.create_project_context_bundle(
                     root=root, project=project, context=context, profile=profile, plan=None,

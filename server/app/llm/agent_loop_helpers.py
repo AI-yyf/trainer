@@ -49,11 +49,11 @@ _UNFULFILLED_TOOL_PROMISE_RE = re.compile(
 def _looks_like_unfulfilled_tool_promise(text: str) -> bool:
     """Detect a brief announcement like '我先读取 datasets.py...' emitted without a tool call."""
     cleaned = str(text or "").strip()
-    if not cleaned or len(cleaned) > 240:
+    if not cleaned or len(cleaned) > 120 or "\n" in cleaned:
         return False
-    if "```" in cleaned or "\n- " in cleaned or "\n1. " in cleaned or "\n##" in cleaned:
+    if "```" in cleaned or cleaned.endswith(("?", "？")):
         return False
-    if cleaned.endswith(("?", "？")):
+    if re.search(r"[。！!？?]\s*\S|[.!]\s+\S", cleaned):
         return False
     return bool(_UNFULFILLED_TOOL_PROMISE_RE.search(cleaned))
 
@@ -227,9 +227,14 @@ def _tool_results_signature(
     tool_results: list[dict[str, Any]],
     tool_calls: list[dict[str, Any]] | None = None,
 ) -> tuple[tuple[str, str], ...]:
-    # Allow query refinement when a search/read tool returns empty hits with
-    # different arguments; still collapse identical non-search results immediately.
-    if tool_calls and _is_empty_search_result_batch(tool_results):
+    # Include call arguments for refinable search/read tools even on non-empty
+    # hits so refining "foo" -> "foo bar" returning the same doc isn't killed
+    # as no_progress, while identical call+result repeats still collapse.
+    all_refinable = bool(tool_results) and all(
+        str(entry.get("name") or "").strip() in _REFINABLE_SEARCH_TOOLS
+        for entry in tool_results
+    )
+    if tool_calls and (all_refinable or _is_empty_search_result_batch(tool_results)):
         calls_by_id = {
             str(call.get("id") or ""): call
             for call in tool_calls

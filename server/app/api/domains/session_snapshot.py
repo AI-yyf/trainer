@@ -1498,11 +1498,8 @@ def persist_turn_reflection(runtime: TrainerRuntime,
             isinstance(coach_context, dict)
             and coach_context.get("assessment_revealed_answer") is True
         )
-        direct_solution_in_reply = bool(
-            str(persisted_answer_mode or "").strip().lower() == "direct"
-            and ("```" in reply_text or len(reply_text) >= 160)
-        )
-        substantial_code_demo = "```" in reply_text and reply_text.count("\n") >= 6
+        direct_solution_in_reply = str(persisted_answer_mode or "").strip().lower() == "direct" and "```" in reply_text
+        substantial_code_demo = any(len(blk.strip().splitlines()) >= 6 for blk in reply_text.split("```")[1::2])
         if revealed_answer or direct_solution_in_reply or substantial_code_demo:
             selected_card_id = runtime.memory_service.live_selected_training_card_id(workspace_id)
             active_attempts = [

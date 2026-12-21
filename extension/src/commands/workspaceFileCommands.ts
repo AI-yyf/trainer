@@ -239,7 +239,7 @@ async function confinedToRoot(
   }
   try {
     const [realRoot, realTarget] = await Promise.all([fs.realpath(root.fsPath), fs.realpath(candidate.fsPath)]);
-    return realTarget === realRoot || realTarget.startsWith(realRoot + path.sep);
+    return realTarget === realRoot || realTarget.startsWith(realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep);
   } catch {
     return false;
   }

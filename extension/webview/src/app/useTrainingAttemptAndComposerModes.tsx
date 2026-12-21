@@ -158,9 +158,9 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
   const attemptStartFilePathRef = useRef<string | undefined>(data.liveContext?.activeFile);
   attemptStartFilePathRef.current = data.liveContext?.activeFile;
 
-  // When a formal training card becomes active, start or resume its attempt.
+  // When a formal training card becomes active (inline in coach or legacy training view), start or resume its attempt.
   useEffect(() => {
-    if (activeView !== "training" || !activeTrainingCardId || isBrowserPreview || trainingComposerReturnMode) {
+    if ((activeView !== "training" && activeView !== "coach") || !activeTrainingCardId || isBrowserPreview || trainingComposerReturnMode) {
       return;
     }
     attemptLifecycle.startOrRecover(activeTrainingCardId, {

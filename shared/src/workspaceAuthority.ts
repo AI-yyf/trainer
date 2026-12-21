@@ -433,7 +433,8 @@ export function describeWorkspaceAuthoritySummary(
 export function canConverseBeforeAdmission(status: string | undefined, payload: unknown): boolean {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
   const request = payload as Record<string, unknown>;
-  if (typeof request.text !== "string" || !request.text.trim()) return false;
+  const hasImages = Array.isArray(request.attachments) && request.attachments.length > 0;
+  if ((typeof request.text !== "string" || !request.text.trim()) && !hasImages) return false;
   if (request.formalPlanMutation === true) return false;
   if (request.intent === "plan" || request.intent === "task") return false;
   if (request.resourceComposerIntent && typeof request.resourceComposerIntent === "object") {
@@ -442,10 +443,8 @@ export function canConverseBeforeAdmission(status: string | undefined, payload: 
   }
   if (status === "managed") return true;
   if (request.goalMode === true) return false;
-  if (request.activeView === "resources") {
-    return !/保存|存下|落盘|写入|记录|\b(?:save|persist|record|write)\b/iu.test(
-      learnerActionText(request.text),
-    );
+  if (request.activeView === "resources" && !hasImages) {
+    return !/(?:保存|存下|落盘|写入|记录)(?:到|进|至|为|成|这|该|此)?(?:资料库|文件|笔记|本地|磁盘)|\b(?:save|persist|record|write)\b.{0,24}\b(?:to\s+(?:disk|file|library|notes?)|this\s+(?:note|file|resource)|it\s+down)\b/iu.test(learnerActionText(typeof request.text === "string" ? request.text : ""));
   }
   return true;
 }

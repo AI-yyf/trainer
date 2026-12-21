@@ -74,10 +74,23 @@ def is_casual_greeting_or_smalltalk(message: str) -> bool:
     return bool(normalized and normalized in _CASUAL_GREETING_EXACT)
 
 
+def _has_rescue_or_patch_token(raw: str) -> bool:
+    for token in _RESCUE_OR_PATCH_TOKENS:
+        if token.isascii():
+            if re.search(rf"(?<![a-z0-9_]){re.escape(token)}(?![a-z0-9_])", raw):
+                return True
+        elif token in raw:
+            return True
+    return False
+
+
 def is_exploratory_or_research_query(message: str) -> bool:
     """True for project-tour / web-research queries that are not stuck-patch rescues."""
     raw = str(message or "").strip().lower()
-    if not raw or any(token in raw for token in _RESCUE_OR_PATCH_TOKENS):
+    if not raw:
+        return False
+    explicit_search = bool(re.search(r"搜索|搜一下|查一下|论文|arxiv|\b(?:search|look up|papers?)\b", raw))
+    if not explicit_search and _has_rescue_or_patch_token(raw):
         return False
     return any(token in raw for token in _EXPLORATORY_OR_RESEARCH_TOKENS)
 

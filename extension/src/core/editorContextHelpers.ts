@@ -90,9 +90,12 @@ export function uriMatchesFolder(uri: vscode.Uri, folder: vscode.WorkspaceFolder
     if (looksLikeWindowsAbsolutePath(normFile) || looksLikeWindowsAbsolutePath(normFolder) || process.platform === 'win32') {
       const f = normFile.toLowerCase();
       const r = normFolder.toLowerCase();
-      return f === r || f.startsWith(`${r}\\`) || f.startsWith(`${r}/`);
+      const prefix = r.endsWith('\\') || r.endsWith('/') ? r : `${r}\\`;
+      const altPrefix = r.endsWith('\\') || r.endsWith('/') ? r : `${r}/`;
+      return f === r || f.startsWith(prefix) || f.startsWith(altPrefix);
     }
-    return normFile === normFolder || normFile.startsWith(`${normFolder}${path.sep}`);
+    const prefix = normFolder.endsWith(path.sep) ? normFolder : `${normFolder}${path.sep}`;
+    return normFile === normFolder || normFile.startsWith(prefix);
   }
   if (typeof uri.path === 'string' && uri.path.length > 0 && typeof folder.uri.path === 'string' && folder.uri.path.length > 0) {
     const isWinFilePath =

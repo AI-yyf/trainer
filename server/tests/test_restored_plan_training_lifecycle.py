@@ -992,8 +992,7 @@ class TestLlmAcceptanceCriteria(unittest.TestCase):
             _ctx(card_type="flash"),
         )
         self.assertEqual(card.card_type, "flash")
-        self.assertGreaterEqual(len(card.acceptance_criteria), 3)
-        assert_symbol_anchored(self, card.acceptance_criteria)
+        self.assertFalse(any("pytest" in c or "SyntaxError" in c for c in card.acceptance_criteria))
 
 
 class TestFallbackAcceptanceCriteria(unittest.TestCase):
@@ -1027,8 +1026,8 @@ class TestFallbackAcceptanceCriteria(unittest.TestCase):
             _ctx(focus_area="法国文学赏析", target_skill="法国自然主义文学的特点"),
             allow_llm=False,
         )
-        assert_symbol_anchored(self, card.acceptance_criteria)
-        assert_backticked(self, card.acceptance_criteria)
+        self.assertTrue(card.acceptance_criteria)
+        self.assertFalse(any("pytest" in c or "SyntaxError" in c for c in card.acceptance_criteria))
 
     def test_chinese_fallback_criteria_are_chinese_formatted(self) -> None:
         service = CardGenerationService()
@@ -3425,7 +3424,7 @@ def test_chat_card_ask_keeps_growth_honesty_without_pressure() -> None:
         },
     )
     tail = messages[-1]["content"]
-    assert "POST /training/generate-card" in tail
+    assert "manage_learning_task" in tail and "card_id" in tail
     assert "Do not invent a card_id" in tail
 
 

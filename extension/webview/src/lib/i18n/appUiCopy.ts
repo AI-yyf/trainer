@@ -578,13 +578,13 @@ export const APP_UI_TEXT: Record<string, Record<string, string>> = {
     "pt-BR": "Esta conexão ainda não pode verificar imagens.",
   },
   "资源上下文最多带入 12 份，已使用前 12 份。": {
-    "en-US": "A Resources turn can use up to 12 items; the first 12 are attached.",
-    "es-ES": "Un turno de Recursos puede usar hasta 12 elementos; se adjuntan los primeros 12.",
-    "fr-FR": "Un tour Ressources peut utiliser jusqu'à 12 éléments ; les 12 premiers sont joints.",
-    "de-DE": "Ein Ressourcen-Turn kann bis zu 12 Elemente verwenden; die ersten 12 werden angehängt.",
-    "ja-JP": "リソースのターンでは最大 12 件を使用できます。最初の 12 件が添付されます。",
-    "ko-KR": "리소스 턴은 최대 12개 항목을 사용할 수 있으며 처음 12개가 첨부됩니다.",
-    "pt-BR": "Um turno de Recursos pode usar até 12 itens; os primeiros 12 são anexados.",
+    "en-US": "A Resources turn can use up to 12 items; the first 12 are attached.", "es-ES": "Un turno de Recursos puede usar hasta 12 elementos; se adjuntan los primeros 12.", "fr-FR": "Un tour Ressources peut utiliser jusqu'à 12 éléments ; les 12 premiers sont joints.", "de-DE": "Ein Ressourcen-Turn kann bis zu 12 Elemente verwenden; die ersten 12 werden angehängt.", "ja-JP": "リソースのターンでは最大 12 件を使用できます。最初の 12 件が添付されます。", "ko-KR": "리소스 턴은 최대 12개 항목을 사용할 수 있으며 처음 12개가 첨부됩니다.", "pt-BR": "Um turno de Recursos pode usar até 12 itens; os primeiros 12 são anexados.",
+  },
+  "附带图片时无法中途插话，已加入发送队列。": {
+    "en-US": "Cannot steer mid-reply with images attached; queued for next turn.", "es-ES": "No se puede intervenir con imágenes adjuntas; se puso en cola.", "fr-FR": "Impossible d'intervenir avec des images jointes ; ajouté à la file.", "de-DE": "Mit angehängten Bildern ist kein Eingriff möglich; in Warteschlange eingereiht.", "ja-JP": "画像添付時は割り込みできないため、次のターン用にキューに追加しました。", "ko-KR": "이미지가 첨부된 상태에서는 중간 개입이 불가하여 대기열에 추가했습니다.", "pt-BR": "Não é possível intervir com imagens anexadas; adicionado à fila.",
+  },
+  "当前回复正在保存中，请稍候再发送。": {
+    "en-US": "The current reply is still saving; please send again shortly.", "es-ES": "La respuesta actual se está guardando; inténtalo en un momento.", "fr-FR": "La réponse en cours est en cours d'enregistrement ; réessayez bientôt.", "de-DE": "Die aktuelle Antwort wird noch gespeichert; bitte kurz warten.", "ja-JP": "現在の返信を保存中です。しばらくしてから再送信してください。", "ko-KR": "현재 응답을 저장 중입니다. 잠시 후 다시 보내주세요.", "pt-BR": "A resposta atual ainda está sendo salva; tente novamente em instantes.",
   },
   "没有找到可导入的支持文件。": {
     "en-US": "No supported files were found to import.",

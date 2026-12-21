@@ -266,7 +266,7 @@ class CoachAgentLoop:
     MIN_STEP_TIMEOUT_SECONDS = 1.0
     MAX_ACTIVE_STREAM_SECONDS = 900.0
     MAX_TRUNCATION_CONTINUATIONS = 3
-    CONTINUATION_SEAM_BUFFER_CHARS = 48
+    CONTINUATION_SEAM_BUFFER_CHARS = 160
     # A stream silent this long between two events is dead. Generous, because a reasoning-first
     # model may legitimately send nothing while it thinks; it only shortens how long a truly dead
     # first step takes to be noticed (the step's own budget is 90 s).
@@ -276,7 +276,7 @@ class CoachAgentLoop:
     # fresh attempt per turn with an explicit instruction to stop deliberating. 0 disables the
     # restart. The second attempt is not unbounded: on a reasoning-first gateway steps carry no wall
     # clock at all, so the restarted step is capped here.
-    DEFAULT_FIRST_OUTPUT_RESTART_SECONDS = 20.0
+    DEFAULT_FIRST_OUTPUT_RESTART_SECONDS = 90.0
     SECOND_ATTEMPT_MAX_SECONDS = 120.0
     MIN_AUX_TIMEOUT_SECONDS = 5.0
     # Reasoning-first gateways can spend several minutes on a single step
@@ -1198,7 +1198,7 @@ class CoachAgentLoop:
             if non_finalize_calls and raw_step_prose:
                 cleaned_note = _clean_process_narration(raw_step_prose)
                 if cleaned_note:
-                    promoted_from_text = bool(streamed_text) and len(raw_step_prose) <= 320
+                    promoted_from_text = bool(streamed_text) and _looks_like_unfulfilled_tool_promise(raw_step_prose)
                     yield {
                         "type": "process_note",
                         "step": index,

@@ -29,8 +29,11 @@ class CodeToolchainNativePlansMixin:
         gocache_dir.mkdir(parents=True, exist_ok=True)
         gotmp_dir = sandbox_root / ".gotmp"
         gotmp_dir.mkdir(parents=True, exist_ok=True)
+        gomodcache_dir = (cache_root / "go-mod-cache") if cache_root is not None else (sandbox_root / ".gomodcache")
+        gomodcache_dir.mkdir(parents=True, exist_ok=True)
         go_env = {
             "GOCACHE": str(gocache_dir),
+            "GOMODCACHE": str(gomodcache_dir),
             "GOTMPDIR": str(gotmp_dir),
         }
         pkg_target = "./..." if go_mod is not None else target

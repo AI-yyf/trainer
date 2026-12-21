@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 from collections.abc import Callable
@@ -16,6 +15,7 @@ from ....core.model_domains.memory_and_coach import (
     _normalize_response_language_value,
 )
 from ....core.models import CustomSkill, PersonalMemoryItem
+from ....platform.compression import decode_json_payload
 from .memory_migration_ids import _stable_migration_id
 
 logger = logging.getLogger(__name__)
@@ -42,8 +42,8 @@ def _migrate_legacy_structured_memory_rows(
     for row in structured_rows:
         ws_id = str(row["workspace_id"] or "").strip()
         try:
-            state = json.loads(row["payload"])
-        except json.JSONDecodeError:
+            state = decode_json_payload(row["payload"])
+        except (ValueError, TypeError):
             continue
         if not isinstance(state, dict):
             continue

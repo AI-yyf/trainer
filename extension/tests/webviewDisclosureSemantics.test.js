@@ -1165,6 +1165,23 @@ test('the thinking toggle keeps the summary the learner can see in its name', (t
 test('the copy button keeps its name and announces the result instead', async (t) => {
   const dom = world(t);
   const { RichCodeBlock } = loadWebviewModule('components/coach/RichCodeBlock.tsx');
+  // Stub the 1400ms reset timer so heavy CPU load cannot reset 'Copied' before assertions.
+  const origSetTimeout = dom.window.setTimeout;
+  const origClearTimeout = dom.window.clearTimeout;
+  const scheduled = new Map();
+  let nextTimerId = 1;
+  dom.window.setTimeout = (fn, delay, ...args) => {
+    const id = nextTimerId++;
+    scheduled.set(id, () => fn(...args));
+    return id;
+  };
+  dom.window.clearTimeout = (id) => {
+    scheduled.delete(id);
+  };
+  t.after(() => {
+    dom.window.setTimeout = origSetTimeout;
+    dom.window.clearTimeout = origClearTimeout;
+  });
   // The real clipboard is what makes the copy succeed; without it the button
   // takes its failure path and nothing is ever announced.
   Object.defineProperty(globalThis.navigator, 'clipboard', {
@@ -1199,6 +1216,11 @@ test('the copy button keeps its name and announces the result instead', async (t
     'Copied',
     'the result is announced by the live region instead',
   );
+  for (const [, cb] of [...scheduled.entries()]) {
+    cb();
+  }
+  await dom.flush();
+  assert.equal(dom.document.querySelector('.code-block-copy-btn').textContent, 'Copy');
 
   mounted.unmount();
 });

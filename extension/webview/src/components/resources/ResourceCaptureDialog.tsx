@@ -367,7 +367,7 @@ export function ResourceCaptureDialog({
     <div className="resource-capture" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={dialogRef}>
       <header className="resource-capture__header">
         <h2 id={titleId}>{copy.title}</h2>
-        <button type="button" className="app-shell-overlay__close" aria-label={copy.cancel} title={copy.cancel} onClick={onClose}>
+        <button type="button" className="app-shell-overlay__close" aria-label={copy.cancel} title={copy.cancel} disabled={busy} onClick={onClose}>
           ×
         </button>
       </header>

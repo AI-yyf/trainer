@@ -37,7 +37,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Mapping
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Any
 
 from ..core.config import SIDECAR_SECRET_ENV_VARS
@@ -67,6 +67,16 @@ from .library_exec_process import sbpl_deny_process_exec as _sbpl_deny_process_e
 from .library_exec_process import sidecar_secret_deny_paths as _sidecar_secret_deny_paths
 from .library_exec_process import terminate_process_group as _terminate_process_group
 from .library_exec_process import validate_library_target_path as _validate_library_target_path
+from .library_exec_validator import (
+    _ALLOWED_SYSTEM_EXEC_PREFIXES as _ALLOWED_SYSTEM_EXEC_PREFIXES,
+)
+from .library_exec_validator import (
+    _extract_candidate_absolute_paths as _extract_candidate_absolute_paths,
+)
+from .library_exec_validator import (
+    _is_within_root,
+    _validate_library_exec_command,
+)
 from .library_write_dispatch import (
     _handle_library_write,
     _library_mutation_allowed_in_agent_turn,
@@ -114,6 +124,7 @@ from .tool_handlers.search_and_research import (
     _handle_search_resources,
 )
 from .tool_handlers.workspace_file_reader import _handle_read_workspace_file
+from .tool_handlers.workspace_grep import _handle_grep_workspace_files
 from .tool_handlers.workspace_memory_and_plan import (
     _handle_fetch_web_page,
     _handle_generate_image,
@@ -143,121 +154,7 @@ from .tool_schemas import (
 
 logger = logging.getLogger("trainer.llm.tool_primitives")
 
-# Guardrails for library_exec: forbid irreversible deletes, privilege escalation,
-# symlinks, tilde/env home escapes, pipe-to-shell, and path traversal outside <LibraryRoot>.
-_LIBRARY_EXEC_FORBIDDEN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (
-        re.compile(
-            r"(?:^|[;&|\n`$(]\s*|(?:xargs|env|command)\s+)(?:['\"]?/(?:bin|usr/bin)/)?['\"]?rm['\"]?(?:\s|$)",
-            re.IGNORECASE,
-        ),
-        "Use library_write(action='soft_delete') instead of rm so deletions stay recoverable in .trash/.",
-    ),
-    (
-        re.compile(r"\bunlink\b\s*(?:\(|[^\s])", re.IGNORECASE),
-        "Use library_write(action='soft_delete') instead of unlink.",
-    ),
-    (
-        re.compile(r"\brmdir\b\s*(?:\(|[^\s])", re.IGNORECASE),
-        "Use library_write(action='soft_delete') instead of rmdir.",
-    ),
-    (
-        re.compile(r"\bfind\b[^\n;|&]*\s-(?:delete|exec\s+(?:['\"]?/(?:bin|usr/bin)/)?['\"]?rm\b)", re.IGNORECASE),
-        "Use library_write(action='soft_delete') instead of find -delete / -exec rm.",
-    ),
-    (
-        re.compile(
-            r"\b(?:os\.(?:remove|unlink|rmdir|removedirs)|shutil\.rmtree|Path\([^)]*\)\.unlink|fs\.(?:rmSync|unlinkSync|rmdirSync|rm\b))\s*\(",
-            re.IGNORECASE,
-        ),
-        "Direct file deletion in inline scripts is forbidden; use library_write(action='soft_delete') so deletions stay recoverable in .trash/.",
-    ),
-    (
-        re.compile(r"\b(?:git\s+clean\b|shred\b)", re.IGNORECASE),
-        "Irreversible cleanup commands (git clean / shred) are forbidden in library_exec.",
-    ),
-    (
-        re.compile(
-            r"(?:^|[;&|\n`$(]\s*|(?:xargs|env|command)\s+)(?:['\"]?/(?:bin|usr/bin)/)?['\"]?ln['\"]?(?:\s|$)"
-            r"|\b(?:os\.(?:symlink|link)|Path\([^)]*\)\.(?:symlink_to|hardlink_to))\s*\(",
-            re.IGNORECASE,
-        ),
-        "Creating symlinks is forbidden in library_exec to prevent sandbox path escapes.",
-    ),
-    (
-        # Path-shaped references only: a dotted store name anywhere, or an undotted
-        # "trash/" segment. A learner's print('trash') must stay untouched.
-        re.compile(
-            r"\.(?:trainer-)?trash(?:[/\\]|$|[\s'\"])|(?:^|[\s'\"=/\\(\[])trash/",
-            re.IGNORECASE,
-        ),
-        "Recoverable deletions in trash storage are read-only inside library_exec; "
-        "use library_write(action='restore').",
-    ),
-    (
-        re.compile(
-            r"\.trainer(?:/runtime|\\runtime|-runtime)(?:[/\\]|$|[\s'\"])",
-            re.IGNORECASE,
-        ),
-        ".trainer/runtime is protected sidecar storage and cannot be accessed in library_exec.",
-    ),
-    (
-        re.compile(
-            r"(?:>|>>|\b(?:tee|truncate|mv|cp|rm|chmod|chown|touch|mkdir|rmdir|dd)\b[^\n;|&]*)(?:^|[\s'\"=/\\(\[])(?:\./)?Identity(?:[/\\]|$|[\s'\"])",
-            re.IGNORECASE,
-        ),
-        "Identity/ is protected and non-writable inside library_exec.",
-    ),
-    (
-        re.compile(r"\bsudo\b|\bsu\b|\bchmod\b|\bchown\b|\bmkfs\b|\bdd\s+if=", re.IGNORECASE),
-        "Privileged or destructive system commands are forbidden in library_exec.",
-    ),
-    (
-        re.compile(r"\|\s*(?:ba|z|da)?sh\b", re.IGNORECASE),
-        "Piping remote or generated content directly into a shell is forbidden.",
-    ),
-    (
-        re.compile(r"\bgit\s+push\b", re.IGNORECASE),
-        "Remote git push is forbidden in library_exec.",
-    ),
-    (
-        re.compile(r"(?:^|[\s'\"=:(])~(?:/|\s|$|['\"])"),
-        "Home-directory (~) expansion is forbidden; use relative paths inside <LibraryRoot>.",
-    ),
-    (
-        re.compile(r"\$(?:\{)?(?:HOME|USERPROFILE|OLDPWD|TMPDIR)(?:\})?\b", re.IGNORECASE),
-        "Environment-variable directory escapes ($HOME / $OLDPWD / $TMPDIR) are forbidden in library_exec.",
-    ),
-    (
-        re.compile(r"(?:^|[;&|\n]\s*)cd(?:\s*|\s+-)(?:$|[;&|\n])"),
-        "Bare 'cd' / 'cd -' escapes <LibraryRoot>; stay inside relative paths under <LibraryRoot>.",
-    ),
-    (
-        re.compile(r"(?:^|[\s'\"=/(\[])\.\.(?:[/\\]|$|[\s'\"])" ),
-        "Parent directory traversal ('..') is forbidden; library_exec is strictly confined to <LibraryRoot>.",
-    ),
-    (
-        re.compile(
-            r"\bxargs\b|\beval\b|\bbase64\s+(?:-[dD]|--decode)\b|\b(?:chr|b64decode|fromhex)\s*\(",
-            re.IGNORECASE,
-        ),
-        "Dynamic command/path decoding (xargs / eval / base64 -d / chr / b64decode) is forbidden in library_exec.",
-    ),
-    (
-        re.compile(
-            r"\bpython[0-9.]*\s+-[A-Za-z]*[SIE]|\b(?:node|perl|ruby)\s+-e\b|\bosascript\b",
-            re.IGNORECASE,
-        ),
-        "Bypassing Python site sandbox flags (-S/-I/-E) or unsandboxed inline interpreters is forbidden in library_exec.",
-    ),
-    (
-        re.compile(
-            r"(?:^|[;&|\n`$(]\s*|(?:env|command)\s+)(?:['\"]?/(?:bin|usr/bin|usr/local/bin|opt/homebrew/bin)/)?['\"]?(?:curl|wget|nc|ncat|netcat|ssh|scp|sftp|rsync|ftp|telnet)['\"]?(?:\s|$)",
-            re.IGNORECASE,
-        ),
-        "Outbound network commands are forbidden in library_exec; use web_fetch instead.",
-    ),
-)
+# Guardrails for library_exec live in library_exec_validator.py (re-exported above).
 
 _SENSITIVE_HOST_HOME_SUBPATHS: tuple[str, ...] = (
     ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure",
@@ -271,11 +168,7 @@ _SENSITIVE_HOST_HOME_LITERALS: tuple[str, ...] = (
     ".trainer/browser/provider.json", ".trainer/browser-home.json",
 )
 
-_ALLOWED_SYSTEM_EXEC_PREFIXES: tuple[str, ...] = (
-    "/usr/bin/", "/usr/local/bin/", "/usr/sbin/", "/bin/", "/sbin/",
-    "/opt/homebrew/bin/", "/opt/homebrew/opt/", "/opt/homebrew/Cellar/",
-    "/Library/Developer/CommandLineTools/usr/bin/",
-)
+
 
 _STRIPPED_SUBPROCESS_ENV_KEYS: frozenset[str] = frozenset(
     {
@@ -320,12 +213,7 @@ _MAX_RAW_CAPTURE_BYTES = 262_144
 _TRASH_DIRNAMES = (".trash", "trash", ".trainer-trash")
 
 
-def _is_within_root(root: Path, candidate: Path) -> bool:
-    try:
-        candidate.resolve().relative_to(root.resolve())
-        return True
-    except ValueError:
-        return False
+# _is_within_root lives in library_exec_validator.py (re-exported above).
 
 
 def _workspace_project_root(context: ToolContext) -> Path | None:
@@ -374,6 +262,8 @@ async def _handle_project_read(context: ToolContext, args: dict[str, Any]) -> di
         if not mapped.get("path") and mapped.get("file"):
             mapped["path"] = mapped["file"]
         result = await _handle_read_workspace_file(context, mapped)
+    elif action == "grep":
+        result = await _handle_grep_workspace_files(context, args)
     elif action == "modules":
         result = await _handle_list_project_modules(context, args)
     elif action == "symbol":
@@ -391,7 +281,7 @@ async def _handle_project_read(context: ToolContext, args: dict[str, Any]) -> di
             "error": "invalid_action",
             "detail": (
                 f"Unsupported project_read action {raw_action!r}. "
-                "Use one of: inspect_current, list, read, modules, symbol, impact."
+                "Use one of: inspect_current, list, read, grep, modules, symbol, impact."
             ),
         }
     if isinstance(result, dict):
@@ -652,84 +542,7 @@ async def _handle_library_read(context: ToolContext, args: dict[str, Any]) -> di
 # ---------------------------------------------------------------------------
 
 
-_WIN_DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:(?:\\\\|[/\\])")
-_UNC_PREFIX_RE = re.compile(r"^(?:\\\\|//)[^/\\]+[/\\][^/\\]+")
-
-
-def _normalize_candidate_path(raw_token: str) -> str:
-    token = raw_token.strip().strip("'\"")
-    if not token:
-        return ""
-    if token.startswith("\\\\"):
-        rest = re.sub(r"\\+", r"\\", token.lstrip("\\"))
-        return f"\\\\{rest}" if rest else ""
-    if _WIN_DRIVE_PREFIX_RE.match(token):
-        return re.sub(r"\\+", r"\\", token)
-    return token
-
-
-def _is_windows_absolute_path(token: str) -> bool:
-    return bool(_WIN_DRIVE_PREFIX_RE.match(token) or _UNC_PREFIX_RE.match(token))
-
-
-def _is_candidate_absolute_path(token: str) -> bool:
-    if token.startswith("/") and not token.startswith("//") and len(token) > 1:
-        return True
-    return _is_windows_absolute_path(token)
-
-
-def _extract_candidate_absolute_paths(cleaned: str) -> tuple[list[str], str | None]:
-    try:
-        lexed_tokens = shlex.split(cleaned, posix=True)
-    except ValueError:
-        return [], "Malformed shell quoting in library_exec command."
-
-    candidates: list[str] = []
-
-    def _add(raw_token: str) -> None:
-        token = _normalize_candidate_path(raw_token)
-        if _is_candidate_absolute_path(token) and token not in candidates:
-            candidates.append(token)
-
-    def _scan_text(text: str, *, include_embedded_posix: bool = False) -> None:
-        if include_embedded_posix:
-            for embedded in re.findall(
-                r"(?:^|[\s'\"=(,\[])(/(?!/)[A-Za-z0-9._+@~-]+(?:/[A-Za-z0-9._+@~ -]*)*)",
-                text,
-            ):
-                _add(embedded)
-        for quoted in re.findall(r"['\"](/(?!/)[^'\"\n;|&<>()]+)['\"]", text):
-            _add(quoted)
-        for unquoted in re.findall(r"(?:^|[\s=(,\[])(/(?!/)[^\s'\"|;&<>()]+)", text):
-            _add(unquoted)
-        for win_quoted in re.findall(
-            r"['\"]([A-Za-z]:(?:\\\\|[/\\])[^'\"\n;|&<>()]*)['\"]", text
-        ):
-            _add(win_quoted)
-        for win_unquoted in re.findall(
-            r"(?:^|[\s=(,\[])([A-Za-z]:(?:\\\\|[/\\])[^\s'\"|;&<>()]*)", text
-        ):
-            _add(win_unquoted)
-        for unc_quoted in re.findall(
-            r"['\"]((?:\\\\\\\\|\\\\|//)[^/\\\s'\"\n;|&<>()]+(?:\\\\|[/\\])[^'\"\n;|&<>()]*)['\"]",
-            text,
-        ):
-            _add(unc_quoted)
-        for unc_unquoted in re.findall(
-            r"(?:^|[\s=(,\[])((?:\\\\\\\\|\\\\|//)[^/\\\s'\"\n;|&<>()]+(?:\\\\|[/\\])[^\s'\"|;&<>()]*)",
-            text,
-        ):
-            _add(unc_unquoted)
-
-    for token in lexed_tokens:
-        _add(token)
-        if "=" in token:
-            _, rhs = token.split("=", 1)
-            _add(rhs)
-        _scan_text(token, include_embedded_posix=True)
-
-    _scan_text(cleaned, include_embedded_posix=False)
-    return candidates, None
+# Path extraction helpers live in library_exec_validator.py (re-exported above).
 
 
 _EXEC_GUARD_DIR: Path | None = None
@@ -900,7 +713,10 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
         "/private/tmp", "/tmp", "/private/var/folders", "/var/folders",
     ):
         cand_extra = _lexical_norm_path(extra_deny)
-        if _is_within_lexical(cand_extra, resolved_lib) or _is_within_lexical(resolved_lib, cand_extra):
+        # Only skip when <LibraryRoot> contains the system mount itself (e.g. "/");
+        # when <LibraryRoot> sits inside /private/tmp or /tmp, emit the deny and let
+        # the library allow rule right below re-open only <LibraryRoot> (last-rule-wins).
+        if _is_within_lexical(resolved_lib, cand_extra):
             continue
         _emit_rule(f'(deny file-read* (subpath "{_sbpl_escape_str(cand_extra)}"))')
 
@@ -1299,64 +1115,7 @@ def _build_library_exec_env(
     return clean_env
 
 
-def _validate_library_exec_command(
-    command: str,
-    *,
-    library_root: Path,
-    project_root: Path | None,
-) -> str | None:
-    cleaned = command.strip()
-    if not cleaned:
-        return "library_exec requires a non-empty command."
-    for pattern, reason in _LIBRARY_EXEC_FORBIDDEN_PATTERNS:
-        if pattern.search(cleaned):
-            return reason
-    resolved_library_root = library_root.resolve()
-    resolved_project_root = project_root.resolve() if project_root is not None else None
-    if resolved_project_root is not None and resolved_project_root != resolved_library_root:
-        project_str = str(resolved_project_root)
-        raw_project_str = str(project_root)
-        lowered_cmd = cleaned.casefold()
-        if (
-            (project_str and project_str.casefold() in lowered_cmd)
-            or (raw_project_str and raw_project_str.casefold() in lowered_cmd)
-        ):
-            return "library_exec cannot access <ProjectRoot>; use project_read for read-only codebase inspection."
-    candidates, lex_error = _extract_candidate_absolute_paths(cleaned)
-    if lex_error is not None:
-        return lex_error
-    for token in candidates:
-        if token == "/dev/null":
-            continue
-        if _is_windows_absolute_path(token):
-            if ".." in PureWindowsPath(token).parts:
-                return f"Path traversal in {token!r} escapes <LibraryRoot>."
-            if sys.platform != "win32":
-                return f"Absolute path {token!r} escapes <LibraryRoot>."
-            if _UNC_PREFIX_RE.match(token) and not _UNC_PREFIX_RE.match(
-                str(resolved_library_root)
-            ):
-                return f"Absolute path {token!r} escapes <LibraryRoot>."
-        else:
-            if ".." in Path(token).parts:
-                return f"Path traversal in {token!r} escapes <LibraryRoot>."
-            if token.startswith(_ALLOWED_SYSTEM_EXEC_PREFIXES):
-                continue
-        try:
-            candidate = Path(token).resolve()
-        except Exception as exc:
-            logger.debug("Suppressed exception in tool_primitives: %s", exc)
-            return f"Invalid absolute path {token!r} in library_exec."
-        if (
-            resolved_project_root is not None
-            and resolved_project_root != resolved_library_root
-            and _is_within_root(resolved_project_root, candidate)
-            and not _is_within_root(resolved_library_root, candidate)
-        ):
-            return "library_exec cannot access <ProjectRoot>; use project_read for read-only codebase inspection."
-        if not _is_within_root(resolved_library_root, candidate):
-            return f"Absolute path {token!r} escapes <LibraryRoot>."
-    return None
+# _validate_library_exec_command lives in library_exec_validator.py (re-exported above).
 
 
 async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -1885,26 +1644,6 @@ def register_orthogonal_primitives(registry: ToolRegistry) -> None:
             registry.register(tool)
 
 
-_PURE_GREETING_PATTERN = re.compile(
-    r"^(?:"
-    r"hi|hello|hey|yo|sup|thanks|thank you|thx|good morning|good afternoon|good evening"
-    r"|你好|您好|嗨|哈喽|在吗|在么|在不在|早|早上好|下午好|晚上好|谢谢|多谢|感谢"
-    r")[\s!！?？.,。，~～]*$",
-    re.IGNORECASE,
-)
-
-_ACTION_OR_MUTATION_TOOL_CUE_PATTERN = re.compile(
-    r"(?:"
-    r"\.[a-z0-9]{1,6}\b|https?://|www\."
-    r"|资料库|图书馆|文件|代码|仓库|项目|源码|目录|函数|类|报错|错误|异常|调试|日志|终端"
-    r"|联网|搜索|检索|查一下|查查|论文|文档|官网|最新|网页"
-    r"|保存|写入|修改|编辑|整理|删除|恢复|导入|导出|创建|新建|生成|画图|配图|图解|示意图|脑图|流程图"
-    r"|运行|执行|脚本|命令|测试|验证|检查|核验|评估|打分|计划|规划|路线图|卡片|练习|刷题|复习|出题|考考|测验|闪卡|记录|记住|记忆|目标"
-    r"|\b(?:file|code|repo|project|workspace|library|search|web|fetch|url|paper|docs|save|write|edit|delete|restore|import|export|create|diagram|image|draw|run|exec|execute|script|command|test|verify|check|plan|roadmap|card|review|practice|quiz|flashcard|remember|memory|goal)\b"
-    r")",
-    re.IGNORECASE,
-)
-
 _MINIMAL_READ_ONLY_PRIMITIVES: tuple[str, ...] = (
     "project_read",
     "library_read",
@@ -1912,62 +1651,18 @@ _MINIMAL_READ_ONLY_PRIMITIVES: tuple[str, ...] = (
 )
 
 
-def _has_active_workspace_or_workflow_flags(extra: dict[str, Any]) -> bool:
-    if isinstance(extra.get("current_file"), dict) and extra.get("current_file"):
-        return True
-    if bool(extra.get("attachments_present")):
-        return True
-    if bool(extra.get("library_sandbox_work")) or bool(extra.get("formal_plan_mutation")):
-        return True
-    if bool(extra.get("rubric_review_requested")) or bool(extra.get("allow_coach_only_tools")):
-        return True
-    active_view = str(extra.get("active_view") or "").strip().lower()
-    if active_view in {"resources", "plan", "training"}:
-        return True
-    return False
-
-
-def _is_pure_greeting_turn(extra: dict[str, Any], learner_message: str | None) -> bool:
-    if bool(extra.get("has_prior_turns")):
-        return False
-    text = " ".join(str(learner_message or "").strip().split())
-    if not text or len(text) > 32:
-        return False
-    if _has_active_workspace_or_workflow_flags(extra):
-        return False
-    return bool(_PURE_GREETING_PATTERN.match(text))
-
-
-def _is_pure_concept_lecture_turn(extra: dict[str, Any], learner_message: str | None) -> bool:
-    text = " ".join(str(learner_message or "").strip().split())
-    if not text or _has_active_workspace_or_workflow_flags(extra):
-        return False
-    from .prompt_domains.templates_and_system import _is_rethinkfun_lecture_request
-
-    if not _is_rethinkfun_lecture_request(text):
-        return False
-    if _ACTION_OR_MUTATION_TOOL_CUE_PATTERN.search(text):
-        return False
-    return True
-
-
 def select_orthogonal_tools_for_turn(
     extra: dict[str, Any],
     learner_message: str | None = None,
 ) -> list[str]:
-    """Progressively expose orthogonal primitives by turn intent.
+    """Expose the full canonical orthogonal toolset on every non-closed-book turn.
 
-    - Closed-book recall turns: minimal read-only subset.
-    - Pure greetings / phatic acknowledgments with no workspace/workflow flags: no tools.
-    - Pure conceptual / RethinkFun lecture questions with no file/action/web/mutation cues:
-      minimal read-only subset (avoids dumping 8 heavy schemas onto fast/weak models).
-    - All other turns: full 8 orthogonal primitives.
+    Message length and keyword heuristics must never hide tools from the model:
+    keeping the full tool array mounted lets the model autonomously decide when
+    to invoke tools and keeps provider tool-schema KV caches warm.
     """
+    _ = learner_message
     if is_closed_book_turn(extra):
-        return list(_MINIMAL_READ_ONLY_PRIMITIVES)
-    if _is_pure_greeting_turn(extra, learner_message):
-        return []
-    if _is_pure_concept_lecture_turn(extra, learner_message):
         return list(_MINIMAL_READ_ONLY_PRIMITIVES)
     return list(ORTHOGONAL_PRIMITIVE_NAMES)
 

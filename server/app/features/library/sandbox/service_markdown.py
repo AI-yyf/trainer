@@ -129,19 +129,27 @@ class SandboxMarkdownMixin(SandboxRootsMixin):
         markdown = str(canonical_markdown_path or "").strip()
         if not markdown:
             return None
-        path = Path(markdown)
-        if path.is_absolute():
-            return path if ops.path_is_file(path) else None
-        candidates: list[tuple[Path, Path]] = []
+        roots: list[Path] = []
         library_root = self._resolved_library_root(workspace_id)
         if library_root is not None:
-            candidates.append((library_root, library_root / path))
+            roots.append(library_root)
         managed_root = managed_workspace_root(self.data_root, workspace_id)
         if managed_root != library_root:
-            candidates.append((managed_root, managed_root / path))
+            roots.append(managed_root)
         workspace_root = self._resolved_workspace_path(workspace_id)
         if workspace_root is not None and workspace_root not in {library_root, managed_root}:
-            candidates.append((workspace_root, workspace_root / path))
+            roots.append(workspace_root)
+        path = Path(markdown)
+        if path.is_absolute():
+            resolved_abs = path.resolve(strict=False)
+            for base_root in roots:
+                try:
+                    resolved_abs.relative_to(base_root.resolve(strict=False))
+                except ValueError:
+                    continue
+                return path if ops.path_is_file(path) else None
+            return None
+        candidates = [(base_root, base_root / path) for base_root in roots]
         for base_root, candidate in candidates:
             try:
                 resolved_cand = candidate.resolve(strict=False)

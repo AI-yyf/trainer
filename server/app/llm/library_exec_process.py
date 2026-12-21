@@ -15,6 +15,8 @@ from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
+from ..platform.process import SEATBELT_BRIDGING_HELPERS as SEATBELT_BRIDGING_HELPERS
+
 EXEC_READ_CHUNK_BYTES = 64 * 1024
 # A stream is cut off (and its process group stopped) once it overruns the
 # capture cap by this factor, instead of spinning until the deadline.
@@ -401,21 +403,7 @@ def read_file_nofollow(
     return raw.decode(encoding, errors=errors)
 
 
-# Host helpers that do their work through system daemons. The Seatbelt network
-# deny cannot see that traffic (``open`` hands the URL to LaunchServices, the
-# browser makes the request), and Keychain, pasteboard and launchd are no part
-# of running a learner's script, so executing them is refused outright.
-SEATBELT_BRIDGING_HELPERS: tuple[str, ...] = (
-    "/usr/bin/open",
-    "/usr/bin/osascript",
-    "/bin/launchctl",
-    "/usr/bin/launchctl",
-    "/usr/bin/security",
-    "/usr/bin/pbcopy",
-    "/usr/bin/pbpaste",
-    "/usr/bin/automator",
-    "/usr/bin/shortcuts",
-)
+
 
 
 def terminate_process_group(proc: asyncio.subprocess.Process) -> None:

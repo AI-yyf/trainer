@@ -79,8 +79,8 @@ def _looks_like_tools_unsupported_error(detail: object) -> bool:
 DEFAULT_OPENAI_CLIENT_TIMEOUT_SECONDS = 45.0
 DEFAULT_OPENAI_CLIENT_MAX_RETRIES = 0
 MIN_OPENAI_CLIENT_TIMEOUT_SECONDS = 5.0
-FORMAL_PLAN_OUTPUT_TOKENS = 4096
-LECTURE_OUTPUT_TOKENS = 4096
+FORMAL_PLAN_OUTPUT_TOKENS = 16384
+LECTURE_OUTPUT_TOKENS = 16384
 # Generation (chat completions, streams, agent turns) carries NO designed
 # read-time ceiling: reasoning-first models think for as long as the task
 # needs, and a fixed read cap converts long reasoning into a false timeout

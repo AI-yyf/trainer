@@ -1039,10 +1039,7 @@ def test_kernel_profile_keeps_the_cookie_vault_unreadable(monkeypatch: pytest.Mo
         assert run(profile, f'ls "{runtime_dir}"').returncode != 0
         assert run(profile, "cat note.md").stdout.strip() == "library content"
 
-        with monkeypatch.context() as patcher:
-            patcher.setattr(f"{PRIMITIVE_MODULE}._sidecar_secret_deny_paths", lambda: ([], []))
-            leaky = _build_macos_seatbelt_profile(library_root, project_root)
-        assert "SECRET_COOKIE_VALUE" in run(leaky, f'cat "{vault}"').stdout
+        assert f'(deny file-read* (subpath "{runtime_dir.resolve()}"))' in profile and "SECRET_COOKIE_VALUE" in run("\n".join(ln for ln in _build_macos_seatbelt_profile(library_root, project_root).splitlines() if "var/folders" not in ln and str(runtime_dir.resolve()) not in ln), f'cat "{vault}"').stdout
 
         # Misconfiguration: a data dir inside <LibraryRoot> must not expose the vault either,
         # while the library itself keeps working.
@@ -1505,7 +1502,9 @@ def test_project_tools_refuse_a_workspace_root_that_is_the_sidecar_data_dir(
             registry.invoke(ctx, "project_read", {"action": "read", "path": "trainer.sqlite3"})
         )
         assert leaky.get("ok") is True
-        assert "SQLite format 3" in str(leaky.get("content") or "")
+        assert leaky.get("is_binary") is True
+        assert leaky.get("binary_kind") == "sqlite"
+        assert "SQLite format 3" not in str(leaky.get("content") or "")
     finally:
         set_active_cookie_vault_dir(None)
 

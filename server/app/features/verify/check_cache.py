@@ -70,6 +70,7 @@ class CheckResultCache:
             ".gocache",
             ".gotmp",
             ".cargo-target",
+            ".trainer-tmp",
             "node_modules",
         }
     )
@@ -185,6 +186,8 @@ class CheckResultCache:
         target_path = Path(target)
         sandbox_path = Path(sandbox) if sandbox else None
         tree_digest = self._digest_tree(sandbox_path) if sandbox_path is not None and sandbox_path.is_dir() else ""
+        if sandbox_path is not None and sandbox_path.is_dir() and not tree_digest:
+            return None
         if target_path.is_file():
             digest = self._digest(target_path)
             if not digest:
@@ -211,7 +214,8 @@ class CheckResultCache:
             tree_digest,
             args,
             env_items,
-            command.cwd is not None,
+            str(command.project_root or ""),
+            self._normalize(str(command.cwd), sandbox) if command.cwd is not None else "",
             id(runner) if runner is not None else None,
         )
 
@@ -238,6 +242,7 @@ class CheckResultCache:
             exit_code=cached.exit_code,
             summary=self._denormalize(cached.summary, sandbox),
             sandbox_backend=cached.sandbox_backend,
+            kernel_sandbox_enforced=cached.kernel_sandbox_enforced,
         )
 
     def put(
@@ -259,6 +264,7 @@ class CheckResultCache:
             exit_code=result.exit_code,
             summary=self._normalize(result.summary, sandbox),
             sandbox_backend=result.sandbox_backend,
+            kernel_sandbox_enforced=result.kernel_sandbox_enforced,
         )
         with self._lock:
             self._entries[key] = stored

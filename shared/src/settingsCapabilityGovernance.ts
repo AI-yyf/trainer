@@ -6,6 +6,9 @@ type SettingsCapabilityName = "tools" | "streaming" | "thinking" | "vision";
 type SettingsLastTestScope = {
   workspaceId?: string;
   providerProfileId?: string;
+  baseUrl?: string;
+  protocol?: string;
+  model?: string;
 };
 
 type SettingsCapabilityEvidenceLike = {
@@ -102,6 +105,10 @@ function probeStatus(lastTest: SettingsLastTestLike, name: SettingsCapabilityNam
   return text(lastTest.visionProbeStatus).toLowerCase();
 }
 
+function normUrl(value: string | undefined): string {
+  return text(value).replace(/\/+$/, "").toLowerCase();
+}
+
 export function selectScopedSettingsLastTest<T extends SettingsLastTestLike>(
   lastTest: T | undefined,
   scope: SettingsLastTestScope,
@@ -109,15 +116,33 @@ export function selectScopedSettingsLastTest<T extends SettingsLastTestLike>(
   if (!lastTest) {
     return undefined;
   }
-  const scopeWorkspaceId = text(scope.workspaceId);
-  const recordWorkspaceId = text(lastTest.workspaceId);
-  if (!scopeWorkspaceId || !recordWorkspaceId || recordWorkspaceId !== scopeWorkspaceId) {
-    return undefined;
-  }
   const scopeProfileId = text(scope.providerProfileId);
   const recordProfileId = text(lastTest.profileId ?? lastTest.providerProfileId);
   if (scopeProfileId && (!recordProfileId || recordProfileId !== scopeProfileId)) {
     return undefined;
+  }
+  const scopeBaseUrl = normUrl(scope.baseUrl);
+  const recordBaseUrl = normUrl(lastTest.baseUrl);
+  if (scopeBaseUrl && recordBaseUrl && scopeBaseUrl !== recordBaseUrl) {
+    return undefined;
+  }
+  const scopeProtocol = text(scope.protocol).toLowerCase();
+  const recordProtocol = text(lastTest.protocol).toLowerCase();
+  if (scopeProtocol && recordProtocol && scopeProtocol !== recordProtocol) {
+    return undefined;
+  }
+  // Reuse verified probe results across workspaces when the caller identifies
+  // the same provider profile/endpoint; fall back to workspaceId matching when
+  // no profile/endpoint identity was supplied.
+  const endpointMatched =
+    Boolean(scopeProfileId && recordProfileId && scopeProfileId === recordProfileId) ||
+    Boolean(scopeBaseUrl && recordBaseUrl && scopeBaseUrl === recordBaseUrl && scopeProtocol && recordProtocol);
+  if (!endpointMatched) {
+    const scopeWorkspaceId = text(scope.workspaceId);
+    const recordWorkspaceId = text(lastTest.workspaceId);
+    if (!scopeWorkspaceId || !recordWorkspaceId || recordWorkspaceId !== scopeWorkspaceId) {
+      return undefined;
+    }
   }
   return stripHostLastTestSecrets({ ...(lastTest as Record<string, unknown>) }) as T;
 }

@@ -716,43 +716,7 @@ def _resolve_context_tier(
         current_file = getattr(request, "current_file", None)
         snapshot = getattr(request, "workspace_file_snapshot", None)
         if current_file is not None or snapshot:
-            cf_dict = (
-                current_file.model_dump()
-                if current_file is not None and hasattr(current_file, "model_dump")
-                else (current_file if isinstance(current_file, dict) else {})
-            )
-            if str(cf_dict.get("selection_text") or "").strip():
-                return "full"
-            msg_lower = str(getattr(request, "message", "") or "").casefold()
-            cf_path = str(cf_dict.get("path") or "").strip()
-            cf_name = Path(cf_path).name.casefold() if cf_path else ""
-            if cf_name and cf_name in msg_lower:
-                return "full"
-            code_anchor_hints = (
-                "current file",
-                "this file",
-                "this function",
-                "this repo",
-                "this project",
-                "workspace",
-                "codebase",
-                "diagnostic",
-                "traceback",
-                "error",
-                "bug",
-                "当前文件",
-                "这个文件",
-                "这个函数",
-                "这段代码",
-                "当前项目",
-                "这个项目",
-                "工作区",
-                "代码库",
-                "报错",
-                "诊断",
-            )
-            if any(hint in msg_lower for hint in code_anchor_hints):
-                return "full"
+            return "full"
     except Exception as exc:
         logger.debug("Failed to infer context mode, defaulting to full: %s", exc)
         return "full"

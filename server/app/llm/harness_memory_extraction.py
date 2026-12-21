@@ -37,7 +37,7 @@ _MAX_EXTRACTED_ITEMS_PER_CALL = 4
 _MAX_TRANSCRIPT_TURNS = 10
 _MAX_CHARS_PER_TURN = 1200
 _MAX_TOTAL_EXCERPT_CHARS = 6000
-_EXTRACTION_MAX_TOKENS = 640
+_EXTRACTION_MAX_TOKENS = 1600
 
 _DEFAULT_MEMORY_EXTRACTION_PROMPT = (
     "Extract at most 4 durable personal coaching observations from this conversation excerpt "
@@ -134,9 +134,9 @@ def _decode_json_array_resilient(raw_text: str) -> tuple[list[Any] | None, bool]
     # so brackets inside internal reasoning never poison JSON array extraction.
     text = re.sub(r"<think\b[^>]*>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
     if re.match(r"^<think\b", text, flags=re.IGNORECASE):
-        bracket_after_think = text.find("[")
-        if bracket_after_think != -1:
-            text = text[bracket_after_think:].strip()
+        # An unclosed <think> block means reasoning never finished; never salvage
+        # bracketed notes out of incomplete thoughts as JSON memories.
+        return None, False
     if not text:
         return [], True
     # Strip optional markdown fenced code block wrapper.
@@ -192,7 +192,7 @@ def _parse_extracted_memory_candidates(raw_text: str) -> list[dict[str, Any]]:
         if kind not in _ALLOWED_EXTRACTED_KINDS:
             continue
         content = re.sub(r"\s+", " ", str(item.get("content") or "").strip())
-        if len(content) < 12:
+        if _weighted_excerpt_units(content) < 12:
             continue
         title = re.sub(r"\s+", " ", str(item.get("title") or "").strip())[:64] or content[:64]
         evidence = re.sub(

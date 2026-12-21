@@ -33,9 +33,11 @@ from .coach_card_coercion import (
     normalize_answer_mode,
     resolve_workspace_card_language,
     synthesize_expected_answer,
+    validate_flash_answer_key,
 )
 from .coach_card_coercion import normalize_card_type as normalize_card_type
 from .guided_packs import _ensure_practice_contract
+from .subject_taxonomy import classify_learning_subject
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +82,9 @@ def create_and_activate_review_card(
     cleaned_options = clean_string_list(options)
     cleaned_blanks = clean_fill_blanks(fill_blank_answers)
     cleaned_sort = clean_int_list(correct_sort_order)
+    raw_mode_key = str(answer_mode or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw_mode_key in {"true_false", "boolean", "tf", "judge"} and not cleaned_options:
+        cleaned_options = [_localized_text("True", "正确", lang), _localized_text("False", "错误", lang)]
     coerced_indices = coerce_option_indices(correct_option_indices, cleaned_options)
     coerced_index = coerce_option_index(correct_option_index, cleaned_options)
     if coerced_index is None and coerced_indices:
@@ -127,6 +132,14 @@ def create_and_activate_review_card(
     )
 
     if cleaned_question:
+        key_err = validate_flash_answer_key(
+            answer_mode=resolved_mode, options=cleaned_options, correct_option_index=coerced_index,
+            correct_option_indices=coerced_indices, fill_blank_answers=cleaned_blanks, correct_sort_order=cleaned_sort,
+        )
+        if key_err:
+            raise ValueError(key_err)
+        subject_info = classify_learning_subject(cleaned_focus, cleaned_skill, str(context or ""), cleaned_question)
+        k_type = "engineering_concept" if subject_info.family == "code" else "domain_concept"
         card = TrainingCardCandidateSnapshot(
             card_id=str(uuid4()),
             card_type="flash",
@@ -145,7 +158,7 @@ def create_and_activate_review_card(
             ),
             focus_area=cleaned_focus,
             target_skill=cleaned_skill,
-            knowledge_type="engineering_concept",
+            knowledge_type=k_type,
             question=cleaned_question,
             context=str(context or "").strip(),
             answer_mode=resolved_mode,
@@ -179,7 +192,7 @@ def create_and_activate_review_card(
             card = generator.generate_card(gen_ctx.source, gen_ctx, allow_llm=bool(card_generator))
         except Exception:
             logger.debug("Falling back to deterministic review card generation", exc_info=True)
-            card = generator.generate_card(gen_ctx.source, gen_ctx, allow_llm=False)
+            card = generator.generate_card(gen_ctx.source, gen_ctx, allow_llm=False, fallback_reason="provider_error")
         if str(title or "").strip():
             card = card.model_copy(update={"title": str(title).strip()})
 
@@ -284,7 +297,7 @@ def create_and_activate_practice_card(
             card = generator.generate_card("conversation_gap", gen_ctx, allow_llm=bool(card_generator))
         except Exception:
             logger.debug("Falling back to deterministic practice card generation", exc_info=True)
-            card = generator.generate_card("conversation_gap", gen_ctx, allow_llm=False)
+            card = generator.generate_card("conversation_gap", gen_ctx, allow_llm=False, fallback_reason="provider_error")
         if str(title or "").strip():
             card = card.model_copy(update={"title": str(title).strip()})
 
@@ -320,7 +333,7 @@ def materialize_review_card_for_concept(
                     existing.model_copy(
                         update={
                             "status": "candidate",
-                            "learner_answer": None,
+                            "learner_answer": "",
                             "learner_selected_option_indices": [],
                             "learner_fill_blank_answers": {},
                             "learner_sort_order": [],
@@ -361,6 +374,7 @@ def materialize_review_card_for_concept(
         card_generator=card_generator,
         activate=True,
     )
-    activated = memory_service.get_card(workspace_id, str(created["card_id"]))
+    card_id = str(created["card_id"])
+    activated = memory_service.get_card(workspace_id, card_id)
     assert activated is not None
     return activated

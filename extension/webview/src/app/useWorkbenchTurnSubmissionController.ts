@@ -7,6 +7,7 @@ import {
 import { unifiedComposerCopy } from "../lib/i18n/appUiCopy";
 
 import { trainerCommands } from "../../../../shared/src/commands";
+import { trainingPolishCopy } from "../components/training/trainingPolishCopy";
 import { canConverseBeforeAdmission } from "../../../../shared/src/workspaceAuthority";
 import {
   sanitizeErrorSurfaceText,
@@ -273,8 +274,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
         (resolvedIncludeCurrentFile && activeSelectionAttached) ||
         Boolean(stagedSelection),
       includeDiagnostics: includeDiagnostics ?? layout.includeDiagnostics,
-      includeRelatedFiles: layout.includeRelatedFiles &&
-        ((contextDetail ?? layout.contextDetail) === "full" || /相关文件|related files|surrounding files/i.test(text)),
+      includeRelatedFiles: layout.includeRelatedFiles,
       contextDetail: contextDetail ?? layout.contextDetail,
       responseLanguage: layout.composerLanguage,
       answerMode: answerModeOverride ?? layout.composerAnswerMode,
@@ -308,14 +308,11 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
             },
           }
         : {}),
-      useAgentLoop:
-        !(attachments?.some((item) => item.kind === "image")) &&
-        ((resolvedResourceComposerIntent?.mode === "analyze" && !resourcePreparation) ||
-          providerToolsExplicitlyUnsupported)
-          ? false
-          : requiresVerifiedAgentTools
-            ? true
-            : undefined,
+      useAgentLoop: providerToolsExplicitlyUnsupported
+        ? false
+        : requiresVerifiedAgentTools
+          ? true
+          : undefined,
       requestId: `coach-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
     };
     setLastTurnView(turnActiveView);
@@ -720,6 +717,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     hasTrainingCard,
     trainingComposerUsesAnswerMode,
     trainingComposerPracticeInputMode,
+    trainingComposerManualPracticeMode,
     trainingComposerReflectMode,
     trainingComposerReturnMode,
     inlinePracticeAwaitingComposerSubmission,
@@ -778,8 +776,6 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         // stream, an attachment, the training flow — is queued for after it.
         const steerText = draft.trim();
         if (maySteer && steerText && streaming.isStreaming && streaming.agentic === true && composerAttachments.length === 0) {
-          // Its transcript row arrives with the snapshot at the end of this
-          // reply, however long the reply runs: the echo stays for it.
           appendOptimisticTurn(steerText, "coach", undefined, { untilReplyEnds: true });
           const { layout: current } = useWorkbenchState.getState();
           const currentDraft = current.composerDraftScope === composerDraftScope
@@ -787,17 +783,18 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
             : current.composerDrafts?.[composerDraftScope];
           if ((currentDraft ?? "").trim() === steerText) setComposerDraft("", composerDraftScope);
           if (isBrowserPreview) {
-            // The preview streams straight through its adapter, without a
-            // transport, so the interjection takes the same road.
-            void requireBrowserPreviewAdapter()
-              .then((browserPreview) => browserPreview.steerBrowserPreviewStream(steerText))
-              .catch(() => undefined);
+            void requireBrowserPreviewAdapter().then((browserPreview) => browserPreview.steerBrowserPreviewStream(steerText)).catch(() => undefined);
             return;
           }
           postMessage({ type: "session/steerStreamMessage", payload: { text: steerText } });
           return;
         }
+        if (maySteer && streaming.isStreaming && streaming.agentic === true && composerAttachments.length > 0) {
+          setOperationMessage({ tone: "info", message: appUiCopy(layout.composerLanguage, "附带图片时无法中途插话，已加入发送队列。") });
+        }
         queueCurrentComposerDraft();
+      } else {
+        setOperationMessage({ tone: "info", message: appUiCopy(layout.composerLanguage, "当前回复正在保存中，请稍候再发送。") });
       }
       return;
     }
@@ -843,7 +840,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     };
     const hasImageAttachments = submissionAttachments.length > 0;
     const allowEmptyTrainingReturnSubmission =
-      composerUsesTrainingFlow &&
+      (composerUsesTrainingFlow || inlinePracticeAwaitingComposerSubmission) &&
       trainingComposerReturnMode &&
       trainingHandoffReturnRequired &&
       Boolean(trainingState?.selectedCardId);
@@ -851,11 +848,12 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       return;
     }
 
-    const unboundConversation = unified.kind === "message" && !startsGoal &&
+    const unboundConversation = !trainerWorkspaceAdmission?.projectPath?.trim() || (
+      unified.kind === "message" && !startsGoal &&
       canConverseBeforeAdmission(trainerWorkspaceAdmission?.status, {
         text: normalizedDraft, intent: submissionAnalysis.intent, activeView,
-        goalMode: goalMode || goalDraftPending,
-      });
+        goalMode: goalMode || goalDraftPending, attachments: submissionAttachments,
+      }));
     if (canCaptureGoalBeforeWorkspaceSetup && (normalizedDraft || hasImageAttachments) && !unboundConversation) {
       openWorkspaceAdmission();
       setOperationMessage({
@@ -1367,26 +1365,12 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         return;
       }
       const requestedCardType = /闪记?卡|flash\s*card/iu.test(instruction) ? "flash" : "practice";
-      setActiveView("training");
-      pendingLivePlanTaskMintRef.current = {
-        commandId: trainerCommands.trainingGenerateCard,
-        scope: composerDraftScope,
-        draft: rawText,
-      };
-      setOperationMessage({
-        tone: "info",
-        message: trainingGenerateCardPendingMessage(layout.composerLanguage),
-      });
-      postMessage({
-        type: "command/execute",
-        payload: {
-          commandId: trainerCommands.trainingGenerateCard,
-          payload: {
-            cardType: requestedCardType,
-            contextHint: instruction,
-            responseLanguage: layout.composerLanguage,
-          },
-        },
+      useWorkbenchState.getState().closeLearningDrawer();
+      setOperationMessage({ tone: "info", message: trainingGenerateCardPendingMessage(layout.composerLanguage) });
+      void requestTrainingPersistence(trainerCommands.trainingGenerateCard, {
+        cardType: requestedCardType, prompt: instruction, contextHint: instruction, responseLanguage: layout.composerLanguage,
+      }).catch((error) => {
+        setOperationMessage({ tone: "error", message: sanitizeErrorSurfaceText(error instanceof Error ? error.message : String(error), layout.composerLanguage) });
       });
       return;
     }
@@ -1423,7 +1407,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       const explicitSlashVerify = /^\//u.test(instruction.trim());
       const canVerifyCardFile =
         activeTrainingCardId && hasTrainingCard &&
-        (activeView === "training" || inlinePracticeAwaitingComposerSubmission) && trainingCardType === "practice" &&
+        (activeView === "training" || (activeView === "coach" && hasTrainingCard)) && trainingCardType === "practice" &&
         (trainingPracticeVerificationMode === "file" || trainingFilesToTouch.length > 0) &&
         (trainingComposerPhase === "try" || trainingComposerPhase === "verify");
       if (canVerifyCardFile) {
@@ -1432,7 +1416,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         return;
       }
       if (!isBrowserPreview && (explicitSlashVerify || activeView !== "coach" || Boolean(data.liveContext.activeFile))) {
-        if (activeView === "plan" || activeView === "training" || activeView === "progress") {
+        if (activeView === "plan" || activeView === "progress") {
           setLearningFileVerification(undefined);
           try {
             const result = await requestTrainingPersistence(trainerCommands.evaluateCurrentFile, {});
@@ -1474,11 +1458,15 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       }
     }
 
+    const isFlashRetryTextPhase =
+      trainingCardType === "flash" && trainingComposerPhase === "learn" && inlinePracticeAwaitingComposerSubmission;
+    const isFlashSubmitPhase = trainingComposerUsesAnswerMode || isFlashRetryTextPhase;
     const submitsActivity =
       ((composerUsesTrainingFlow && !trainingComposerReturnMode) || inlinePracticeAwaitingComposerSubmission) &&
       (hasImageAttachments || unified.kind === "blocker" || (unified.kind === "message" &&
-        (trainingComposerUsesAnswerMode || trainingComposerReflectMode ||
-          (composerUsesTrainingFlow && (trainingComposerPracticeInputMode || interpretTrainingComposerCardCommand(normalizedDraft))))));
+        (isFlashSubmitPhase || trainingComposerReflectMode ||
+          (composerUsesTrainingFlow ? trainingComposerPracticeInputMode : trainingComposerManualPracticeMode) ||
+          Boolean(interpretTrainingComposerCardCommand(normalizedDraft)))));
     if (submitsActivity) {
       if (trainingPersistencePending) {
         return;
@@ -1556,8 +1544,14 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         return;
       }
 
-      if (trainingComposerUsesAnswerMode) {
+      if (isFlashSubmitPhase) {
         const normalizedAnswer = normalizedDraft;
+        const activeFlashCard =
+          trainingState?.trainingCardCandidates?.find((c) => c.cardId === activeTrainingCardId) ??
+          (trainingState?.activeTrainingCardRouting?.selectedCard?.cardId === activeTrainingCardId
+            ? trainingState?.activeTrainingCardRouting?.selectedCard : undefined);
+        const rawFlashMode = (activeFlashCard?.answerMode ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+        const isMultiOrStructuredOnly = ["multiple_choice", "multi_choice", "multi_select", "checkbox", "fill_blank", "fill_in_blank", "fill", "cloze", "sorting", "sort", "order", "ordering"].includes(rawFlashMode);
         const selectedOptionIndex =
           trainingComposerFlashMode === "choice"
             ? normalizedTrainingFlashChoices.findIndex(
@@ -1565,6 +1559,13 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
                   normalizeInlineComparisonText(choice) === normalizeInlineComparisonText(normalizedAnswer),
               )
             : -1;
+        if (isMultiOrStructuredOnly || (trainingComposerFlashMode === "choice" && normalizedTrainingFlashChoices.length > 0 && selectedOptionIndex < 0)) {
+          setOperationMessage({
+            tone: "info",
+            message: trainingPolishCopy(layout.composerLanguage).useCardControlsHint,
+          });
+          return;
+        }
         let answerResult: unknown;
         try {
           answerResult = await requestTrainingPersistence(

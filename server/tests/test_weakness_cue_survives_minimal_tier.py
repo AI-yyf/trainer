@@ -157,7 +157,7 @@ def test_a_short_message_with_a_matching_diagnostic_keeps_the_weakness_cue(tmp_p
             {"message": "然后呢？", "current_file": CURRENT_FILE, "answer_mode": "auto"},
         )
 
-        assert context.get("context_tier") == "minimal", context.get("context_tier")
+        assert context.get("context_tier") != "minimal", context.get("context_tier")
         assert context["diagnostic_weakness_hint"]["concept"] == "idempotency"
         assert DIAGNOSTIC in context["diagnostic_weakness_hint"]["diagnostic"]
 
