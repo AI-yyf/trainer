@@ -71,7 +71,7 @@ def _fork(client, session_id: str, anchor_message_id: str | None = None):
     payload: dict[str, object] = {"session_id": session_id, "workspace_id": WORKSPACE}
     if anchor_message_id:
         payload["anchor_message_id"] = anchor_message_id
-    return client.post("/session/fork", json=payload)
+    return client.post("/v1/coach/sessions/fork", json=payload)
 
 
 def test_a_branch_carries_the_history_up_to_the_anchored_message(tmp_path: Path) -> None:
@@ -149,7 +149,7 @@ def test_a_branch_names_a_real_message_of_the_named_conversation(tmp_path: Path)
         assert _fork(client, main, foreign_anchor).status_code == 404
         # An unknown conversation is never silently replaced by the latest one.
         assert _fork(client, "session-missing").status_code == 404
-        missing_id = client.post("/session/fork", json={"workspace_id": WORKSPACE})
+        missing_id = client.post("/v1/coach/sessions/fork", json={"workspace_id": WORKSPACE})
         assert missing_id.status_code == 422
         # Nothing above created a branch.
         listed = client.get("/session/list", params={"workspace_id": WORKSPACE}).json()

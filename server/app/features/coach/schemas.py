@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class CoachHealthResponse(BaseModel):
@@ -21,6 +23,7 @@ class CoachSessionSummary(BaseModel):
     summary: str = ""
     message_count: int = 0
     updated_at: str | None = None
+    is_active: bool = False
 
 
 class CoachSessionsResponse(BaseModel):
@@ -40,10 +43,54 @@ class CoachSessionRenameResponse(BaseModel):
     workspace_id: str
     title: str = ""
     summary: str = ""
+    session: CoachSessionSummary | None = None
+    sessions: list[CoachSessionSummary] = Field(default_factory=list)
 
 
 class CoachSessionDeleteResponse(BaseModel):
     ok: bool = True
     session_id: str
     workspace_id: str
+    deleted_session_id: str = ""
+    active_session_id: str | None = None
     next_active_session_id: str | None = None
+    sessions: list[CoachSessionSummary] = Field(default_factory=list)
+
+
+class CoachSessionForkRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    session_id: str = Field(default="", alias="sessionId")
+    workspace_id: str | None = Field(default=None, alias="workspaceId")
+    anchor_message_id: str | None = Field(default=None, alias="anchorMessageId")
+
+
+class CoachSessionForkResponse(BaseModel):
+    session_id: str
+    workspace_id: str
+    snapshot: dict[str, Any]
+    workspace_projection: dict[str, Any] | None = None
+
+
+class CoachSessionBlobResponse(BaseModel):
+    blob_id: str
+    content: str
+    byte_size: int
+
+
+class CoachSessionTreeNode(BaseModel):
+    node_id: str
+    parent_id: str | None = None
+    session_id: str
+    workspace_id: str
+    kind: str
+    seq: int
+    created_at: str
+    payload: dict[str, Any] | None = None
+
+
+class CoachSessionTreeResponse(BaseModel):
+    session_id: str
+    workspace_id: str
+    active_leaf_id: str | None = None
+    nodes: list[CoachSessionTreeNode] = Field(default_factory=list)

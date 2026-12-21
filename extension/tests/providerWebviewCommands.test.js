@@ -4330,7 +4330,7 @@ test('registered session rename and delete commands call PATCH/DELETE and refres
   assert.equal(renameResult.ok, true, renameResult.message);
   const patchCall = httpCalls.find((call) => call.method === 'PATCH');
   assert.ok(patchCall, 'renameSession must call sidecarClient.patchJson');
-  assert.equal(patchCall.requestPath, '/session/session-active');
+  assert.equal(patchCall.requestPath, '/v1/coach/sessions/session-active');
   assert.equal(patchCall.body.title, 'Rust Ownership Deep Dive');
   const renameListMsg = postedMessages.find((msg) => msg && msg.type === 'session/list');
   assert.ok(renameListMsg, 'renameSession must push updated session/list to webview');
@@ -4345,7 +4345,7 @@ test('registered session rename and delete commands call PATCH/DELETE and refres
   });
   assert.equal(deleteActiveResult.ok, true, deleteActiveResult.message);
   const deleteCall = httpCalls.find(
-    (call) => call.method === 'DELETE' && call.requestPath.startsWith('/session/session-active'),
+    (call) => call.method === 'DELETE' && call.requestPath.startsWith('/v1/coach/sessions/session-active'),
   );
   assert.ok(deleteCall, 'deleteSession must call sidecarClient.deleteJson');
   assert.match(deleteCall.requestPath, /workspace_id=/);

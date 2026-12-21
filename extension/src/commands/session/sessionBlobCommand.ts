@@ -1,5 +1,6 @@
 import type { CommandContext } from '../../core/commandContext';
 import type { CommandExecutionResult } from '../../core/types';
+import { v1Get } from '../../core/v1Contract';
 import { hostCommandCopy, resolveHostCommandLanguage } from '../hostCommandCopy';
 import { getRuntimeWorkspaceContext } from '../workspaceContext';
 import { sessionHostCopy } from './sessionHostCopy';
@@ -29,10 +30,12 @@ export async function fetchSessionBlobCommand(
     return { ok: false, message: sessionHostCopy(lang, 'coachServiceUnreachable') };
   }
   try {
-    const query = new URLSearchParams({ workspace_id: workspaceId }).toString();
-    const response = await context.sidecarClient.getJson<{ content?: unknown }>(
+    const response = await v1Get(
+      context.sidecarClient,
       status.port,
-      `/session/blobs/${encodeURIComponent(blobId)}?${query}`,
+      '/v1/coach/blobs/{blob_id}',
+      { workspace_id: workspaceId },
+      { pathParams: { blob_id: blobId } },
     );
     if (typeof response?.content !== 'string') {
       return { ok: false, message: hostCommandCopy(lang, 'sessionsLoadFailed') };

@@ -837,18 +837,18 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         credential = _require_browser_credential(runtime, request)
         safe_id = _safe_opaque_path_id(blob_id, "blob_id")
         return await dispatch_json(
-            request, method="GET", path=f"/session/blobs/{safe_id}", params={"workspace_id": credential.workspace_id}
+            request, method="GET", path=f"/v1/coach/blobs/{safe_id}", params={"workspace_id": credential.workspace_id}
         )
 
     @router.post("/session/fork")
     async def browser_chat_fork_session(request: Request) -> JSONResponse:
-        """Branch the conversation for a side question (see /session/fork)."""
+        """Branch the conversation for a side question (see /v1/coach/sessions/fork)."""
         credential = _require_browser_credential(runtime, request)
         body = await _read_json_object(request)
         payload = _browser_payload(credential.workspace_id, body, _SESSION_FORK_FIELDS)
         return await dispatch_with_provider(
             request,
-            path="/session/fork",
+            path="/v1/coach/sessions/fork",
             workspace_id=credential.workspace_id,
             payload=payload,
         )
@@ -875,7 +875,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         safe_id = _safe_opaque_path_id(session_id, "session_id")
         body = await _read_json_object(request)
         payload = _browser_payload(credential.workspace_id, body, ("title", "summary"))
-        return await dispatch_json(request, method="PATCH", path=f"/session/{safe_id}", payload=payload)
+        return await dispatch_json(request, method="PATCH", path=f"/v1/coach/sessions/{safe_id}", payload=payload)
 
     @router.delete("/session/{session_id}")
     async def browser_chat_delete_session(
@@ -890,7 +890,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             params["active_session_id"] = _safe_opaque_path_id(
                 active_session_id, "active_session_id"
             )
-        return await dispatch_json(request, method="DELETE", path=f"/session/{safe_id}", params=params)
+        return await dispatch_json(request, method="DELETE", path=f"/v1/coach/sessions/{safe_id}", params=params)
 
     @router.post("/resource/upload")
     async def browser_chat_resource_upload(request: Request) -> JSONResponse:

@@ -305,6 +305,14 @@ class CoachRepository:
         with self._connect() as connection:
             return list_session_nodes(connection, session_id)
 
+    def get_session_active_leaf_id(self, session_id: str) -> str | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT active_leaf_id FROM session_heads WHERE session_id = ? LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            return str(row["active_leaf_id"]) if row is not None and row["active_leaf_id"] else None
+
     def list_active_branch_messages(self, session_id: str) -> list[dict[str, Any]]:
         with self._connect() as connection:
             return list_active_session_messages(connection, session_id)

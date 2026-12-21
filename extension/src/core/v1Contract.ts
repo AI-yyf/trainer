@@ -8,25 +8,53 @@
  */
 
 import type { paths } from '../../../packages/contract/src/schema';
+import type { V1JsonResponse, V1PathFor } from '../../../packages/contract/src/types';
 import type { SidecarHttpClient } from './httpClient';
-
-type HttpMethodKey = 'get' | 'post' | 'patch' | 'delete';
-
-export type V1PathFor<M extends HttpMethodKey> = {
-  [P in keyof paths]: paths[P] extends Record<M, Record<string, unknown>> ? P : never;
-}[keyof paths] & string;
 
 export type V1GetPath = V1PathFor<'get'>;
 export type V1PostPath = V1PathFor<'post'>;
 export type V1PatchPath = V1PathFor<'patch'>;
 export type V1DeletePath = V1PathFor<'delete'>;
 
+type V1RequestOptions<Extra> = Extra & {
+  pathParams?: Record<string, string | number>;
+  query?: Record<string, string | undefined>;
+};
+
+function interpolatePath(template: string, params?: Record<string, string | number>): string {
+  return template.replace(/\{([^}]+)\}/g, (_match, rawKey: string) => {
+    const key = rawKey.trim();
+    const value = params?.[key];
+    if (value === undefined || value === null || String(value).length === 0) {
+      throw new Error(`Missing required path parameter "${key}" for route "${template}".`);
+    }
+    return encodeURIComponent(String(value));
+  });
+}
+
+function splitOptions<Extra extends object>(
+  options?: V1RequestOptions<Extra>,
+): { pathParams?: Record<string, string | number>; query?: Record<string, string | undefined>; clientOptions?: Extra } {
+  if (!options) {
+    return {};
+  }
+  const { pathParams, query, ...rest } = options;
+  const hasRest = Object.keys(rest).length > 0;
+  return {
+    pathParams,
+    query,
+    ...(hasRest ? { clientOptions: rest as Extra } : {}),
+  };
+}
+
 export function buildV1Path<P extends keyof paths & string>(
   path: P,
   query?: Record<string, string | undefined>,
+  pathParams?: Record<string, string | number>,
 ): string {
+  const resolved = pathParams ? interpolatePath(path, pathParams) : path;
   if (!query) {
-    return path;
+    return resolved;
   }
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
@@ -35,45 +63,68 @@ export function buildV1Path<P extends keyof paths & string>(
     }
   }
   const qs = params.toString();
-  return qs ? `${path}?${qs}` : path;
+  return qs ? `${resolved}?${qs}` : resolved;
 }
 
-export function v1Get<T = unknown>(
+export function v1Get<P extends V1GetPath>(
   client: SidecarHttpClient,
   port: number,
-  path: V1GetPath,
+  path: P,
   query?: Record<string, string | undefined>,
-  options?: Parameters<SidecarHttpClient['getJson']>[2],
-): Promise<T> {
-  return client.getJson<T>(port, buildV1Path(path, query), options);
+  options?: V1RequestOptions<NonNullable<Parameters<SidecarHttpClient['getJson']>[2]>>,
+): Promise<V1JsonResponse<P, 'get'>> {
+  const { pathParams, query: optQuery, clientOptions } = splitOptions(options);
+  return client.getJson<V1JsonResponse<P, 'get'>>(
+    port,
+    buildV1Path(path, query ?? optQuery, pathParams),
+    clientOptions,
+  );
 }
 
-export function v1Post<T = unknown>(
+export function v1Post<P extends V1PostPath>(
   client: SidecarHttpClient,
   port: number,
-  path: V1PostPath,
+  path: P,
   body: unknown,
-  options?: Parameters<SidecarHttpClient['postJson']>[3],
-): Promise<T> {
-  return client.postJson<T>(port, path, body, options);
+  options?: V1RequestOptions<NonNullable<Parameters<SidecarHttpClient['postJson']>[3]>>,
+): Promise<V1JsonResponse<P, 'post'>> {
+  const { pathParams, query, clientOptions } = splitOptions(options);
+  return client.postJson<V1JsonResponse<P, 'post'>>(
+    port,
+    buildV1Path(path, query, pathParams),
+    body,
+    clientOptions,
+  );
 }
 
-export function v1Patch<T = unknown>(
+export function v1Patch<P extends V1PatchPath>(
   client: SidecarHttpClient,
   port: number,
-  path: V1PatchPath,
+  path: P,
   body: unknown,
-  options?: Parameters<SidecarHttpClient['patchJson']>[3],
-): Promise<T> {
-  return client.patchJson<T>(port, path, body, options);
+  options?: V1RequestOptions<NonNullable<Parameters<SidecarHttpClient['patchJson']>[3]>>,
+): Promise<V1JsonResponse<P, 'patch'>> {
+  const { pathParams, query, clientOptions } = splitOptions(options);
+  return client.patchJson<V1JsonResponse<P, 'patch'>>(
+    port,
+    buildV1Path(path, query, pathParams),
+    body,
+    clientOptions,
+  );
 }
 
-export function v1Delete<T = unknown>(
+export function v1Delete<P extends V1DeletePath>(
   client: SidecarHttpClient,
   port: number,
-  path: V1DeletePath,
+  path: P,
   body?: unknown,
-  options?: Parameters<SidecarHttpClient['deleteJson']>[3],
-): Promise<T> {
-  return client.deleteJson<T>(port, path, body, options);
+  options?: V1RequestOptions<NonNullable<Parameters<SidecarHttpClient['deleteJson']>[3]>>,
+): Promise<V1JsonResponse<P, 'delete'>> {
+  const { pathParams, query, clientOptions } = splitOptions(options);
+  return client.deleteJson<V1JsonResponse<P, 'delete'>>(
+    port,
+    buildV1Path(path, query, pathParams),
+    body,
+    clientOptions,
+  );
 }

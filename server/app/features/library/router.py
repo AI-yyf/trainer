@@ -20,11 +20,19 @@ from app.core.models import (
 
 from .export_service import export_library_resource, render_library_export
 from .schemas import (
+    LibraryCanonicalizeResponse,
     LibraryExportRenderRequest,
     LibraryGroupCreateRequest,
+    LibraryGroupCreateResponse,
     LibraryGroupRenameRequest,
+    LibraryGroupRenameResponse,
     LibraryGroupTrashRequest,
+    LibraryGroupTrashResponse,
+    LibraryMarkdownMigrationResponse,
+    LibraryOrganizationCancelResponse,
+    LibraryResourceDeleteResponse,
     LibraryResourceItem,
+    LibraryResourceRestoreResponse,
     LibraryResourcesResponse,
     LibrarySearchResponse,
     LibrarySessionScopeRequest,
@@ -91,25 +99,35 @@ def build_library_v1_router(runtime: TrainerRuntime) -> APIRouter:
     ) -> LibraryGroupsResponse:
         return list_library_groups(runtime, session_id=session_id, workspace_id=workspace_id)
 
-    @router.post("/groups")
-    def library_create_group(payload: LibraryGroupCreateRequest) -> dict[str, object]:
-        return create_library_group(runtime, payload.model_dump(exclude_none=True))
+    @router.post("/groups", response_model=LibraryGroupCreateResponse)
+    def library_create_group(payload: LibraryGroupCreateRequest) -> LibraryGroupCreateResponse:
+        return LibraryGroupCreateResponse.model_validate(
+            create_library_group(runtime, payload.model_dump(exclude_none=True))
+        )
 
-    @router.post("/groups/rename")
-    def library_rename_group(payload: LibraryGroupRenameRequest) -> dict[str, object]:
-        return rename_library_group(runtime, payload.model_dump(exclude_none=True))
+    @router.post("/groups/rename", response_model=LibraryGroupRenameResponse)
+    def library_rename_group(payload: LibraryGroupRenameRequest) -> LibraryGroupRenameResponse:
+        return LibraryGroupRenameResponse.model_validate(
+            rename_library_group(runtime, payload.model_dump(exclude_none=True))
+        )
 
-    @router.delete("/groups")
-    def library_trash_group(payload: LibraryGroupTrashRequest) -> dict[str, object]:
-        return trash_library_group(runtime, payload.model_dump(exclude_none=True))
+    @router.delete("/groups", response_model=LibraryGroupTrashResponse)
+    def library_trash_group(payload: LibraryGroupTrashRequest) -> LibraryGroupTrashResponse:
+        return LibraryGroupTrashResponse.model_validate(
+            trash_library_group(runtime, payload.model_dump(exclude_none=True))
+        )
 
-    @router.post("/resources/delete")
-    def library_delete_resource(payload: ResourceDeleteRequest) -> dict[str, object]:
-        return delete_library_resource(runtime, payload)
+    @router.post("/resources/delete", response_model=LibraryResourceDeleteResponse)
+    def library_delete_resource(payload: ResourceDeleteRequest) -> LibraryResourceDeleteResponse:
+        return LibraryResourceDeleteResponse.model_validate(
+            delete_library_resource(runtime, payload)
+        )
 
-    @router.post("/resources/restore")
-    def library_restore_resource(payload: ResourceRestoreRequest) -> dict[str, object]:
-        return restore_library_resource(runtime, payload)
+    @router.post("/resources/restore", response_model=LibraryResourceRestoreResponse)
+    def library_restore_resource(payload: ResourceRestoreRequest) -> LibraryResourceRestoreResponse:
+        return LibraryResourceRestoreResponse.model_validate(
+            restore_library_resource(runtime, payload)
+        )
 
     @router.post("/resources/organize", response_model=ResourceRecord)
     def library_organize_resource(payload: ResourceOrganizeRequest) -> ResourceRecord:
@@ -146,20 +164,36 @@ def build_library_v1_router(runtime: TrainerRuntime) -> APIRouter:
             headers={"Content-Disposition": disposition},
         )
 
-    @router.post("/organization/cancel")
-    def library_organization_cancel(payload: LibrarySessionScopeRequest) -> dict[str, object]:
-        return cancel_library_organization(runtime, payload.model_dump(exclude_none=True))
+    @router.post("/organization/cancel", response_model=LibraryOrganizationCancelResponse)
+    def library_organization_cancel(
+        payload: LibrarySessionScopeRequest,
+    ) -> LibraryOrganizationCancelResponse:
+        return LibraryOrganizationCancelResponse.model_validate(
+            cancel_library_organization(runtime, payload.model_dump(exclude_none=True))
+        )
 
-    @router.post("/migration/markdown-only")
-    def library_markdown_only_migration(payload: LibrarySessionScopeRequest) -> dict[str, object]:
-        return migrate_library_markdown_only(runtime, payload.model_dump(exclude_none=True))
+    @router.post("/migration/markdown-only", response_model=LibraryMarkdownMigrationResponse)
+    def library_markdown_only_migration(
+        payload: LibrarySessionScopeRequest,
+    ) -> LibraryMarkdownMigrationResponse:
+        return LibraryMarkdownMigrationResponse.model_validate(
+            migrate_library_markdown_only(runtime, payload.model_dump(exclude_none=True))
+        )
 
-    @router.post("/canonicalize/analyze")
-    def library_canonicalize_analyze(payload: ResourceCanonicalizeRequest) -> dict[str, object]:
-        return analyze_library_canonical(runtime, payload)
+    @router.post("/canonicalize/analyze", response_model=LibraryCanonicalizeResponse)
+    def library_canonicalize_analyze(
+        payload: ResourceCanonicalizeRequest,
+    ) -> LibraryCanonicalizeResponse:
+        return LibraryCanonicalizeResponse.model_validate(
+            analyze_library_canonical(runtime, payload)
+        )
 
-    @router.post("/canonicalize/materialize")
-    def library_canonicalize_materialize(payload: ResourceCanonicalizeRequest) -> dict[str, object]:
-        return materialize_library_canonical(runtime, payload)
+    @router.post("/canonicalize/materialize", response_model=LibraryCanonicalizeResponse)
+    def library_canonicalize_materialize(
+        payload: ResourceCanonicalizeRequest,
+    ) -> LibraryCanonicalizeResponse:
+        return LibraryCanonicalizeResponse.model_validate(
+            materialize_library_canonical(runtime, payload)
+        )
 
     return router

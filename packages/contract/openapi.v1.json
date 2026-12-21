@@ -68,6 +68,163 @@
         }
       }
     },
+    "/v1/coach/sessions/fork": {
+      "post": {
+        "tags": [
+          "coach"
+        ],
+        "summary": "Fork Coach Session",
+        "operationId": "fork_coach_session_v1_coach_sessions_fork_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoachSessionForkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoachSessionForkResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/coach/blobs/{blob_id}": {
+      "get": {
+        "tags": [
+          "coach"
+        ],
+        "summary": "Get Coach Blob",
+        "operationId": "get_coach_blob_v1_coach_blobs__blob_id__get",
+        "parameters": [
+          {
+            "name": "blob_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Blob Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoachSessionBlobResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/coach/sessions/{session_id}/tree": {
+      "get": {
+        "tags": [
+          "coach"
+        ],
+        "summary": "Get Coach Session Tree",
+        "operationId": "get_coach_session_tree_v1_coach_sessions__session_id__tree_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoachSessionTreeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/coach/sessions/{session_id}": {
       "patch": {
         "tags": [
@@ -609,9 +766,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Library Create Group V1 Library Groups Post"
+                  "$ref": "#/components/schemas/LibraryGroupCreateResponse"
                 }
               }
             }
@@ -650,9 +805,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Library Trash Group V1 Library Groups Delete"
+                  "$ref": "#/components/schemas/LibraryGroupTrashResponse"
                 }
               }
             }
@@ -693,9 +846,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Library Rename Group V1 Library Groups Rename Post"
+                  "$ref": "#/components/schemas/LibraryGroupRenameResponse"
                 }
               }
             }
@@ -736,9 +887,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Library Delete Resource V1 Library Resources Delete Post"
+                  "$ref": "#/components/schemas/LibraryResourceDeleteResponse"
                 }
               }
             }
@@ -779,9 +928,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Library Restore Resource V1 Library Resources Restore Post"
+                  "$ref": "#/components/schemas/LibraryResourceRestoreResponse"
                 }
               }
             }
@@ -984,9 +1131,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Library Organization Cancel V1 Library Organization Cancel Post"
+                  "$ref": "#/components/schemas/LibraryOrganizationCancelResponse"
                 }
               }
             }
@@ -1027,9 +1172,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Library Markdown Only Migration V1 Library Migration Markdown Only Post"
+                  "$ref": "#/components/schemas/LibraryMarkdownMigrationResponse"
                 }
               }
             }
@@ -1070,9 +1213,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Library Canonicalize Analyze V1 Library Canonicalize Analyze Post"
+                  "$ref": "#/components/schemas/LibraryCanonicalizeResponse"
                 }
               }
             }
@@ -1113,9 +1254,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Library Canonicalize Materialize V1 Library Canonicalize Materialize Post"
+                  "$ref": "#/components/schemas/LibraryCanonicalizeResponse"
                 }
               }
             }
@@ -1267,6 +1406,29 @@
         ],
         "title": "CoachHealthResponse"
       },
+      "CoachSessionBlobResponse": {
+        "properties": {
+          "blob_id": {
+            "type": "string",
+            "title": "Blob Id"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "byte_size": {
+            "type": "integer",
+            "title": "Byte Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "blob_id",
+          "content",
+          "byte_size"
+        ],
+        "title": "CoachSessionBlobResponse"
+      },
       "CoachSessionDeleteResponse": {
         "properties": {
           "ok": {
@@ -1282,6 +1444,22 @@
             "type": "string",
             "title": "Workspace Id"
           },
+          "deleted_session_id": {
+            "type": "string",
+            "title": "Deleted Session Id",
+            "default": ""
+          },
+          "active_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Session Id"
+          },
           "next_active_session_id": {
             "anyOf": [
               {
@@ -1292,6 +1470,13 @@
               }
             ],
             "title": "Next Active Session Id"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/CoachSessionSummary"
+            },
+            "type": "array",
+            "title": "Sessions"
           }
         },
         "type": "object",
@@ -1300,6 +1485,75 @@
           "workspace_id"
         ],
         "title": "CoachSessionDeleteResponse"
+      },
+      "CoachSessionForkRequest": {
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "title": "Sessionid",
+            "default": ""
+          },
+          "workspaceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspaceid"
+          },
+          "anchorMessageId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchormessageid"
+          }
+        },
+        "type": "object",
+        "title": "CoachSessionForkRequest"
+      },
+      "CoachSessionForkResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "snapshot": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Snapshot"
+          },
+          "workspace_projection": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Projection"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "workspace_id",
+          "snapshot"
+        ],
+        "title": "CoachSessionForkResponse"
       },
       "CoachSessionRenameRequest": {
         "properties": {
@@ -1360,6 +1614,23 @@
             "type": "string",
             "title": "Summary",
             "default": ""
+          },
+          "session": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoachSessionSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/CoachSessionSummary"
+            },
+            "type": "array",
+            "title": "Sessions"
           }
         },
         "type": "object",
@@ -1409,6 +1680,11 @@
               }
             ],
             "title": "Updated At"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": false
           }
         },
         "type": "object",
@@ -1418,6 +1694,103 @@
         ],
         "title": "CoachSessionSummary",
         "description": "One stored coaching session, projected from the real session-list summarizer."
+      },
+      "CoachSessionTreeNode": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload"
+          }
+        },
+        "type": "object",
+        "required": [
+          "node_id",
+          "session_id",
+          "workspace_id",
+          "kind",
+          "seq",
+          "created_at"
+        ],
+        "title": "CoachSessionTreeNode"
+      },
+      "CoachSessionTreeResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "active_leaf_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Leaf Id"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/CoachSessionTreeNode"
+            },
+            "type": "array",
+            "title": "Nodes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "workspace_id"
+        ],
+        "title": "CoachSessionTreeResponse"
       },
       "CoachSessionsResponse": {
         "properties": {
@@ -1636,6 +2009,27 @@
         ],
         "title": "LearningReviewQueueResponse"
       },
+      "LibraryCanonicalizeResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "title": "LibraryCanonicalizeResponse"
+      },
       "LibraryExportRenderRequest": {
         "properties": {
           "markdown": {
@@ -1725,6 +2119,33 @@
         "additionalProperties": true,
         "type": "object",
         "title": "LibraryGroupCreateRequest"
+      },
+      "LibraryGroupCreateResponse": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "created": {
+            "type": "boolean",
+            "title": "Created"
+          },
+          "managed_root": {
+            "type": "string",
+            "title": "Managed Root"
+          },
+          "group": {
+            "$ref": "#/components/schemas/LibraryGroupSummary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id",
+          "created",
+          "managed_root",
+          "group"
+        ],
+        "title": "LibraryGroupCreateResponse"
       },
       "LibraryGroupNode": {
         "properties": {
@@ -1835,6 +2256,67 @@
         "type": "object",
         "title": "LibraryGroupRenameRequest"
       },
+      "LibraryGroupRenameResponse": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "renamed": {
+            "type": "boolean",
+            "title": "Renamed"
+          },
+          "from": {
+            "type": "string",
+            "title": "From"
+          },
+          "to": {
+            "type": "string",
+            "title": "To"
+          },
+          "moved_resource_count": {
+            "type": "integer",
+            "title": "Moved Resource Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id",
+          "renamed",
+          "from",
+          "to"
+        ],
+        "title": "LibraryGroupRenameResponse"
+      },
+      "LibraryGroupSummary": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "workspace_path": {
+            "type": "string",
+            "title": "Workspace Path"
+          },
+          "resource_count": {
+            "type": "integer",
+            "title": "Resource Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "name",
+          "workspace_path"
+        ],
+        "title": "LibraryGroupSummary"
+      },
       "LibraryGroupTrashRequest": {
         "properties": {
           "session_id": {
@@ -1874,6 +2356,44 @@
         "additionalProperties": true,
         "type": "object",
         "title": "LibraryGroupTrashRequest"
+      },
+      "LibraryGroupTrashResponse": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "trashed": {
+            "type": "boolean",
+            "title": "Trashed"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group"
+          },
+          "trash_path": {
+            "type": "string",
+            "title": "Trash Path"
+          },
+          "moved_resource_count": {
+            "type": "integer",
+            "title": "Moved Resource Count",
+            "default": 0
+          },
+          "recoverable": {
+            "type": "boolean",
+            "title": "Recoverable",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id",
+          "trashed",
+          "group",
+          "trash_path"
+        ],
+        "title": "LibraryGroupTrashResponse"
       },
       "LibraryGroupsResponse": {
         "properties": {
@@ -1916,6 +2436,137 @@
         "title": "LibraryGroupsResponse",
         "description": "The real-folder group tree under the library management root."
       },
+      "LibraryMarkdownMigrationResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id",
+            "default": ""
+          },
+          "converted": {
+            "type": "integer",
+            "title": "Converted",
+            "default": 0
+          },
+          "failures": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Failures"
+          },
+          "manifest_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "LibraryMarkdownMigrationResponse"
+      },
+      "LibraryOrganizationCancelResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "cleared": {
+            "type": "boolean",
+            "title": "Cleared"
+          },
+          "cancelled": {
+            "type": "boolean",
+            "title": "Cancelled"
+          },
+          "already_committed": {
+            "type": "boolean",
+            "title": "Already Committed"
+          },
+          "cancel_latched": {
+            "type": "boolean",
+            "title": "Cancel Latched"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "cleared",
+          "cancelled",
+          "already_committed",
+          "cancel_latched",
+          "workspace_id"
+        ],
+        "title": "LibraryOrganizationCancelResponse"
+      },
+      "LibraryResourceDeleteResponse": {
+        "properties": {
+          "removed": {
+            "type": "boolean",
+            "title": "Removed"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "default": ""
+          },
+          "search_index_removed": {
+            "type": "boolean",
+            "title": "Search Index Removed",
+            "default": false
+          },
+          "semantic_removed": {
+            "type": "boolean",
+            "title": "Semantic Removed",
+            "default": false
+          },
+          "recoverable": {
+            "type": "boolean",
+            "title": "Recoverable",
+            "default": false
+          },
+          "deleted_at": {
+            "type": "string",
+            "title": "Deleted At",
+            "default": ""
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "removed"
+        ],
+        "title": "LibraryResourceDeleteResponse"
+      },
       "LibraryResourceItem": {
         "properties": {
           "resource_id": {
@@ -1953,6 +2604,32 @@
           "name"
         ],
         "title": "LibraryResourceItem"
+      },
+      "LibraryResourceRestoreResponse": {
+        "properties": {
+          "restored": {
+            "type": "boolean",
+            "title": "Restored"
+          },
+          "resource": {
+            "$ref": "#/components/schemas/ResourceRecord"
+          },
+          "sandbox_state": {
+            "title": "Sandbox State"
+          },
+          "reindex_required": {
+            "type": "boolean",
+            "title": "Reindex Required",
+            "default": false
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "restored",
+          "resource"
+        ],
+        "title": "LibraryResourceRestoreResponse"
       },
       "LibraryResourcesResponse": {
         "properties": {

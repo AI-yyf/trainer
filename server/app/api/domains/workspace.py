@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
-from uuid import uuid4
 
 from fastapi import HTTPException
 
@@ -32,6 +31,12 @@ from ...core.workspace_scope_runtime import (
     select_plan_runtime_for_scope,
 )
 from ...core.workspace_snapshot_overlay import live_plan_snapshot_persist_chrome
+from ...features.coach.branching import (
+    fork_session as fork_session,
+)
+from ...features.coach.branching import (
+    resolve_session_history_state as resolve_session_history_state,
+)
 from ...features.workspace.provisioning import (
     ProjectProvisioningConflictError,
     ProjectProvisioningIntegrityError,
@@ -39,7 +44,7 @@ from ...features.workspace.provisioning import (
 from .._helpers import (
     localized_text,
 )
-from ..runtime import SessionState, WorkspaceBindingError
+from ..runtime import WorkspaceBindingError
 from ..training_card_identity import (
     require_live_selected_card_for_status as require_live_selected_card_for_status_impl,
 )
@@ -330,104 +335,6 @@ def adopt_workspace_learning_project_folder(runtime: TrainerRuntime,
         f"已经把当前 VS Code 文件夹绑定成 Trainer 的学习项目文件夹，并把 sandbox root 固定到 `{root}`。",
         response_language,
     )
-
-
-def resolve_session_history_state(runtime: TrainerRuntime, 
-    *,
-    session_id: str | None,
-    workspace_id: str,
-) -> tuple[str, SessionState] | tuple[None, None]:
-    if session_id:
-        state = runtime.get_session(session_id)
-        if state is not None and state.workspace_id == workspace_id:
-            return state.session_id, state
-        restored_payload = runtime.repository.load_session(session_id)
-        if restored_payload:
-            restored = runtime._restore_session(restored_payload)
-            if restored is not None and restored.workspace_id == workspace_id:
-                runtime.sessions[restored.session_id] = restored
-                return restored.session_id, restored
-
-    latest = runtime.latest_session()
-    if latest is not None and latest.workspace_id == workspace_id:
-        return latest.session_id, latest
-
-    restored_payload = runtime.repository.load_latest_session_for_workspace(workspace_id)
-    if restored_payload:
-        restored = runtime._restore_session(restored_payload)
-        if restored is not None:
-            runtime.sessions[restored.session_id] = restored
-            return restored.session_id, restored
-    return None, None
-
-
-def fork_session(
-    runtime: TrainerRuntime, *, session_id: str, workspace_id: str, anchor_message_id: str | None
-) -> SessionState | None:
-    """Branch a conversation for a side question.
-
-    The branch is a session of its own that carries this conversation's
-    history up to and including the anchored message (the whole history
-    when no message is named). The main line is left exactly as it was, so
-    following a side question never rewrites what was said before.
-    """
-    resolved_session_id, state = resolve_session_history_state(runtime, 
-        session_id=session_id, workspace_id=workspace_id
-    )
-    # Never branch a different conversation than the one that was named.
-    if state is None or resolved_session_id != session_id:
-        return None
-    snapshot = state.snapshot.model_copy(deep=True)
-    branched_earlier = False
-    if anchor_message_id == "__root__":
-        branched_earlier = bool(snapshot.messages)
-        snapshot.messages = []
-    elif anchor_message_id:
-        anchor_index = next(
-            (
-                index
-                for index, message in enumerate(snapshot.messages)
-                if message.id == anchor_message_id
-            ),
-            None,
-        )
-        if anchor_index is None:
-            return None
-        branched_earlier = anchor_index + 1 < len(snapshot.messages)
-        snapshot.messages = snapshot.messages[: anchor_index + 1]
-    if branched_earlier:
-        # What the main line decided after that message does not describe
-        # the branch: a closed-book assessment opened three turns later must
-        # not lock a side question asked from an earlier point. Workspace
-        # state (plan, memory, profile) is the same for both and stays.
-        snapshot.teaching_decision = None
-        snapshot.tone_decision = None
-        snapshot.affect_state = None
-        snapshot.exercise_prompt = None
-    snapshot.parent_session_id = resolved_session_id
-    snapshot.branch_anchor_message_id = (
-        snapshot.messages[-1].id if snapshot.messages else None
-    )
-    snapshot.session_history_restored = True
-    branch_id = f"session-{uuid4().hex[:10]}"
-    branch = SessionState(
-        session_id=branch_id,
-        workspace_id=state.workspace_id,
-        workspace_name=state.workspace_name,
-        snapshot=snapshot,
-    )
-    runtime.sessions[branch_id] = branch
-    repo = getattr(runtime, "repository", None)
-    list_nodes = getattr(repo, "list_session_tree_nodes", None)
-    if callable(list_nodes) and state.snapshot.messages and not list_nodes(session_id):
-        runtime.save_session_state(session_id)
-    fork_fn = getattr(repo, "fork_session_branch", None)
-    if anchor_message_id != "__root__" and callable(fork_fn):
-        find_node = getattr(repo, "find_message_node_id", None)
-        leaf_id = find_node(resolved_session_id, snapshot.branch_anchor_message_id) if (callable(find_node) and snapshot.branch_anchor_message_id) else None
-        fork_fn(source_session_id=resolved_session_id, target_session_id=branch_id, workspace_id=state.workspace_id, leaf_node_id=leaf_id)
-    runtime.save_session_state(branch_id)
-    return branch
 
 
 def summarize_session_state(runtime: TrainerRuntime, state: object) -> str:

@@ -7,21 +7,31 @@ converged surface cannot drift from the legacy one it is replacing.
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException
 
-from app.features.workspace.runtime_helpers import summarize_session_list_payload
+from app.core.workspace_state_projector import resolve_and_apply_workspace_projection
+from app.features.workspace.runtime_helpers import (
+    current_workspace_id,
+    summarize_session_list_payload,
+)
 from app.llm.tool_schemas import ORTHOGONAL_PRIMITIVE_NAMES
 from app.platform.version import SIDECAR_VERSION
 
+from .branching import fork_session
 from .schemas import (
     CoachHealthResponse,
+    CoachSessionBlobResponse,
     CoachSessionDeleteResponse,
+    CoachSessionForkRequest,
+    CoachSessionForkResponse,
     CoachSessionRenameRequest,
     CoachSessionRenameResponse,
     CoachSessionsResponse,
     CoachSessionSummary,
+    CoachSessionTreeNode,
+    CoachSessionTreeResponse,
 )
 
 if TYPE_CHECKING:
@@ -34,6 +44,35 @@ def _as_str(value: object) -> str:
 
 def _as_int(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _list_session_summaries(
+    runtime: TrainerRuntime,
+    canonical_ws: str,
+    *,
+    active_session_id: str | None = None,
+) -> list[CoachSessionSummary]:
+    payloads = runtime.repository.list_sessions_for_workspace(canonical_ws)
+    sessions: list[CoachSessionSummary] = []
+    for payload in payloads:
+        summarized = summarize_session_list_payload(payload)
+        if summarized is None:
+            continue
+        sid = _as_str(summarized.get("session_id"))
+        updated_at = summarized.get("updated_at")
+        sessions.append(
+            CoachSessionSummary(
+                session_id=sid,
+                workspace_id=_as_str(summarized.get("workspace_id")) or canonical_ws,
+                workspace_name=_as_str(summarized.get("workspace_name")),
+                title=_as_str(summarized.get("title")),
+                summary=_as_str(summarized.get("summary")),
+                message_count=_as_int(summarized.get("message_count")),
+                updated_at=updated_at if isinstance(updated_at, str) else None,
+                is_active=bool(active_session_id and sid == active_session_id),
+            )
+        )
+    return sessions
 
 
 def build_coach_v1_router(runtime: TrainerRuntime) -> APIRouter:
@@ -50,25 +89,112 @@ def build_coach_v1_router(runtime: TrainerRuntime) -> APIRouter:
     @router.get("/sessions", response_model=CoachSessionsResponse)
     def list_coach_sessions(workspace_id: str) -> CoachSessionsResponse:
         canonical_ws = runtime.repository.resolve_context_id(workspace_id) or workspace_id
-        payloads = runtime.repository.list_sessions_for_workspace(canonical_ws)
-        sessions: list[CoachSessionSummary] = []
-        for payload in payloads:
-            summarized = summarize_session_list_payload(payload)
-            if summarized is None:
-                continue
-            updated_at = summarized.get("updated_at")
-            sessions.append(
-                CoachSessionSummary(
-                    session_id=_as_str(summarized.get("session_id")),
-                    workspace_id=_as_str(summarized.get("workspace_id")) or canonical_ws,
-                    workspace_name=_as_str(summarized.get("workspace_name")),
-                    title=_as_str(summarized.get("title")),
-                    summary=_as_str(summarized.get("summary")),
-                    message_count=_as_int(summarized.get("message_count")),
-                    updated_at=updated_at if isinstance(updated_at, str) else None,
-                )
+        return CoachSessionsResponse(
+            workspace_id=canonical_ws,
+            sessions=_list_session_summaries(runtime, canonical_ws),
+        )
+
+    @router.post("/sessions/fork", response_model=CoachSessionForkResponse)
+    async def fork_coach_session(body: CoachSessionForkRequest) -> CoachSessionForkResponse:
+        requested_session_id = str(body.session_id or "").strip()
+        if not requested_session_id:
+            raise HTTPException(
+                status_code=422, detail="session_id is required to branch a conversation."
             )
-        return CoachSessionsResponse(workspace_id=canonical_ws, sessions=sessions)
+        resolved_workspace_id = current_workspace_id(
+            runtime,
+            session_id=requested_session_id,
+            workspace_id=str(body.workspace_id or "").strip() or None,
+        )
+        resolved_workspace_id = (
+            runtime.repository.resolve_context_id(resolved_workspace_id) or resolved_workspace_id
+        )
+        if runtime.is_turn_in_flight(requested_session_id):
+            raise HTTPException(
+                status_code=409,
+                detail="Wait for the reply to finish before branching the conversation.",
+            )
+        anchor = str(body.anchor_message_id or "").strip() or None
+        state = fork_session(
+            runtime,
+            session_id=requested_session_id,
+            workspace_id=resolved_workspace_id,
+            anchor_message_id=anchor,
+        )
+        if state is None:
+            raise HTTPException(
+                status_code=404,
+                detail="The conversation or the message to branch from was not found.",
+            )
+        snapshot_builder = getattr(runtime, "_snapshot_builder", None)
+        snapshot_obj: Any = (
+            snapshot_builder(state.session_id, resolved_workspace_id)
+            if callable(snapshot_builder)
+            else state.snapshot
+        )
+        snapshot_dict = snapshot_obj.model_dump(mode="json")
+        projection_dict = resolve_and_apply_workspace_projection(
+            runtime.event_ledger,
+            resolved_workspace_id,
+            snapshot_dict,
+        )
+        return CoachSessionForkResponse(
+            session_id=state.session_id,
+            workspace_id=resolved_workspace_id,
+            snapshot=snapshot_dict,
+            workspace_projection=projection_dict,
+        )
+
+    @router.get("/blobs/{blob_id}", response_model=CoachSessionBlobResponse)
+    async def get_coach_blob(blob_id: str, workspace_id: str | None = None) -> CoachSessionBlobResponse:
+        raw_ws = str(workspace_id or "").strip()
+        if not raw_ws:
+            raise HTTPException(status_code=404, detail="Blob not found.")
+        canonical_ws = runtime.repository.resolve_context_id(raw_ws) or raw_ws
+        raw_content = runtime.repository.load_turn_blob(blob_id, workspace_id=canonical_ws)
+        if not isinstance(raw_content, str):
+            raise HTTPException(status_code=404, detail="Blob not found.")
+        return CoachSessionBlobResponse(
+            blob_id=blob_id.strip().lower(),
+            content=raw_content,
+            byte_size=len(raw_content.encode("utf-8")),
+        )
+
+    @router.get("/sessions/{session_id}/tree", response_model=CoachSessionTreeResponse)
+    def get_coach_session_tree(
+        session_id: str,
+        workspace_id: str | None = None,
+    ) -> CoachSessionTreeResponse:
+        cleaned_session_id = str(session_id or "").strip()
+        resolved_workspace_id = current_workspace_id(
+            runtime,
+            session_id=cleaned_session_id,
+            workspace_id=str(workspace_id or "").strip() or None,
+        )
+        canonical_ws = (
+            runtime.repository.resolve_context_id(resolved_workspace_id) or resolved_workspace_id
+        )
+        in_mem = runtime.get_session(cleaned_session_id)
+        if in_mem is not None and in_mem.workspace_id != canonical_ws:
+            raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
+        if in_mem is None:
+            stored = runtime.repository.load_session(cleaned_session_id)
+            if not stored or str(stored.get("workspace_id") or "") != canonical_ws:
+                raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
+        raw_nodes = runtime.repository.list_session_tree_nodes(cleaned_session_id)
+        leaf_fn = getattr(runtime.repository, "get_session_active_leaf_id", None)
+        active_leaf_id = leaf_fn(cleaned_session_id) if callable(leaf_fn) else None
+        nodes = [
+            CoachSessionTreeNode.model_validate(node)
+            for node in raw_nodes
+            if isinstance(node, dict) and str(node.get("workspace_id") or canonical_ws) == canonical_ws
+        ]
+        return CoachSessionTreeResponse(
+            session_id=cleaned_session_id,
+            workspace_id=canonical_ws,
+            active_leaf_id=active_leaf_id if isinstance(active_leaf_id, str) else None,
+            nodes=nodes,
+        )
 
     @router.patch("/sessions/{session_id}", response_model=CoachSessionRenameResponse)
     async def rename_coach_session(
@@ -91,12 +217,32 @@ def build_coach_v1_router(runtime: TrainerRuntime) -> APIRouter:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             if state is None:
                 raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
+            sessions = await asyncio.to_thread(
+                _list_session_summaries,
+                runtime,
+                state.workspace_id,
+                active_session_id=state.session_id,
+            )
+            current_item = next(
+                (item for item in sessions if item.session_id == state.session_id),
+                CoachSessionSummary(
+                    session_id=state.session_id,
+                    workspace_id=state.workspace_id,
+                    workspace_name=state.workspace_name,
+                    title=state.title,
+                    summary=state.summary,
+                    message_count=len(state.snapshot.messages),
+                    is_active=True,
+                ),
+            )
             return CoachSessionRenameResponse(
                 ok=True,
                 session_id=state.session_id,
                 workspace_id=state.workspace_id,
                 title=state.title,
                 summary=state.summary,
+                session=current_item,
+                sessions=sessions,
             )
 
     @router.delete("/sessions/{session_id}", response_model=CoachSessionDeleteResponse)
@@ -129,11 +275,20 @@ def build_coach_v1_router(runtime: TrainerRuntime) -> APIRouter:
                 raise
             if not deleted or not resolved_ws:
                 raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
+            sessions = await asyncio.to_thread(
+                _list_session_summaries,
+                runtime,
+                resolved_ws,
+                active_session_id=next_active,
+            )
             return CoachSessionDeleteResponse(
                 ok=True,
                 session_id=cleaned_session_id,
                 workspace_id=resolved_ws,
+                deleted_session_id=cleaned_session_id,
+                active_session_id=next_active,
                 next_active_session_id=next_active,
+                sessions=sessions,
             )
 
     return router

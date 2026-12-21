@@ -171,7 +171,7 @@ export async function organizeResourceCommand(
 
   const tags = asStringArray(request.tags)?.map((tag) => tag.trim()).filter(Boolean);
   try {
-    const organized = await v1Post<unknown>(context.sidecarClient, status.port, '/v1/library/resources/organize', {
+    const organized = await v1Post(context.sidecarClient, status.port, '/v1/library/resources/organize', {
       session_id: context.getSessionId(),
       workspace_id: getRuntimeWorkspaceId(context) || asString(request.workspace_id)?.trim() || undefined,
       resource_id: resourceId,

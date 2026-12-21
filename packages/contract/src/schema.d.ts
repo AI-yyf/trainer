@@ -38,6 +38,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/coach/sessions/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fork Coach Session */
+        post: operations["fork_coach_session_v1_coach_sessions_fork_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/coach/blobs/{blob_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Coach Blob */
+        get: operations["get_coach_blob_v1_coach_blobs__blob_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/coach/sessions/{session_id}/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Coach Session Tree */
+        get: operations["get_coach_session_tree_v1_coach_sessions__session_id__tree_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/coach/sessions/{session_id}": {
         parameters: {
             query?: never;
@@ -447,6 +498,15 @@ export interface components {
             /** Canonical Tool Count */
             canonical_tool_count: number;
         };
+        /** CoachSessionBlobResponse */
+        CoachSessionBlobResponse: {
+            /** Blob Id */
+            blob_id: string;
+            /** Content */
+            content: string;
+            /** Byte Size */
+            byte_size: number;
+        };
         /** CoachSessionDeleteResponse */
         CoachSessionDeleteResponse: {
             /**
@@ -458,8 +518,44 @@ export interface components {
             session_id: string;
             /** Workspace Id */
             workspace_id: string;
+            /**
+             * Deleted Session Id
+             * @default
+             */
+            deleted_session_id: string;
+            /** Active Session Id */
+            active_session_id?: string | null;
             /** Next Active Session Id */
             next_active_session_id?: string | null;
+            /** Sessions */
+            sessions?: components["schemas"]["CoachSessionSummary"][];
+        };
+        /** CoachSessionForkRequest */
+        CoachSessionForkRequest: {
+            /**
+             * Sessionid
+             * @default
+             */
+            sessionId: string;
+            /** Workspaceid */
+            workspaceId?: string | null;
+            /** Anchormessageid */
+            anchorMessageId?: string | null;
+        };
+        /** CoachSessionForkResponse */
+        CoachSessionForkResponse: {
+            /** Session Id */
+            session_id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Snapshot */
+            snapshot: {
+                [key: string]: unknown;
+            };
+            /** Workspace Projection */
+            workspace_projection?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** CoachSessionRenameRequest */
         CoachSessionRenameRequest: {
@@ -491,6 +587,9 @@ export interface components {
              * @default
              */
             summary: string;
+            session?: components["schemas"]["CoachSessionSummary"] | null;
+            /** Sessions */
+            sessions?: components["schemas"]["CoachSessionSummary"][];
         };
         /**
          * CoachSessionSummary
@@ -523,6 +622,43 @@ export interface components {
             message_count: number;
             /** Updated At */
             updated_at?: string | null;
+            /**
+             * Is Active
+             * @default false
+             */
+            is_active: boolean;
+        };
+        /** CoachSessionTreeNode */
+        CoachSessionTreeNode: {
+            /** Node Id */
+            node_id: string;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Session Id */
+            session_id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Kind */
+            kind: string;
+            /** Seq */
+            seq: number;
+            /** Created At */
+            created_at: string;
+            /** Payload */
+            payload?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** CoachSessionTreeResponse */
+        CoachSessionTreeResponse: {
+            /** Session Id */
+            session_id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Active Leaf Id */
+            active_leaf_id?: string | null;
+            /** Nodes */
+            nodes?: components["schemas"]["CoachSessionTreeNode"][];
         };
         /** CoachSessionsResponse */
         CoachSessionsResponse: {
@@ -630,6 +766,15 @@ export interface components {
             /** Items */
             items?: components["schemas"]["LearningReviewItem"][];
         };
+        /** LibraryCanonicalizeResponse */
+        LibraryCanonicalizeResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Items */
+            items?: {
+                [key: string]: unknown;
+            }[];
+        };
         /** LibraryExportRenderRequest */
         LibraryExportRenderRequest: {
             /**
@@ -661,6 +806,16 @@ export interface components {
             parent_path?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /** LibraryGroupCreateResponse */
+        LibraryGroupCreateResponse: {
+            /** Workspace Id */
+            workspace_id: string;
+            /** Created */
+            created: boolean;
+            /** Managed Root */
+            managed_root: string;
+            group: components["schemas"]["LibraryGroupSummary"];
         };
         /**
          * LibraryGroupNode
@@ -704,6 +859,36 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** LibraryGroupRenameResponse */
+        LibraryGroupRenameResponse: {
+            /** Workspace Id */
+            workspace_id: string;
+            /** Renamed */
+            renamed: boolean;
+            /** From */
+            from: string;
+            /** To */
+            to: string;
+            /**
+             * Moved Resource Count
+             * @default 0
+             */
+            moved_resource_count: number;
+        };
+        /** LibraryGroupSummary */
+        LibraryGroupSummary: {
+            /** Path */
+            path: string;
+            /** Name */
+            name: string;
+            /** Workspace Path */
+            workspace_path: string;
+            /**
+             * Resource Count
+             * @default 0
+             */
+            resource_count: number;
+        };
         /** LibraryGroupTrashRequest */
         LibraryGroupTrashRequest: {
             /** Session Id */
@@ -714,6 +899,27 @@ export interface components {
             path?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /** LibraryGroupTrashResponse */
+        LibraryGroupTrashResponse: {
+            /** Workspace Id */
+            workspace_id: string;
+            /** Trashed */
+            trashed: boolean;
+            /** Group */
+            group: string;
+            /** Trash Path */
+            trash_path: string;
+            /**
+             * Moved Resource Count
+             * @default 0
+             */
+            moved_resource_count: number;
+            /**
+             * Recoverable
+             * @default true
+             */
+            recoverable: boolean;
         };
         /**
          * LibraryGroupsResponse
@@ -745,6 +951,78 @@ export interface components {
             /** Groups */
             groups?: components["schemas"]["LibraryGroupNode"][];
         };
+        /** LibraryMarkdownMigrationResponse */
+        LibraryMarkdownMigrationResponse: {
+            /** Status */
+            status: string;
+            /**
+             * Workspace Id
+             * @default
+             */
+            workspace_id: string;
+            /**
+             * Converted
+             * @default 0
+             */
+            converted: number;
+            /** Failures */
+            failures?: {
+                [key: string]: unknown;
+            }[];
+            /** Manifest Path */
+            manifest_path?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LibraryOrganizationCancelResponse */
+        LibraryOrganizationCancelResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Cleared */
+            cleared: boolean;
+            /** Cancelled */
+            cancelled: boolean;
+            /** Already Committed */
+            already_committed: boolean;
+            /** Cancel Latched */
+            cancel_latched: boolean;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Error */
+            error?: string | null;
+        };
+        /** LibraryResourceDeleteResponse */
+        LibraryResourceDeleteResponse: {
+            /** Removed */
+            removed: boolean;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /**
+             * Search Index Removed
+             * @default false
+             */
+            search_index_removed: boolean;
+            /**
+             * Semantic Removed
+             * @default false
+             */
+            semantic_removed: boolean;
+            /**
+             * Recoverable
+             * @default false
+             */
+            recoverable: boolean;
+            /**
+             * Deleted At
+             * @default
+             */
+            deleted_at: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** LibraryResourceItem */
         LibraryResourceItem: {
             /** Resource Id */
@@ -768,6 +1046,21 @@ export interface components {
              * @default
              */
             source: string;
+        };
+        /** LibraryResourceRestoreResponse */
+        LibraryResourceRestoreResponse: {
+            /** Restored */
+            restored: boolean;
+            resource: components["schemas"]["ResourceRecord"];
+            /** Sandbox State */
+            sandbox_state?: unknown;
+            /**
+             * Reindex Required
+             * @default false
+             */
+            reindex_required: boolean;
+        } & {
+            [key: string]: unknown;
         };
         /** LibraryResourcesResponse */
         LibraryResourcesResponse: {
@@ -1467,6 +1760,105 @@ export interface operations {
             };
         };
     };
+    fork_coach_session_v1_coach_sessions_fork_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoachSessionForkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachSessionForkResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_coach_blob_v1_coach_blobs__blob_id__get: {
+        parameters: {
+            query?: {
+                workspace_id?: string | null;
+            };
+            header?: never;
+            path: {
+                blob_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachSessionBlobResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_coach_session_tree_v1_coach_sessions__session_id__tree_get: {
+        parameters: {
+            query?: {
+                workspace_id?: string | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachSessionTreeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_coach_session_v1_coach_sessions__session_id__delete: {
         parameters: {
             query?: {
@@ -1811,9 +2203,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LibraryGroupCreateResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1846,9 +2236,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LibraryGroupTrashResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1881,9 +2269,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LibraryGroupRenameResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1916,9 +2302,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LibraryResourceDeleteResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1951,9 +2335,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LibraryResourceRestoreResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2086,9 +2468,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LibraryOrganizationCancelResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2121,9 +2501,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LibraryMarkdownMigrationResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2156,9 +2534,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LibraryCanonicalizeResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2191,9 +2567,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LibraryCanonicalizeResponse"];
                 };
             };
             /** @description Validation Error */

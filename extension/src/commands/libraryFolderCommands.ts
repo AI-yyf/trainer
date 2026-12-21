@@ -60,7 +60,7 @@ export async function libraryFoldersListCommand(
       throw new Error(sidecarStatusMessage(status, resolveHostCommandLanguage(context)) ?? 'Sidecar is unavailable.');
     }
     const workspaceId = getRuntimeWorkspaceId(context);
-    const tree = await v1Get<unknown>(context.sidecarClient, status.port, '/v1/library/groups', {
+    const tree = await v1Get(context.sidecarClient, status.port, '/v1/library/groups', {
       workspace_id: workspaceId || undefined,
     });
     await answerLibraryFolders(context, operationId, true, '', tree);
@@ -107,18 +107,18 @@ async function mutateLibraryFolder(
       session_id: context.getSessionId(),
     };
     if (operation === 'create') {
-      await v1Post<unknown>(context.sidecarClient, status.port, '/v1/library/groups', body);
+      await v1Post(context.sidecarClient, status.port, '/v1/library/groups', body);
     } else if (operation === 'rename') {
-      await v1Post<unknown>(context.sidecarClient, status.port, '/v1/library/groups/rename', {
+      await v1Post(context.sidecarClient, status.port, '/v1/library/groups/rename', {
         ...body,
         new_path: nextPath,
       });
     } else {
-      await v1Delete<unknown>(context.sidecarClient, status.port, '/v1/library/groups', body);
+      await v1Delete(context.sidecarClient, status.port, '/v1/library/groups', body);
     }
     let updatedFolders: unknown;
     try {
-      updatedFolders = await v1Get<unknown>(
+      updatedFolders = await v1Get(
         context.sidecarClient,
         status.port,
         '/v1/library/groups',

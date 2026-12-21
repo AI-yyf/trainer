@@ -217,7 +217,7 @@ async function dispatchAsWebview(harness, cursor, message) {
 
 test('a side question streams into the branch it opened', async () => {
   const context = createContext({
-    sidecar: { post: { '/session/fork': { session_id: BRANCH, workspace_id: 'ws', snapshot: SNAPSHOT } } },
+    sidecar: { post: { '/v1/coach/sessions/fork': { session_id: BRANCH, workspace_id: 'ws', snapshot: SNAPSHOT } } },
   });
   const { harness, cursor } = await openSidebar(context);
 

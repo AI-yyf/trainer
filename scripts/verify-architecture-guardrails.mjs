@@ -83,6 +83,7 @@ const forbiddenLegacyFiles = [
   'server/app/llm/mcp_client.py',
   'server/app/llm/provider/pydantic_ai_lane.py',
   'server/app/llm/provider/pydantic_ai_dispatch.py',
+  'server/app/api/routes/session_branch.py',
   'extension/src/pdf/pdfStudyEditorProvider.ts',
   'extension/src/core/webviewBridge.ts',
   'extension/src/core/workbenchPanel.ts',
@@ -167,6 +168,43 @@ for (const [surfaceName, bridgePath] of [
   const full = path.join(repoRoot, bridgePath);
   if (!fs.existsSync(full) || !fs.readFileSync(full, 'utf8').includes('packages/contract/src/schema')) {
     failures.push(`Missing active OpenAPI /v1/ contract binding for ${surfaceName}: ${bridgePath}`);
+  }
+}
+
+// 7. Ban untyped v1Get/Post/Patch/Delete<unknown> in frontend & extension sources.
+function scanForUntypedV1Calls(dir) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name.startsWith('.')) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      scanForUntypedV1Calls(full);
+    } else if (/\.(?:ts|tsx|js|mjs)$/.test(entry.name)) {
+      const text = fs.readFileSync(full, 'utf8');
+      if (/\bv1(?:Get|Post|Patch|Delete)\s*<\s*unknown\s*>/.test(text)) {
+        failures.push(`Forbidden untyped v1*<unknown> call found in ${path.relative(repoRoot, full)}`);
+      }
+    }
+  }
+}
+for (const srcRel of ['extension/src', 'extension/webview/src', 'shared/src']) {
+  scanForUntypedV1Calls(path.join(repoRoot, srcRel));
+}
+
+// 8. Every /v1/ operation returning application/json 200 must declare a typed schema ($ref or properties).
+if (fs.existsSync(openApiPath)) {
+  const schema = JSON.parse(fs.readFileSync(openApiPath, 'utf8'));
+  for (const [routePath, methods] of Object.entries(schema.paths || {})) {
+    for (const [method, op] of Object.entries(methods || {})) {
+      const jsonSchema = op?.responses?.['200']?.content?.['application/json']?.schema;
+      if (!jsonSchema) continue;
+      const hasRef = typeof jsonSchema.$ref === 'string' && jsonSchema.$ref.length > 0;
+      const hasTypedProps = jsonSchema.properties && Object.keys(jsonSchema.properties).length > 0;
+      const isBareDict = jsonSchema.type === 'object' && !hasRef && !hasTypedProps;
+      if (isBareDict) {
+        failures.push(`Untyped bare JSON 200 response on ${method.toUpperCase()} ${routePath}`);
+      }
+    }
   }
 }
 

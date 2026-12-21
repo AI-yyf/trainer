@@ -64,11 +64,11 @@ def test_bare_string_with_repository_persists_and_enforces_workspace_auth(tmp_pa
     token = getattr(app.state, "instance_token", None)
     headers = {"X-Trainer-Instance-Token": token} if token else {}
     # Missing workspace_id -> 404
-    assert client.get(f"/session/blobs/{ptr['blob_id']}", headers=headers).status_code == 404
+    assert client.get(f"/v1/coach/blobs/{ptr['blob_id']}", headers=headers).status_code == 404
     # Wrong workspace_id -> 404
-    assert client.get(f"/session/blobs/{ptr['blob_id']}?workspace_id=ws-other", headers=headers).status_code == 404
+    assert client.get(f"/v1/coach/blobs/{ptr['blob_id']}?workspace_id=ws-other", headers=headers).status_code == 404
     # Matching workspace_id -> 200 with exact lossless content
-    ok_resp = client.get(f"/session/blobs/{ptr['blob_id']}?workspace_id=ws-owner", headers=headers)
+    ok_resp = client.get(f"/v1/coach/blobs/{ptr['blob_id']}?workspace_id=ws-owner", headers=headers)
     assert ok_resp.status_code == 200
     assert ok_resp.json()["content"] == heavy
 

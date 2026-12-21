@@ -2,6 +2,14 @@ import createClient, { type Client } from 'openapi-fetch';
 import type { paths } from './schema';
 
 export type { components, operations, paths } from './schema';
+export {
+  interpolateV1Path,
+  type V1HttpMethod,
+  type V1JsonRequestBody,
+  type V1JsonResponse,
+  type V1PathFor,
+  type V1PathParams,
+} from './types';
 
 export interface TrainerApiClientOptions {
   baseUrl: string;

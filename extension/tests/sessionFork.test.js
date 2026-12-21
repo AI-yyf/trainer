@@ -159,7 +159,7 @@ test('a side question branches the conversation first, then goes out on the bran
   const forks = [];
   const streams = [];
   context.sidecarClient.postJson = async (port, requestPath, body) => {
-    if (requestPath === '/session/fork') {
+    if (requestPath === '/v1/coach/sessions/fork') {
       forks.push(body);
       return {
         session_id: 'session-branch',
@@ -212,7 +212,7 @@ test('when the branch cannot be opened the question is not sent anywhere', async
   const context = createContext();
   let streams = 0;
   context.sidecarClient.postJson = async (port, requestPath) => {
-    if (requestPath === '/session/fork') {
+    if (requestPath === '/v1/coach/sessions/fork') {
       // The reply on the main line is still streaming.
       const error = new Error('HTTP 409');
       error.statusCode = 409;
@@ -249,7 +249,7 @@ test('a message without a branch is an ordinary send', async () => {
 
   await sendStreamMessageCommand(context, { ...BRANCH_REQUEST, branchFrom: undefined }).catch(() => undefined);
 
-  assert.equal(posts.some((entry) => entry.startsWith('/session/fork')), false);
+  assert.equal(posts.some((entry) => entry.startsWith('/v1/coach/sessions/fork')), false);
   assert.deepEqual(context.__sessionIds, []);
   assert.equal(posts.some((entry) => entry === '/session/message/stream session-main'), true);
 });

@@ -574,7 +574,7 @@ async def test_item4_honest_unusable_stream_patch_and_delete_use_session_lock(tm
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as aclient:
         async with runtime.acquire_session_lock(session_id):
             del_busy = await aclient.delete(
-                f"/session/{session_id}",
+                f"/v1/coach/sessions/{session_id}",
                 params={"workspace_id": "ws-lock-ops"},
             )
             assert del_busy.status_code == 409
@@ -585,7 +585,7 @@ async def test_item4_honest_unusable_stream_patch_and_delete_use_session_lock(tm
             async def _run_patch() -> Any:
                 nonlocal patch_completed
                 res = await aclient.patch(
-                    f"/session/{session_id}",
+                    f"/v1/coach/sessions/{session_id}",
                     json={"workspace_id": "ws-lock-ops", "title": "Renamed Safely"},
                 )
                 patch_completed = True
@@ -600,7 +600,7 @@ async def test_item4_honest_unusable_stream_patch_and_delete_use_session_lock(tm
         assert patch_res.json()["title"] == "Renamed Safely"
 
         del_ok = await aclient.delete(
-            f"/session/{session_id}",
+            f"/v1/coach/sessions/{session_id}",
             params={"workspace_id": "ws-lock-ops"},
         )
         assert del_ok.status_code == 200

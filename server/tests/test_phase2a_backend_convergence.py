@@ -312,7 +312,7 @@ def test_lazy_snapshot_blob_gc_no_empty_session_pin_and_telemetry(tmp_path: Path
         assert parts[0]["text"]["lazy"] is True
         assert parts[1]["result"]["lazy"] is True
         assert parts[2]["result"]["ok"] is False
-        blob_resp = client.get(f"/session/blobs/{parts[0]['text']['blob_id']}?workspace_id=ws-lazy", headers=headers)
+        blob_resp = client.get(f"/v1/coach/blobs/{parts[0]['text']['blob_id']}?workspace_id=ws-lazy", headers=headers)
         assert blob_resp.status_code == 200 and blob_resp.json()["content"] == heavy_reasoning
 
         # Empty session_id never creates uncollectible pins.

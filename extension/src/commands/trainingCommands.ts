@@ -2187,7 +2187,7 @@ export async function trainingReviewQueueActionCommand(
     return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
   }
   try {
-    const response = await v1Post<{ ok: boolean; detail: string }>(
+    const response = await v1Post(
       context.sidecarClient, status.port,
       '/v1/learning/reviews/action',
       {

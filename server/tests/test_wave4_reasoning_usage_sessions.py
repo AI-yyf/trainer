@@ -474,7 +474,7 @@ def test_session_rename_and_delete_endpoints_and_browser_chat_parity(tmp_path: P
 
         # 1. PATCH /session/{id} renames session and takes precedence in list & history
         rename_res = client.patch(
-            f"/session/{first}",
+            f"/v1/coach/sessions/{first}",
             json={"workspace_id": workspace_id, "title": "Custom Ownership Notes"},
         )
         assert rename_res.status_code == 200, rename_res.text
@@ -499,26 +499,26 @@ def test_session_rename_and_delete_endpoints_and_browser_chat_parity(tmp_path: P
 
         # 2. Validation & isolation errors on PATCH
         empty_res = client.patch(
-            f"/session/{first}",
+            f"/v1/coach/sessions/{first}",
             json={"workspace_id": workspace_id, "title": "   ", "summary": ""},
         )
         assert empty_res.status_code == 422
 
         foreign_patch = client.patch(
-            f"/session/{first}",
+            f"/v1/coach/sessions/{first}",
             json={"workspace_id": "ws-foreign-other", "title": "Should Fail"},
         )
         assert foreign_patch.status_code == 404
 
         missing_patch = client.patch(
-            "/session/session-does-not-exist",
+            "/v1/coach/sessions/session-does-not-exist",
             json={"workspace_id": workspace_id, "title": "Should Fail"},
         )
         assert missing_patch.status_code == 404
 
         # 3. DELETE non-active session keeps active session intact
         foreign_delete = client.delete(
-            f"/session/{first}",
+            f"/v1/coach/sessions/{first}",
             params={"workspace_id": "ws-foreign-other"},
         )
         assert foreign_delete.status_code == 404
@@ -527,7 +527,7 @@ def test_session_rename_and_delete_endpoints_and_browser_chat_parity(tmp_path: P
         _say(client, third, "Original third topic")
         # Now active is `third`, remaining are [third, second, first]
         del_first = client.delete(
-            f"/session/{first}",
+            f"/v1/coach/sessions/{first}",
             params={"workspace_id": workspace_id, "active_session_id": third},
         )
         assert del_first.status_code == 200, del_first.text
@@ -544,11 +544,11 @@ def test_session_rename_and_delete_endpoints_and_browser_chat_parity(tmp_path: P
             client.post("/session/activate", json={"session_id": first, "workspace_id": workspace_id}).status_code
             == 404
         )
-        assert client.delete(f"/session/{first}", params={"workspace_id": workspace_id}).status_code == 404
+        assert client.delete(f"/v1/coach/sessions/{first}", params={"workspace_id": workspace_id}).status_code == 404
 
         # 4. Deleting active session switches cleanly to remaining session
         del_third = client.delete(
-            f"/session/{third}",
+            f"/v1/coach/sessions/{third}",
             params={"workspace_id": workspace_id, "active_session_id": third},
         )
         assert del_third.status_code == 200, del_third.text

@@ -7,6 +7,7 @@ import type { CoachSessionSummary, CommandExecutionResult } from "../../core/typ
 import { hostCommandCopy, resolveHostCommandLanguage } from "../hostCommandCopy";
 import { checkpointNoticeCopy, type CheckpointNoticeKind } from "../../core/hostProgressCopy";
 import { sidecarStatusMessage } from "../../core/sidecarStatusCopy";
+import { v1Delete, v1Patch, v1Post } from "../../core/v1Contract";
 import { mergeMemorySummary, mergeMemorySummarySnapshot, mergeSessionStartSnapshot } from "../../core/workbenchData";
 import { getRuntimeWorkspaceContext, getWorkspaceId } from "../workspaceContext";
 import { buildWorkspaceFileSnapshot } from "../../core/workspaceFileSnapshot";
@@ -590,7 +591,7 @@ export async function branchAndAdoptSession(
   }
   let forkResponse: unknown;
   try {
-    forkResponse = await context.sidecarClient.postJson<unknown>(status.port, '/session/fork', {
+    forkResponse = await v1Post(context.sidecarClient, status.port, '/v1/coach/sessions/fork', {
       session_id: parentSessionId,
       workspace_id: requestedWorkspaceId,
       anchor_message_id: branchFrom.anchorMessageId,
@@ -723,14 +724,16 @@ export async function renameSessionCommand(
   const workspaceId = getRuntimeWorkspaceContext(context).workspaceId;
   let response: unknown;
   try {
-    response = await context.sidecarClient.patchJson<unknown>(
+    response = await v1Patch(
+      context.sidecarClient,
       status.port,
-      `/session/${encodeURIComponent(sessionId)}`,
+      '/v1/coach/sessions/{session_id}',
       {
         workspace_id: workspaceId,
         title,
         summary: title,
       },
+      { pathParams: { session_id: sessionId } },
     );
   } catch (error) {
     logCheckpointFailure(context, 'rename', error);
@@ -802,17 +805,20 @@ export async function deleteSessionCommand(
     };
   }
 
-  const params = new URLSearchParams();
-  params.set('workspace_id', requestedWorkspaceId);
-  if (currentSessionId) {
-    params.set('active_session_id', currentSessionId);
-  }
-
   let response: unknown;
   try {
-    response = await context.sidecarClient.deleteJson<unknown>(
+    response = await v1Delete(
+      context.sidecarClient,
       status.port,
-      `/session/${encodeURIComponent(sessionId)}?${params.toString()}`,
+      '/v1/coach/sessions/{session_id}',
+      undefined,
+      {
+        pathParams: { session_id: sessionId },
+        query: {
+          workspace_id: requestedWorkspaceId,
+          ...(currentSessionId ? { active_session_id: currentSessionId } : {}),
+        },
+      },
     );
   } catch (error) {
     logCheckpointFailure(context, 'delete', error);

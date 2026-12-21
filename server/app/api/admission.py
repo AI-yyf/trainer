@@ -92,7 +92,7 @@ BROWSE_SESSION_CONTROL_PATHS = frozenset(
     {
         "/session/start",
         "/session/activate",
-        "/session/fork",
+        "/v1/coach/sessions/fork",
         "/browser/chat/session/new",
         "/browser/chat/session/fork",
     }

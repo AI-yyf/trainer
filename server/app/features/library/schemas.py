@@ -6,6 +6,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.models import ResourceRecord
+
 
 class LibraryResourceItem(BaseModel):
     resource_id: str
@@ -112,3 +114,81 @@ class LibraryExportRenderRequest(BaseModel):
     markdown: str = ""
     title: str | None = None
     format: str = "markdown"
+
+
+class LibraryGroupSummary(BaseModel):
+    path: str
+    name: str
+    workspace_path: str
+    resource_count: int = 0
+
+
+class LibraryGroupCreateResponse(BaseModel):
+    workspace_id: str
+    created: bool
+    managed_root: str
+    group: LibraryGroupSummary
+
+
+class LibraryGroupRenameResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    workspace_id: str
+    renamed: bool
+    from_path: str = Field(alias="from")
+    to_path: str = Field(alias="to")
+    moved_resource_count: int = 0
+
+
+class LibraryGroupTrashResponse(BaseModel):
+    workspace_id: str
+    trashed: bool
+    group: str
+    trash_path: str
+    moved_resource_count: int = 0
+    recoverable: bool = True
+
+
+class LibraryResourceDeleteResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    removed: bool
+    detail: str = ""
+    search_index_removed: bool = False
+    semantic_removed: bool = False
+    recoverable: bool = False
+    deleted_at: str = ""
+
+
+class LibraryResourceRestoreResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    restored: bool
+    resource: ResourceRecord
+    sandbox_state: Any = None
+    reindex_required: bool = False
+
+
+class LibraryOrganizationCancelResponse(BaseModel):
+    ok: bool
+    cleared: bool
+    cancelled: bool
+    already_committed: bool
+    cancel_latched: bool
+    workspace_id: str
+    error: str | None = None
+
+
+class LibraryMarkdownMigrationResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    status: str
+    workspace_id: str = ""
+    converted: int = 0
+    failures: list[dict[str, Any]] = Field(default_factory=list)
+    manifest_path: str | None = None
+
+
+class LibraryCanonicalizeResponse(BaseModel):
+    ok: bool
+    items: list[dict[str, Any]] = Field(default_factory=list)

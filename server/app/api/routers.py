@@ -6,8 +6,11 @@ ahead of domain sub-routers so overlapping paths keep match precedence.
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from fastapi import APIRouter
 
+from .domains.session_snapshot import current_snapshot
 from .domains.state import DomainState
 from .routes.browser import build_browser_router
 from .routes.browser_chat import build_browser_chat_router
@@ -30,6 +33,9 @@ __all__ = ["build_router"]
 def build_router(runtime: TrainerRuntime) -> APIRouter:
     router = APIRouter()
     domain = DomainState(runtime)
+    cast(Any, runtime)._snapshot_builder = lambda sid, ws: current_snapshot(
+        domain, session_id=sid, workspace_id=ws
+    )
     core_route_deps = CoreRouteDeps(domain=domain)
 
     resources_router, prepare_research_turn = build_resources_router(runtime)
