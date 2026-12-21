@@ -410,7 +410,7 @@ export async function refreshResourceLearningState(context: CommandContext, port
   const workspaceId = getRuntimeWorkspaceId(context);
   const summary = await context.sidecarClient.getJson<unknown>(
     port,
-    withWorkspaceQuery('/memory/summary', context, workspaceId),
+    withWorkspaceQuery('/v1/learning/memory?view=summary', context, workspaceId),
   );
   if (workspaceId === getRuntimeWorkspaceId(context)) {
     await context.patchWorkbenchData(
@@ -458,8 +458,8 @@ export async function indexUploadedResources(
     }
     let response: unknown;
     try {
-      response = await context.sidecarClient.postJson<unknown>(port, '/resource/index', {
-        session_id: context.getSessionId(),
+      response = await context.sidecarClient.postJson<unknown>(port, '/v1/library/resources/action', {
+        op: 'index', session_id: context.getSessionId(),
         workspace_id: workspaceId,
         resource_id: resourceId,
         enable_network: isUrlResourceUpload(upload),

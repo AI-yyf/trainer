@@ -555,8 +555,8 @@ export async function activate(
     try {
       await sidecarClient.postJson(
         status.port,
-        '/browser/host-focus',
-        { workspace_id: workspaceId },
+        '/v1/browser-bridge/action',
+        { op: 'host_focus', workspace_id: workspaceId },
         { timeoutMs: 2_000 },
       );
     } catch (error) {

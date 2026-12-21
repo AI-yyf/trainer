@@ -109,7 +109,7 @@ test('goal start posts the server action and hydrates the host snapshot', async 
 
   assert.equal(result.ok, true);
   assert.equal(context.__posts.length, 1);
-  assert.equal(context.__posts[0].requestPath, '/goal/action');
+  assert.equal(context.__posts[0].requestPath, '/v1/learning/goal/action');
   assert.deepEqual(context.__posts[0].body, {
     session_id: 'session-goal',
     workspace_id: path.resolve('/tmp/trainer-goal-workspace'),

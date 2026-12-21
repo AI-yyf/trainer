@@ -19,7 +19,7 @@ export async function handleSidePanelFetchBlob<TAuth>(
     }
     const res = await fetchSidecarJson<{ content?: unknown }>(
       auth,
-      `/browser/chat/session/blobs/${encodeURIComponent(blobId)}`,
+      `/v1/coach/blobs/${encodeURIComponent(blobId)}`,
       { cache: "no-store" },
     );
     const content = typeof res?.content === "string" ? res.content : undefined;

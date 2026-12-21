@@ -457,8 +457,8 @@ async function generateExplicitTrainingCard({
   step,
 }) {
   const generated = await postJson(
-    "/training/generate-card",
-    buildTrainingCardPayload(workspaceId, message, responseLanguage, scenario),
+    "/v1/learning/training/cards",
+    { op: "generate", ...buildTrainingCardPayload(workspaceId, message, responseLanguage, scenario) },
   );
   if (!generated.response.ok || !generated.json) {
     return failure({
@@ -578,7 +578,8 @@ async function main() {
   }
 
   const diagnostics = [];
-  const capabilityTest = await postJson("/provider/test", {
+  const capabilityTest = await postJson("/v1/providers/action", {
+    op: "test",
     provider: providerPayload(),
     api_key: providerApiKey,
     response_language: responseLanguage,
@@ -594,7 +595,8 @@ async function main() {
   }
   diagnostics.push("provider_test: chat_probe=verified");
   const workspaceId = `trainer-turn-smoke-${Date.now()}`;
-  const start = await postJson("/session/start", {
+  const start = await postJson("/v1/coach/sessions/action", {
+    op: "start",
     workspace_id: workspaceId,
     workspace_name: workspaceId,
     profile: {
@@ -618,14 +620,17 @@ async function main() {
   diagnostics.push("session_start: started=true");
 
   const stream = await postStreaming(
-    "/turn/stream",
-    buildTurnPayload(
-      sessionId,
-      workspaceId,
-      "请用中文给我一个最小的 VS Code 断点验证步骤，只说明动作和成功信号。",
-      "guided",
-      { responseLanguageOverride: "zh-CN" },
-    ),
+    "/v1/coach/messages/stream",
+    {
+      mode: "turn",
+      ...buildTurnPayload(
+        sessionId,
+        workspaceId,
+        "请用中文给我一个最小的 VS Code 断点验证步骤，只说明动作和成功信号。",
+        "guided",
+        { responseLanguageOverride: "zh-CN" },
+      ),
+    },
   );
   streamChunkCount = stream.chunks;
   const streamOk =
@@ -644,12 +649,15 @@ async function main() {
   }
 
   const remoteTurn = await postJson(
-    "/turn",
-    buildTurnPayload(
-      sessionId,
-      workspaceId,
-      "Teach me the VS Code remote workflow for SSH and dev containers. Keep it to one real workspace checkpoint first.",
-    ),
+    "/v1/coach/messages",
+    {
+      mode: "turn",
+      ...buildTurnPayload(
+        sessionId,
+        workspaceId,
+        "Teach me the VS Code remote workflow for SSH and dev containers. Keep it to one real workspace checkpoint first.",
+      ),
+    },
   );
   if (!remoteTurn.response.ok || !remoteTurn.json) {
     return failure({
@@ -686,12 +694,15 @@ async function main() {
   }
 
   const debugTurn = await postJson(
-    "/turn",
-    buildTurnPayload(
-      sessionId,
-      workspaceId,
-      "Teach me how to debug Python in VS Code. Keep it to one breakpoint and one value first.",
-    ),
+    "/v1/coach/messages",
+    {
+      mode: "turn",
+      ...buildTurnPayload(
+        sessionId,
+        workspaceId,
+        "Teach me how to debug Python in VS Code. Keep it to one breakpoint and one value first.",
+      ),
+    },
   );
   if (!debugTurn.response.ok || !debugTurn.json) {
     return failure({
@@ -740,12 +751,15 @@ async function main() {
   }
 
   const functionTurn = await postJson(
-    "/turn",
-    buildTurnPayload(
-      sessionId,
-      workspaceId,
-      "Guide me through function hints in VS Code on one real call site first.",
-    ),
+    "/v1/coach/messages",
+    {
+      mode: "turn",
+      ...buildTurnPayload(
+        sessionId,
+        workspaceId,
+        "Guide me through function hints in VS Code on one real call site first.",
+      ),
+    },
   );
   if (!functionTurn.response.ok || !functionTurn.json) {
     return failure({
@@ -794,7 +808,8 @@ async function main() {
   }
 
   const trainingWorkspaceId = `${workspaceId}-training`;
-  const trainingStart = await postJson("/session/start", {
+  const trainingStart = await postJson("/v1/coach/sessions/action", {
+    op: "start",
     workspace_id: trainingWorkspaceId,
     workspace_name: trainingWorkspaceId,
     profile: {
@@ -816,13 +831,16 @@ async function main() {
   }
 
   const trainingTurn = await postJson(
-    "/turn",
-    buildTurnPayload(
-      compact(trainingStart.json.session_id),
-      trainingWorkspaceId,
-      "Please create a learn-first practice card for VS Code Remote SSH, then let me practice and verify one tiny move.",
-      "coach-first",
-    ),
+    "/v1/coach/messages",
+    {
+      mode: "turn",
+      ...buildTurnPayload(
+        compact(trainingStart.json.session_id),
+        trainingWorkspaceId,
+        "Please create a learn-first practice card for VS Code Remote SSH, then let me practice and verify one tiny move.",
+        "coach-first",
+      ),
+    },
   );
   if (!trainingTurn.response.ok || !trainingTurn.json) {
     return failure({
@@ -847,7 +865,8 @@ async function main() {
   });
 
   const trainingZhWorkspaceId = `${workspaceId}-training-zh`;
-  const trainingZhStart = await postJson("/session/start", {
+  const trainingZhStart = await postJson("/v1/coach/sessions/action", {
+    op: "start",
     workspace_id: trainingZhWorkspaceId,
     workspace_name: trainingZhWorkspaceId,
     profile: {
@@ -869,14 +888,17 @@ async function main() {
   }
 
   const trainingZhTurn = await postJson(
-    "/turn",
-    buildTurnPayload(
-      compact(trainingZhStart.json.session_id),
-      trainingZhWorkspaceId,
-      zhRemoteMessage,
-      "coach-first",
-      { responseLanguageOverride: "zh-CN" },
-    ),
+    "/v1/coach/messages",
+    {
+      mode: "turn",
+      ...buildTurnPayload(
+        compact(trainingZhStart.json.session_id),
+        trainingZhWorkspaceId,
+        zhRemoteMessage,
+        "coach-first",
+        { responseLanguageOverride: "zh-CN" },
+      ),
+    },
   );
   if (!trainingZhTurn.response.ok || !trainingZhTurn.json) {
     return failure({
@@ -917,7 +939,8 @@ async function main() {
   );
 
   const debugTrainingZhWorkspaceId = `${workspaceId}-debug-training-zh`;
-  const debugTrainingZhStart = await postJson("/session/start", {
+  const debugTrainingZhStart = await postJson("/v1/coach/sessions/action", {
+    op: "start",
     workspace_id: debugTrainingZhWorkspaceId,
     workspace_name: debugTrainingZhWorkspaceId,
     profile: {
@@ -939,14 +962,17 @@ async function main() {
   }
 
   const debugTrainingZhTurn = await postJson(
-    "/turn",
-    buildTurnPayload(
-      compact(debugTrainingZhStart.json.session_id),
-      debugTrainingZhWorkspaceId,
-      zhDebugMessage,
-      "coach-first",
-      { responseLanguageOverride: "zh-CN" },
-    ),
+    "/v1/coach/messages",
+    {
+      mode: "turn",
+      ...buildTurnPayload(
+        compact(debugTrainingZhStart.json.session_id),
+        debugTrainingZhWorkspaceId,
+        zhDebugMessage,
+        "coach-first",
+        { responseLanguageOverride: "zh-CN" },
+      ),
+    },
   );
   if (!debugTrainingZhTurn.response.ok || !debugTrainingZhTurn.json) {
     return failure({
@@ -987,7 +1013,8 @@ async function main() {
   );
 
   const functionTrainingWorkspaceId = `${workspaceId}-function-training`;
-  const functionTrainingStart = await postJson("/session/start", {
+  const functionTrainingStart = await postJson("/v1/coach/sessions/action", {
+    op: "start",
     workspace_id: functionTrainingWorkspaceId,
     workspace_name: functionTrainingWorkspaceId,
     profile: {
@@ -1009,13 +1036,16 @@ async function main() {
   }
 
   const functionTrainingTurn = await postJson(
-    "/turn",
-    buildTurnPayload(
-      compact(functionTrainingStart.json.session_id),
-      functionTrainingWorkspaceId,
-      "Please create a learn-first practice card for TypeScript fetch options at one real call site, then let me practice and verify it.",
-      "coach-first",
-    ),
+    "/v1/coach/messages",
+    {
+      mode: "turn",
+      ...buildTurnPayload(
+        compact(functionTrainingStart.json.session_id),
+        functionTrainingWorkspaceId,
+        "Please create a learn-first practice card for TypeScript fetch options at one real call site, then let me practice and verify it.",
+        "coach-first",
+      ),
+    },
   );
   if (!functionTrainingTurn.response.ok || !functionTrainingTurn.json) {
     return failure({
@@ -1045,7 +1075,8 @@ async function main() {
   });
 
   const functionTrainingZhWorkspaceId = `${workspaceId}-function-training-zh`;
-  const functionTrainingZhStart = await postJson("/session/start", {
+  const functionTrainingZhStart = await postJson("/v1/coach/sessions/action", {
+    op: "start",
     workspace_id: functionTrainingZhWorkspaceId,
     workspace_name: functionTrainingZhWorkspaceId,
     profile: {
@@ -1067,14 +1098,17 @@ async function main() {
   }
 
   const functionTrainingZhTurn = await postJson(
-    "/turn",
-    buildTurnPayload(
-      compact(functionTrainingZhStart.json.session_id),
-      functionTrainingZhWorkspaceId,
-      zhFunctionGuidanceMessage,
-      "coach-first",
-      { responseLanguageOverride: "zh-CN" },
-    ),
+    "/v1/coach/messages",
+    {
+      mode: "turn",
+      ...buildTurnPayload(
+        compact(functionTrainingZhStart.json.session_id),
+        functionTrainingZhWorkspaceId,
+        zhFunctionGuidanceMessage,
+        "coach-first",
+        { responseLanguageOverride: "zh-CN" },
+      ),
+    },
   );
   if (!functionTrainingZhTurn.response.ok || !functionTrainingZhTurn.json) {
     return failure({

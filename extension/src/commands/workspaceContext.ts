@@ -151,5 +151,6 @@ export function withWorkspaceQuery(
   if (sessionId) {
     params.set('session_id', sessionId);
   }
-  return `${pathname}?${params.toString()}`;
+  const sep = pathname.includes('?') ? '&' : '?';
+  return `${pathname}${sep}${params.toString()}`;
 }

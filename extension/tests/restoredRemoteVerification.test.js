@@ -33,7 +33,7 @@ const remoteVerificationModulePath = path.resolve(
   'remoteVerificationCommands.js',
 );
 
-const ATTEST_PATH = '/training/verification/attest';
+const ATTEST_PATH = '/v1/verify/attest';
 
 function createCommandContext(overrides = {}) {
   const posts = [];

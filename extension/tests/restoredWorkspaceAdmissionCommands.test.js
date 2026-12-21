@@ -338,7 +338,7 @@ function createContext(options = {}) {
       },
       async postJson(port, requestPath, body) {
         runtimeCalls.push({ kind: 'post', port, requestPath, body, trainerAdmissionMode });
-        if (requestPath === '/session/start') {
+        if (requestPath === '/v1/coach/sessions/action' && body?.op === 'start') {
           return {
             session_id: 'session-admission',
             messages: [],
@@ -346,7 +346,7 @@ function createContext(options = {}) {
             plan: { id: 'plan-1', title: 'Plan', frozen: false, stages: [] },
           };
         }
-        if (requestPath === '/workspace/classify') {
+        if (requestPath === '/v1/workspace/action' && body?.op === 'classify') {
           return (
             (options.classifyResponse ?? {
               folder_role: 'existing_engineering',
@@ -370,7 +370,7 @@ function createContext(options = {}) {
             })
           );
         }
-        if (requestPath === '/workspace/discovery/decision') {
+        if (requestPath === '/v1/workspace/action' && body?.op === 'discovery_decision') {
           adoptionJobId = 'job-admission';
           adoptionJobCompleted = false;
           return {
@@ -383,17 +383,17 @@ function createContext(options = {}) {
             },
           };
         }
-        if (requestPath === '/memory/transfer/exclude-workspace') {
+        if (requestPath === '/v1/learning/memory/action' && body?.op === 'transfer_exclude') {
           return { ok: true, workspace_ids: body?.workspaceIds ?? [] };
         }
-        if (requestPath === '/memory/transfer/include-workspace') {
+        if (requestPath === '/v1/learning/memory/action' && body?.op === 'transfer_include') {
           return { ok: true, workspace_ids: body?.workspaceIds ?? [] };
         }
         throw new Error(`Unexpected POST ${requestPath}`);
       },
       async getJson(port, requestPath) {
         runtimeCalls.push({ kind: 'get', port, requestPath, trainerAdmissionMode });
-        if (requestPath.startsWith('/workspace/adoption-job?')) {
+        if (requestPath.startsWith('/v1/workspace/state?kind=adoption_job&')) {
           const requestUrl = new URL(requestPath, 'http://127.0.0.1');
           if (!adoptionJobId) {
             const error = new Error('Project adoption job was not found.');
@@ -453,7 +453,7 @@ function createContext(options = {}) {
             },
           };
         }
-        if (requestPath.startsWith('/workspace/project-provisioning?')) {
+        if (requestPath.startsWith('/v1/workspace/state?kind=project_provisioning&')) {
           if (serverManaged) {
             return { project_provisioning: { agent_session_id: 'session-provisioned' } };
           }
@@ -461,7 +461,7 @@ function createContext(options = {}) {
           error.statusCode = 404;
           throw error;
         }
-        if (requestPath.startsWith('/memory/summary')) {
+        if (requestPath.startsWith('/v1/learning/memory?view=summary')) {
           return {
             messages: [],
             memory: {},
@@ -582,7 +582,7 @@ test('choosing a Trainer Workspace Root classifies the current project before an
     .find((patch) => patch?.memory?.workspace?.trainerWorkspace);
   assert.equal(admissionPatch.memory.workspace.trainerWorkspace.status, 'project-found');
   const classifyCalls = context.__runtimeCalls.filter(
-    (call) => call.kind === 'post' && call.requestPath === '/workspace/classify',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'classify',
   );
   assert.equal(classifyCalls.length, 1);
   assert.equal(classifyCalls[0].body.folder_path, 'C:\\trainer-workspace-tests\\current-project');
@@ -599,12 +599,12 @@ test('choosing a Trainer Workspace Root classifies the current project before an
     'Start from the API router boundary.',
   );
   assert.equal(
-    context.__runtimeCalls.filter((call) => call.kind === 'post' && call.requestPath === '/session/start').length,
+    context.__runtimeCalls.filter((call) => call.kind === 'post' && call.requestPath === '/v1/coach/sessions/action' && call.body?.op === 'start').length,
     0,
   );
   assert.equal(
     context.__runtimeCalls.filter(
-      (call) => call.kind === 'post' && call.requestPath === '/workspace/discovery/decision',
+      (call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'discovery_decision',
     ).length,
     0,
   );
@@ -662,7 +662,7 @@ test('multi-root project picker chooses an explicit Windows folder without repla
 
   assert.equal(result.ok, true);
   const classifyCall = context.__runtimeCalls.find(
-    (call) => call.kind === 'post' && call.requestPath === '/workspace/classify',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'classify',
   );
   assert.equal(classifyCall.body.folder_path, 'C:\\trainer-workspace-tests\\selected-project');
   assert.equal(classifyCall.body.workspace_id, 'C:\\trainer-workspace-tests\\selected-project');
@@ -693,7 +693,7 @@ test('project admission keeps the current VS Code folder scoped to the chosen mo
   assert.equal(context.__runtimeCalls.length, runtimeCallsAfterSetup + 2);
   assert.ok(
     context.__runtimeCalls.some(
-      (call) => call.kind === 'get' && call.requestPath.startsWith('/workspace/project-provisioning?'),
+      (call) => call.kind === 'get' && call.requestPath.startsWith('/v1/workspace/state?kind=project_provisioning&'),
     ),
   );
   assert.equal(context.__workbenchSyncs.length, workbenchSyncsAfterSetup);
@@ -708,7 +708,7 @@ test('managing the current project starts the recovered session after admission'
   const context = createContext();
   await chooseTrainerWorkspaceRootCommand(context);
   const sessionStartsBeforeAdmission = context.__runtimeCalls.filter(
-    (call) => call.kind === 'post' && call.requestPath === '/session/start',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/coach/sessions/action' && call.body?.op === 'start',
   ).length;
   const workbenchSyncsBeforeAdmission = context.__workbenchSyncs.length;
 
@@ -719,28 +719,28 @@ test('managing the current project starts the recovered session after admission'
   assert.equal(context.__calls.at(-1).managedIdentity.projectId, 'project-admission');
   assert.equal(context.__calls.at(-1).managedIdentity.contextId, 'context-admission');
   assert.equal(
-    context.__runtimeCalls.filter((call) => call.kind === 'post' && call.requestPath === '/session/start').length,
+    context.__runtimeCalls.filter((call) => call.kind === 'post' && call.requestPath === '/v1/coach/sessions/action' && call.body?.op === 'start').length,
     sessionStartsBeforeAdmission + 1,
   );
   assert.ok(
-    context.__runtimeCalls.some((call) => call.kind === 'post' && call.requestPath === '/workspace/classify'),
+    context.__runtimeCalls.some((call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'classify'),
   );
   assert.ok(
     context.__runtimeCalls.some(
-      (call) => call.kind === 'post' && call.requestPath === '/workspace/discovery/decision',
+      (call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'discovery_decision',
     ),
   );
   const classifyCall = [...context.__runtimeCalls].reverse().find(
-    (call) => call.kind === 'post' && call.requestPath === '/workspace/classify',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'classify',
   );
   const decisionCall = context.__runtimeCalls.find(
-    (call) => call.kind === 'post' && call.requestPath === '/workspace/discovery/decision',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'discovery_decision',
   );
   assert.equal(classifyCall.body.root_path, 'C:\\trainer-workspace-tests\\root');
   assert.equal(decisionCall.body.root_path, 'C:\\trainer-workspace-tests\\root');
   assert.notEqual(classifyCall.body.folder_path, classifyCall.body.root_path);
   assert.equal(
-    context.__runtimeCalls.filter((call) => call.kind === 'post' && call.requestPath === '/plan/generate')
+    context.__runtimeCalls.filter((call) => call.kind === 'post' && call.requestPath === '/v1/learning/plan/action' && call.body?.op === 'generate')
       .length,
     0,
   );
@@ -822,10 +822,10 @@ test('managed admission forwards the current response language to both first-loo
 
   assert.equal(result.ok, true);
   const sessionStartCall = context.__runtimeCalls.find(
-    (call) => call.kind === 'post' && call.requestPath === '/session/start',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/coach/sessions/action' && call.body?.op === 'start',
   );
   const classifyCall = [...context.__runtimeCalls].reverse().find(
-    (call) => call.kind === 'post' && call.requestPath === '/workspace/classify',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'classify',
   );
   assert.equal(sessionStartCall.body.response_language, 'ja-JP');
   assert.equal(sessionStartCall.body.workspace_trusted, true);
@@ -850,10 +850,10 @@ test('managed admission ignores an invalid requested language and uses the saved
 
   assert.equal(result.ok, true);
   const sessionStartCall = context.__runtimeCalls.find(
-    (call) => call.kind === 'post' && call.requestPath === '/session/start',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/coach/sessions/action' && call.body?.op === 'start',
   );
   const classifyCall = context.__runtimeCalls.find(
-    (call) => call.kind === 'post' && call.requestPath === '/workspace/classify',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'classify',
   );
   assert.equal(sessionStartCall.body.response_language, 'pt-BR');
   assert.equal(classifyCall.body.response_language, 'pt-BR');
@@ -884,14 +884,14 @@ test('explicit adoption briefly unlocks only its required setup requests from br
       .slice(requestStart)
       .filter((call) => call.kind === 'post');
     const setupPaths = new Set([
-      '/workspace/classify', '/session/start', '/workspace/discovery/decision',
-      '/memory/transfer/include-workspace',
+      '/v1/workspace/action:classify', '/v1/coach/sessions/action:start', '/v1/workspace/action:discovery_decision',
+      '/v1/learning/memory/action:transfer_include',
     ]);
     assert.ok(adoptionRequests.every((call) =>
-      call.trainerAdmissionMode === undefined && setupPaths.has(call.requestPath)));
-    assert.equal(adoptionRequests.filter((call) => call.requestPath === '/workspace/classify').length, 2);
+      call.trainerAdmissionMode === undefined && setupPaths.has(`${call.requestPath}:${call.body?.op}`)));
+    assert.equal(adoptionRequests.filter((call) => call.requestPath === '/v1/workspace/action' && call.body?.op === 'classify').length, 2);
     assert.equal(
-      adoptionRequests.some((call) => call.requestPath === '/memory/transfer/include-workspace'),
+      adoptionRequests.some((call) => call.requestPath === '/v1/learning/memory/action' && call.body?.op === 'transfer_include'),
       true,
     );
     const transitions = context.__admissionModeCalls.slice(modeTransitionStart, -1);
@@ -932,13 +932,13 @@ test('new root adoption creates its project and session in the newly scoped back
 
   assert.equal((await adoptWorkspaceProjectCommand(context)).ok, true);
   const requests = context.__runtimeCalls.slice(requestStart);
-  const classifications = requests.filter((call) => call.requestPath === '/workspace/classify');
+  const classifications = requests.filter((call) => call.requestPath === '/v1/workspace/action' && call.body?.op === 'classify');
   assert.equal(classifications[0].port, 34891);
   assert.equal(classifications.at(-1).port, 34892);
-  for (const requestPath of ['/session/start', '/workspace/discovery/decision']) {
-    assert.equal(requests.find((call) => call.requestPath === requestPath).port, 34892);
+  for (const [requestPath, op] of [['/v1/coach/sessions/action', 'start'], ['/v1/workspace/action', 'discovery_decision']]) {
+    assert.equal(requests.find((call) => call.requestPath === requestPath && call.body?.op === op).port, 34892);
   }
-  assert.equal(requests.find((call) => call.requestPath?.startsWith('/workspace/adoption-job?')).port, 34892);
+  assert.equal(requests.find((call) => call.requestPath?.startsWith('/v1/workspace/state?kind=adoption_job&')).port, 34892);
 });
 
 test('a failed explicit adoption restores the original read-only admission', async () => {
@@ -950,7 +950,7 @@ test('a failed explicit adoption restores the original read-only admission', asy
   await ignoreWorkspaceProjectCommand(context);
   const originalPostJson = context.sidecarClient.postJson;
   context.sidecarClient.postJson = async (port, requestPath, body) => {
-    if (requestPath === '/workspace/classify') {
+    if (requestPath === '/v1/workspace/action' && body?.op === 'classify') {
       context.__runtimeCalls.push({ kind: 'post', port, requestPath, body, trainerAdmissionMode: undefined });
       throw new Error('classification failed');
     }
@@ -978,7 +978,7 @@ test('managed admission returns a safe localized conflict classification', async
   await chooseTrainerWorkspaceRootCommand(context);
   const originalPostJson = context.sidecarClient.postJson;
   context.sidecarClient.postJson = async (port, requestPath, body) => {
-    if (requestPath === '/workspace/classify') {
+    if (requestPath === '/v1/workspace/action' && body?.op === 'classify') {
       context.__runtimeCalls.push({ kind: 'post', port, requestPath, body });
       const error = new Error('Sidecar request failed (409). C:\\Users\\secret\\sk-live-key');
       error.statusCode = 409;
@@ -1018,7 +1018,7 @@ test('managed admission rejects a backend root that no longer matches the select
   const originalGetJson = context.sidecarClient.getJson;
   context.sidecarClient.getJson = async (port, requestPath) => {
     const response = await originalGetJson(port, requestPath);
-    if (!requestPath.startsWith('/workspace/adoption-job?')) {
+    if (!requestPath.startsWith('/v1/workspace/state?kind=adoption_job&')) {
       return response;
     }
     return {
@@ -1052,7 +1052,7 @@ test('managing a project reports retry_required without writing a managed admiss
   const originalPostJson = context.sidecarClient.postJson;
   const originalGetJson = context.sidecarClient.getJson;
   context.sidecarClient.postJson = async (port, requestPath, body) => {
-    if (requestPath === '/workspace/discovery/decision') {
+    if (requestPath === '/v1/workspace/action' && body?.op === 'discovery_decision') {
       context.__runtimeCalls.push({ kind: 'post', port, requestPath, body });
       return {
         project_discovery: { status: 'adoption_requested' },
@@ -1067,7 +1067,7 @@ test('managing a project reports retry_required without writing a managed admiss
     return originalPostJson(port, requestPath, body);
   };
   context.sidecarClient.getJson = async (port, requestPath) => {
-    if (requestPath.startsWith('/workspace/adoption-job?')) {
+    if (requestPath.startsWith('/v1/workspace/state?kind=adoption_job&')) {
       context.__runtimeCalls.push({ kind: 'get', port, requestPath });
       return {
         project_adoption_job: {
@@ -1125,14 +1125,14 @@ test('managing a project rejects completed adoption when discovery is not adopte
     },
   };
   context.sidecarClient.postJson = async (port, requestPath, body) => {
-    if (requestPath === '/workspace/discovery/decision') {
+    if (requestPath === '/v1/workspace/action' && body?.op === 'discovery_decision') {
       context.__runtimeCalls.push({ kind: 'post', port, requestPath, body });
       return completedNonAdoptedResponse;
     }
     return originalPostJson(port, requestPath, body);
   };
   context.sidecarClient.getJson = async (port, requestPath) => {
-    if (requestPath.startsWith('/workspace/adoption-job?')) {
+    if (requestPath.startsWith('/v1/workspace/state?kind=adoption_job&')) {
       context.__runtimeCalls.push({ kind: 'get', port, requestPath });
       return completedNonAdoptedResponse;
     }
@@ -1158,7 +1158,7 @@ test('managed admission polls until the adoption job completes', async () => {
   const originalGetJson = context.sidecarClient.getJson;
   let pollCount = 0;
   context.sidecarClient.getJson = async (port, requestPath) => {
-    if (requestPath.startsWith('/workspace/adoption-job?')) {
+    if (requestPath.startsWith('/v1/workspace/state?kind=adoption_job&')) {
       pollCount += 1;
       context.__runtimeCalls.push({ kind: 'get', port, requestPath });
       if (pollCount === 1) {
@@ -1204,7 +1204,7 @@ test('managed admission polls until the adoption job completes', async () => {
   assert.equal(result.ok, true);
   assert.equal(pollCount, 2);
   assert.equal(
-    context.__runtimeCalls.filter((call) => call.kind === 'get' && call.requestPath.startsWith('/workspace/adoption-job?')).length,
+    context.__runtimeCalls.filter((call) => call.kind === 'get' && call.requestPath.startsWith('/v1/workspace/state?kind=adoption_job&')).length,
     2,
   );
   assert.equal(context.__calls.at(-1).adoptionMode, 'managed');
@@ -1220,7 +1220,7 @@ test('managed admission times out when the adoption job never completes', async 
   await chooseTrainerWorkspaceRootCommand(context);
   const originalGetJson = context.sidecarClient.getJson;
   context.sidecarClient.getJson = async (port, requestPath) => {
-    if (requestPath.startsWith('/workspace/adoption-job?')) {
+    if (requestPath.startsWith('/v1/workspace/state?kind=adoption_job&')) {
       context.__runtimeCalls.push({ kind: 'get', port, requestPath });
       return {
         project_adoption_job: {
@@ -1268,7 +1268,7 @@ test('managed admission retries after a server identity failure without a false 
   const originalGetJson = context.sidecarClient.getJson;
   let rejectFirstIdentity = true;
   context.sidecarClient.getJson = async (port, requestPath) => {
-    if (requestPath.startsWith('/workspace/adoption-job?') && rejectFirstIdentity) {
+    if (requestPath.startsWith('/v1/workspace/state?kind=adoption_job&') && rejectFirstIdentity) {
       rejectFirstIdentity = false;
       context.__runtimeCalls.push({ kind: 'get', port, requestPath });
       return {
@@ -1654,7 +1654,7 @@ test('delete A leaves Trainer without leftover A identity or an invented plan', 
   assert.notEqual(next.workspaceTrainingState?.latestTransferState?.concept, 'Keep the leftover A transfer skill');
   assert.equal(
     context.__runtimeCalls.some(
-      (call) => call.kind === 'post' && call.requestPath === '/memory/transfer/exclude-workspace',
+      (call) => call.kind === 'post' && call.requestPath === '/v1/learning/memory/action' && call.body?.op === 'transfer_exclude',
     ),
     true,
   );
@@ -1694,7 +1694,7 @@ test('delete A does not leftover-fill workspace A identity onto workspace B', as
   assert.notEqual(ontoB.workspaceTrainingState?.latestTransferState?.concept, 'Keep the leftover A transfer skill');
   assert.equal(
     context.__runtimeCalls.some(
-      (call) => call.kind === 'post' && call.requestPath === '/memory/transfer/exclude-workspace',
+      (call) => call.kind === 'post' && call.requestPath === '/v1/learning/memory/action' && call.body?.op === 'transfer_exclude',
     ),
     true,
   );
@@ -1749,7 +1749,7 @@ test('delete A demotes B transferable and queues exclude when sidecar is not rea
   assert.equal(result.ok, true);
   assert.equal(
     context.__runtimeCalls.some(
-      (call) => call.kind === 'post' && call.requestPath === '/memory/transfer/exclude-workspace',
+      (call) => call.kind === 'post' && call.requestPath === '/v1/learning/memory/action' && call.body?.op === 'transfer_exclude',
     ),
     false,
   );
@@ -1768,7 +1768,7 @@ test('delete A demotes B transferable and queues exclude when sidecar is not rea
   context.__setSidecarStatus({ lifecycle: 'ready', host: '127.0.0.1', port: 34891, canStart: true });
   await flushPendingTransferPromotionScope(context);
   const excludeCall = context.__runtimeCalls.find(
-    (call) => call.kind === 'post' && call.requestPath === '/memory/transfer/exclude-workspace',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/learning/memory/action' && call.body?.op === 'transfer_exclude',
   );
   assert.ok(excludeCall);
   assert.ok(excludeCall.body.workspaceIds.includes('workspace-a'));
@@ -1827,7 +1827,7 @@ test('multi-root QuickPick chooses an open folder, records preferred project, an
   assert.equal(quickPickItems.filter((item) => item.kind === -1).length, 3);
   assert.equal(preferredProject, folderB);
   const classifyCall = context.__runtimeCalls.find(
-    (call) => call.kind === 'post' && call.requestPath === '/workspace/classify',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'classify',
   );
   assert.equal(classifyCall.body.folder_path, folderB);
   assert.equal(classifyCall.body.root_path, 'C:\\trainer-workspace-tests\\trainer-root');
@@ -1900,7 +1900,7 @@ test('chooseWorkspaceProject seamlessly sets up LibraryRoot first when root-miss
   assert.equal(result.ok, true, result.message);
   assert.equal(context.trainerWorkspace.getRoot(), pickedRoot);
   const classifyCall = [...context.__runtimeCalls].reverse().find(
-    (call) => call.kind === 'post' && call.requestPath === '/workspace/classify',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'classify',
   );
   assert.equal(classifyCall.body.folder_path, pickedProject);
   assert.equal(classifyCall.body.root_path, pickedRoot);
@@ -1958,7 +1958,7 @@ test('the project picker hands Remote-SSH to the Remote-SSH extension', async ()
   // remote window that follows, and admits nothing here.
   assert.deepEqual(executed, ['remote-ssh.connect']);
   assert.equal(
-    context.__runtimeCalls.filter((call) => call.requestPath === '/workspace/classify').length,
+    context.__runtimeCalls.filter((call) => call.requestPath === '/v1/workspace/action' && call.body?.op === 'classify').length,
     0,
   );
 });

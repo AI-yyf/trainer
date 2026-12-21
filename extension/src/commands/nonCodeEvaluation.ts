@@ -32,8 +32,9 @@ export async function evaluateNonCodeSubmissionCommand(
     : [];
   const response = await context.sidecarClient.postJson<unknown>(
     status.port,
-    '/evaluate/snippet',
+    '/v1/verify/evaluate',
     {
+      target: 'snippet',
       session_id: context.getSessionId(),
       workspace_id: getRuntimeWorkspaceId(context),
       language_id: typeof record.languageId === 'string' && record.languageId.trim() ? record.languageId.trim() : 'markdown',
@@ -57,7 +58,7 @@ export async function evaluateNonCodeSubmissionCommand(
   try {
     const summary = await context.sidecarClient.getJson<unknown>(
       status.port,
-      withWorkspaceQuery('/memory/summary', context),
+      withWorkspaceQuery('/v1/learning/memory?view=summary', context),
     );
     await context.patchWorkbenchData(
       mergeMemorySummarySnapshot(context.getHostState().bootstrap, summary, getRuntimeWorkspaceId(context)),

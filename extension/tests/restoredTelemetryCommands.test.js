@@ -90,7 +90,7 @@ test('setTelemetryOptInCommand posts consent and mirrors the server answer', asy
   const result = await setTelemetryOptInCommand(context, { enabled: true });
   assert.equal(result.ok, true);
   assert.deepEqual(context.posted, [
-    { requestPath: '/telemetry/consent', body: { opt_in: true, source: 'settings' } },
+    { requestPath: '/v1/learning/memory/action', body: { op: 'telemetry_consent', opt_in: true, source: 'settings' } },
   ]);
   assert.deepEqual(context.patches, [{ telemetryOptIn: true }]);
   assert.equal(context.syncs.length, 1);
@@ -146,7 +146,7 @@ test('refreshTelemetryStatusCommand mirrors the server fact when the sidecar is 
   const result = await refreshTelemetryStatusCommand(context);
   assert.equal(result.ok, true);
   assert.deepEqual(context.managerCalls, ['getStatus']);
-  assert.deepEqual(context.got, [{ requestPath: '/telemetry/status' }]);
+  assert.deepEqual(context.got, [{ requestPath: '/v1/learning/state?kind=telemetry_status' }]);
   assert.deepEqual(context.patches, [{ telemetryOptIn: true }]);
   assert.equal(context.syncs.length, 1);
 });

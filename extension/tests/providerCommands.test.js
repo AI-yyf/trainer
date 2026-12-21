@@ -649,8 +649,8 @@ test('testProviderCommand distinguishes reachable empty replies from unreachable
   const { testProviderCommand } = loadWithVscodeMock(providerCommandsModulePath, vscodeMock);
   const context = createContext();
   context.sidecarClient = {
-    async postJson(port, requestPath) {
-      if (requestPath === '/provider/test') {
+    async postJson(port, requestPath, body) {
+      if (requestPath === '/v1/providers/action' && body?.op === 'test') {
         return {
           ok: false,
           configured: true,
@@ -733,8 +733,8 @@ test('testProviderCommand redacts key-shaped detail from toast and persist', asy
     return result;
   };
   context.sidecarClient = {
-    async postJson(port, requestPath) {
-      if (requestPath === '/provider/test') {
+    async postJson(port, requestPath, body) {
+      if (requestPath === '/v1/providers/action' && body?.op === 'test') {
         return {
           ok: false,
           configured: true,
@@ -786,8 +786,8 @@ test('diagnoseProviderCommand redacts key-shaped detail from message and persist
   const { diagnoseProviderCommand } = loadWithVscodeMock(providerCommandsModulePath, vscodeMock);
   const context = createContext();
   context.sidecarClient = {
-    async postJson(port, requestPath) {
-      if (requestPath === '/provider/test') {
+    async postJson(port, requestPath, body) {
+      if (requestPath === '/v1/providers/action' && body?.op === 'test') {
         return {
           ok: false,
           configured: true,
@@ -842,8 +842,9 @@ test('testProviderCommand persists only observed tool capability evidence', asyn
     return result;
   };
   context.sidecarClient = {
-    async postJson(_port, requestPath, _body, options) {
-      assert.equal(requestPath, '/provider/test');
+    async postJson(_port, requestPath, body, options) {
+      assert.equal(requestPath, '/v1/providers/action');
+      assert.equal(body?.op, 'test');
       assert.deepEqual(options, { timeoutMs: 90_000 });
       return {
         ok: true,
@@ -890,7 +891,8 @@ test('testProviderCommand keeps a resolved API key out of the provider payload',
   context.providerStore.getApiKey = async () => 'sk-resolved-test-key';
   context.sidecarClient = {
     async postJson(_port, requestPath, body) {
-      assert.equal(requestPath, '/provider/test');
+      assert.equal(requestPath, '/v1/providers/action');
+      assert.equal(body?.op, 'test');
       assert.equal(body.apiKey, 'sk-resolved-test-key');
       assert.equal(Object.hasOwn(body.provider, 'apiKey'), false);
       return {
@@ -932,7 +934,8 @@ test('testProviderCommand uses the managed workspace context for the sidecar pro
   let requestBody;
   context.sidecarClient = {
     async postJson(_port, requestPath, body) {
-      assert.equal(requestPath, '/provider/test');
+      assert.equal(requestPath, '/v1/providers/action');
+      assert.equal(body?.op, 'test');
       requestBody = body;
       return {
         ok: true,
@@ -966,8 +969,8 @@ test('testProviderCommand keeps reachable auth failures distinct from network fa
   const { testProviderCommand } = loadWithVscodeMock(providerCommandsModulePath, vscodeMock);
   const context = createContext();
   context.sidecarClient = {
-    async postJson(port, requestPath) {
-      if (requestPath === '/provider/test') {
+    async postJson(port, requestPath, body) {
+      if (requestPath === '/v1/providers/action' && body?.op === 'test') {
         return {
           ok: false,
           configured: true,
@@ -1031,7 +1034,7 @@ test('diagnoseProviderCommand maps diagnostics payload into provider view state'
   context.providerStore.getConfig = () => context.providerStore.getResolvedConfig();
   context.sidecarClient = {
     async postJson(port, requestPath, body) {
-      if (requestPath === '/provider/test') {
+      if (requestPath === '/v1/providers/action' && body?.op === 'test') {
         assert.equal(body.workspace_id, 'F:\\trainer-a');
         assert.equal(body.api_key_ref, 'trainer.default');
         assert.equal(body.apiKey, 'sk-test');
@@ -1156,7 +1159,7 @@ test('diagnoseProviderCommand maps diagnostics payload into provider view state'
       throw new Error(`Unexpected POST ${requestPath}`);
     },
     async getJson(port, requestPath) {
-      assert.equal(requestPath, '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-1');
+      assert.equal(requestPath, '/v1/learning/memory?view=summary&workspace_id=F%3A%5Ctrainer-a&session_id=session-1');
       return {
         memory: {
           provider_diagnostics: [
@@ -1255,8 +1258,9 @@ test('diagnoseProviderCommand preserves profile and model state when sidecar ret
   };
   context.providerStore.getConfig = () => context.providerStore.getResolvedConfig();
   context.sidecarClient = {
-    async postJson(port, requestPath) {
-      assert.equal(requestPath, '/provider/test');
+    async postJson(port, requestPath, body) {
+      assert.equal(requestPath, '/v1/providers/action');
+      assert.equal(body?.op, 'test');
       return {
         ok: true,
         detail: 'Provider reachable.',
@@ -1315,9 +1319,10 @@ test('diagnoseProviderCommand skips memory refresh before workspace admission is
     }
     const requestPaths = [];
     context.sidecarClient = {
-      async postJson(_port, requestPath) {
+      async postJson(_port, requestPath, body) {
         requestPaths.push(requestPath);
-        assert.equal(requestPath, '/provider/test');
+        assert.equal(requestPath, '/v1/providers/action');
+      assert.equal(body?.op, 'test');
         return {
           ok: true,
           detail: `Diagnostics complete while workspace admission is ${blockedAdmission.label}.`,
@@ -1336,8 +1341,8 @@ test('diagnoseProviderCommand skips memory refresh before workspace admission is
     const result = await diagnoseProviderCommand(context);
 
     assert.equal(result.ok, true, blockedAdmission.label);
-    assert.equal(requestPaths[0], '/provider/test', blockedAdmission.label);
-    assert.match(requestPaths[1] ?? '', /^\/memory\/summary\?/, blockedAdmission.label);
+    assert.equal(requestPaths[0], '/v1/providers/action', blockedAdmission.label);
+    assert.match(requestPaths[1] ?? '', /^\/v1\/learning\/memory\?view=summary&/, blockedAdmission.label);
     assert.equal(context.__patches.length, 2, blockedAdmission.label);
     assert.ok(context.__patches[0].providerConfig, blockedAdmission.label);
     assert.ok(context.__patches[1].memory?.providerDiagnostics, blockedAdmission.label);
@@ -1412,7 +1417,8 @@ test('testProviderCommand sends the SecretStorage apiKey to the local sidecar wi
   };
   context.sidecarClient = {
     async postJson(port, requestPath, body) {
-      assert.equal(requestPath, '/provider/test');
+      assert.equal(requestPath, '/v1/providers/action');
+      assert.equal(body?.op, 'test');
       assert.equal(body.workspace_id, 'F:\\trainer-a');
       assert.equal(body.api_key_ref, 'trainer.remote');
       assert.equal(body.apiKey, 'sk-local-fallback');
@@ -1501,7 +1507,8 @@ test('testProviderCommand can probe an alternate protocol without mutating the a
   };
   context.sidecarClient = {
     async postJson(port, requestPath, body) {
-      assert.equal(requestPath, '/provider/test');
+      assert.equal(requestPath, '/v1/providers/action');
+      assert.equal(body?.op, 'test');
       assert.equal(body.provider.protocol, 'anthropic_messages');
       assert.equal(body.workspace_id, 'F:\\trainer-a');
       assert.equal(body.apiKey, 'sk-test');
@@ -1592,7 +1599,8 @@ test('diagnoseProviderCommand sends the SecretStorage apiKey to the local sideca
   };
   context.sidecarClient = {
     async postJson(port, requestPath, body) {
-      assert.equal(requestPath, '/provider/test');
+      assert.equal(requestPath, '/v1/providers/action');
+      assert.equal(body?.op, 'test');
       assert.equal(body.workspace_id, 'F:\\trainer-a');
       assert.equal(body.api_key_ref, 'trainer.remote');
       assert.equal(body.apiKey, 'sk-local-fallback');
@@ -1623,7 +1631,7 @@ test('diagnoseProviderCommand sends the SecretStorage apiKey to the local sideca
       };
     },
     async getJson(port, requestPath) {
-      assert.equal(requestPath, '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-1');
+      assert.equal(requestPath, '/v1/learning/memory?view=summary&workspace_id=F%3A%5Ctrainer-a&session_id=session-1');
       return { memory: { provider_diagnostics: [] } };
     },
   };
@@ -1843,7 +1851,8 @@ test('switchProviderProfileCommand auto-refreshes models and restores resolved-m
   context.sidecarClient = {
     async postJson(port, requestPath, body) {
       assert.equal(port, 34891);
-      assert.equal(requestPath, '/provider/models');
+      assert.equal(requestPath, '/v1/providers/action');
+      assert.equal(body?.op, 'models');
       assert.equal(body.provider.model, 'MiniMax-M3');
       return {
         ok: true,
@@ -1990,7 +1999,8 @@ test('switchProviderProfileCommand keeps newer model and connection choices when
   context.sidecarClient = {
     async postJson(port, requestPath, body) {
       assert.equal(port, 34891);
-      assert.equal(requestPath, '/provider/models');
+      assert.equal(requestPath, '/v1/providers/action');
+      assert.equal(body?.op, 'models');
       assert.equal(body.provider.model, 'first-model');
       markLookupStarted();
       return lookupResponse;
@@ -2827,7 +2837,8 @@ test('testProviderCommand probes an unsaved draft without mutating the saved pro
   };
   context.sidecarClient = {
     async postJson(_port, requestPath, body) {
-      assert.equal(requestPath, '/provider/test');
+      assert.equal(requestPath, '/v1/providers/action');
+      assert.equal(body?.op, 'test');
       requestBody = body;
       return {
         ok: true,
@@ -3068,8 +3079,9 @@ test('testProviderCommand can be cancelled by request id', async () => {
   const { testProviderCommand, cancelProviderTest } = loadWithVscodeMock(providerCommandsModulePath, vscodeMock);
   const context = createContext();
   context.sidecarClient = {
-    async postJson(_port, requestPath, _body, options) {
-      assert.equal(requestPath, '/provider/test');
+    async postJson(_port, requestPath, body, options) {
+      assert.equal(requestPath, '/v1/providers/action');
+      assert.equal(body?.op, 'test');
       assert.ok(options.signal);
       return new Promise((_resolve, reject) => {
         options.signal.addEventListener('abort', () => reject(new Error('aborted')), {

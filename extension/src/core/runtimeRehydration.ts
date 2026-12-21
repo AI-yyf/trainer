@@ -361,8 +361,9 @@ export async function ensureInitialSession(
     const workspaceFileSnapshot = await buildWorkspaceFileSnapshot(context);
     const payload = await context.sidecarClient.postJson<{ session_id?: string }>(
       port,
-      '/session/start',
+      '/v1/coach/sessions/action',
       {
+        op: 'start',
         workspace_id: runtimeWorkspace.workspaceId,
         workspace_name: workspaceName,
         workspace_path: workspacePath,
@@ -436,8 +437,8 @@ async function restoreStoredSession(
       workspace_projection?: unknown;
     }>(
       port,
-      '/session/activate',
-      { session_id: sessionId, workspace_id: workspaceIdAtStart },
+      '/v1/coach/sessions/action',
+      { op: 'activate', session_id: sessionId, workspace_id: workspaceIdAtStart },
     );
     if (getRuntimeWorkspaceContext(context).workspaceId !== workspaceIdAtStart) {
       context.outputChannel.appendLine(
@@ -522,7 +523,7 @@ export async function refreshWorkbenchMemory(
     if (sessionId && !options.preferWorkspaceRecovery) {
       params.set('session_id', sessionId);
     }
-    const summaryPath = `/memory/summary?${params.toString()}`;
+    const summaryPath = `/v1/learning/memory?view=summary&${params.toString()}`;
     const summary = await context.sidecarClient.getJson<unknown>(port, summaryPath);
     if (
       getRehydrationWorkspaceId(context) !== workspaceId ||

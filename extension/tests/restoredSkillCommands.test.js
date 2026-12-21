@@ -30,7 +30,8 @@ test('native skill draft forwards saved connection and returns matching acknowle
   const draft = { trigger: '$check', title: '检查', detail: '检查提交', prompt: '检查当前提交', source: 'model' };
   const { context, messages } = contextFor(async (port, route, payload, options) => {
     assert.equal(port, 8765);
-    assert.equal(route, '/provider/skill-draft');
+    assert.equal(route, '/v1/providers/action');
+    assert.equal(payload.op, 'skill_draft');
     assert.equal(payload.api_key, 'fixture-key');
     assert.equal(payload.response_language, 'zh-CN');
     assert.equal(payload.description, '检查 Python');

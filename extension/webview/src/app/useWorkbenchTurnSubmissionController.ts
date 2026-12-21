@@ -1199,10 +1199,10 @@ export function createWorkbenchSubmitHandler(ctx: AfterSurfacesStage) {
         } else if (!browserPreviewFixture) {
           const browserPreview = await requireBrowserPreviewAdapter();
           const baseUrl = await browserPreview.ensureBrowserPreviewSidecar();
-          const response = await fetch(`${baseUrl}/resources/link-learning`, {
+          const response = await fetch(`${baseUrl}/v1/library/resources/action`, {
             method: "POST",
             headers: withPreviewSidecarTokenHeaders({ "Content-Type": "application/json" }),
-            body: JSON.stringify({ ...payload, session_id: previewSessionId }),
+            body: JSON.stringify({ op: "link_learning", ...payload, session_id: previewSessionId }),
           });
           if (!response.ok) throw new Error(describeSidecarFailure(await response.json()));
           await refreshPreviewResources();
@@ -1308,10 +1308,10 @@ export function createWorkbenchSubmitHandler(ctx: AfterSurfacesStage) {
           } else if (!browserPreviewFixture) {
             const preview = await requireBrowserPreviewAdapter();
             const baseUrl = await preview.ensureBrowserPreviewSidecar();
-            const response = await fetch(`${baseUrl}/resources/check-versions`, {
+            const response = await fetch(`${baseUrl}/v1/library/resources/action`, {
               method: "POST",
               headers: withPreviewSidecarTokenHeaders({ "Content-Type": "application/json" }),
-              body: JSON.stringify({ workspace_id: workspaceId, session_id: previewSessionId, sources }),
+              body: JSON.stringify({ op: "check_versions", workspace_id: workspaceId, session_id: previewSessionId, sources }),
               signal: AbortSignal.any([controller.signal, AbortSignal.timeout(RESOURCE_VERSION_CHECK_TIMEOUT_MS)]),
             });
             if (response.ok) results = resourceVersionResultsSchema.parse(await response.json());

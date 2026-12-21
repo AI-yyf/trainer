@@ -28,9 +28,9 @@ export async function generateStageMaterialCommand(
     const apiKey = await context.providerStore.getApiKey();
     const response = await context.sidecarClient.postJson<{ materials?: StageMaterialItem[] }>(
       status.port,
-      `/plan/${encodeURIComponent(planId)}/stages/${encodeURIComponent(stageId)}/material/generate`,
-      { workspace_id: workspaceId, session_id: context.getSessionId(),
-        provider, api_key: apiKey, response_language: language },
+      '/v1/learning/plan/action',
+      { op: 'stage_material_generate', plan_id: planId, stage_id: stageId, workspace_id: workspaceId,
+        session_id: context.getSessionId(), provider, api_key: apiKey, response_language: language },
       { timeoutMs: 100_000 },
     );
     const materials = normalizeStageMaterials({ [stageId]: response?.materials })[stageId] ?? [];

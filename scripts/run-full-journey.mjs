@@ -441,19 +441,21 @@ try {
   await waitForHealth();
 
   // Step 1 — natural chat with the real model.
-  const start = await post("/session/start", {
+  const start = await post("/v1/coach/sessions/action", {
+    op: "start",
     workspace_id: "full-journey-ws",
     workspace_name: "Full Journey",
   });
   const sessionId = start.json.session_id;
   const providerTestBody = {
+    op: "test",
     provider: { name: "journey", baseUrl: providerBase, apiKeyRef: "journey", model, protocol: "openai_chat_completions_compatible" },
     apiKey: providerKey,
     responseLanguage: "zh-CN",
   };
   // The relay has shown short 5xx bursts; a failed probe is retried briefly
   // and every attempt stays in the record instead of aborting on one blip.
-  let providerTest = await post("/provider/test", providerTestBody);
+  let providerTest = await post("/v1/providers/action", providerTestBody);
   const providerTestAttempts = [{
     attempt: 1,
     status: providerTest.status,
@@ -462,7 +464,7 @@ try {
   }];
   for (let attempt = 2; attempt <= 3 && providerTest.json?.ok !== true; attempt += 1) {
     await sleep(15_000);
-    providerTest = await post("/provider/test", providerTestBody);
+    providerTest = await post("/v1/providers/action", providerTestBody);
     providerTestAttempts.push({
       attempt,
       status: providerTest.status,
@@ -550,7 +552,7 @@ try {
   let card = null;
   let cardAttempts = [];
   for (let attempt = 1; attempt <= 3; attempt += 1) {
-    card = await post("/training/generate-card", cardRequestBody);
+    card = await post("/v1/learning/training/cards", { op: "generate", ...cardRequestBody });
     cardAttempts.push({
       attempt,
       status: card.status,
@@ -575,9 +577,9 @@ try {
   let cardOpened = false;
   if (cardId && cardData?.review_state === "pending" && !degraded) {
     const identity = { workspace_id: "full-journey-ws", card_id: cardId };
-    const saved = await post("/training/card/library", { ...identity, action: "save" });
+    const saved = await post("/v1/learning/training/cards", { op: "library", ...identity, action: "save" });
     if (saved.status === 200 && saved.json?.card?.review_state === "saved") {
-      const opened = await post("/training/card/library", { ...identity, action: "start" });
+      const opened = await post("/v1/learning/training/cards", { op: "library", ...identity, action: "start" });
       cardOpened = opened.status === 200 && opened.json?.card?.card_id === cardId;
     }
   }
@@ -765,14 +767,16 @@ if torch is not None:  # pragma: no cover
   }
 
   // Step 6 — learner answers (answer_draft non-empty).
-  const attemptStart = await post("/training/attempt/start", {
+  const attemptStart = await post("/v1/learning/training/attempts", {
+    op: "start",
     session_id: sessionId,
     workspace_id: "full-journey-ws",
     card_id: cardId,
     file_path: cardTarget,
   });
   const attemptId = attemptStart.json?.attempt?.attempt_id ?? attemptStart.json?.attempt_id ?? "";
-  const answerUpdate = await post("/training/attempt/update", {
+  const answerUpdate = await post("/v1/learning/training/attempts", {
+    op: "update",
     workspace_id: "full-journey-ws",
     attempt_id: attemptId,
     answer_draft:
@@ -835,7 +839,7 @@ if torch is not None:  # pragma: no cover
       "运行时无 `SyntaxError` 或 `RuntimeError`",
     ],
   });
-  let evaluation = await post("/evaluate/current-file", evaluateBody());
+  let evaluation = await post("/v1/verify/evaluate", { target: "current_file", ...evaluateBody() });
   let report = evaluation.json ?? {};
   let passed = report.passed === true;
   let gradingAttempts = [
@@ -876,7 +880,7 @@ if torch is not None:  # pragma: no cover
         }
       }
       submission = fs.readFileSync(targetPath, "utf8");
-      evaluation = await post("/evaluate/current-file", evaluateBody());
+      evaluation = await post("/v1/verify/evaluate", { target: "current_file", ...evaluateBody() });
       report = evaluation.json ?? {};
       passed = report.passed === true;
       gradingAttempts.push({ attempt: 2, passed, summary: report.summary ?? "" });
@@ -936,7 +940,8 @@ if torch is not None:  # pragma: no cover
   await new Promise((r) => setTimeout(r, 1500));
   startSidecar();
   await waitForHealth();
-  const restored = await post("/session/start", {
+  const restored = await post("/v1/coach/sessions/action", {
+    op: "start",
     workspace_id: "full-journey-ws",
     session_id: sessionId,
     workspace_name: "Full Journey",
@@ -975,7 +980,8 @@ if torch is not None:  # pragma: no cover
   const advance = new Date(Date.now() + 4 * 24 * 3600 * 1000).toISOString();
   startSidecar({ TRAINER_TEST_NOW: advance });
   await waitForHealth();
-  const dueStart = await post("/session/start", {
+  const dueStart = await post("/v1/coach/sessions/action", {
+    op: "start",
     workspace_id: "full-journey-ws",
     session_id: sessionId,
     workspace_name: "Full Journey",
@@ -990,7 +996,8 @@ if torch is not None:  # pragma: no cover
   }, { fail: dueReviews.length === 0 });
 
   // Step 11 — recall round → FSRS fields update (mastery review_source=fsrs).
-  const recall = await post("/training/flashcard/answer", {
+  const recall = await post("/v1/learning/training/cards", {
+    op: "flashcard_answer",
     session_id: sessionId,
     workspace_id: "full-journey-ws",
     card_id: cardId,

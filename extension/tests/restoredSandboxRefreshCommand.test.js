@@ -176,7 +176,7 @@ test('refreshSandboxCommand loads the authoritative sandbox state route and patc
     {
       port: 34891,
       requestPath:
-        '/sandbox/state?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1&selected_path=F%3A%5Ctrainer%5Cworkspace-a%5C.trainer%5Csandboxes%5Cworkspace-a%5Cnotes.md&workspace_trusted=false&remote_name=',
+        '/v1/library/sandbox?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1&selected_path=F%3A%5Ctrainer%5Cworkspace-a%5C.trainer%5Csandboxes%5Cworkspace-a%5Cnotes.md&workspace_trusted=false&remote_name=',
     },
   ]);
   assert.equal(context.__patches.length, 1);

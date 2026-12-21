@@ -1993,8 +1993,8 @@ async function classifyProjectForAdmission(
     return await postUserInitiatedProjectAdmission<ProjectClassificationResponse>(
       context,
       port,
-      '/workspace/classify',
-      body,
+      '/v1/workspace/action',
+      { op: 'classify', ...body },
     );
   } catch (error) {
     const failure = workspaceAdmissionFailure(error);
@@ -2020,8 +2020,8 @@ async function classifyProjectForAdmission(
     return postUserInitiatedProjectAdmission<ProjectClassificationResponse>(
       context,
       port,
-      '/workspace/classify',
-      reRegistrationBody,
+      '/v1/workspace/action',
+      { op: 'classify', ...reRegistrationBody },
     );
   }
 }
@@ -2120,9 +2120,9 @@ async function provisionManagedProject(
   const started = await postUserInitiatedProjectAdmission<{ session_id?: string }>(
     context,
     status.port,
-    '/session/start',
+    '/v1/coach/sessions/action',
     {
-      workspace_id: projectPath,
+      op: 'start', workspace_id: projectPath,
       workspace_name: workspaceName,
       workspace_path: projectPath,
       root_id: selectedRoot.rootId,
@@ -2144,9 +2144,9 @@ async function provisionManagedProject(
   const decision = await postUserInitiatedProjectAdmission<ProjectDecisionResponse>(
     context,
     status.port,
-    '/workspace/discovery/decision',
+    '/v1/workspace/action',
     {
-      workspace_id: projectPath,
+      op: 'discovery_decision', workspace_id: projectPath,
       discovery_id: discoveryId,
       decision: decisionKind,
       root_id: selectedRoot.rootId,
@@ -2207,7 +2207,7 @@ function projectAdoptionPollingPath(jobId: string, rootPath: string, workspaceId
     root_path: rootPath,
     workspace_id: workspaceId,
   });
-  return `/workspace/adoption-job?${params.toString()}`;
+  return `/v1/workspace/state?kind=adoption_job&${params.toString()}`;
 }
 
 function managedAdoptionFailureMessage(
@@ -2342,7 +2342,7 @@ async function assertProjectCanUseNonManagedAdmission(
   try {
     response = await context.sidecarClient.getJson<ProjectProvisioningResponse>(
       status.port,
-      `/workspace/project-provisioning?workspace_id=${encodeURIComponent(projectPath)}`,
+      `/v1/workspace/state?kind=project_provisioning&workspace_id=${encodeURIComponent(projectPath)}`,
     );
   } catch (error) {
     if (isSidecarNotFound(error)) {

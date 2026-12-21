@@ -81,7 +81,7 @@ export async function refreshMemoryCommand(
   const sessionId = context.getSessionId();
   const summary = await context.sidecarClient.getJson<unknown>(
     status.port,
-    withWorkspaceQuery('/memory/summary', context),
+    withWorkspaceQuery('/v1/learning/memory?view=summary', context),
   );
   if (context.getHostState().bootstrap.runtimeDataGeneration !== generation
     || getRuntimeWorkspaceId(context) !== workspaceId || context.getSessionId() !== sessionId) {
@@ -300,7 +300,7 @@ function buildWorkspaceAuthorityRequestPath(context: CommandContext): string {
   const workspace = context.getHostState().workspace;
   params.set('workspace_trusted', workspace.trusted ? 'true' : 'false');
   params.set('remote_name', workspace.remoteName ?? '');
-  return `/workspace/authority?${params.toString()}`;
+  return `/v1/workspace/state?kind=authority&${params.toString()}`;
 }
 
 function mergeSandboxStateFromAuthority(
@@ -440,10 +440,10 @@ export async function refreshHumanCentricUserState(
     return;
   }
   const [profileRes, memoryRes, identityRes, capabilityRes] = await Promise.allSettled([
-    context.sidecarClient.getJson<unknown>(port, '/user/profile'),
-    context.sidecarClient.getJson<unknown>(port, '/user/memory'),
-    context.sidecarClient.getJson<unknown>(port, '/user/identity-files?include_content=true'),
-    context.sidecarClient.getJson<unknown>(port, '/user/capability'),
+    context.sidecarClient.getJson<unknown>(port, '/v1/learning/user?section=profile'),
+    context.sidecarClient.getJson<unknown>(port, '/v1/learning/user?section=memory'),
+    context.sidecarClient.getJson<unknown>(port, '/v1/learning/user?section=identity_files&include_content=true'),
+    context.sidecarClient.getJson<unknown>(port, '/v1/learning/user?section=capability'),
   ]);
 
   const current = context.getHostState().bootstrap;
@@ -557,7 +557,7 @@ export async function userProfileSaveCommand(
   }
   const body = asRecord(payload) ?? {};
   const response = asSnapshotRecord(
-    await context.sidecarClient.putJson<unknown>(guard.port, '/user/profile', body),
+    await context.sidecarClient.postJson<unknown>(guard.port, '/v1/learning/user/action', { op: 'profile_put', ...body }),
   );
   const current = context.getHostState().bootstrap;
   const globalUserProfile = normalizeGlobalUserProfile(response?.profile ?? response);
@@ -612,7 +612,7 @@ export async function userSkillsSaveCommand(
   const request = asRecord(payload) ?? {};
   const skills = normalizeTrainerCustomSkills(request.skills ?? request.customSkills) ?? [];
   const response = asSnapshotRecord(
-    await context.sidecarClient.putJson<unknown>(guard.port, '/user/skills', { skills }),
+    await context.sidecarClient.postJson<unknown>(guard.port, '/v1/learning/user/action', { op: 'skills_put', skills }),
   );
   const savedSkills =
     normalizeTrainerCustomSkills(response?.skills ?? response?.customSkills) ?? skills;
@@ -652,8 +652,8 @@ export async function userMemoryCreateCommand(
     return guard.result;
   }
   const body = asRecord(payload) ?? {};
-  const response = await context.sidecarClient.postJson<unknown>(guard.port, '/user/memory', {
-    ...body,
+  const response = await context.sidecarClient.postJson<unknown>(guard.port, '/v1/learning/user/action', {
+    op: 'memory_create', ...body,
     provenance: body.provenance ?? 'explicit_user',
   });
   await refreshHumanCentricUserState(context, guard.port);
@@ -682,10 +682,10 @@ export async function userMemoryUpdateCommand(
     };
   }
   const { id: _id, memoryId: _memoryId, ...updates } = body;
-  const response = await context.sidecarClient.patchJson<unknown>(
+  const response = await context.sidecarClient.postJson<unknown>(
     guard.port,
-    `/user/memory/${encodeURIComponent(id)}`,
-    updates,
+    '/v1/learning/user/action',
+    { op: 'memory_update', memory_id: id, ...updates },
   );
   await refreshHumanCentricUserState(context, guard.port);
   await context.workbench.syncState();
@@ -714,8 +714,8 @@ export async function userMemoryConfirmCommand(
   }
   const response = await context.sidecarClient.postJson<unknown>(
     guard.port,
-    `/user/memory/${encodeURIComponent(id)}/confirm`,
-    { provenance: 'explicit_user' },
+    '/v1/learning/user/action',
+    { op: 'memory_confirm', memory_id: id, provenance: 'explicit_user' },
   );
   await refreshHumanCentricUserState(context, guard.port);
   await context.workbench.syncState();
@@ -742,9 +742,10 @@ export async function userMemoryDeleteCommand(
       message: providerMemoryHostCopy(resolveHostCommandLanguage(context), 'memoryItemIdRequired'),
     };
   }
-  const response = await context.sidecarClient.deleteJson<unknown>(
+  const response = await context.sidecarClient.postJson<unknown>(
     guard.port,
-    `/user/memory/${encodeURIComponent(id)}`,
+    '/v1/learning/user/action',
+    { op: 'memory_delete', memory_id: id },
   );
   await refreshHumanCentricUserState(context, guard.port);
   await context.workbench.syncState();
@@ -782,7 +783,7 @@ export async function userSoulSaveCommand(
   const body = asRecord(payload) ?? {};
   const content = typeof body.content === 'string' ? body.content : '';
   const response = asSnapshotRecord(
-    await context.sidecarClient.putJson<unknown>(guard.port, '/user/soul', { content }),
+    await context.sidecarClient.postJson<unknown>(guard.port, '/v1/learning/user/action', { op: 'soul_put', content }),
   );
   const current = context.getHostState().bootstrap;
   const identityFiles =

@@ -145,7 +145,7 @@ function createStreamingTestContext(fetchSSEImpl, extra = {}) {
       fetchSSE: fetchSSEImpl,
       postJson: async () => ({ ok: true }),
       getJson: async (_port, route) => {
-        if (String(route).includes('/memory/summary')) {
+        if (String(route).includes('/v1/learning/memory?view=summary')) {
           memoryRefreshCalls += 1;
           return { summary: {}, training_state: {} };
         }

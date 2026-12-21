@@ -58,6 +58,6 @@ test("Stage 2.4: NonCodeRubricSubmissionPanel never renders anchor spoilers and 
   const evalCmd = read("extension/src/commands/evaluationCommands.ts");
   assert.match(evalCmd, /evaluateNonCodeSubmissionCommand\(context,\s*payload\)/);
   const nonCodeEval = read("extension/src/commands/nonCodeEvaluation.ts");
-  assert.match(nonCodeEval, /'\/evaluate\/snippet'/);
+  assert.match(nonCodeEval, /'\/v1\/verify\/evaluate'/);
   assert.match(nonCodeEval, /rubric_items:\s*rubric\.rubricItems/);
 });

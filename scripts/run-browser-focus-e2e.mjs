@@ -115,11 +115,13 @@ async function main() {
   try {
     sidecarA = await startSidecar(portA, dataA, tokenA);
     sidecarB = await startSidecar(portB, dataB, tokenB);
-    await post(portA, tokenA, '/session/start', {
+    await post(portA, tokenA, '/v1/coach/sessions/action', {
+      op: 'start',
       workspace_id: 'workspace-a',
       workspace_name: 'Workspace A',
     });
-    await post(portB, tokenB, '/session/start', {
+    await post(portB, tokenB, '/v1/coach/sessions/action', {
+      op: 'start',
       workspace_id: 'workspace-b',
       workspace_name: 'Workspace B',
     });
@@ -243,7 +245,7 @@ async function main() {
       `[PASS] focus ranking: B -> ${portB}/workspace-b, A -> ${portA}/workspace-a`,
     );
     sidecarB = await startSidecar(portB, dataB, tokenB);
-    await post(portB, tokenB, '/session/start', { workspace_id: 'workspace-b', workspace_name: 'Workspace B' });
+    await post(portB, tokenB, '/v1/coach/sessions/action', { op: 'start', workspace_id: 'workspace-b', workspace_name: 'Workspace B' });
     const exited = once(sidecarA, 'exit');
     sidecarA.kill('SIGTERM');
     await exited;
@@ -348,7 +350,7 @@ async function main() {
       throw new Error('Workspace B received the browser selection queued for A.');
     }
     sidecarA = await startSidecar(portA, dataA, tokenA);
-    await post(portA, tokenA, '/session/start', { workspace_id: 'workspace-a', workspace_name: 'Workspace A' });
+    await post(portA, tokenA, '/v1/coach/sessions/action', { op: 'start', workspace_id: 'workspace-a', workspace_name: 'Workspace A' });
     await post(portA, tokenA, '/v1/browser-bridge/action', { op: 'host_focus', workspace_id: 'workspace-a' });
     await send('trainer:auto-pair');
     await send('trainer:flush-queue');

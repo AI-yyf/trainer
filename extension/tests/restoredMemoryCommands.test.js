@@ -167,7 +167,7 @@ test('refreshWorkspaceAuthorityCommand refreshes only sandbox authority state', 
     {
       port: 34891,
       requestPath:
-        '/workspace/authority?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1&workspace_trusted=true&remote_name=',
+        '/v1/workspace/state?kind=authority&workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1&workspace_trusted=true&remote_name=',
     },
   ]);
   assert.equal(context.__patches.length, 1);
@@ -235,12 +235,12 @@ test('refreshMemoryCommand keeps a managed context for the next dependency actio
   const getPaths = context.__gets.map((entry) => entry.requestPath);
   assert.equal(
     getPaths[0],
-    '/memory/summary?workspace_id=context-managed-123&session_id=session-1',
+    '/v1/learning/memory?view=summary&workspace_id=context-managed-123&session_id=session-1',
   );
-  assert.ok(getPaths.includes('/user/profile'));
-  assert.ok(getPaths.includes('/user/memory'));
-  assert.ok(getPaths.includes('/user/identity-files?include_content=true'));
-  assert.ok(getPaths.includes('/user/capability'));
+  assert.ok(getPaths.includes('/v1/learning/user?section=profile'));
+  assert.ok(getPaths.includes('/v1/learning/user?section=memory'));
+  assert.ok(getPaths.includes('/v1/learning/user?section=identity_files&include_content=true'));
+  assert.ok(getPaths.includes('/v1/learning/user?section=capability'));
   assert.equal(context.__patches.length, 2);
   assert.equal(
     context.__patches[0].memory.workspace?.trainerWorkspace?.contextId,
@@ -298,8 +298,9 @@ test('user memory & soul commands invoke human-centric endpoints and confirm wit
   };
 
   assert.equal((await userProfileSaveCommand(context, { name: 'Kai', background: 'Systems' })).ok, true);
-  assert.equal(puts[0].requestPath, '/user/profile');
-  assert.equal(puts[0].body.name, 'Kai');
+  assert.equal(context.__posts[0].requestPath, '/v1/learning/user/action');
+  assert.equal(context.__posts[0].body.op, 'profile_put');
+  assert.equal(context.__posts[0].body.name, 'Kai');
 
   assert.equal(
     (await userSkillsSaveCommand(context, {
@@ -307,24 +308,28 @@ test('user memory & soul commands invoke human-centric endpoints and confirm wit
     })).ok,
     true,
   );
-  assert.equal(puts[1].requestPath, '/user/skills');
-  assert.equal(puts[1].body.skills[0].trigger, '$trace');
+  assert.equal(context.__posts[1].requestPath, '/v1/learning/user/action');
+  assert.equal(context.__posts[1].body.op, 'skills_put');
+  assert.equal(context.__posts[1].body.skills[0].trigger, '$trace');
 
   assert.equal(
     (await userMemoryCreateCommand(context, { kind: 'preference', content: 'Minimal example first.' })).ok,
     true,
   );
-  assert.equal(context.__posts[0].requestPath, '/user/memory');
-  assert.equal(context.__posts[0].body.provenance, 'explicit_user');
+  assert.equal(context.__posts[2].requestPath, '/v1/learning/user/action');
+  assert.equal(context.__posts[2].body.op, 'memory_create');
+  assert.equal(context.__posts[2].body.provenance, 'explicit_user');
 
   assert.equal((await userMemoryConfirmCommand(context, { id: 'pmem-1' })).ok, true);
-  assert.equal(context.__posts[1].requestPath, '/user/memory/pmem-1/confirm');
-  assert.deepEqual(context.__posts[1].body, { provenance: 'explicit_user' });
+  assert.equal(context.__posts[3].requestPath, '/v1/learning/user/action');
+  assert.deepEqual(context.__posts[3].body, { op: 'memory_confirm', memory_id: 'pmem-1', provenance: 'explicit_user' });
 
   assert.equal((await userMemoryDeleteCommand(context, { id: 'pmem-1' })).ok, true);
-  assert.equal(deletes[0].requestPath, '/user/memory/pmem-1');
+  assert.equal(context.__posts[4].requestPath, '/v1/learning/user/action');
+  assert.deepEqual(context.__posts[4].body, { op: 'memory_delete', memory_id: 'pmem-1' });
 
   assert.equal((await userSoulSaveCommand(context, { content: '# Custom Soul\nStay candid.' })).ok, true);
-  assert.equal(puts[2].requestPath, '/user/soul');
-  assert.equal(puts[2].body.content, '# Custom Soul\nStay candid.');
+  assert.equal(context.__posts[5].requestPath, '/v1/learning/user/action');
+  assert.equal(context.__posts[5].body.op, 'soul_put');
+  assert.equal(context.__posts[5].body.content, '# Custom Soul\nStay candid.');
 });

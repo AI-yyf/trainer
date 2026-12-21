@@ -118,7 +118,7 @@ test('an interjection the running reply cannot take is parked for after it', asy
   const postJson = context.sidecarClient.postJson.bind(context.sidecarClient);
   context.sidecarClient.postJson = async (port, requestPath, body) => {
     context.__postCalls.push(requestPath);
-    if (requestPath === '/session/steer') {
+    if (requestPath === '/v1/coach/stream/control' && body?.op === 'steer') {
       // The reply has no boundary left that would read the text.
       return { ok: false, session_id: body.session_id, queued: false, reason: 'turn_cannot_take_an_interjection' };
     }
@@ -139,7 +139,7 @@ test('an interjection the running reply cannot take is parked for after it', asy
   assert.equal(result.ok, true);
   assert.match(result.message, /after it/);
   // Neither dropped into a refused send, nor used to cancel and restart the reply.
-  assert.equal(context.__postCalls.includes('/session/message'), false);
+  assert.equal(context.__postCalls.includes('/v1/coach/messages'), false);
   assert.equal(streamCalls.length, 1);
   assert.equal(context.getStreamingState().isStreaming, true);
   // Parked: the webview queues it as the next message once the reply ends.

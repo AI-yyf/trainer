@@ -253,7 +253,8 @@ test('post-turn refresh detects all #128 actions + host clear commands + SSE + s
   const frRes = await clearReviewsCommand(clearCtx, {});
   assert.equal(frRes.ok, true);
   assert.equal(frRes.message, 'La file de révision a été vidée.');
-  assert.deepEqual(postedRoutes.map((x) => x.route), ['/plan/clear', '/training/reset', '/training/reviews/clear']);
+  assert.deepEqual(postedRoutes.map((x) => x.route), ['/v1/learning/plan/action', '/v1/learning/training/cards', '/v1/learning/training/cards']);
+  assert.deepEqual(postedRoutes.map((x) => x.body.op), ['clear', 'reset', 'clear_reviews']);
   assert.equal(postedRoutes[0].body.workspace_id, 'workspace-default');
   assert.equal(postedRoutes[0].body.response_language, 'en-US');
   assert.equal(postedRoutes[2].body.response_language, 'fr-FR');

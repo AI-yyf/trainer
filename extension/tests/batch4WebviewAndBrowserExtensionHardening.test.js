@@ -371,8 +371,8 @@ test('Bug 3: withPreviewSidecarTokenHeaders, cancelBrowserPreviewStream, and run
         streamId: 'stream-1',
       });
       assert.equal(sidecarMod.cancelBrowserPreviewStream('msg-1'), true);
-      const cancelCall = capturedFetches.find((entry) => entry.url.endsWith('/stream/cancel'));
-      assert.ok(cancelCall, 'expected /stream/cancel fetch');
+      const cancelCall = capturedFetches.find((entry) => entry.url.endsWith('/v1/coach/stream/control'));
+      assert.ok(cancelCall, 'expected /v1/coach/stream/control fetch');
       assert.equal(cancelCall.init.headers['x-trainer-token'], 'tok-live-secret-123');
 
       // 3. runBrowserPreviewChatExport sends x-trainer-token on /v1/library/export/render.

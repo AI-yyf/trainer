@@ -79,7 +79,7 @@ function createContext() {
       postRequests: [],
       async postJson(_port, requestPath, body) {
         this.postRequests.push({ requestPath, body });
-        if (requestPath === '/provider/test') {
+        if (requestPath === '/v1/providers/action') {
           return {
             ok: true,
             success: true,
@@ -187,7 +187,7 @@ test('startProviderTrialCommand derives a local profile from the template, activ
     { profileId: 'trial-profile-1', reason: 'zero_config_trial' },
   ]);
   assert.ok(
-    context.sidecarClient.postRequests.some((request) => request.requestPath === '/provider/test'),
+    context.sidecarClient.postRequests.some((request) => request.requestPath === '/v1/providers/action' && request.body?.op === 'test'),
     'trial must verify the connection so the composer unblocks',
   );
   const providerPatch = context.__patches.find((patch) => patch.providerConfig);

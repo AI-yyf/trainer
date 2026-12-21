@@ -317,20 +317,20 @@ test('runtime rehydration restores durable Trash with the sovereign workspace be
 
   await rehydrateWorkbenchRuntime(context);
 
-  const nonUserRequests = requests.filter((entry) => !entry.requestPath.startsWith('/user/'));
+  const nonUserRequests = requests.filter((entry) => !entry.requestPath.startsWith('/v1/learning/user?'));
   const userRequestPaths = requests
-    .filter((entry) => entry.requestPath.startsWith('/user/'))
+    .filter((entry) => entry.requestPath.startsWith('/v1/learning/user?'))
     .map((entry) => entry.requestPath)
     .sort();
   assert.deepEqual(nonUserRequests, [
     {
       port: 34891,
-      requestPath: '/session/activate',
-      body: { session_id: 'stale-session', workspace_id: workspaceRoot },
+      requestPath: '/v1/coach/sessions/action',
+      body: { op: 'activate', session_id: 'stale-session', workspace_id: workspaceRoot },
     },
     {
       port: 34891,
-      requestPath: '/memory/summary?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=stale-session',
+      requestPath: '/v1/learning/memory?view=summary&workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=stale-session',
     },
     {
       port: 34891,
@@ -338,10 +338,10 @@ test('runtime rehydration restores durable Trash with the sovereign workspace be
     },
   ]);
   assert.deepEqual(userRequestPaths, [
-    '/user/capability',
-    '/user/identity-files?include_content=true',
-    '/user/memory',
-    '/user/profile',
+    '/v1/learning/user?section=capability',
+    '/v1/learning/user?section=identity_files&include_content=true',
+    '/v1/learning/user?section=memory',
+    '/v1/learning/user?section=profile',
   ]);
   assert.deepEqual(patches.find((patch) => patch.deletedResources)?.deletedResources, [
     {
@@ -531,7 +531,7 @@ test('a workspace change waits out an older rehydration and hydrates the new wor
             pendingResponses.push({ requestPath, resolve });
             });
         }
-        if (requestPath.startsWith('/memory/summary')) {
+        if (requestPath.startsWith('/v1/learning/memory?view=summary')) {
           return {
             workspace_id: workspaceB,
             memory: { workspace: { workspace_id: workspaceB } },
@@ -573,7 +573,7 @@ test('a workspace change waits out an older rehydration and hydrates the new wor
 
   for (const pending of pendingResponses) {
     pending.resolve(
-      pending.requestPath.startsWith('/memory/summary')
+      pending.requestPath.startsWith('/v1/learning/memory?view=summary')
         ? {
             messages: [
               {
@@ -596,17 +596,17 @@ test('a workspace change waits out an older rehydration and hydrates the new wor
   assert.deepEqual(
     requests
       .map(({ requestPath }) => requestPath)
-      .filter((requestPath) => !requestPath.startsWith('/user/')),
+      .filter((requestPath) => !requestPath.startsWith('/v1/learning/user?')),
     [
-      '/session/activate',
-      `/memory/summary?workspace_id=${encodeURIComponent(workspaceA)}&session_id=session-a`,
+      '/v1/coach/sessions/action',
+      `/v1/learning/memory?view=summary&workspace_id=${encodeURIComponent(workspaceA)}&session_id=session-a`,
       `/v1/library/trash?workspace_id=${encodeURIComponent(workspaceA)}`,
-      '/session/activate',
-      `/memory/summary?workspace_id=${encodeURIComponent(workspaceB)}&session_id=session-b`,
+      '/v1/coach/sessions/action',
+      `/v1/learning/memory?view=summary&workspace_id=${encodeURIComponent(workspaceB)}&session_id=session-b`,
       `/v1/library/trash?workspace_id=${encodeURIComponent(workspaceB)}`,
     ],
   );
-  assert.ok(requests.some(({ requestPath }) => requestPath === '/user/profile'));
+  assert.ok(requests.some(({ requestPath }) => requestPath === '/v1/learning/user?section=profile'));
   assert.equal(
     patches.some((patch) =>
       JSON.stringify(patch).includes('stale workspace memory'),
@@ -691,7 +691,7 @@ test('memory refresh scopes the transcript to the selected conversation', async 
   };
   await refreshWorkbenchMemory(context, 34891);
   assert.equal(new URL(requestedPaths[0], 'http://localhost').searchParams.get('session_id'), 'selected-session');
-  assert.ok(requestedPaths.includes('/user/profile'));
+  assert.ok(requestedPaths.includes('/v1/learning/user?section=profile'));
   assert.equal(patches[0].conversation[0].body, 'Selected history');
 });
 

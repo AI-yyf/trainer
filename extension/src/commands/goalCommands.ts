@@ -41,7 +41,7 @@ export async function goalControlCommand(
   try {
     const result = await context.sidecarClient.postJson<{ goal?: unknown }>(
       status.port,
-      '/goal/action',
+      '/v1/learning/goal/action',
       {
         session_id: context.getSessionId(),
         workspace_id: getRuntimeWorkspaceId(context),

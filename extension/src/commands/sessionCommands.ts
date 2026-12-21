@@ -93,9 +93,9 @@ export async function updatePlanCommand(
     }
     const restoreResult = await runPlanCommand(
       context,
-      '/plan/update',
+      '/v1/learning/plan/action',
       'planTitleUpdate',
-      restorePayload,
+      { op: 'update', ...restorePayload },
     );
     if (restoreResult.ok) {
       await context.patchWorkbenchData(
@@ -129,9 +129,9 @@ export async function updatePlanCommand(
   }
   const result = await runPlanCommand(
     context,
-    '/plan/update',
+    '/v1/learning/plan/action',
     'planTitleUpdate',
-    planPayload,
+    { op: 'update', ...planPayload },
   );
   if (result.ok) {
     await context.patchWorkbenchData(
@@ -157,9 +157,9 @@ export async function createGlobalPlanCommand(
   return runGlobalPlanCommand(
     context,
     'post',
-    '/plan/global',
+    '/v1/learning/plan/action',
     'planTitleCreateGlobal',
-    request,
+    { op: 'global_create', ...request },
   );
 }
 
@@ -178,9 +178,10 @@ export async function linkCurrentProjectPlanCommand(
   return runGlobalPlanCommand(
     context,
     'put',
-    '/plan/global/projects',
+    '/v1/learning/plan/action',
     'planTitleLinkProject',
     {
+      op: 'global_projects',
       session_id: context.getSessionId(),
       workspace_id: getRuntimeWorkspaceId(context),
       project_plan_id: projectPlanId,
@@ -221,7 +222,8 @@ export async function specifyTaskCommand(
 
   let response: unknown;
   try {
-    response = await context.sidecarClient.postJson<unknown>(status.port, '/task/specify', {
+    response = await context.sidecarClient.postJson<unknown>(status.port, '/v1/coach/tasks/action', {
+      op: 'specify',
       session_id: context.getSessionId(),
       workspace_id: getRuntimeWorkspaceId(context),
       natural_language_goal: naturalLanguageGoal,
@@ -275,7 +277,8 @@ export async function nextTaskCommand(
     extractTextPayload(payload) ?? context.getHostState().bootstrap.profile.focusAreas[0];
   let response: unknown;
   try {
-    response = await context.sidecarClient.postJson<unknown>(status.port, '/task/next', {
+    response = await context.sidecarClient.postJson<unknown>(status.port, '/v1/coach/tasks/action', {
+      op: 'next',
       session_id: context.getSessionId(),
       workspace_id: getRuntimeWorkspaceId(context),
       focus_area: focusArea,
@@ -333,10 +336,10 @@ export async function saveCoachSettingsCommand(
   let userProfileResponse: Record<string, unknown> | undefined;
   if (Object.keys(userProfileUpdates).length > 0 && typeof context.sidecarClient.putJson === 'function') {
     try {
-      const savedProfilePayload = await context.sidecarClient.putJson<unknown>(
+      const savedProfilePayload = await context.sidecarClient.postJson<unknown>(
         status.port,
-        '/user/profile',
-        userProfileUpdates,
+        '/v1/learning/user/action',
+        { op: 'profile_put', ...userProfileUpdates },
       );
       userProfileResponse = asRecord(savedProfilePayload);
     } catch (error) {
@@ -355,7 +358,8 @@ export async function saveCoachSettingsCommand(
     }
   }
 
-  const response = await context.sidecarClient.postJson<unknown>(status.port, '/memory/settings', {
+  const response = await context.sidecarClient.postJson<unknown>(status.port, '/v1/learning/memory/action', {
+    op: 'settings',
     session_id: context.getSessionId(),
     workspace_id: getRuntimeWorkspaceId(context),
     response_language: settings?.responseLanguage,
@@ -483,10 +487,7 @@ async function runGlobalPlanCommand(
     return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'sidecarUnavailable') };
   }
 
-  const response =
-    method === 'put'
-      ? await context.sidecarClient.putJson<unknown>(status.port, path, requestBody)
-      : await context.sidecarClient.postJson<unknown>(status.port, path, requestBody);
+  const response = await context.sidecarClient.postJson<unknown>(status.port, path, requestBody);
   await context.patchWorkbenchData(
     mergePlanResultSnapshot(
       context.getHostState().bootstrap,

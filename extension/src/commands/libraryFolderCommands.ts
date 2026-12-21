@@ -135,7 +135,7 @@ async function mutateLibraryFolder(
       try {
         const summary = await context.sidecarClient.getJson<unknown>(
           status.port,
-          withWorkspaceQuery('/memory/summary', context),
+          withWorkspaceQuery('/v1/learning/memory?view=summary', context),
         );
         await context.patchWorkbenchData(
           mergeMemorySummarySnapshot(context.getHostState().bootstrap, summary, workspaceId),

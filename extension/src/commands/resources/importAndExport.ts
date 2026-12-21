@@ -533,7 +533,7 @@ export async function uploadResourceCommand(
   try {
     const summary = await context.sidecarClient.getJson<unknown>(
       status.port,
-      withWorkspaceQuery('/memory/summary', context),
+      withWorkspaceQuery('/v1/learning/memory?view=summary', context),
     );
     await context.patchWorkbenchData(
       mergeMemorySummarySnapshot(
@@ -615,9 +615,9 @@ export async function captureResourceCommand(
   try {
     const captured = await context.sidecarClient.postJson<unknown>(
       status.port,
-      '/resources/capture',
+      '/v1/library/resources/action',
       {
-        session_id: sessionId,
+        op: 'capture', session_id: sessionId,
         workspace_id: workspaceId || asString(request.workspace_id)?.trim() || undefined,
         url,
         kind: asString(request.kind)?.trim() || 'web',
@@ -874,7 +874,7 @@ async function uploadLocalFiles(
       // bytes through the local host so the sidecar never needs broader
       // filesystem access (including when the current project is remote).
       const content = await fs.readFile(filePath);
-      upload = await context.sidecarClient.postJson<unknown>(port, '/resource/upload', {
+      upload = await context.sidecarClient.postJson<unknown>(port, '/v1/library/resources/upload', {
         session_id: context.getSessionId(),
         workspace_id: workspaceId,
         kind: detectResourceKind(filePath),
@@ -941,7 +941,7 @@ async function uploadInlineResources(
   for (const resource of resources) {
     let upload: unknown;
     try {
-      upload = await context.sidecarClient.postJson<unknown>(port, '/resource/upload', {
+      upload = await context.sidecarClient.postJson<unknown>(port, '/v1/library/resources/upload', {
         session_id: context.getSessionId(),
         workspace_id: workspaceId,
         kind: resource.kind,

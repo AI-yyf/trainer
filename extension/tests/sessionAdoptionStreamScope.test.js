@@ -239,7 +239,10 @@ test('a side question streams into the branch it opened', async () => {
 });
 
 test('a conversation opened from the history drawer lands its view on that conversation', async () => {
-  const context = createContext({ sidecar: { post: { '/session/activate': { session_id: OTHER, snapshot: SNAPSHOT } } } });
+  const context = createContext({ sidecar: { post: { '/v1/coach/sessions/action': (body) => {
+    assert.equal(body?.op, 'activate');
+    return { session_id: OTHER, snapshot: SNAPSHOT };
+  } } } });
   const { harness, cursor } = await openSidebar(context);
 
   await dispatchAsWebview(harness, cursor, { type: 'command/execute', payload: { commandId: ACTIVATE, payload: { sessionId: OTHER } } });

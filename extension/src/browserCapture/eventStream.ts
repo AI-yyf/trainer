@@ -158,7 +158,7 @@ export class BrowserWorkspaceEventStream {
     this.activeAbort = controller;
     this.activeKey = key;
     this.connecting = true;
-    const path = `${BROWSER_CAPTURE.eventsStreamPath}?workspace_id=${encodeURIComponent(workspaceId)}`;
+    const path = `${BROWSER_CAPTURE.eventsStreamPath}?channel=host&workspace_id=${encodeURIComponent(workspaceId)}`;
 
     try {
       for await (const frame of openStream(port, path, { signal: controller.signal })) {

@@ -253,23 +253,23 @@ test.describe("Trainer Settings provider lifecycle", () => {
       window.localStorage.clear();
       window.sessionStorage.setItem(initializationKey, "true");
     });
-    await page.route("**/health", async (route) => {
+    await page.route("**/v1/coach/health", async (route) => {
       await route.fulfill(jsonResponse({ status: "ok" }));
     });
-    await page.route("**/session/start", async (route) => {
+    await page.route("**/v1/coach/sessions/action", async (route) => {
       await route.fulfill(
         jsonResponse({
           session_id: "settings-lifecycle-preview-session",
         }),
       );
     });
-    await page.route("**/memory/settings", async (route) => {
+    await page.route("**/v1/learning/memory/action", async (route) => {
       await route.fulfill(jsonResponse({}));
     });
-    await page.route("**/memory/summary**", async (route) => {
+    await page.route("**/v1/learning/memory**", async (route) => {
       await route.fulfill(jsonResponse({}));
     });
-    await page.route("**/provider/test", async (route) => {
+    await page.route("**/v1/providers/action", async (route) => {
       const payload = JSON.parse(route.request().postData() || "{}");
       providerTestPayloads.push(payload);
       const failed = providerTestPayloads.length === 1;
@@ -408,7 +408,7 @@ test.describe("Trainer Settings provider lifecycle", () => {
     const firstTestButton = providerTestButton(page);
     await expect(firstTestButton).toBeEnabled();
     const firstTestRequest = page.waitForRequest(
-      (request) => new URL(request.url()).pathname === "/provider/test",
+      (request) => new URL(request.url()).pathname === "/v1/providers/action",
     );
     await firstTestButton.click();
     await firstTestRequest;
@@ -443,7 +443,7 @@ test.describe("Trainer Settings provider lifecycle", () => {
     const secondTestButton = providerTestButton(page);
     await expect(secondTestButton).toBeEnabled();
     const secondTestRequest = page.waitForRequest(
-      (request) => new URL(request.url()).pathname === "/provider/test",
+      (request) => new URL(request.url()).pathname === "/v1/providers/action",
     );
     await secondTestButton.click();
     await secondTestRequest;
@@ -456,7 +456,7 @@ test.describe("Trainer Settings provider lifecycle", () => {
     // A second success has the same outcome text; it must still end its busy state.
     await expect(providerTestButton(page)).toBeEnabled();
     const repeatedTestRequest = page.waitForRequest(
-      (request) => new URL(request.url()).pathname === "/provider/test",
+      (request) => new URL(request.url()).pathname === "/v1/providers/action",
     );
     await providerTestButton(page).click();
     await repeatedTestRequest;
@@ -495,19 +495,19 @@ test.describe("Trainer Settings provider lifecycle", () => {
     const consoleErrors = collectConsoleErrors(page);
     const providerTestPayloads = [];
 
-    await page.route("**/health", async (route) => {
+    await page.route("**/v1/coach/health", async (route) => {
       await route.fulfill(jsonResponse({ status: "ok" }));
     });
-    await page.route("**/session/start", async (route) => {
+    await page.route("**/v1/coach/sessions/action", async (route) => {
       await route.fulfill(jsonResponse({ session_id: "settings-proxy-toggle-session" }));
     });
-    await page.route("**/memory/settings", async (route) => {
+    await page.route("**/v1/learning/memory/action", async (route) => {
       await route.fulfill(jsonResponse({}));
     });
-    await page.route("**/memory/summary**", async (route) => {
+    await page.route("**/v1/learning/memory**", async (route) => {
       await route.fulfill(jsonResponse({}));
     });
-    await page.route("**/provider/test", async (route) => {
+    await page.route("**/v1/providers/action", async (route) => {
       providerTestPayloads.push(JSON.parse(route.request().postData() || "{}"));
       await route.fulfill(
         jsonResponse({
@@ -552,7 +552,7 @@ test.describe("Trainer Settings provider lifecycle", () => {
     await page.getByRole("button", { name: "Save and use this connection", exact: true }).click();
 
     const testRequest = page.waitForRequest(
-      (request) => new URL(request.url()).pathname === "/provider/test",
+      (request) => new URL(request.url()).pathname === "/v1/providers/action",
     );
     await providerTestButton(page).click();
     await testRequest;

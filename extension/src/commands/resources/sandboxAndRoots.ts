@@ -44,8 +44,8 @@ export async function restoreSandboxPathCommand(
   }
 
   const workspace = context.getHostState().workspace;
-  const sandboxState = await context.sidecarClient.postJson<unknown>(status.port, '/sandbox/restore', {
-    session_id: context.getSessionId(),
+  const sandboxState = await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/sandbox/action', {
+    op: 'restore', session_id: context.getSessionId(),
     workspace_id: getRuntimeWorkspaceId(context),
     path: sandboxPath,
     // Ordinary restore is not organize-confirm; never claim destructive bypass.
@@ -278,8 +278,8 @@ export async function createSandboxDirectoryCommand(
 
   const current = context.getHostState().bootstrap;
   const workspace = context.getHostState().workspace;
-  const response = await context.sidecarClient.postJson<unknown>(status.port, '/sandbox/mkdir', {
-    workspace_id: getRuntimeWorkspaceId(context),
+  const response = await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/sandbox/action', {
+    op: 'mkdir', workspace_id: getRuntimeWorkspaceId(context),
     path: directoryPath,
     // Ordinary mkdir is not organize-confirm; never claim destructive bypass.
     explicit_destructive_policy: false,
@@ -344,8 +344,8 @@ export async function createSandboxFileCommand(
 
   const current = context.getHostState().bootstrap;
   const workspace = context.getHostState().workspace;
-  const previewResponse = await context.sidecarClient.postJson<unknown>(status.port, '/sandbox/write', {
-    workspace_id: getRuntimeWorkspaceId(context),
+  const previewResponse = await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/sandbox/action', {
+    op: 'write', workspace_id: getRuntimeWorkspaceId(context),
     path: requestedPath,
     content,
     create: true,
@@ -406,8 +406,8 @@ export async function renameSandboxPathCommand(
 
   const current = context.getHostState().bootstrap;
   const workspace = context.getHostState().workspace;
-  const previewResponse = await context.sidecarClient.postJson<unknown>(status.port, '/sandbox/rename', {
-    workspace_id: getRuntimeWorkspaceId(context),
+  const previewResponse = await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/sandbox/action', {
+    op: 'rename', workspace_id: getRuntimeWorkspaceId(context),
     path: sandboxPath,
     new_path: nextPath,
     // Ordinary rename is not organize-confirm; never claim destructive bypass.
@@ -460,8 +460,8 @@ export async function deleteSandboxPathCommand(
 
   const current = context.getHostState().bootstrap;
   const workspace = context.getHostState().workspace;
-  const response = await context.sidecarClient.postJson<unknown>(status.port, '/sandbox/delete', {
-    workspace_id: getRuntimeWorkspaceId(context),
+  const response = await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/sandbox/action', {
+    op: 'delete', workspace_id: getRuntimeWorkspaceId(context),
     path: sandboxPath,
     // Ordinary delete is not organize-confirm; never claim destructive bypass.
     explicit_destructive_policy: false,
@@ -717,7 +717,7 @@ function buildSandboxStateRequestPath(
   const workspace = context.getHostState().workspace;
   params.set('workspace_trusted', workspace.trusted ? 'true' : 'false');
   params.set('remote_name', workspace.remoteName ?? '');
-  return `/sandbox/state?${params.toString()}`;
+  return `/v1/library/sandbox?${params.toString()}`;
 }
 
 function resolveSandboxRefreshSelection(current: BootstrapData): {
@@ -867,8 +867,8 @@ async function applySandboxRootChange(
   const port = status.port;
   const current = context.getHostState().bootstrap;
   const workspace = context.getHostState().workspace;
-  const response = await context.sidecarClient.postJson<unknown>(port, '/sandbox/root', {
-    session_id: context.getSessionId(),
+  const response = await context.sidecarClient.postJson<unknown>(port, '/v1/library/sandbox/action', {
+    op: 'root', session_id: context.getSessionId(),
     workspace_id: getRuntimeWorkspaceId(context),
     root_path: options.rootPath,
     clear: Boolean(options.clear),
@@ -880,7 +880,7 @@ async function applySandboxRootChange(
   const sandboxPreview = extractSandboxStatePreview(response);
   const summary = await context.sidecarClient.getJson<unknown>(
     port,
-    withWorkspaceQuery('/memory/summary', context),
+    withWorkspaceQuery('/v1/learning/memory?view=summary', context),
   );
   const summaryPatch = mergeMemorySummarySnapshot(
     current,

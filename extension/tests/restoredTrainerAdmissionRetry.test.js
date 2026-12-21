@@ -225,11 +225,11 @@ function createContext(options = {}) {
       setTrainerAdmissionMode() {},
       async postJson(port, requestPath, body) {
         runtimeCalls.push({ kind: 'post', port, requestPath, body });
-        if (requestPath === '/workspace/classify') {
+        if (requestPath === '/v1/workspace/action' && body?.op === 'classify') {
           classifyCount += 1;
           return classifyBehavior({ attempt: classifyCount, body });
         }
-        if (requestPath === '/session/start') {
+        if (requestPath === '/v1/coach/sessions/action' && body?.op === 'start') {
           return {
             session_id: 'session-retry',
             messages: [],
@@ -237,7 +237,7 @@ function createContext(options = {}) {
             plan: { id: 'plan-retry', title: 'Plan', frozen: false, stages: [] },
           };
         }
-        if (requestPath === '/workspace/discovery/decision') {
+        if (requestPath === '/v1/workspace/action' && body?.op === 'discovery_decision') {
           return {
             project_discovery: { status: 'adoption_requested' },
             project_adoption_job: {
@@ -248,14 +248,14 @@ function createContext(options = {}) {
             },
           };
         }
-        if (requestPath === '/memory/transfer/include-workspace') {
+        if (requestPath === '/v1/learning/memory/action' && body?.op === 'transfer_include') {
           return { ok: true, workspace_ids: body?.workspaceIds ?? [] };
         }
         throw new Error(`Unexpected POST ${requestPath}`);
       },
       async getJson(port, requestPath) {
         runtimeCalls.push({ kind: 'get', port, requestPath });
-        if (requestPath.startsWith('/workspace/adoption-job?')) {
+        if (requestPath.startsWith('/v1/workspace/state?kind=adoption_job&')) {
           return {
             project_discovery: { status: 'adopted' },
             project_provisioning: {
@@ -284,7 +284,7 @@ function createContext(options = {}) {
         if (requestPath.startsWith('/v1/library/trash')) {
           return [];
         }
-        if (requestPath.startsWith('/memory/summary')) {
+        if (requestPath.startsWith('/v1/learning/memory?view=summary')) {
           return {
             messages: [],
             memory: {},
@@ -348,7 +348,7 @@ function createContext(options = {}) {
 
 function classifyCalls(context) {
   return context.__runtimeCalls.filter(
-    (call) => call.kind === 'post' && call.requestPath === '/workspace/classify',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'classify',
   );
 }
 
@@ -393,11 +393,11 @@ test('clicking Add to Trainer after a root_path_unavailable record re-attempts a
   const identityCall = context.__calls.find((call) => call.kind === 'root-identity');
   assert.equal(identityCall.rootId, 'root-fresh-identity');
   const sessionCall = context.__runtimeCalls.find(
-    (call) => call.kind === 'post' && call.requestPath === '/session/start',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/coach/sessions/action' && call.body?.op === 'start',
   );
   assert.equal(sessionCall.body.root_id, 'root-fresh-identity');
   const decisionCall = context.__runtimeCalls.find(
-    (call) => call.kind === 'post' && call.requestPath === '/workspace/discovery/decision',
+    (call) => call.kind === 'post' && call.requestPath === '/v1/workspace/action' && call.body?.op === 'discovery_decision',
   );
   assert.equal(decisionCall.body.root_id, 'root-fresh-identity');
   // A successful admission clears the pending retry record.

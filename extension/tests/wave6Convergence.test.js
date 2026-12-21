@@ -544,11 +544,11 @@ test('openResourceCommand opens PDFs with trainer.pdfViewer, supports openMarkdo
       filePaths: [pdfAbs, otherFile],
     });
     assert.equal(upRes.ok, true, JSON.stringify(upRes));
-    const uploadCall = postCalls.find((call) => call.route === '/resource/upload');
+    const uploadCall = postCalls.find((call) => call.route === '/v1/library/resources/upload');
     assert.ok(uploadCall, 'mode: pdf must upload PDF files');
     assert.equal(uploadCall.body.kind, 'pdf');
     assert.equal(uploadCall.body.source, pdfAbs);
-    assert.equal(postCalls.filter((call) => call.route === '/resource/upload').length, 1, 'mode: pdf must skip non-PDF files');
+    assert.equal(postCalls.filter((call) => call.route === '/v1/library/resources/upload').length, 1, 'mode: pdf must skip non-PDF files');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -70,7 +70,7 @@ export async function probeBundledSidecarHealth(
       {
         hostname: "127.0.0.1",
         port,
-        path: "/health",
+        path: "/v1/coach/health",
         timeout: timeoutMs,
         ...(headers ? { headers } : {}),
       },

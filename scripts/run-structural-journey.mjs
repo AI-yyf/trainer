@@ -200,7 +200,8 @@ try {
   startSidecar();
   await waitHealth();
 
-  const startA = await request('POST', '/session/start', {
+  const startA = await request('POST', '/v1/coach/sessions/action', {
+    op: 'start',
     workspace_id: 'journey-structural-a',
     workspace_name: 'Journey Structural A',
   });
@@ -208,7 +209,7 @@ try {
   const sessionA = startA.json.session_id;
   record('01-session-start', 'PASS', { status: startA.status, session_id: sessionA });
 
-  const upload = await request('POST', '/resource/upload', {
+  const upload = await request('POST', '/v1/library/resources/upload', {
     session_id: sessionA,
     workspace_id: 'journey-structural-a',
     name: 'queue_lock.py',
@@ -221,7 +222,8 @@ try {
   if (upload.status !== 200 || !resourceId) throw new Error(`resource upload failed: ${upload.status} ${upload.text}`);
   record('02-resource-upload', 'PASS', { status: upload.status, resource_id: resourceId });
 
-  const index = await request('POST', '/resource/index', {
+  const index = await request('POST', '/v1/library/resources/action', {
+    op: 'index',
     workspace_id: 'journey-structural-a',
     resource_id: resourceId,
     enable_network: false,
@@ -243,7 +245,8 @@ try {
     indexed_resource_found: hitIds.includes(resourceId),
   });
 
-  const globalPlan = await request('POST', '/plan/global', {
+  const globalPlan = await request('POST', '/v1/learning/plan/action', {
+    op: 'global_create',
     workspace_id: 'journey-structural-a',
     title: 'Python concurrency foundations',
     summary: 'Structural plan persistence check; no provider-generated content.',
@@ -267,7 +270,8 @@ try {
 
   // Provider-gated by design: without a real key Trainer must refuse rather
   // than fabricate a plan/card.
-  const planGenerate = await request('POST', '/plan/generate', {
+  const planGenerate = await request('POST', '/v1/learning/plan/action', {
+    op: 'generate',
     session_id: sessionA,
     workspace_id: 'journey-structural-a',
     profile: { long_term_goal: 'Python concurrency', weekly_hours: 5, teaching_style: 'guided', answer_policy: 'guided' },
@@ -279,7 +283,8 @@ try {
     error: planGenerate.text.slice(0, 240),
   });
 
-  const card = await request('POST', '/training/generate-card', {
+  const card = await request('POST', '/v1/learning/training/cards', {
+    op: 'generate',
     workspace_id: 'journey-structural-a',
     session_id: sessionA,
   });
@@ -292,7 +297,8 @@ try {
   // Real attempt/evidence persistence with a synthetic card id. This proves
   // the Training -> Verification -> projection path without claiming teaching
   // quality or a generated card.
-  const attemptStart = await request('POST', '/training/attempt/start', {
+  const attemptStart = await request('POST', '/v1/learning/training/attempts', {
+    op: 'start',
     workspace_id: 'journey-structural-a',
     card_id: 'structural-card-1',
     assistance_level: 'independent',
@@ -304,13 +310,15 @@ try {
     note: 'synthetic card id; structural persistence only',
   });
   if (attemptId) {
-    await request('POST', '/training/attempt/update', {
+    await request('POST', '/v1/learning/training/attempts', {
+      op: 'update',
       attempt_id: attemptId,
       workspace_id: 'journey-structural-a',
       answer_draft: 'The lock guards the critical section around _items.',
       status: 'submitted',
     });
-    const evidence = await request('POST', '/training/attempt/evidence', {
+    const evidence = await request('POST', '/v1/learning/training/attempts', {
+      op: 'evidence',
       attempt_id: attemptId,
       workspace_id: 'journey-structural-a',
       artifact_hash: 'sha256:structural-probe',
@@ -331,14 +339,15 @@ try {
   // redeemed a code cannot auto-pair (that request answers 403); redeeming promotes the
   // origin, so reconnects from it need no code afterwards.
   const pairCode = `trbp-${'0123456789abcdef'.repeat(2)}`;
-  const pairCodeIssued = await request('POST', '/browser/pair-code', {
+  const pairCodeIssued = await request('POST', '/v1/browser-bridge/action', {
+    op: 'pair_code',
     code: pairCode,
     expires_in: 600,
     session_id: sessionA,
     workspace_id: 'journey-structural-a',
   });
   const browserPair = pairCodeIssued.status === 200
-    ? await request('POST', '/browser/pair', { code: pairCode }, {
+    ? await request('POST', '/v1/browser-bridge/pair', { op: 'pair', code: pairCode }, {
       Origin: 'chrome-extension://structuraljourney',
     })
     : pairCodeIssued;
@@ -348,7 +357,8 @@ try {
     workspace_id: browserPair.json?.workspace_id ?? null,
   });
   if (browserToken) {
-    const draft = await request('POST', '/browser/coach-draft', {
+    const draft = await request('POST', '/v1/browser-bridge/action', {
+      op: 'coach_draft',
       selection: 'The lock guards the critical section around _items.',
       url: 'https://example.com/queue-lock',
       title: 'Queue lock example',
@@ -360,7 +370,7 @@ try {
       draft_id: draftId,
     });
     const pending = await fetch(
-      `${baseUrl}/browser/pending-drafts?workspace_id=journey-structural-a`,
+      `${baseUrl}/v1/browser-bridge/state?kind=pending_drafts&workspace_id=journey-structural-a`,
       { headers: { 'x-trainer-token': sidecarToken } },
     );
     const pendingJson = await pending.json().catch(() => null);
@@ -370,7 +380,8 @@ try {
       pending_ids: pendingIds,
     });
     if (draftId) {
-      const ack = await request('POST', '/browser/pending-drafts/ack', {
+      const ack = await request('POST', '/v1/browser-bridge/action', {
+        op: 'pending_drafts_ack',
         workspace_id: 'journey-structural-a',
         ids: [draftId],
       });
@@ -380,12 +391,13 @@ try {
     }
   }
 
-  await request('POST', '/training/attempt/update', {
+  await request('POST', '/v1/learning/training/attempts', {
+    op: 'update',
     attempt_id: attemptId,
     workspace_id: 'journey-structural-a',
     answer_draft: 'with lock: self._items.append(item)',
   });
-  const memory = await fetch(`${baseUrl}/memory/summary?workspace_id=journey-structural-a`, { headers: { 'x-trainer-token': sidecarToken } });
+  const memory = await fetch(`${baseUrl}/v1/learning/memory?view=summary&workspace_id=journey-structural-a`, { headers: { 'x-trainer-token': sidecarToken } });
   const memoryJson = await memory.json().catch(() => null);
   record(memory.status === 200 ? '13-memory-summary' : '13-memory-summary', memory.status === 200 ? 'PASS' : 'FAIL', {
     status: memory.status,
@@ -396,7 +408,8 @@ try {
   await stopSidecar();
   startSidecar();
   await waitHealth();
-  const restored = await request('POST', '/session/start', {
+  const restored = await request('POST', '/v1/coach/sessions/action', {
+    op: 'start',
     session_id: sessionA,
     workspace_id: 'journey-structural-a',
     workspace_name: 'Journey Structural A',
@@ -406,7 +419,8 @@ try {
     same_session: restored.json?.session_id === sessionA,
   });
 
-  const startB = await request('POST', '/session/start', {
+  const startB = await request('POST', '/v1/coach/sessions/action', {
+    op: 'start',
     workspace_id: 'journey-structural-b',
     workspace_name: 'Journey Structural B',
   });
@@ -415,7 +429,7 @@ try {
     workspace_id: 'journey-structural-b',
     query: 'threading Lock',
   });
-  const memoryB = await fetch(`${baseUrl}/memory/summary?workspace_id=journey-structural-b`, { headers: { 'x-trainer-token': sidecarToken } });
+  const memoryB = await fetch(`${baseUrl}/v1/learning/memory?view=summary&workspace_id=journey-structural-b`, { headers: { 'x-trainer-token': sidecarToken } });
   const memoryBJson = await memoryB.json().catch(() => null);
   const bResourceIds = (memoryBJson?.memory?.resources ?? []).map((item) => item.id);
   record(searchB.status === 200 && !bResourceIds.includes(resourceId) ? '15-workspace-isolation' : '15-workspace-isolation', searchB.status === 200 && !bResourceIds.includes(resourceId) ? 'PASS' : 'FAIL', {
@@ -435,6 +449,7 @@ try {
   // plus the attempt-evidence bridge (step 08) and idempotent replay.
   const stubUrl = await startStubProvider();
   const coachMessage = {
+    mode: 'message',
     session_id: sessionA,
     workspace_id: 'journey-structural-a',
     message: '请开始第一课：为什么队列需要锁？',
@@ -444,7 +459,7 @@ try {
     provider: { name: 'structural-stub', base_url: stubUrl, model: 'structural-stub' },
     api_key: 'structural-stub-key',
   };
-  const turn1 = await request('POST', '/session/message', coachMessage);
+  const turn1 = await request('POST', '/v1/coach/messages', coachMessage);
   const db = openLedgerDb();
   const inventory1 = ledgerInventory(db);
   const goalRows = db.prepare('SELECT COUNT(*) AS n FROM goal_sessions').all();
@@ -465,7 +480,7 @@ try {
     turn_key_rows: turnKeyRows[0]?.n ?? 0,
   });
 
-  const turnReplay = await request('POST', '/session/message', coachMessage);
+  const turnReplay = await request('POST', '/v1/coach/messages', coachMessage);
   const inventory2 = ledgerInventory(db);
   const replayIdempotent = (inventory2.coach_turn_recorded ?? 0) === (inventory1.coach_turn_recorded ?? 0)
     && (inventory2.goal_started ?? 0) === (inventory1.goal_started ?? 0);
@@ -476,7 +491,8 @@ try {
     goal_started_events_after_replay: inventory2.goal_started ?? 0,
   });
 
-  const evaluation = await request('POST', '/evaluate/snippet', {
+  const evaluation = await request('POST', '/v1/verify/evaluate', {
+    target: 'snippet',
     session_id: sessionA,
     workspace_id: 'journey-structural-a',
     language_id: 'python',

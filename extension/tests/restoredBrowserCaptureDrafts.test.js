@@ -336,13 +336,13 @@ test('the capture runtime forwards pending drafts as ui/coachDraftPrefill and ac
       {
         kind: 'get',
         port: 34891,
-        requestPath: `${BROWSER_CAPTURE.pendingDraftsPath}?workspace_id=workspace-runtime`,
+        requestPath: `${BROWSER_CAPTURE.pendingDraftsPath}?kind=pending_drafts&workspace_id=workspace-runtime`,
       },
       {
         kind: 'post',
         port: 34891,
         requestPath: BROWSER_CAPTURE.pendingDraftsAckPath,
-        body: { workspace_id: 'workspace-runtime', ids: ['draft-7'] },
+        body: { op: 'pending_drafts_ack', workspace_id: 'workspace-runtime', ids: ['draft-7'] },
       },
     ]);
   } finally {
@@ -410,7 +410,7 @@ test('a forwarded draft is acknowledged only after the workbench receipt arrives
           kind: 'post',
           port: 34891,
           requestPath: BROWSER_CAPTURE.pendingDraftsAckPath,
-          body: { workspace_id: 'workspace-x', ids: ['draft-9'] },
+          body: { op: 'pending_drafts_ack', workspace_id: 'workspace-x', ids: ['draft-9'] },
         },
       ],
     );

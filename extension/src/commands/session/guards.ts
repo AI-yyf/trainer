@@ -78,7 +78,7 @@ export async function invalidateActiveTrainerStreams(
     activeCoachStreams.delete(context);
     activeCoach.abortController.abort();
     cancelPromise = context.sidecarClient
-      .postJson(activeCoach.sidecarPort, '/stream/cancel', { stream_id: activeCoach.messageId }, { timeoutMs: options?.awaitCancel ? 1500 : 2000 })
+      .postJson(activeCoach.sidecarPort, '/v1/coach/stream/control', { op: 'cancel', stream_id: activeCoach.messageId }, { timeoutMs: options?.awaitCancel ? 1500 : 2000 })
       .catch(() => undefined);
   }
   if (options?.resetStreamingState && (activeCoach || currentStreamingState(context).isStreaming)) {

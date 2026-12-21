@@ -477,7 +477,7 @@ async function executeDeleteResourceCommand(
     try {
       const summary = await context.sidecarClient.getJson<unknown>(
         status.port,
-        withWorkspaceQuery('/memory/summary', context),
+        withWorkspaceQuery('/v1/learning/memory?view=summary', context),
       );
       latestSnapshot = context.getHostState().bootstrap;
       summaryPatch = mergeMemorySummarySnapshot(
@@ -695,7 +695,7 @@ async function executeRestoreResourceCommand(
     try {
       const summary = await context.sidecarClient.getJson<unknown>(
         status.port,
-        withWorkspaceQuery('/memory/summary', context),
+        withWorkspaceQuery('/v1/learning/memory?view=summary', context),
       );
       latestSnapshot = context.getHostState().bootstrap;
       summaryPatch = mergeMemorySummarySnapshot(

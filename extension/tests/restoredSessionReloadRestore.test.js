@@ -72,7 +72,7 @@ function createFakeSidecar(sessions, latestSessionId) {
     // "保存会话": a session with its transcript already persisted.
     async postJson(_port, requestPath, body) {
       requests.push({ requestPath, body });
-      if (requestPath === '/session/activate') {
+      if (requestPath === '/v1/coach/sessions/action' && body?.op === 'activate') {
         const session = sessions.get(body?.session_id);
         if (!session) {
           throw new Error('Sidecar request failed (404): session not found');
@@ -83,7 +83,7 @@ function createFakeSidecar(sessions, latestSessionId) {
           snapshot: sessionSnapshot(session),
         };
       }
-      if (requestPath === '/session/start') {
+      if (requestPath === '/v1/coach/sessions/action' && body?.op === 'start') {
         // The server resumes the workspace's latest thread on plain starts.
         const session = sessions.get(latestSessionId) ?? undefined;
         if (!session) {
@@ -100,7 +100,7 @@ function createFakeSidecar(sessions, latestSessionId) {
     },
     async getJson(_port, requestPath) {
       requests.push({ requestPath });
-      if (String(requestPath).startsWith('/memory/summary')) {
+      if (String(requestPath).startsWith('/v1/learning/memory?view=summary')) {
         const params = new URL(`http://localhost${requestPath}`).searchParams;
         const session = sessions.get(params.get('session_id')) ?? sessions.get(latestSessionId);
         if (!session) {
@@ -192,8 +192,9 @@ test('reload restores the stored session and its messages', async () => {
   assert.equal(conversation[1].body, '保存下来的教练回复');
   assert.equal(hostState.bootstrap.sessionHistoryRestored, true);
   // The stored id is verified with the server before the refresh runs.
-  assert.equal(sidecar.requests[0].requestPath, '/session/activate');
+  assert.equal(sidecar.requests[0].requestPath, '/v1/coach/sessions/action');
   assert.deepEqual(sidecar.requests[0].body, {
+    op: 'activate',
     session_id: 'session-saved',
     workspace_id: WORKSPACE,
   });
@@ -220,12 +221,13 @@ test('a stale stored session id self-heals to the workspace latest thread', asyn
   assert.deepEqual(
     sidecar.requests.slice(0, 4).map((request) => request.requestPath),
     [
-      '/session/activate',
-      '/session/start',
-      `/memory/summary?workspace_id=${encodeURIComponent(WORKSPACE)}&session_id=session-latest`,
+      '/v1/coach/sessions/action',
+      '/v1/coach/sessions/action',
+      `/v1/learning/memory?view=summary&workspace_id=${encodeURIComponent(WORKSPACE)}&session_id=session-latest`,
       `/v1/library/trash?workspace_id=${encodeURIComponent(WORKSPACE)}`,
     ],
   );
+  assert.deepEqual(sidecar.requests.slice(0, 2).map((request) => request.body?.op), ['activate', 'start']);
 });
 
 test('a stored-session restore cannot overwrite a newer chat started while it is in flight', async () => {
@@ -246,7 +248,7 @@ test('a stored-session restore cannot overwrite a newer chat started while it is
   });
   const originalPost = sidecar.postJson;
   sidecar.postJson = async (...args) => {
-    if (args[1] === '/session/activate') {
+    if (args[1] === '/v1/coach/sessions/action' && args[2]?.op === 'activate') {
       markActivateStarted();
       await activateGate;
     }

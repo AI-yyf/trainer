@@ -113,7 +113,7 @@ function createContext(options = {}) {
         sidecarCalls.push(requestPath);
         throw new Error('unexpected sidecar GET');
       },
-      async postJson(_port, requestPath) {
+      async postJson(_port, requestPath, body) {
         sidecarCalls.push(requestPath);
         if (options.sidecarResponse) {
           return options.sidecarResponse(requestPath);
@@ -264,7 +264,7 @@ test('an explicit model-list refresh is the only path that calls /provider/model
   const result = await refreshProviderModelsCommand(context);
 
   assert.equal(result.ok, true);
-  assert.ok(context.sidecarCalls.includes('/provider/models'));
+  assert.ok(context.sidecarCalls.includes('/v1/providers/action'));
   const snapshot = boundary.snapshotRuntimeMetrics();
   assert.equal(
     snapshot.modelCatalogRequests,
@@ -285,7 +285,7 @@ test('an explicit connection test is the only path that calls /provider/test', a
   boundary.resetRuntimeMetrics();
   const context = createContext({
     sidecarResponse: (requestPath) =>
-      requestPath === '/provider/test'
+      requestPath === '/v1/providers/action'
         ? { ok: true, status: 'connected', detail: 'The service resolved the request.' }
         : { ok: false },
   });
@@ -293,7 +293,7 @@ test('an explicit connection test is the only path that calls /provider/test', a
   const result = await testProviderCommand(context, {});
 
   assert.equal(result.ok, true);
-  assert.ok(context.sidecarCalls.includes('/provider/test'));
+  assert.ok(context.sidecarCalls.includes('/v1/providers/action'));
   const snapshot = boundary.snapshotRuntimeMetrics();
   assert.equal(
     snapshot.providerHttpRequests,
@@ -336,16 +336,16 @@ test('OC-BUG-14 & OC-BUG-15: saving a tested/discovered draft promotes its verif
       },
     },
     sidecarClient: {
-      async postJson(_port, requestPath) {
+      async postJson(_port, requestPath, body) {
         sidecarCalls.push(requestPath);
-        if (requestPath === '/provider/models') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'models') {
           return {
             ok: true,
             available_models: ['claude-haiku-5-5', 'deepseek-v4.1-flash', 'glm-5.3-flash'],
             resolved_model: 'claude-haiku-5-5',
           };
         }
-        if (requestPath === '/provider/test') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'test') {
           return {
             ok: true,
             status: 'connected',

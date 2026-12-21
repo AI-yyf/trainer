@@ -64,7 +64,8 @@ export async function provisionStudyProject(
   const response = await postAdmission<{
     project_identity?: TrainerManagedProjectIdentity;
     project_provisioning?: { agent_session_id?: string };
-  }>('/workspace/study/adopt', {
+  }>('/v1/workspace/action', {
+    op: 'study_adopt',
     workspace_id: canonicalUri,
     project_path: canonicalUri,
     project_name: resolvedName,

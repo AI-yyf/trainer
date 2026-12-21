@@ -205,8 +205,9 @@ export async function clearPlanCommand(
   const reason = readOptionalString(rec, 'reason');
   const stageId = readOptionalString(rec, 'stageId', 'stage_id');
   return runLearningClearRoute(context, {
-    route: '/plan/clear',
+    route: '/v1/learning/plan/action',
     body: {
+      op: 'clear',
       ...(reason ? { reason } : {}),
       ...(stageId ? { stage_id: stageId } : {}),
     },
@@ -227,8 +228,9 @@ export async function resetTrainingCommand(
         ? rec.include_reviews
         : undefined;
   return runLearningClearRoute(context, {
-    route: '/training/reset',
+    route: '/v1/learning/training/cards',
     body: {
+      op: 'reset',
       ...(reason ? { reason } : {}),
       ...(includeReviews !== undefined ? { include_reviews: includeReviews } : {}),
     },
@@ -243,8 +245,9 @@ export async function clearReviewsCommand(
   const rec = asRecord(payload);
   const reason = readOptionalString(rec, 'reason');
   return runLearningClearRoute(context, {
-    route: '/training/reviews/clear',
+    route: '/v1/learning/training/cards',
     body: {
+      op: 'clear_reviews',
       ...(reason ? { reason } : {}),
     },
     fallbackSuccessKey: 'reviewsCleared',

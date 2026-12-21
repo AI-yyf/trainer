@@ -133,7 +133,7 @@ function createContext() {
     sidecarClient: {
       async postJson(port, requestPath, body) {
         requests.push({ port, requestPath, body });
-        if (requestPath === '/sandbox/restore') {
+        if (requestPath === '/v1/library/sandbox/action' && body?.op === 'restore') {
           return {
             rootPath: 'F:\\trainer\\workspace-a',
             sandboxRootPath: 'F:\\trainer\\workspace-a\\.trainer\\resources\\workspace-a',
@@ -247,7 +247,8 @@ test('indexResourcesCommand reindexes stale records even when their coarse statu
   const indexTimeouts = [];
   context.sidecarClient.postJson = async (port, requestPath, body, options) => {
     context.__requests.push({ port, requestPath, body });
-    assert.equal(requestPath, '/resource/index');
+    assert.equal(requestPath, '/v1/library/resources/action');
+    assert.equal(body?.op, 'index');
     indexTimeouts.push(options?.timeoutMs);
     return {
       id: body.resource_id,
@@ -270,8 +271,9 @@ test('indexResourcesCommand reindexes stale records even when their coarse statu
   assert.deepEqual(context.__requests, [
     {
       port: 34891,
-      requestPath: '/resource/index',
+      requestPath: '/v1/library/resources/action',
       body: {
+        op: 'index',
         session_id: 'session-1',
         workspace_id: 'F:\\trainer\\workspace-a',
         resource_id: 'resource-stale',
@@ -447,7 +449,7 @@ function createManagedDataFolderContext(selectedFolder) {
     sidecarClient: {
       async postJson(port, requestPath, body) {
         requests.push({ port, requestPath, body });
-        if (requestPath === '/session/start') {
+        if (requestPath === '/v1/coach/sessions/action' && body?.op === 'start') {
           return {
             session_id: 'session-restarted',
             memory: {
@@ -535,7 +537,7 @@ test('deleteResourceCommand ignores the UI operation id when it removes the boot
   assert.deepEqual(context.__gets, [
     {
       port: 34891,
-      requestPath: '/memory/summary?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1',
+      requestPath: '/v1/learning/memory?view=summary&workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1',
     },
     {
       port: 34891,
@@ -936,8 +938,9 @@ test('restoreSandboxPathCommand uses the governed sandbox restore route and patc
   assert.match(result.message ?? '', /restored from trash/i);
   assert.deepEqual(context.__requests[0], {
     port: 34891,
-    requestPath: '/sandbox/restore',
+    requestPath: '/v1/library/sandbox/action',
     body: {
+      op: 'restore',
       session_id: 'session-1',
       workspace_id: 'F:\\trainer\\workspace-a',
       path: 'F:\\trainer\\workspace-a\\.trainer\\trash\\20260610T080000-12345678\\notes.md',
@@ -1345,7 +1348,7 @@ test('uploadResourceCommand accepts inline uploads without opening picker UI', a
   const indexTimeouts = [];
   context.sidecarClient.postJson = async (port, requestPath, body, options) => {
     context.__requests.push({ port, requestPath, body });
-    if (requestPath === '/resource/index') {
+    if (requestPath === '/v1/library/resources/action' && body?.op === 'index') {
       indexTimeouts.push(options?.timeoutMs);
     }
     if (requestPath === '/v1/library/canonicalize/analyze') {
@@ -1354,7 +1357,7 @@ test('uploadResourceCommand accepts inline uploads without opening picker UI', a
     if (requestPath === '/v1/library/canonicalize/materialize') {
       return { ok: true, items: [{ resource_id: 'resource-inline-1', ok: true, asset_count: 0, table_count: 0 }] };
     }
-    if (requestPath === '/resource/upload') {
+    if (requestPath === '/v1/library/resources/upload') {
       return {
         id: 'resource-inline-1',
         title: 'inline-proof.md',
@@ -1364,7 +1367,7 @@ test('uploadResourceCommand accepts inline uploads without opening picker UI', a
         source: 'C:\\temp\\inline-proof.md',
       };
     }
-    if (requestPath === '/resource/index') {
+    if (requestPath === '/v1/library/resources/action' && body?.op === 'index') {
       return {
         id: 'resource-inline-1',
         title: 'inline-proof.md',
@@ -1405,7 +1408,7 @@ test('uploadResourceCommand accepts inline uploads without opening picker UI', a
   assert.deepEqual(context.__requests, [
     {
       port: 34891,
-      requestPath: '/resource/upload',
+      requestPath: '/v1/library/resources/upload',
       body: {
         session_id: 'session-1',
         workspace_id: 'F:\\trainer\\workspace-a',
@@ -1439,8 +1442,9 @@ test('uploadResourceCommand accepts inline uploads without opening picker UI', a
     },
     {
       port: 34891,
-      requestPath: '/resource/index',
+      requestPath: '/v1/library/resources/action',
       body: {
+        op: 'index',
         session_id: 'session-1',
         workspace_id: 'F:\\trainer\\workspace-a',
         resource_id: 'resource-inline-1',
@@ -1449,7 +1453,7 @@ test('uploadResourceCommand accepts inline uploads without opening picker UI', a
     },
   ]);
   assert.equal(context.__gets.length, 1);
-  assert.match(context.__gets[0].requestPath, /\/memory\/summary\?/);
+  assert.match(context.__gets[0].requestPath, /\/v1\/learning\/memory\?view=summary&/);
   assert.equal(Array.isArray(result.data), true);
   assert.equal(result.data[0].status, 'ready');
 });
@@ -1474,7 +1478,7 @@ test('uploadResourceCommand preserves earlier files when a later upload fails', 
   context.getHostState().bootstrap.memory.workspace.responseLanguage = 'zh-CN';
   context.sidecarClient.postJson = async (port, requestPath, body) => {
     context.__requests.push({ port, requestPath, body });
-    if (requestPath === '/resource/upload' && body.name === 'first.md') {
+    if (requestPath === '/v1/library/resources/upload' && body.name === 'first.md') {
       return {
         id: 'resource-first',
         title: 'first.md',
@@ -1484,7 +1488,7 @@ test('uploadResourceCommand preserves earlier files when a later upload fails', 
         source: 'C:\\trainer\\first.md',
       };
     }
-    if (requestPath === '/resource/upload' && body.name === 'second.md') {
+    if (requestPath === '/v1/library/resources/upload' && body.name === 'second.md') {
       throw new Error('Sidecar request failed (500): C:\\private\\trainer-resource-error');
     }
     if (requestPath === '/v1/library/canonicalize/analyze') {
@@ -1493,7 +1497,7 @@ test('uploadResourceCommand preserves earlier files when a later upload fails', 
     if (requestPath === '/v1/library/canonicalize/materialize') {
       return { ok: true, items: [{ resource_id: 'resource-first', ok: true, asset_count: 0, table_count: 0 }] };
     }
-    if (requestPath === '/resource/index' && body.resource_id === 'resource-first') {
+    if (requestPath === '/v1/library/resources/action' && body?.op === 'index' && body.resource_id === 'resource-first') {
       return {
         id: 'resource-first',
         title: 'first.md',
@@ -1522,11 +1526,11 @@ test('uploadResourceCommand preserves earlier files when a later upload fails', 
   assert.deepEqual(
     context.__requests.map((request) => [request.requestPath, request.body.name ?? request.body.resource_id]),
     [
-      ['/resource/upload', 'first.md'],
-      ['/resource/upload', 'second.md'],
+      ['/v1/library/resources/upload', 'first.md'],
+      ['/v1/library/resources/upload', 'second.md'],
       ['/v1/library/canonicalize/analyze', undefined],
       ['/v1/library/canonicalize/materialize', undefined],
-      ['/resource/index', 'resource-first'],
+      ['/v1/library/resources/action', 'resource-first'],
     ],
   );
   assert.ok(
@@ -1776,8 +1780,9 @@ test('createSandboxDirectoryCommand creates nested folders and patches sandbox s
   assert.deepEqual(context.__requests, [
     {
       port: 34891,
-      requestPath: '/sandbox/mkdir',
+      requestPath: '/v1/library/sandbox/action',
       body: {
+        op: 'mkdir',
         workspace_id: 'F:\\trainer\\workspace-a',
         path: 'packs/remote/ssh',
         explicit_destructive_policy: false,
@@ -1857,8 +1862,9 @@ test('createSandboxFileCommand creates a sandbox file and refreshes governed sta
   assert.deepEqual(context.__requests, [
     {
       port: 34891,
-      requestPath: '/sandbox/write',
+      requestPath: '/v1/library/sandbox/action',
       body: {
+        op: 'write',
         workspace_id: 'F:\\trainer\\workspace-a',
         path: 'packs/remote/ssh/notes.md',
         content: '',
@@ -1873,7 +1879,7 @@ test('createSandboxFileCommand creates a sandbox file and refreshes governed sta
     {
       port: 34891,
       requestPath:
-        '/sandbox/state?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1&selected_path=F%3A%5Ctrainer%5Cworkspace-a%5C.trainer%5Csandboxes%5Cworkspace-a%5Cpacks%5Cremote%5Cssh%5Cnotes.md&preview_path=F%3A%5Ctrainer%5Cworkspace-a%5C.trainer%5Csandboxes%5Cworkspace-a%5Cpacks%5Cremote%5Cssh%5Cnotes.md&workspace_trusted=false&remote_name=',
+        '/v1/library/sandbox?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1&selected_path=F%3A%5Ctrainer%5Cworkspace-a%5C.trainer%5Csandboxes%5Cworkspace-a%5Cpacks%5Cremote%5Cssh%5Cnotes.md&preview_path=F%3A%5Ctrainer%5Cworkspace-a%5C.trainer%5Csandboxes%5Cworkspace-a%5Cpacks%5Cremote%5Cssh%5Cnotes.md&workspace_trusted=false&remote_name=',
     },
   ]);
   assert.equal(
@@ -1943,8 +1949,9 @@ test('renameSandboxPathCommand renames a sandbox path and refreshes governed sta
   assert.deepEqual(context.__requests, [
     {
       port: 34891,
-      requestPath: '/sandbox/rename',
+      requestPath: '/v1/library/sandbox/action',
       body: {
+        op: 'rename',
         workspace_id: 'F:\\trainer\\workspace-a',
         path: 'F:\\trainer\\workspace-a\\.trainer\\sandboxes\\workspace-a\\notes.md',
         new_path: 'packs/debug/minimal-loop.md',
@@ -1954,7 +1961,7 @@ test('renameSandboxPathCommand renames a sandbox path and refreshes governed sta
       },
     },
   ]);
-  assert.match(context.__gets[0].requestPath, /\/sandbox\/state\?/);
+  assert.match(context.__gets[0].requestPath, /\/v1\/library\/sandbox\?/);
   assert.equal(context.__patches[0].memory.sandboxPreview.title, 'minimal-loop.md');
 });
 
@@ -1989,8 +1996,9 @@ test('deleteSandboxPathCommand moves a sandbox path to Trash and clears selected
   assert.deepEqual(context.__requests, [
     {
       port: 34891,
-      requestPath: '/sandbox/delete',
+      requestPath: '/v1/library/sandbox/action',
       body: {
+        op: 'delete',
         workspace_id: 'F:\\trainer\\workspace-a',
         path: 'F:\\trainer\\sandboxes\\workspace-a\\notes.md',
         explicit_destructive_policy: false,
@@ -2059,8 +2067,9 @@ test('chooseSandboxRootCommand fixes the workspace sandbox root and refreshes go
   assert.deepEqual(context.__requests, [
     {
       port: 34891,
-      requestPath: '/sandbox/root',
+      requestPath: '/v1/library/sandbox/action',
       body: {
+        op: 'root',
         session_id: 'session-1',
         workspace_id: 'F:\\trainer\\workspace-a',
         root_path: 'D:\\trainer-projects\\remote-ssh',
@@ -2073,7 +2082,7 @@ test('chooseSandboxRootCommand fixes the workspace sandbox root and refreshes go
   assert.deepEqual(context.__gets, [
     {
       port: 34891,
-      requestPath: '/memory/summary?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1',
+      requestPath: '/v1/learning/memory?view=summary&workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1',
     },
   ]);
   assert.equal(context.__patches.length, 1);
@@ -2120,8 +2129,9 @@ test('resetSandboxRootCommand returns the workspace to the default Trainer sandb
   assert.deepEqual(context.__requests, [
     {
       port: 34891,
-      requestPath: '/sandbox/root',
+      requestPath: '/v1/library/sandbox/action',
       body: {
+        op: 'root',
         session_id: 'session-1',
         workspace_id: 'F:\\trainer\\workspace-a',
         root_path: undefined,
@@ -2165,8 +2175,9 @@ test('chooseManagedDataFolderCommand restarts the backend and reinitializes the 
   assert.deepEqual(context.__requests, [
     {
       port: 34891,
-      requestPath: '/session/start',
+      requestPath: '/v1/coach/sessions/action',
       body: {
+        op: 'start',
         workspace_id: 'F:\\trainer\\workspace-a',
         workspace_name: 'workspace-a',
         workspace_path: 'F:\\trainer\\workspace-a',
@@ -2177,12 +2188,12 @@ test('chooseManagedDataFolderCommand restarts the backend and reinitializes the 
   ]);
   const getPaths = context.__gets.map((entry) => entry.requestPath);
   assert.ok(
-    getPaths.includes('/memory/summary?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-restarted'),
+    getPaths.includes('/v1/learning/memory?view=summary&workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-restarted'),
   );
-  assert.ok(getPaths.includes('/user/profile'));
-  assert.ok(getPaths.includes('/user/memory'));
-  assert.ok(getPaths.includes('/user/identity-files?include_content=true'));
-  assert.ok(getPaths.includes('/user/capability'));
+  assert.ok(getPaths.includes('/v1/learning/user?section=profile'));
+  assert.ok(getPaths.includes('/v1/learning/user?section=memory'));
+  assert.ok(getPaths.includes('/v1/learning/user?section=identity_files&include_content=true'));
+  assert.ok(getPaths.includes('/v1/learning/user?section=capability'));
   assert.ok(getPaths.includes('/v1/library/trash?workspace_id=F%3A%5Ctrainer%5Cworkspace-a'));
   assert.ok(context.__gets.every((entry) => entry.port === 34891));
 });

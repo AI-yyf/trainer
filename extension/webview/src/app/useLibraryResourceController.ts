@@ -886,10 +886,11 @@ export function useLibraryResourceController({
         try {
           const browserPreview = await requireBrowserPreviewAdapter();
           const baseUrl = await browserPreview.ensureBrowserPreviewSidecar();
-          const response = await fetch(`${baseUrl}/resources/capture`, {
+          const response = await fetch(`${baseUrl}/v1/library/resources/action`, {
             method: "POST",
             headers: withPreviewSidecarTokenHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({
+              op: "capture",
               url,
               kind: input.kind ?? captureTargetKind(url),
               ...sourceFields,

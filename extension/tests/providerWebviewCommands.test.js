@@ -643,7 +643,7 @@ test('saveProviderFromWebviewCommand keeps the model list ready but blocks coach
       async postJson(port, requestPath, body, options) {
         assert.equal(port, 34891);
         requestOptions.set(requestPath, options);
-        if (requestPath === '/provider/models') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'models') {
           assert.equal(body.apiKey, 'sk-live');
           return {
             ok: true,
@@ -652,7 +652,7 @@ test('saveProviderFromWebviewCommand keeps the model list ready but blocks coach
             resolved_model: 'MiniMax-M3',
           };
         }
-        if (requestPath === '/provider/test') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'test') {
           assert.equal(body.apiKey, 'sk-live');
           return {
             ok: false,
@@ -817,7 +817,7 @@ test('saveProviderFromWebviewCommand keeps the model list ready when zh-CN integ
     sidecarClient: {
       async postJson(port, requestPath, body) {
         assert.equal(port, 34891);
-        if (requestPath === '/provider/models') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'models') {
           assert.equal(body.apiKey, 'sk-live');
           return {
             ok: true,
@@ -826,7 +826,7 @@ test('saveProviderFromWebviewCommand keeps the model list ready when zh-CN integ
             resolved_model: 'MiniMax-M3',
           };
         }
-        if (requestPath === '/provider/test') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'test') {
           assert.equal(body.apiKey, 'sk-live');
           return {
             ok: false,
@@ -1077,7 +1077,7 @@ test('saveProviderFromWebviewCommand tests the saved model when live discovery i
       async postJson(_port, requestPath, body) {
         assert.equal(body.apiKey, 'test-only-key');
         assert.equal(body.response_language, 'zh-CN');
-        if (requestPath === '/provider/models') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'models') {
           return {
             ok: false,
             detail: 'This gateway does not publish a model list.',
@@ -1086,7 +1086,7 @@ test('saveProviderFromWebviewCommand tests the saved model when live discovery i
             retryable: false,
           };
         }
-        if (requestPath === '/provider/test') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'test') {
           return {
             ok: true,
             configured: true,
@@ -1772,7 +1772,7 @@ test('refreshProviderModelsCommand redacts key-shaped detail from message and pe
     },
     sidecarClient: {
       async postJson(_port, requestPath) {
-        if (requestPath === '/provider/models') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'models') {
           return {
             ok: false,
             detail: `Model list rejected ${FAKE_KEY} (${FAKE_BEARER})`,
@@ -1910,7 +1910,7 @@ test('refreshProviderModelsCommand keeps protocol identity with refreshed models
     },
     sidecarClient: {
       async postJson(_port, route, body) {
-        assert.equal(route, '/provider/models');
+        assert.equal(route, '/v1/providers/action');
         assert.equal(body.provider.protocol, 'anthropic_messages');
         return {
           ok: true,
@@ -2032,7 +2032,7 @@ test('refreshProviderModelsCommand finds models from an unsaved draft without ch
     sidecarClient: {
       async postJson(_port, route, body) {
         requests.push({ route, body });
-        assert.equal(route, '/provider/models');
+        assert.equal(route, '/v1/providers/action');
         assert.equal(body.apiKey, 'sk-draft');
         assert.equal(body.provider.baseUrl, 'https://draft.example/v1');
         assert.equal(body.provider.name, 'custom-openai-compatible');
@@ -2179,7 +2179,7 @@ test('refreshProviderModelsCommand keeps a newer active connection when an older
     },
     sidecarClient: {
       async postJson(_port, route, body) {
-        assert.equal(route, '/provider/models');
+        assert.equal(route, '/v1/providers/action');
         assert.equal(body.apiKey, 'old-key');
         markLookupStarted();
         return new Promise((resolve) => {
@@ -2305,7 +2305,7 @@ test('fetchProviderModels does not share an in-flight lookup after the key chang
     },
     sidecarClient: {
       async postJson(_port, route, body) {
-        assert.equal(route, '/provider/models');
+        assert.equal(route, '/v1/providers/action');
         requests.push(body);
         if (requests.length === 1) {
           return new Promise((resolve) => {
@@ -2695,7 +2695,7 @@ test('refreshProviderModelsCommand ignores an older draft lookup after a newer d
     },
     sidecarClient: {
       async postJson(_port, route, body) {
-        assert.equal(route, '/provider/models');
+        assert.equal(route, '/v1/providers/action');
         requests.push(body);
         if (requests.length === 1) {
           markFirstStarted();
@@ -3079,7 +3079,7 @@ test('refreshProviderModelsCommand sends SecretStorage credentials only in local
           requests.push({ route, body });
           assert.notEqual(route, '/provider/workspace-secret/save');
           assert.notEqual(route, '/provider/workspace-secret/clear');
-          assert.equal(route, '/provider/models');
+          assert.equal(route, '/v1/providers/action');
           return {
             ok: true,
             detail: 'Loaded test models.',
@@ -3228,7 +3228,7 @@ test('refreshProviderModelsCommand restores saved per-model limits when live ref
     },
     sidecarClient: {
       async postJson(_port, route, body) {
-        assert.equal(route, '/provider/models');
+        assert.equal(route, '/v1/providers/action');
         assert.equal(body.provider.model, 'MiniMax-M3');
         return {
           ok: true,
@@ -4255,7 +4255,7 @@ test('registered session rename and delete commands call PATCH/DELETE and refres
       },
       async postJson(port, requestPath, body) {
         httpCalls.push({ method: 'POST', port, requestPath, body });
-        if (requestPath === '/session/activate') {
+        if (requestPath === '/v1/coach/sessions/action' && body?.op === 'activate') {
           return {
             session_id: body.session_id,
             snapshot: {
@@ -4270,7 +4270,7 @@ test('registered session rename and delete commands call PATCH/DELETE and refres
       },
       async getJson(port, requestPath) {
         httpCalls.push({ method: 'GET', port, requestPath });
-        if (requestPath.startsWith('/session/list')) {
+        if (requestPath.startsWith('/v1/coach/sessions')) {
           return [];
         }
         return { session_id: currentSessionId, messages: [], memory: {}, plan: null };

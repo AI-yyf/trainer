@@ -231,8 +231,8 @@ async function main() {
     record("sidecar-booted", true, { binary, port: first.port });
 
     // 1. The packaged guard: a caller without the instance token is refused.
-    const unauthorized = await call(first.baseUrl, "/health", { method: "GET", authorized: false });
-    const authorized = await call(first.baseUrl, "/health", { method: "GET" });
+    const unauthorized = await call(first.baseUrl, "/v1/coach/health", { method: "GET", authorized: false });
+    const authorized = await call(first.baseUrl, "/v1/coach/health", { method: "GET" });
     record("token-guard", unauthorized.status === 401 && authorized.status === 200, {
       withoutToken: unauthorized.status,
       withToken: authorized.status,
@@ -246,8 +246,9 @@ async function main() {
     const seededMastery = runPython(SEED_MASTERY, [database, WORKSPACE_ID, FSRS_CONCEPT]);
     record("mastery-seeded", seededMastery.score === 0.2, seededMastery);
 
-    const session = await call(first.baseUrl, "/session/start", {
+    const session = await call(first.baseUrl, "/v1/coach/sessions/action", {
       body: {
+        op: "start",
         workspace_id: WORKSPACE_ID,
         workspace_name: "Frozen probe",
         profile: { long_term_goal: "Probe the delivered runtime" },
@@ -256,16 +257,17 @@ async function main() {
     const contextId = String(session.json?.contextId || WORKSPACE_ID);
     record("session-started", session.status === 200, { status: session.status, contextId });
 
-    const missingRevision = await call(first.baseUrl, "/plan/update", {
-      body: { workspace_id: contextId, plan_id: PLAN_ID, title: PLAN_TITLE_STALE },
+    const missingRevision = await call(first.baseUrl, "/v1/learning/plan/action", {
+      body: { op: "update", workspace_id: contextId, plan_id: PLAN_ID, title: PLAN_TITLE_STALE },
     });
     record("plan-revision-required", missingRevision.status === 428 && missingRevision.json?.detail?.code === "plan_revision_required", {
       status: missingRevision.status,
       code: missingRevision.json?.detail?.code ?? null,
     });
 
-    const accepted = await call(first.baseUrl, "/plan/update", {
+    const accepted = await call(first.baseUrl, "/v1/learning/plan/action", {
       body: {
+        op: "update",
         workspace_id: contextId,
         plan_id: PLAN_ID,
         title: PLAN_TITLE_ACCEPTED,
@@ -279,8 +281,9 @@ async function main() {
       planRevision: accepted.json?.plan_revision ?? null,
     });
 
-    const stale = await call(first.baseUrl, "/plan/update", {
+    const stale = await call(first.baseUrl, "/v1/learning/plan/action", {
       body: {
+        op: "update",
         workspace_id: contextId,
         plan_id: PLAN_ID,
         title: PLAN_TITLE_STALE,
@@ -298,8 +301,9 @@ async function main() {
     // 3. Two real processes over one data directory. The second must load the
     // workspace BEFORE the first writes, so its baseline is genuinely stale.
     const second = await startSidecar("second");
-    const secondSession = await call(second.baseUrl, "/session/start", {
+    const secondSession = await call(second.baseUrl, "/v1/coach/sessions/action", {
       body: {
+        op: "start",
         workspace_id: WORKSPACE_ID,
         workspace_name: "Frozen probe",
         profile: { long_term_goal: "Probe the delivered runtime" },
@@ -307,7 +311,7 @@ async function main() {
     });
     const secondSummary = await call(
       second.baseUrl,
-      `/memory/summary?workspace_id=${encodeURIComponent(contextId)}`,
+      `/v1/learning/memory?view=summary&workspace_id=${encodeURIComponent(contextId)}`,
       { method: "GET" },
     );
     record("second-window-loaded", secondSession.status === 200 && secondSummary.status === 200, {
@@ -316,18 +320,18 @@ async function main() {
       summaryStatus: secondSummary.status,
     });
 
-    const firstWrite = await call(first.baseUrl, "/memory/settings", {
-      body: { workspace_id: contextId, response_language: "zh-CN" },
+    const firstWrite = await call(first.baseUrl, "/v1/learning/memory/action", {
+      body: { op: "settings", workspace_id: contextId, response_language: "zh-CN" },
     });
-    const secondWrite = await call(second.baseUrl, "/memory/settings", {
-      body: { workspace_id: contextId, answer_mode: "guided" },
+    const secondWrite = await call(second.baseUrl, "/v1/learning/memory/action", {
+      body: { op: "settings", workspace_id: contextId, answer_mode: "guided" },
     });
     record("both-windows-wrote", firstWrite.status === 200 && secondWrite.status === 200, {
       first: firstWrite.status,
       second: secondWrite.status,
     });
 
-    const reviewReset = await call(first.baseUrl, "/training/review-queue/action", {
+    const reviewReset = await call(first.baseUrl, "/v1/learning/reviews/action", {
       body: {
         workspace_id: contextId,
         concept: FSRS_CONCEPT,

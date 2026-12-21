@@ -151,7 +151,7 @@ test('uploadResourceCommand supports workspace selective quick-pick import witho
     sidecarManager: { ensureRunning: async () => ({ lifecycle: 'ready', port: 4556 }) },
     sidecarClient: {
       postJson: async (_port, route, body) => {
-        if (route === '/resource/upload') {
+        if (route === '/v1/library/resources/upload') {
           uploadedBodies.push(body);
           return {
             id: `res-${uploadedBodies.length}`,
@@ -215,7 +215,7 @@ test('uploadResourceCommand files uploads into requested targetFolder using set_
     sidecarManager: { ensureRunning: async () => ({ lifecycle: 'ready', port: 4557 }) },
     sidecarClient: {
       postJson: async (_port, route, body) => {
-        if (route === '/resource/upload') {
+        if (route === '/v1/library/resources/upload') {
           return {
             id: 'res-folder-1',
             workspace_id: 'ws-folder-import',

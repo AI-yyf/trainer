@@ -13,6 +13,7 @@
  * 8. Every /v1/ 200 application/json response declares a typed schema.
  * 9. Zero empty-shell `server/app/features/<slice>/router.py` routers.
  * 10. Anti-line-packing: no >240-char single-line import/export lists, no Python `;` multi-statements.
+ * 11. Zero non-/v1/ legacy sidecar route literals in client/preview code.
  */
 
 import * as fs from 'node:fs';
@@ -367,6 +368,80 @@ for (const rel of ['server/app', 'extension/src', 'extension/webview/src', 'shar
 }
 scanAntiLinePacking(path.join(repoRoot, 'server/tests'), { checkPythonSemicolons: true });
 
+// 11. Zero non-/v1/ legacy sidecar route literals across clients and preview harness.
+function stripJsCommentsPreserveStrings(source) {
+  let out = '';
+  let i = 0;
+  let quote = null;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < source.length) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
+        if (source[i] === '\n') out += '\n';
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') quote = ch;
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+const LEGACY_CLIENT_ROUTE_RE =
+  /(?:["'`]|\$\{[^}]+\})\/(?:(?:session|turn|stream|training|evidence|memory|user|goal|task|evaluate|provider|sandbox|resource|resources|library|browser|telemetry|skill|insights|project|plan|proactive|learning)\/|workspace\/(?:authority|identity|adoption-job|project-provisioning|classify|discovery|remote|study|projects|roots)\b|(?<![A-Za-z0-9_])(?:health|snapshot|turn)(?=["'`?]))/g;
+
+function scanForLegacyClientRoutes(dir) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name.startsWith('.')) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      scanForLegacyClientRoutes(full);
+    } else if (/\.(?:ts|tsx|js|mjs)$/.test(entry.name)) {
+      const relPath = path.relative(repoRoot, full);
+      const stripped = stripJsCommentsPreserveStrings(fs.readFileSync(full, 'utf8'));
+      const lines = stripped.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
+        if (/^\s*(?:import\b|export\b[^=]*\bfrom\b|\}\s*from\b)/.test(line)) continue;
+        if (line.includes('vscode://')) continue;
+        LEGACY_CLIENT_ROUTE_RE.lastIndex = 0;
+        let match;
+        while ((match = LEGACY_CLIENT_ROUTE_RE.exec(line)) !== null) {
+          const idx = match.index;
+          const prefix = line.slice(Math.max(0, idx - 3), idx);
+          if (prefix === '/v1') continue;
+          failures.push(`Forbidden legacy non-/v1/ sidecar route in ${relPath}:${i + 1}: ${match[0]}`);
+        }
+      }
+    }
+  }
+}
+
+for (const rel of ['extension/src', 'extension/webview/src', 'browser-extension/src', 'extension/webview/preview']) {
+  scanForLegacyClientRoutes(path.join(repoRoot, rel));
+}
+
 if (failures.length > 0) {
   console.error('[verify-architecture-guardrails] FAILED:');
   for (const item of failures) {
@@ -375,4 +450,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log('[verify-architecture-guardrails] OK (v1 contract <= 60 routes, zero # type: ignore, deep layer boundaries, zero empty routers, anti-line-packing, legacy removals intact)');
+console.log('[verify-architecture-guardrails] OK (v1 contract <= 60 routes, zero # type: ignore, deep layer boundaries, zero empty routers, anti-line-packing, zero legacy client routes, legacy removals intact)');

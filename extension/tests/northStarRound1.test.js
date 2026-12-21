@@ -267,12 +267,12 @@ test('sendStreamMessageCommand settles authoritative snapshot directly from SSE 
 
   assert.equal(result.ok, true);
   assert.equal(context.__sseRequests.length, 1);
-  assert.equal(context.__sseRequests[0].requestPath, '/session/message/stream');
+  assert.equal(context.__sseRequests[0].requestPath, '/v1/coach/messages/stream');
   assert.equal(context.__sseRequests[0].body.fields, 'full');
   assert.deepEqual(
-    context.__getRequests.filter((reqPath) => reqPath.startsWith('/snapshot')),
+    context.__getRequests.filter((reqPath) => reqPath.startsWith('/v1/coach/snapshot')),
     [],
-    'SSE complete carrying snapshot must not trigger a post-stream GET /snapshot round-trip',
+    'SSE complete carrying snapshot must not trigger a post-stream GET /v1/coach/snapshot round-trip',
   );
   assert.ok(context.__patches.length >= 1);
 });
@@ -288,7 +288,7 @@ test('sendStreamMessageCommand retains GET /snapshot?fields=lazy fallback when S
   const { sendStreamMessageCommand } = loadWithVscodeMock(sessionCommandsModulePath, vscodeMock);
   const context = createStreamTestContext({
     async getJson(_port, requestPath) {
-      if (requestPath.startsWith('/snapshot?')) {
+      if (requestPath.startsWith('/v1/coach/snapshot?')) {
         return {
           session_id: 'session-stream-1',
           snapshot_revision: 19,
@@ -333,7 +333,7 @@ test('sendStreamMessageCommand retains GET /snapshot?fields=lazy fallback when S
 
   assert.equal(result.ok, true);
   assert.equal(
-    context.__getRequests.some((reqPath) => reqPath.includes('/snapshot?') && reqPath.includes('fields=lazy')),
+    context.__getRequests.some((reqPath) => reqPath.includes('/v1/coach/snapshot?') && reqPath.includes('fields=lazy')),
     true,
   );
 });

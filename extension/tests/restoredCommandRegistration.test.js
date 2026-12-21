@@ -138,7 +138,7 @@ function createUploadCommandContext() {
     sidecarClient: {
       async postJson(port, requestPath, body) {
         requests.push({ port, requestPath, body });
-        if (requestPath === '/resource/upload') {
+        if (requestPath === '/v1/library/resources/upload') {
           return {
             id: 'resource-inline-1',
             title: 'inline-proof.md',
@@ -154,7 +154,7 @@ function createUploadCommandContext() {
         if (requestPath === '/v1/library/canonicalize/materialize') {
           return { ok: true, items: [{ resource_id: 'resource-inline-1', ok: true, asset_count: 0, table_count: 0 }] };
         }
-        if (requestPath === '/resource/index') {
+        if (requestPath === '/v1/library/resources/action') {
           return {
             id: 'resource-inline-1',
             title: 'inline-proof.md',
@@ -278,7 +278,7 @@ test('registerCommands forwards uploadResource payload into the registered comma
   assert.deepEqual(context.__requests, [
     {
       port: 34891,
-      requestPath: '/resource/upload',
+      requestPath: '/v1/library/resources/upload',
       body: {
         session_id: 'session-1',
         workspace_id: 'F:\\trainer\\workspace-a',
@@ -312,8 +312,9 @@ test('registerCommands forwards uploadResource payload into the registered comma
     },
     {
       port: 34891,
-      requestPath: '/resource/index',
+      requestPath: '/v1/library/resources/action',
       body: {
+        op: 'index',
         session_id: 'session-1',
         workspace_id: 'F:\\trainer\\workspace-a',
         resource_id: 'resource-inline-1',
@@ -371,7 +372,8 @@ test('registerCommands forwards an unsaved provider draft to the temporary test 
     },
     sidecarClient: {
       async postJson(_port, requestPath, body) {
-        assert.equal(requestPath, '/provider/test');
+        assert.equal(requestPath, '/v1/providers/action');
+        assert.equal(body.op, 'test');
         requestBody = body;
         return {
           ok: true,
@@ -485,7 +487,8 @@ test('registerCommands forwards an unsaved provider draft to model discovery wit
     },
     sidecarClient: {
       async postJson(_port, route, body) {
-        assert.equal(route, '/provider/models');
+        assert.equal(route, '/v1/providers/action');
+        assert.equal(body.op, 'models');
         assert.equal(body.apiKey, 'sk-draft');
         assert.equal(body.provider.baseUrl, 'https://draft.example/v1');
         return {

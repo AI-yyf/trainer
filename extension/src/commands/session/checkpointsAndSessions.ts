@@ -91,7 +91,7 @@ function buildLatestCoachCheckpointQueryPath(scope: CoachCheckpointScope): strin
   params.set('workspace_id', scope.workspaceId);
   params.set('session_id', scope.sessionId);
   params.set('limit', '1');
-  return `/session/checkpoints?${params.toString()}`;
+  return `/v1/coach/snapshot?view=checkpoints&${params.toString()}`;
 }
 
 function isCoachCheckpointId(value: string): boolean {
@@ -247,8 +247,9 @@ export async function resumeLatestCoachCheckpointCommand(
   try {
     resumeResponse = await context.sidecarClient.postJson<unknown>(
       status.port,
-      `/session/checkpoints/${latest.checkpoint.checkpointId}/resume`,
+      '/v1/coach/sessions/action',
       {
+        op: 'checkpoint_resume', checkpoint_id: latest.checkpoint.checkpointId,
         workspaceId: scope.workspaceId,
         sessionId: scope.sessionId,
       },
@@ -323,8 +324,9 @@ export async function replayLatestCoachCheckpointCommand(
   try {
     replayResponse = await context.sidecarClient.postJson<unknown>(
       status.port,
-      `/session/checkpoints/${latest.checkpoint.checkpointId}/replay`,
+      '/v1/coach/sessions/action',
       {
+        op: 'checkpoint_replay', checkpoint_id: latest.checkpoint.checkpointId,
         workspaceId: scope.workspaceId,
         sessionId: scope.sessionId,
       },
@@ -490,8 +492,8 @@ export async function restartSessionCommand(
   const workspaceName =
     vscode.workspace?.name ?? path.basename(workspacePath) ?? workspacePath;
   const workspaceFileSnapshot = await buildWorkspaceFileSnapshot(context);
-  const response = await context.sidecarClient.postJson<unknown>(status.port, '/session/start', {
-    workspace_id: runtimeWorkspace.workspaceId,
+  const response = await context.sidecarClient.postJson<unknown>(status.port, '/v1/coach/sessions/action', {
+    op: 'start', workspace_id: runtimeWorkspace.workspaceId,
     workspace_name: workspaceName,
     workspace_path: workspacePath,
     remote_name: context.getHostState().workspace.remoteName ?? '',
@@ -669,9 +671,9 @@ async function fetchCoachSessionList(
   }
   const response = await context.sidecarClient.getJson<unknown>(
     port,
-    `/session/list?${params.toString()}`,
+    `/v1/coach/sessions?${params.toString()}`,
   );
-  return normalizeCoachSessionList(response);
+  return normalizeCoachSessionList(Array.isArray(response) ? response : asTrainingRecord(response)?.sessions);
 }
 
 export async function listCoachSessionsCommand(
@@ -869,8 +871,8 @@ export async function deleteSessionCommand(
       try {
         const activateResponse = await context.sidecarClient.postJson<unknown>(
           status.port,
-          '/session/activate',
-          { session_id: nextActiveSessionId, workspace_id: requestedWorkspaceId },
+          '/v1/coach/sessions/action',
+          { op: 'activate', session_id: nextActiveSessionId, workspace_id: requestedWorkspaceId },
         );
         const adoptResult = await adoptRestoredSession(context, {
           requestedSessionId: nextActiveSessionId,
@@ -944,8 +946,8 @@ export async function activateCoachSessionCommand(
   try {
     activateResponse = await context.sidecarClient.postJson<unknown>(
       status.port,
-      '/session/activate',
-      { session_id: requestedSessionId, workspace_id: workspaceId },
+      '/v1/coach/sessions/action',
+      { op: 'activate', session_id: requestedSessionId, workspace_id: workspaceId },
     );
   } catch (error) {
     logCheckpointFailure(context, 'activate', error);

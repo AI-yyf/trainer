@@ -176,8 +176,8 @@ export async function fetchProviderModels(
       catalogRequestStartedAt = Date.now();
       const response = await context.sidecarClient.postJson<ProviderModelsResponse>(
         port,
-        '/provider/models',
-        providerModelsRequestBody(context, config, apiKey, options?.responseLanguage),
+        '/v1/providers/action',
+        { op: 'models', ...providerModelsRequestBody(context, config, apiKey, options?.responseLanguage) },
         { timeoutMs: SIDECAR_DEFAULTS.providerRequestTimeoutMs },
       );
       recordModelCatalogRequest(Date.now() - catalogRequestStartedAt);

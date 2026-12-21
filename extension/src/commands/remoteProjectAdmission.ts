@@ -47,7 +47,8 @@ export async function provisionRemoteProject(
   const response = await postAdmission<{
     project_identity?: TrainerManagedProjectIdentity;
     project_provisioning?: { agent_session_id?: string };
-  }>('/workspace/remote/adopt', {
+  }>('/v1/workspace/action', {
+    op: 'remote_adopt',
     workspace_id: resolveWorkspaceIdentity(context.getHostState().workspace), project_name: vscode.workspace?.name,
     root_id: root.rootId, root_path: root.canonicalRootPath,
     workspace_trusted: context.getHostState().workspace.trusted,

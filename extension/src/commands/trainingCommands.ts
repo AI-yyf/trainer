@@ -292,7 +292,7 @@ async function settleTrainingGenerateCardWaiter(
     if (supportsStreaming) {
       for await (const event of context.sidecarClient.fetchSSE(
         status.port,
-        "/training/generate-card/stream",
+        "/v1/learning/training/cards/stream",
         requestBody,
         // Card generation performs a full LLM turn inside the sidecar; the
         // default 15s request window is too tight and aborts healthy runs.
@@ -323,8 +323,8 @@ async function settleTrainingGenerateCardWaiter(
     } else {
       response = await context.sidecarClient.postJson<TrainingCardGenerationResponse>(
         status.port,
-        "/training/generate-card",
-        requestBody,
+        "/v1/learning/training/cards",
+        { op: "generate", ...requestBody },
       );
     }
     if (!response) {
@@ -445,8 +445,8 @@ function requestTrainingStreamCancellation(
   void context.sidecarClient
     .postJson(
       stream.sidecarPort,
-      "/stream/cancel",
-      { stream_id: stream.messageId },
+      "/v1/coach/stream/control",
+      { op: "cancel", stream_id: stream.messageId },
       { timeoutMs: 2000 },
     )
     .catch(() => {
@@ -503,7 +503,7 @@ async function rehydrateTrainingSummary(
   const runtimeIdentity = captureRuntimeIdentity(context);
   const summary = await context.sidecarClient.getJson<unknown>(
     port,
-    withWorkspaceQuery("/memory/summary", context, workspaceId),
+    withWorkspaceQuery("/v1/learning/memory?view=summary", context, workspaceId),
   );
   if (runtimeIdentityChanged(context, runtimeIdentity)) {
     // T-0034: the runtime moved to another workspace while the fetch ran;
@@ -831,8 +831,8 @@ export async function trainingCardStatusTransitionCommand(
     const response = await context.sidecarClient.postJson<{
       card: Record<string, unknown>;
       error?: string;
-    }>(status.port, "/training/card-status", {
-        workspace_id: workspaceId,
+    }>(status.port, "/v1/learning/training/cards", {
+        op: "card_status", workspace_id: workspaceId,
         card_id: cardId,
         new_status: newStatus,
         reason: reason ?? "",
@@ -864,7 +864,7 @@ export async function trainingCardStatusTransitionCommand(
  */
 async function postCardManagement(
   context: CommandContext,
-  path: string,
+  op: string,
   body: Record<string, unknown>,
   logLabel: string,
 ): Promise<CommandExecutionResult> {
@@ -878,7 +878,7 @@ async function postCardManagement(
     const response = await context.sidecarClient.postJson<{
       card?: Record<string, unknown>;
       detail?: string;
-    }>(status.port, path, { workspace_id: workspaceId, ...body });
+    }>(status.port, "/v1/learning/training/cards", { op, workspace_id: workspaceId, ...body });
     if (response.detail) {
       context.outputChannel.appendLine(`[training] Card management failed: ${response.detail}`);
       return { ok: false, message: response.detail };
@@ -905,7 +905,7 @@ export async function trainingCardMarkImportantCommand(
   }
   return postCardManagement(
     context,
-    "/training/card/importance",
+    "importance",
     { card_id: cardId, important: record.important === true },
     `importance ${String(record.important)} ${cardId}`,
   );
@@ -924,7 +924,7 @@ export async function trainingCardLibraryCommand(
   }
   return postCardManagement(
     context,
-    "/training/card/library",
+    "library",
     {
       card_id: cardId,
       action,
@@ -948,7 +948,7 @@ export async function trainingCardSetPriorityCommand(
   }
   return postCardManagement(
     context,
-    "/training/card/priority",
+    "priority",
     { card_id: cardId, priority },
     `priority ${priority} ${cardId}`,
   );
@@ -969,7 +969,7 @@ export async function trainingCardMergeCommand(
   }
   return postCardManagement(
     context,
-    "/training/cards/merge",
+    "merge",
     { keep_card_id: keepCardId, duplicate_card_ids: duplicateCardIds },
     `merge ${duplicateCardIds.join(",")} -> ${keepCardId}`,
   );
@@ -1152,8 +1152,8 @@ export async function trainingGenerateCardCommand(
       try {
         const response = await context.sidecarClient.postJson<TrainingCardGenerationResponse>(
           status.port,
-          "/training/generate-card",
-          requestBody,
+          "/v1/learning/training/cards",
+          { op: "generate", ...requestBody },
         );
         if (!isCurrentTrainingGeneration(context, streamGeneration)) {
           return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
@@ -1262,7 +1262,7 @@ export async function trainingGenerateCardCommand(
     let lastChunkFlushAt = 0;
     for await (const event of context.sidecarClient.fetchSSE(
       status.port,
-      "/training/generate-card/stream",
+      "/v1/learning/training/cards/stream",
       requestBody,
       {
         // Card generation performs a full LLM turn inside the sidecar; the
@@ -1509,15 +1509,15 @@ export async function evidenceEnqueueCommand(
   try {
     await context.sidecarClient.postJson<unknown>(
       status.port,
-      "/evidence/enqueue",
+      "/v1/learning/training/attempts",
       waitingComposer
         ? {
-            workspace_id: workspaceId,
+            op: "evidence_enqueue", workspace_id: workspaceId,
             waiting_composer: true,
             summary,
           }
         : {
-            workspace_id: workspaceId,
+            op: "evidence_enqueue", workspace_id: workspaceId,
             source: typeof p?.source === "string" ? p.source : "card_result",
             summary,
             concepts: Array.isArray(p?.concepts) ? p.concepts : [],
@@ -1558,8 +1558,8 @@ export async function evidenceDeferCommand(
     return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
   try {
-    await context.sidecarClient.postJson<unknown>(status.port, "/evidence/defer", {
-      workspace_id: workspaceId,
+    await context.sidecarClient.postJson<unknown>(status.port, "/v1/learning/training/attempts", {
+      op: "evidence_defer", workspace_id: workspaceId,
       evidence_id: evidenceId,
       reason: p?.reason ?? "",
     });
@@ -1596,8 +1596,8 @@ export async function evidenceAdoptCommand(
     const response = await context.sidecarClient.postJson<{
       plan_updated: boolean;
       plan_change_summary: string;
-    }>(status.port, "/evidence/adopt", {
-      workspace_id: workspaceId,
+    }>(status.port, "/v1/learning/training/attempts", {
+      op: "evidence_adopt", workspace_id: workspaceId,
       evidence_id: evidenceId,
     });
     context.outputChannel.appendLine(
@@ -1632,8 +1632,8 @@ export async function evidenceRejectCommand(
     return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
   try {
-    await context.sidecarClient.postJson<unknown>(status.port, "/evidence/reject", {
-      workspace_id: workspaceId,
+    await context.sidecarClient.postJson<unknown>(status.port, "/v1/learning/training/attempts", {
+      op: "evidence_reject", workspace_id: workspaceId,
       evidence_id: evidenceId,
       reason: p?.reason ?? "",
     });
@@ -1667,9 +1667,9 @@ export async function evidenceRefreshQueueCommand(
       // Forward structured action to server for queue mutation
       await context.sidecarClient.postJson<unknown>(
         status.port,
-        "/evidence/enqueue",
+        "/v1/learning/training/attempts",
         {
-          workspace_id: workspaceId,
+          op: "evidence_enqueue", workspace_id: workspaceId,
           source: "review_queue_action",
           summary: `${p.action} ${p.concept}`,
           concepts: [p.concept],
@@ -1679,7 +1679,7 @@ export async function evidenceRefreshQueueCommand(
       );
     }
     await context.sidecarClient.getJson<unknown>(
-      status.port, `/evidence/queue?workspace_id=${encodeURIComponent(workspaceId)}`,
+      status.port, `/v1/learning/state?kind=evidence_queue&workspace_id=${encodeURIComponent(workspaceId)}`,
     );
     await rehydrateTrainingSummary(context, status.port);
     await context.workbench.syncState();
@@ -1747,7 +1747,7 @@ export async function flashcardCreateCommand(
     const response = await context.sidecarClient.postJson<{
       card: Record<string, unknown>;
       score: number;
-    }>(status.port, "/training/generate-card", requestBody);
+    }>(status.port, "/v1/learning/training/cards", { op: "generate", ...requestBody });
     context.outputChannel.appendLine(
       `[training] Created flashcard (score: ${response.score})`,
     );
@@ -1842,8 +1842,8 @@ export async function trainingFlashcardAnswerCommand(
       feedback?: Record<string, unknown>;
     }>(
       status.port,
-      '/training/flashcard/answer',
-      requestBody,
+      '/v1/learning/training/cards',
+      { op: 'flashcard_answer', ...requestBody },
     );
     context.outputChannel.appendLine('[training] Flashcard answer submitted');
     await rehydrateTrainingSummary(context, status.port);
@@ -1878,9 +1878,9 @@ export async function trainingPracticeReturnCommand(
   try {
     const response = await context.sidecarClient.postJson<{ ok: boolean; workspace?: unknown }>(
       status.port,
-      '/training/practice-return',
+      '/v1/learning/training/cards',
       {
-        workspace_id: workspaceId,
+        op: 'practice_return', workspace_id: workspaceId,
         card_id: p?.cardId ?? '',
         passed: p?.passed === true,
         summary: p?.summary ?? '',
@@ -1924,7 +1924,7 @@ interface TrainingAttemptCommandPayload {
 
 async function postTrainingAttempt(
   context: CommandContext,
-  path: string,
+  op: string,
   body: Record<string, unknown>,
 ): Promise<CommandExecutionResult> {
   const lang = resolveHostCommandLanguage(context);
@@ -1936,8 +1936,8 @@ async function postTrainingAttempt(
   try {
     const response = await context.sidecarClient.postJson<Record<string, unknown>>(
       status.port,
-      path,
-      { workspace_id: workspaceId, ...body },
+      '/v1/learning/training/attempts',
+      { op, workspace_id: workspaceId, ...body },
     );
     await context.workbench.syncState();
     return { ok: true, data: response };
@@ -1969,7 +1969,7 @@ export async function trainingAttemptStartCommand(
   if (p.assistanceLevel) {
     body.assistance_level = normalizeAssistanceLevel(p.assistanceLevel);
   }
-  return postTrainingAttempt(context, '/training/attempt/start', body);
+  return postTrainingAttempt(context, 'start', body);
 }
 
 /** Try drafting / hint usage: throttled by the caller, idempotent server-side. */
@@ -2002,7 +2002,7 @@ export async function trainingAttemptUpdateCommand(
   if (p.fileHash) {
     body.file_hash = p.fileHash;
   }
-  return postTrainingAttempt(context, '/training/attempt/update', body);
+  return postTrainingAttempt(context, 'update', body);
 }
 
 /** Verify: evidence binds attempt/workspace/card; identity derives server-side. */
@@ -2035,7 +2035,7 @@ export async function trainingAttemptEvidenceCommand(
   if (p.resourceVersionId) {
     body.resource_version_id = p.resourceVersionId;
   }
-  return postTrainingAttempt(context, '/training/attempt/evidence', body);
+  return postTrainingAttempt(context, 'evidence', body);
 }
 
 /** Re-entering a card: recover the in-flight attempt without creating one. */
@@ -2048,7 +2048,7 @@ export async function trainingAttemptRecoverCommand(
   if (!p?.cardId) {
     return { ok: false, message: trainingHostCopy(lang, 'attemptRecoverRequiresCardId') };
   }
-  return postTrainingAttempt(context, '/training/attempt/recover', { card_id: p.cardId });
+  return postTrainingAttempt(context, 'recover', { card_id: p.cardId });
 }
 
 /** Return retires the attempt lifecycle; history stays queryable. */
@@ -2061,7 +2061,7 @@ export async function trainingAttemptCloseCommand(
   if (!p?.attemptId) {
     return { ok: false, message: trainingHostCopy(lang, 'attemptCloseRequiresAttemptId') };
   }
-  return postTrainingAttempt(context, '/training/attempt/close', {
+  return postTrainingAttempt(context, 'close', {
     attempt_id: p.attemptId,
   });
 }
@@ -2080,9 +2080,9 @@ export async function trainingReflectCommand(
   try {
     const response = await context.sidecarClient.postJson<{ ok: boolean; workspace?: unknown }>(
       status.port,
-      '/training/reflect',
+      '/v1/learning/training/cards',
       {
-        workspace_id: workspaceId,
+        op: 'reflect', workspace_id: workspaceId,
         card_id: p?.cardId ?? '',
         handoff_id: p?.handoffId ?? '',
         reflection: p?.reflection ?? '',
@@ -2116,9 +2116,9 @@ export async function trainingReturnCommand(
   try {
     const response = await context.sidecarClient.postJson<{ ok: boolean; workspace?: unknown }>(
       status.port,
-      '/training/return',
+      '/v1/learning/training/cards',
       {
-        workspace_id: workspaceId,
+        op: 'return', workspace_id: workspaceId,
         card_id: p?.cardId ?? '',
         handoff_id: p?.handoffId ?? '',
         ...reliabilityFields(payload),
@@ -2158,9 +2158,9 @@ export async function trainingReliabilityControlCommand(
   try {
     const response = await context.sidecarClient.postJson<{ ok: boolean; workspace?: unknown }>(
       status.port,
-      "/training/reliability/control",
+      "/v1/learning/training/cards",
       {
-        workspace_id: workspaceId,
+        op: "reliability_control", workspace_id: workspaceId,
         action,
         card_id: typeof record.cardId === "string" ? record.cardId : "",
         command_id: typeof record.commandId === "string" ? record.commandId : "",

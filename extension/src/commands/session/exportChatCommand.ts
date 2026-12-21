@@ -51,7 +51,7 @@ export async function exportChatCommand(
       }
       const snapshotPayload = await context.sidecarClient.getJson<unknown>(
         status.port,
-        `/snapshot?${params.toString()}`,
+        `/v1/coach/snapshot?view=snapshot&${params.toString()}`,
         { timeoutMs: 15_000 },
       );
       const messages = extractSnapshotExportMessages(snapshotPayload);

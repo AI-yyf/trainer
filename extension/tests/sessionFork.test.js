@@ -200,7 +200,8 @@ test('a side question branches the conversation first, then goes out on the bran
   });
   // The question itself went out on the branch, once.
   assert.equal(streams.length, 1);
-  assert.equal(streams[0].requestPath, '/session/message/stream');
+  assert.equal(streams[0].requestPath, '/v1/coach/messages/stream');
+  assert.equal(streams[0].body.mode, 'message');
   assert.equal(streams[0].body.session_id, 'session-branch');
   assert.equal(streams[0].body.message, '那这里的默认值呢？');
 });
@@ -251,5 +252,5 @@ test('a message without a branch is an ordinary send', async () => {
 
   assert.equal(posts.some((entry) => entry.startsWith('/v1/coach/sessions/fork')), false);
   assert.deepEqual(context.__sessionIds, []);
-  assert.equal(posts.some((entry) => entry === '/session/message/stream session-main'), true);
+  assert.equal(posts.some((entry) => entry === '/v1/coach/messages/stream session-main'), true);
 });

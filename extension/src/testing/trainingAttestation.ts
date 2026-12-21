@@ -11,7 +11,7 @@ import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
 import type { RemoteVerificationArtifact } from '../../../shared/src/remoteProtocol';
 
 /** Sidecar endpoint that records a trusted host-side training verification. */
-const TRAINING_ATTESTATION_PATH = '/training/verification/attest';
+const TRAINING_ATTESTATION_PATH = '/v1/verify/attest';
 
 /** Evidence source the sidecar treats as host-trusted for test-runner attestations. */
 const TEST_RUNNER_EVIDENCE_SOURCE = 'test_runner';

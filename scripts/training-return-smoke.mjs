@@ -325,7 +325,8 @@ function assertPracticeTurn(payload, step, diagnostics) {
 
 async function runProbe({ name, diagnosticsInput, expectPassed, fixture, diagnostics }) {
   const workspaceId = `training-return-smoke-${name}-${Date.now()}`;
-  const sessionStart = await postJson("/session/start", {
+  const sessionStart = await postJson("/v1/coach/sessions/action", {
+    op: "start",
     workspace_id: workspaceId,
     workspace_name: workspaceId,
     profile: {
@@ -349,7 +350,7 @@ async function runProbe({ name, diagnosticsInput, expectPassed, fixture, diagnos
   const sessionId = compact(sessionStart.json.session_id);
   diagnostics.push(`${name}_session_start: started=true`);
 
-  const turn = await postJson("/turn", trainingTurnPayload(sessionId, workspaceId));
+  const turn = await postJson("/v1/coach/messages", { mode: "turn", ...trainingTurnPayload(sessionId, workspaceId) });
   if (!turn.response.ok || !turn.json) {
     return failure({
       step: `${name}_turn`,
@@ -364,8 +365,8 @@ async function runProbe({ name, diagnosticsInput, expectPassed, fixture, diagnos
   await assertPracticeTurn(turn.json, `${name}_turn`, diagnostics);
 
   const generated = await postJson(
-    "/training/generate-card",
-    trainingCardPayload(workspaceId),
+    "/v1/learning/training/cards",
+    { op: "generate", ...trainingCardPayload(workspaceId) },
   );
   if (!generated.response.ok || !generated.json) {
     return failure({
@@ -390,8 +391,8 @@ async function runProbe({ name, diagnosticsInput, expectPassed, fixture, diagnos
   }
 
   for (const action of ["save", "start"]) {
-    const decision = await postJson("/training/card/library", {
-      workspace_id: workspaceId, card_id: trainingCardId, action,
+    const decision = await postJson("/v1/learning/training/cards", {
+      op: "library", workspace_id: workspaceId, card_id: trainingCardId, action,
     });
     if (!decision.response.ok) {
       return failure({
@@ -402,7 +403,7 @@ async function runProbe({ name, diagnosticsInput, expectPassed, fixture, diagnos
       });
     }
   }
-  const routing = await getJson(`/training/active-card?workspace_id=${encodeURIComponent(workspaceId)}`);
+  const routing = await getJson(`/v1/learning/state?kind=active_card&workspace_id=${encodeURIComponent(workspaceId)}`);
   if (!routing.response.ok || routing.json?.selected_card_id !== trainingCardId) {
     return failure({
       step: `${name}_start_card`, category: "missing_training_card",
@@ -413,7 +414,8 @@ async function runProbe({ name, diagnosticsInput, expectPassed, fixture, diagnos
 
   const practice = buildPracticeForCard(card);
   await fs.writeFile(fixture.practicePath, practice.content, "utf8");
-  const evaluation = await postJson("/evaluate/current-file", {
+  const evaluation = await postJson("/v1/verify/evaluate", {
+    target: "current_file",
     session_id: sessionId,
     workspace_id: workspaceId,
     task_spec_id: `training-return-smoke-${name}`,
@@ -449,7 +451,7 @@ async function runProbe({ name, diagnosticsInput, expectPassed, fixture, diagnos
 
   if (expectPassed) {
     const afterEvaluation = await getJson(
-      `/memory/summary?session_id=${encodeURIComponent(sessionId)}`,
+      `/v1/learning/memory?view=summary&session_id=${encodeURIComponent(sessionId)}`,
     );
     const workspace = afterEvaluation.json?.memory?.workspace;
     const handoff = workspaceRecord(workspace, "latest_training_handoff", "latestTrainingHandoff");
@@ -467,7 +469,8 @@ async function runProbe({ name, diagnosticsInput, expectPassed, fixture, diagnos
     const reflection =
       compact(evaluation.json.reflection) ||
       "The evaluator verified the smallest practice result, so this evidence can return to Coach.";
-    const reflected = await postJson("/training/reflect", {
+    const reflected = await postJson("/v1/learning/training/cards", {
+      op: "reflect",
       workspace_id: workspaceId,
       card_id: trainingCardId,
       handoff_id: handoffId,
@@ -498,7 +501,8 @@ async function runProbe({ name, diagnosticsInput, expectPassed, fixture, diagnos
       });
     }
 
-    const returned = await postJson("/training/return", {
+    const returned = await postJson("/v1/learning/training/cards", {
+      op: "return",
       workspace_id: workspaceId,
       card_id: trainingCardId,
       handoff_id: reflectedHandoffId,
@@ -516,7 +520,7 @@ async function runProbe({ name, diagnosticsInput, expectPassed, fixture, diagnos
   }
 
   const summary = await getJson(
-    `/memory/summary?session_id=${encodeURIComponent(sessionId)}`,
+    `/v1/learning/memory?view=summary&session_id=${encodeURIComponent(sessionId)}`,
   );
   if (!summary.response.ok || !summary.json?.memory?.workspace) {
     return failure({
@@ -658,7 +662,8 @@ async function main() {
   // what the host does instead of relying on capability state an earlier run
   // left in the database: on a fresh data directory that hidden order
   // dependency failed the very first turn with 409.
-  const providerTest = await postJson("/provider/test", {
+  const providerTest = await postJson("/v1/providers/action", {
+    op: "test",
     provider: providerPayload(),
     apiKey: providerApiKey,
     responseLanguage: "en-US",

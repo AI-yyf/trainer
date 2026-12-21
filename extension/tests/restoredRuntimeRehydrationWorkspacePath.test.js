@@ -78,8 +78,9 @@ test('automatic session initialization sends the authoritative workspace path to
   assert.deepEqual(requests, [
     {
       port: 34891,
-      requestPath: '/session/start',
+      requestPath: '/v1/coach/sessions/action',
       body: {
+        op: 'start',
         workspace_id: workspacePath,
         workspace_name: 'trainer-workspace',
         workspace_path: workspacePath,
@@ -134,8 +135,9 @@ test('automatic session initialization carries a saved workspace language to the
   assert.deepEqual(requests, [
     {
       port: 34891,
-      requestPath: '/session/start',
+      requestPath: '/v1/coach/sessions/action',
       body: {
+        op: 'start',
         workspace_id: workspacePath,
         workspace_name: 'trainer-workspace',
         workspace_path: workspacePath,
@@ -249,8 +251,8 @@ test('workspace admission blocks automatic sessions even when a stale root path 
     assert.match(trainerSessionBlockReason(context), expectedMessage);
     await ensureInitialSession(context, 34891);
     assert.deepEqual(
-      requests.map((entry) => entry.requestPath),
-      ['/session/start'],
+      requests.map((entry) => [entry.requestPath, entry.body?.op]),
+      [['/v1/coach/sessions/action', 'start']],
     );
   }
 });
@@ -323,11 +325,11 @@ test('root-missing rehydration honors pending data-scope restart without prefetc
       },
     },
     sidecarClient: {
-      async postJson(_port, requestPath) {
-        if (requestPath === '/provider/models') {
+      async postJson(_port, requestPath, body) {
+        if (requestPath === '/v1/providers/action' && body?.op === 'models') {
           modelRequests += 1;
         }
-        if (requestPath === '/session/start') {
+        if (requestPath === '/v1/coach/sessions/action' && body?.op === 'start') {
           sessionRequests += 1;
         }
         return {};
@@ -370,8 +372,8 @@ test('project-found rehydration refreshes human-centric /user/* state without st
         userGets.push(requestPath);
         return {};
       },
-      async postJson(_port, requestPath) {
-        if (requestPath === '/session/start') sessionStarts += 1;
+      async postJson(_port, requestPath, body) {
+        if (requestPath === '/v1/coach/sessions/action' && body?.op === 'start') sessionStarts += 1;
         return {};
       },
     },
@@ -383,9 +385,9 @@ test('project-found rehydration refreshes human-centric /user/* state without st
 
   assert.equal(sessionStarts, 0);
   assert.deepEqual(userGets.sort(), [
-    '/user/capability',
-    '/user/identity-files?include_content=true',
-    '/user/memory',
-    '/user/profile',
+    '/v1/learning/user?section=capability',
+    '/v1/learning/user?section=identity_files&include_content=true',
+    '/v1/learning/user?section=memory',
+    '/v1/learning/user?section=profile',
   ]);
 });

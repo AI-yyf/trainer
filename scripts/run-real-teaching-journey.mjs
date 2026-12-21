@@ -97,7 +97,8 @@ try {
   await waitForHealth();
 
   // Step 1 — session start (workspace A)
-  const start = await post("/session/start", {
+  const start = await post("/v1/coach/sessions/action", {
+    op: "start",
     workspace_id: "journey-ws-a",
     workspace_name: "Journey A",
   });
@@ -105,7 +106,7 @@ try {
   const sessionId = start.json.session_id;
 
   // Step 2 — import a real code resource into the library
-  const upload = await post("/resource/upload", {
+  const upload = await post("/v1/library/resources/upload", {
     session_id: sessionId,
     workspace_id: "journey-ws-a",
     name: "queue_lock.py",
@@ -124,7 +125,8 @@ try {
   // fail-closed until this passes; its result travels with every turn.
   let providerTest = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    providerTest = await post("/provider/test", {
+    providerTest = await post("/v1/providers/action", {
+      op: "test",
       provider: providerPayload,
       api_key: providerKey,
       response_language: "zh-CN",
@@ -173,7 +175,8 @@ try {
   });
 
   // Step 4 — learning plan generation
-  const plan = await post("/plan/generate", {
+  const plan = await post("/v1/learning/plan/action", {
+    op: "generate",
     session_id: sessionId,
     workspace_id: "journey-ws-a",
     profile: {
@@ -204,7 +207,8 @@ try {
   sidecar.stdout.on("data", (c) => (sidecarLog += c));
   sidecar.stderr.on("data", (c) => (sidecarLog += c));
   await waitForHealth();
-  const restored = await post("/session/start", {
+  const restored = await post("/v1/coach/sessions/action", {
+    op: "start",
     session_id: sessionId,
     workspace_id: "journey-ws-a",
     workspace_name: "Journey A",
@@ -247,7 +251,8 @@ try {
   }
 
   // Step 7 — workspace switch (workspace B, isolated session)
-  const startB = await post("/session/start", {
+  const startB = await post("/v1/coach/sessions/action", {
+    op: "start",
     workspace_id: "journey-ws-b",
     workspace_name: "Journey B",
   });
@@ -275,7 +280,8 @@ try {
   // Step 8 — model switch: test the second model, then use that capability
   // result for the switch turn (same relay, different model id).
   const switchProvider = { ...providerPayload, model: modelSwitch };
-  const switchTest = await post("/provider/test", {
+  const switchTest = await post("/v1/providers/action", {
+    op: "test",
     provider: switchProvider,
     api_key: providerKey,
     response_language: "zh-CN",

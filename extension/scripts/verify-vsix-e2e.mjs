@@ -712,7 +712,7 @@ writeProgress();
 
     await record("probe-sidecar-health", async () => {
       const port = currentSidecarPort();
-      return await getJson(port, "/health");
+      return await getJson(port, "/v1/coach/health");
     }, { ok: (data) => data && (data.ok === true || data.status === "ok" || data.status === "healthy") });
 
     const admittedWorkspace = await record("admit-temporary-trainer-workspace", async () => {
@@ -784,7 +784,7 @@ writeProgress();
           throw new Error("Fault recovery did not return a restarted sidecar port.");
         }
 
-        const health = await getJson(restartedPort, "/health");
+        const health = await getJson(restartedPort, "/v1/coach/health");
         const recoveredMemory = await vscode.commands.executeCommand("trainer.memory.refresh");
 
         return {
@@ -1158,7 +1158,8 @@ writeProgress();
       await record("assert-training-card-generation-host-state", async () => {
         const port = currentSidecarPort();
 
-        const started = await postJson(port, "/session/start", {
+        const started = await postJson(port, "/v1/coach/sessions/action", {
+          op: "start",
           workspace_id: managedContextId,
           workspace_name: path.basename(smokeWorkspaceDir) || "trainer-vsix-e2e",
           workspace_path: smokeWorkspaceDir,
@@ -1277,7 +1278,8 @@ writeProgress();
       await record("assert-training-next-hop-webview-debug-state", async () => {
         const port = currentSidecarPort();
 
-        const started = await postProviderBoundJson(port, "/session/start", {
+        const started = await postProviderBoundJson(port, "/v1/coach/sessions/action", {
+          op: "start",
           workspace_id: managedContextId,
           workspace_name: path.basename(smokeWorkspaceDir) || "trainer-vsix-e2e",
           workspace_path: smokeWorkspaceDir,
@@ -1294,7 +1296,8 @@ writeProgress();
           throw new Error("Next-hop smoke did not return a session id.");
         }
 
-        const bootstrapProvider = await postJson(port, "/memory/settings", {
+        const bootstrapProvider = await postJson(port, "/v1/learning/memory/action", {
+          op: "settings",
           session_id: sessionId,
           workspace_id: managedContextId,
           response_language: "zh-CN",
@@ -1304,7 +1307,8 @@ writeProgress();
           throw new Error("Failed to save provider settings before next-hop smoke.");
         }
 
-        await postProviderBoundJson(port, "/turn", {
+        await postProviderBoundJson(port, "/v1/coach/messages", {
+          mode: "turn",
           session_id: sessionId,
           workspace_id: managedContextId,
           intent: "coach",
@@ -1328,14 +1332,15 @@ writeProgress();
 
         let activeCard = await getJson(
           port,
-          "/training/active-card?workspace_id=" +
+          "/v1/learning/state?kind=active_card&workspace_id=" +
             encodeURIComponent(managedContextId) +
             "&session_id=" +
             encodeURIComponent(sessionId),
         );
         let resolvedCardId = resolveActiveCardId(activeCard);
         if (!resolvedCardId) {
-          const generated = await postProviderBoundJson(port, "/training/generate-card", {
+          const generated = await postProviderBoundJson(port, "/v1/learning/training/cards", {
+            op: "generate",
             workspace_id: managedContextId,
             session_id: sessionId,
             source: "conversation_gap",
@@ -1352,12 +1357,14 @@ writeProgress();
             generated.card &&
             (generated.card.card_id || generated.card.cardId);
           if (generatedCardId) {
-            await postJson(port, "/training/card/library", {
+            await postJson(port, "/v1/learning/training/cards", {
+              op: "library",
               workspace_id: managedContextId,
               card_id: generatedCardId,
               action: "save",
             });
-            await postJson(port, "/training/card/library", {
+            await postJson(port, "/v1/learning/training/cards", {
+              op: "library",
               workspace_id: managedContextId,
               card_id: generatedCardId,
               action: "start",
@@ -1366,7 +1373,7 @@ writeProgress();
           await sleep(300);
           activeCard = await getJson(
             port,
-            "/training/active-card?workspace_id=" +
+            "/v1/learning/state?kind=active_card&workspace_id=" +
               encodeURIComponent(managedContextId) +
               "&session_id=" +
               encodeURIComponent(sessionId),
@@ -1378,7 +1385,8 @@ writeProgress();
           throw new Error("Next-hop smoke did not create an active training card.");
         }
 
-        const practiceReturn = await postJson(port, "/training/practice-return", {
+        const practiceReturn = await postJson(port, "/v1/learning/training/cards", {
+          op: "practice_return",
           workspace_id: managedContextId,
           card_id: activeCardId,
           passed: true,
@@ -1393,7 +1401,7 @@ writeProgress();
 
         const summary = await getJson(
           port,
-          "/memory/summary?session_id=" +
+          "/v1/learning/memory?view=summary&session_id=" +
             encodeURIComponent(sessionId) +
             "&workspace_id=" +
             encodeURIComponent(managedContextId),
@@ -2096,7 +2104,8 @@ writeProgress();
         const newWorkspaceName = "trainer-vsix-reopen-new";
         const newResourceName = "VSIX Reopen Resource";
 
-        const oldStart = await postProviderBoundJson(port, "/session/start", {
+        const oldStart = await postProviderBoundJson(port, "/v1/coach/sessions/action", {
+          op: "start",
           workspace_context: {
             workspace_id: oldWorkspaceId,
             name: oldWorkspaceName,
@@ -2116,7 +2125,8 @@ writeProgress();
           throw new Error("Installed-state reopen smoke did not return an old session id.");
         }
 
-        await postProviderBoundJson(port, "/session/message", {
+        await postProviderBoundJson(port, "/v1/coach/messages", {
+          mode: "message",
           session_id: oldSessionId,
           workspace_id: oldWorkspaceId,
           message:
@@ -2126,7 +2136,8 @@ writeProgress();
           api_key: providerApiKey,
         });
 
-        const newStart = await postProviderBoundJson(port, "/session/start", {
+        const newStart = await postProviderBoundJson(port, "/v1/coach/sessions/action", {
+          op: "start",
           workspace_id: newWorkspaceId,
           workspace_name: newWorkspaceName,
           profile: {
@@ -2142,7 +2153,8 @@ writeProgress();
           throw new Error("Installed-state reopen smoke did not return a new session id.");
         }
 
-        await postJson(port, "/memory/settings", {
+        await postJson(port, "/v1/learning/memory/action", {
+          op: "settings",
           session_id: newSessionId,
           workspace_id: newWorkspaceId,
           response_language: "zh-CN",
@@ -2151,7 +2163,8 @@ writeProgress();
           api_key: providerApiKey,
         });
 
-        await postProviderBoundJson(port, "/session/message", {
+        await postProviderBoundJson(port, "/v1/coach/messages", {
+          mode: "message",
           session_id: newSessionId,
           workspace_id: newWorkspaceId,
           message:
@@ -2161,7 +2174,8 @@ writeProgress();
           api_key: providerApiKey,
         });
 
-        await postProviderBoundJson(port, "/plan/generate", {
+        await postProviderBoundJson(port, "/v1/learning/plan/action", {
+          op: "generate",
           session_id: newSessionId,
           workspace_id: newWorkspaceId,
           profile: {
@@ -2178,7 +2192,8 @@ writeProgress();
           resource_ids: [],
         });
 
-        await postProviderBoundJson(port, "/task/next", {
+        await postProviderBoundJson(port, "/v1/coach/tasks/action", {
+          op: "next",
           session_id: newSessionId,
           workspace_id: newWorkspaceId,
           focus_area: "Installed-state cross-workspace reopen proof",
@@ -2190,8 +2205,9 @@ writeProgress();
         for (let attempt = 1; attempt <= 3; attempt += 1) {
           routedCardGenerationAttempts = attempt;
           try {
-            routedCard = await postProviderBoundJson(port, "/training/generate-card", {
-              workspace_id: newWorkspaceId,
+            routedCard = await postProviderBoundJson(port, "/v1/learning/training/cards", {
+            op: "generate",
+            workspace_id: newWorkspaceId,
               source: "practice_feedback",
               card_type: "practice",
               focus_area: "Installed-state cross-workspace reopen proof",
@@ -2217,18 +2233,20 @@ writeProgress();
         if (!routedCardId) {
           throw new Error("Installed-state reopen smoke did not return the routed card id.");
         }
-        await postJson(port, "/training/card/library", {
+        await postJson(port, "/v1/learning/training/cards", {
+          op: "library",
           workspace_id: newWorkspaceId,
           card_id: routedCardId,
           action: "save",
         });
-        await postJson(port, "/training/card/library", {
+        await postJson(port, "/v1/learning/training/cards", {
+          op: "library",
           workspace_id: newWorkspaceId,
           card_id: routedCardId,
           action: "start",
         });
 
-        const upload = await postJson(port, "/resource/upload", {
+        const upload = await postJson(port, "/v1/library/resources/upload", {
           workspace_id: newWorkspaceId,
           kind: "markdown",
           name: newResourceName,
@@ -2242,21 +2260,22 @@ writeProgress();
           throw new Error("Installed-state reopen smoke did not return a resource id.");
         }
 
-        await postJson(port, "/resource/index", {
+        await postJson(port, "/v1/library/resources/action", {
+          op: "index",
           workspace_id: newWorkspaceId,
           resource_id: resourceId,
         });
 
         const reboundSummary = await getJson(
           port,
-          "/memory/summary?session_id=" +
+          "/v1/learning/memory?view=summary&session_id=" +
             encodeURIComponent(newSessionId) +
             "&workspace_id=" +
             encodeURIComponent(newWorkspaceId),
         );
         const reboundHistory = await getJson(
           port,
-          "/session/history?session_id=" +
+          "/v1/coach/snapshot?view=history&session_id=" +
             encodeURIComponent(newSessionId) +
             "&workspace_id=" +
             encodeURIComponent(newWorkspaceId),

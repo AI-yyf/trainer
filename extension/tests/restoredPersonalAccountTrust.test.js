@@ -82,13 +82,13 @@ function createContext({ globalStore = {} } = {}) {
     sidecarClient: {
       async getJson(_port, requestPath) {
         gets.push(requestPath);
-        if (requestPath === '/user/profile') {
+        if (requestPath === '/v1/learning/user?section=profile') {
           return {
             profile: { ownerId: 'local-trainer', name: 'Ava', background: 'Systems' },
             userRelationshipMaturity: { tier: 'familiar', activeMemoryCount: 2, sessionCount: 4, workspaceCount: 2, hasExplicitProfile: true },
           };
         }
-        if (requestPath === '/user/memory') {
+        if (requestPath === '/v1/learning/user?section=memory') {
           return {
             items: [
               {
@@ -105,14 +105,14 @@ function createContext({ globalStore = {} } = {}) {
             ],
           };
         }
-        if (requestPath.startsWith('/user/identity-files')) {
+        if (requestPath.startsWith('/v1/learning/user?section=identity_files')) {
           return {
             identityDir: 'F:\\trainer\\Identity',
             soul: { filename: 'SOUL.md', path: 'F:\\trainer\\Identity\\SOUL.md', role: 'ssot_markdown', exists: true, readOnly: false, content: '# Trainer Soul' },
             user: { filename: 'USER.md', path: 'F:\\trainer\\Identity\\USER.md', role: 'projected_readonly', exists: true, readOnly: true, content: '# User' },
           };
         }
-        if (requestPath === '/user/capability') {
+        if (requestPath === '/v1/learning/user?section=capability') {
           return {
             ownerId: 'local-trainer',
             capabilityProfile: {},
@@ -165,10 +165,10 @@ test('human-centric continuity hydrates global user profile, personal memory, id
   await refreshHumanCentricUserState(context, 34891);
 
   assert.deepEqual(context.__gets.sort(), [
-    '/user/capability',
-    '/user/identity-files?include_content=true',
-    '/user/memory',
-    '/user/profile',
+    '/v1/learning/user?section=capability',
+    '/v1/learning/user?section=identity_files&include_content=true',
+    '/v1/learning/user?section=memory',
+    '/v1/learning/user?section=profile',
   ]);
   const patch = context.__patches[0];
   assert.equal(patch.globalUserProfile?.name, 'Ava');
@@ -189,6 +189,6 @@ test('userMemoryConfirmCommand sends explicit_user provenance so unconfirmed hab
 
   assert.equal(result.ok, true);
   assert.deepEqual(context.__posts, [
-    { requestPath: '/user/memory/pmem-1/confirm', body: { provenance: 'explicit_user' } },
+    { requestPath: '/v1/learning/user/action', body: { op: 'memory_confirm', memory_id: 'pmem-1', provenance: 'explicit_user' } },
   ]);
 });

@@ -26,8 +26,8 @@ export async function generateSkillDraftCommand(
     const status = await context.sidecarManager.ensureRunning();
     if (status.lifecycle !== 'ready' || !status.port) throw new Error('Sidecar unavailable');
     const apiKey = await context.providerStore.getApiKey();
-    const draft = await context.sidecarClient.postJson<unknown>(status.port, '/provider/skill-draft', {
-      provider, api_key: apiKey, description, response_language: language,
+    const draft = await context.sidecarClient.postJson<unknown>(status.port, '/v1/providers/action', {
+      op: 'skill_draft', provider, api_key: apiKey, description, response_language: language,
     }, { timeoutMs: 55_000 });
     await context.workbench.postMessage({ type: 'skills/draftResult', payload: { requestId, ok: true, draft } });
     return { ok: true, message: hostCommandCopy(language, 'skillDraftReady') };

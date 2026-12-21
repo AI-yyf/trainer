@@ -75,7 +75,7 @@ export async function evaluateCurrentFileCommand(
     vscode.window.showWarningMessage(safeDoc.message);
     return { ok: false, message: safeDoc.message, surfaced: true };
   }
-  return evaluateDocument(context, targetDocument, safeDoc.text, '/evaluate/current-file', payload);
+  return evaluateDocument(context, targetDocument, safeDoc.text, 'current_file', payload);
 }
 
 /** Native Testing API reruns read the document again; cached display rows are not proof. */
@@ -102,7 +102,7 @@ export async function evaluatePublishedFileCommand(context: CommandContext, uri:
     && !['fed_back', 'archived', 'reviewed', 'skipped'].includes(training.selectedCardStatus ?? '') && matches;
   const safeDoc = readSafeDocumentForEvaluation(document, resolveHostCommandLanguage(context));
   if (!safeDoc.ok) throw new Error(safeDoc.message);
-  const result = await evaluateDocument(context, document, safeDoc.text, '/evaluate/current-file',
+  const result = await evaluateDocument(context, document, safeDoc.text, 'current_file',
     livePractice ? { source: 'training', trainingPhase: 'verify', cardId, cardTitle: card?.title,
       acceptanceCriteria: card?.acceptanceCriteria?.length ? card.acceptanceCriteria : card?.verificationSteps,
       learnerDeliverables: card?.learnerDeliverables,
@@ -140,18 +140,18 @@ export async function evaluateSelectionCommand(
   if (!selectedText.trim()) return { ok: false, message: trainingHostCopy(lang, 'noSelectionToEvaluate') };
   if (truncated) return { ok: false, message: documentSafetyCopy(lang, 'fileTooLargeToEvaluate') };
   if (looksLikeBinaryText(selectedText)) return { ok: false, message: documentSafetyCopy(lang, 'binarySelectionUnsupported') };
-  return evaluateDocument(context, editor.document, selectedText, '/evaluate/snippet', payload);
+  return evaluateDocument(context, editor.document, selectedText, 'snippet', payload);
 }
 
 async function evaluateDocument(
   context: CommandContext,
   document: vscode.TextDocument,
   code: string,
-  path: string,
+  target: 'current_file' | 'snippet',
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
   const lang = resolveHostCommandLanguage(context);
-  if (path === '/evaluate/snippet') {
+  if (target === 'snippet') {
     const providerConfig = context.providerStore.getConfig();
     const apiKey = await context.providerStore.getApiKey();
     if (
@@ -188,7 +188,8 @@ async function evaluateDocument(
 
   const verificationPython = await resolveVerificationPython(context, document.uri);
   try {
-    const response = await context.sidecarClient.postJson<unknown>(status.port, path, {
+    const response = await context.sidecarClient.postJson<unknown>(status.port, '/v1/verify/evaluate', {
+      target,
       session_id: context.getSessionId(),
       workspace_id: getRuntimeWorkspaceId(context),
       task_spec_id: evaluationPayload.taskSpecId ?? (evaluationPayload.source === 'training'
@@ -284,7 +285,7 @@ async function refreshMemorySummaryAfterEvaluation(
   try {
     const summary = await context.sidecarClient.getJson<unknown>(
       port,
-      withWorkspaceQuery('/memory/summary', context),
+      withWorkspaceQuery('/v1/learning/memory?view=summary', context),
     );
     await context.patchWorkbenchData(
       mergeMemorySummarySnapshot(

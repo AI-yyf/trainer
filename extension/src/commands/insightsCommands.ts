@@ -38,7 +38,7 @@ export async function refreshLocalUsageCommand(
     if (status.lifecycle !== 'ready' || !status.port) throw new Error(sidecarStatusMessage(status, language) ?? 'Sidecar unavailable');
     const insights = await context.sidecarClient.getJson<unknown>(
       status.port,
-      `/insights/local-usage?window_days=${windowDays}`,
+      `/v1/learning/state?kind=insights_local_usage&window_days=${windowDays}`,
     );
     await context.workbench.postMessage({
       type: 'insights/localUsageResult',

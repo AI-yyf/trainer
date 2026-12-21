@@ -79,7 +79,7 @@ export function captureInstalledSidecarClient(Client, { clock = Date.now, onHeal
         const descriptor = Object.getOwnPropertyDescriptor(owner, "requestJson");
         const request = owner.requestJson;
         function observedRequest(...requestArgs) {
-          if (requestArgs[0] !== "GET" || requestArgs[2] !== "/health") return Reflect.apply(request, this, requestArgs);
+          if (requestArgs[0] !== "GET" || requestArgs[2] !== "/v1/coach/health") return Reflect.apply(request, this, requestArgs);
           const startedAt = clock();
           const common = () => ({ port: requestArgs[1], startedAt, durationMs: clock() - startedAt });
           const failed = (error) => {

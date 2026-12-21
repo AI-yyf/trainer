@@ -62,7 +62,7 @@ export interface BrowserCaptureRuntime {
   dispose(): void;
 }
 
-export const STAGED_EXTENSION_SIGNAL_PATH = '/browser/extension-staged';
+export const STAGED_EXTENSION_SIGNAL_PATH = '/v1/browser-bridge/action';
 
 /**
  * Notify a running sidecar that `~/.trainer/browser-capture` was atomically
@@ -84,6 +84,7 @@ export async function notifySidecarStagedExtension(deps: {
       deps.port,
       STAGED_EXTENSION_SIGNAL_PATH,
       {
+        op: 'extension_staged',
         ...(deps.version ? { staged_extension_version: deps.version } : {}),
         ...(deps.contentHash ? { staged_extension_hash: deps.contentHash } : {}),
       },
@@ -106,6 +107,7 @@ export function createSidecarPairingTransport(deps: {
       const port = await deps.ensureSidecarPort();
       const workspaceId = deps.workspaceId?.().trim();
       await deps.sidecarClient.postJson(port, BROWSER_CAPTURE.pairCodePath, {
+        op: 'pair_code',
         ...request,
         ...(workspaceId ? { workspace_id: workspaceId } : {}),
       });
@@ -159,10 +161,11 @@ export function createBrowserCaptureRuntime(
     fetchPendingDrafts: (port, workspaceId) =>
       sidecarClient.getJson(
         port,
-        `${BROWSER_CAPTURE.pendingDraftsPath}?workspace_id=${encodeURIComponent(workspaceId)}`,
+        `${BROWSER_CAPTURE.pendingDraftsPath}?kind=pending_drafts&workspace_id=${encodeURIComponent(workspaceId)}`,
       ),
     acknowledgeDrafts: (port, workspaceId, ids) =>
       sidecarClient.postJson(port, BROWSER_CAPTURE.pendingDraftsAckPath, {
+        op: 'pending_drafts_ack',
         workspace_id: workspaceId,
         ids,
       }),
@@ -190,7 +193,7 @@ export function createBrowserCaptureRuntime(
     fetchLibraryRevision: (port, workspaceId) =>
       sidecarClient.getJson(
         port,
-        `${BROWSER_CAPTURE.libraryRevisionPath}?workspace_id=${encodeURIComponent(workspaceId)}`,
+        `${BROWSER_CAPTURE.libraryRevisionPath}?kind=library_revision&workspace_id=${encodeURIComponent(workspaceId)}`,
       ),
     refreshLibrary: async () => {
       if (deps.refreshLibrary) {

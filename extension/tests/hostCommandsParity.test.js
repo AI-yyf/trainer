@@ -142,7 +142,7 @@ test('trainingCommands wake stopped sidecar via ensureRunning and openReviewQueu
   assert.equal(r1.ok, true);
   assert.equal(r2.ok, true);
   assert.equal(ensureCount, 2, 'cold-start training commands must call ensureRunning instead of failing sidecarNotRunning');
-  assert.deepEqual(posts, ['/training/attempt/start', '/v1/learning/reviews/action']);
+  assert.deepEqual(posts, ['/v1/learning/training/attempts', '/v1/learning/reviews/action']);
 
   await openReviewQueueCommand(ctx);
   assert.equal(revealedActive, 1);
@@ -331,8 +331,8 @@ test('browserCaptureCommands posts /browser/extension-staged (or flushes on read
     sidecarStatus = { lifecycle: 'ready', port: 34901 };
     bc.flushPendingCaptureStagedNotice(ctx);
     assert.equal(stagedPosts.length, 1);
-    assert.equal(stagedPosts[0].reqPath, '/browser/extension-staged');
-    assert.deepEqual(stagedPosts[0].body, { version: '2.0.0', content_hash: 'hash-200' });
+    assert.equal(stagedPosts[0].reqPath, '/v1/browser-bridge/action');
+    assert.deepEqual(stagedPosts[0].body, { op: 'extension_staged', version: '2.0.0', content_hash: 'hash-200' });
 
     // 2. browserCaptureStatusCommand honors TRAINER_BROWSER_CAPTURE_INSTALL_DIR instead of hardcoded ~/.trainer.
     const statusRes = await bc.browserCaptureStatusCommand(ctx);

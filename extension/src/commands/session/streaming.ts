@@ -149,12 +149,13 @@ export async function sendMessageCommand(
   }
 
   const useSessionMessageRoute = ctxPayload.usesSessionMessageRoute(sessionPayload);
-  const requestPath = useSessionMessageRoute ? '/session/message' : '/turn';
+  const requestPath = '/v1/coach/messages';
   const initialSessionId =
     context.getSessionId() ??
     (useSessionMessageRoute ? undefined : await ensureInitialSession(context, status.port));
   const workspaceFileSnapshot = await buildWorkspaceFileSnapshot(context);
   const requestBody = {
+    mode: useSessionMessageRoute ? 'message' : 'turn',
     session_id: initialSessionId,
     intent: sessionPayload?.intent ?? 'coach',
     intent_source: sessionPayload?.intentSource ?? 'explicit',
@@ -478,14 +479,13 @@ export async function sendStreamMessageCommand(
 
     try {
     const useSessionMessageRoute = ctxPayload.usesSessionMessageRoute(streamPayload);
-    const requestPath = useSessionMessageRoute
-      ? '/session/message/stream'
-      : '/turn/stream';
+    const requestPath = '/v1/coach/messages/stream';
     const sessionId =
       context.getSessionId() ??
       (useSessionMessageRoute ? undefined : await ensureInitialSession(context, status.port));
     const workspaceFileSnapshot = await buildWorkspaceFileSnapshot(context);
     const requestBody = {
+      mode: useSessionMessageRoute ? 'message' : 'turn',
       session_id: sessionId,
       stream_id: messageId,
       intent: streamPayload.intent ?? 'coach',
@@ -886,7 +886,7 @@ export async function sendStreamMessageCommand(
                 workspace_projection?: unknown;
               }>(
                 statusForSnapshot.port,
-                `/snapshot?${snapshotParams.toString()}`,
+                `/v1/coach/snapshot?view=snapshot&${snapshotParams.toString()}`,
               );
               if (full && full.snapshot) {
                 effectiveResponse = {
@@ -1578,9 +1578,9 @@ export async function steerStreamMessageCommand(
   try {
     const result = await context.sidecarClient.postJson(
       active.sidecarPort,
-      '/session/steer',
+      '/v1/coach/stream/control',
       {
-        session_id: context.getSessionId(),
+        op: 'steer', session_id: context.getSessionId(),
         workspace_id: getRuntimeWorkspaceId(context),
         message: text,
         stream_id: active.messageId,
@@ -1690,8 +1690,8 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
   if (active) void context.sidecarClient
     .postJson(
       active.sidecarPort,
-      '/stream/cancel',
-      { stream_id: active.messageId },
+      '/v1/coach/stream/control',
+      { op: 'cancel', stream_id: active.messageId },
       { timeoutMs: 2000 },
     )
     .catch(() => {

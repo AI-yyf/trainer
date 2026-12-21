@@ -211,10 +211,10 @@ export function cancelBrowserPreviewStream(messageId?: string): boolean {
   if (active.sidecarBaseUrl && active.streamId && typeof fetch === "function") {
     // Abort only stops this browser's reader. Ask the local Sidecar to stop the
     // provider turn as well so a cancelled stream does not keep consuming work.
-    void fetch(`${active.sidecarBaseUrl}/stream/cancel`, {
+    void fetch(`${active.sidecarBaseUrl}/v1/coach/stream/control`, {
       method: "POST",
       headers: asJsonHeaders(),
-      body: JSON.stringify({ stream_id: active.streamId }),
+      body: JSON.stringify({ op: "cancel", stream_id: active.streamId }),
       keepalive: true,
     }).catch(() => undefined);
   }
@@ -515,7 +515,7 @@ export async function ensureBrowserPreviewSidecar(): Promise<string> {
       const timeoutId = setTimeout(() => controller.abort(), DEV_SIDECAR_HEALTH_TIMEOUT_MS);
       try {
         const probeToken = previewSidecarToken();
-        const response = await fetch(`http://127.0.0.1:${port}/health`, { method: "GET", headers: probeToken ? { "x-trainer-token": probeToken } : undefined, signal: controller.signal });
+        const response = await fetch(`http://127.0.0.1:${port}/v1/coach/health`, { method: "GET", headers: probeToken ? { "x-trainer-token": probeToken } : undefined, signal: controller.signal });
         if (response.ok) {
           resolvedDevSidecarPort = port;
           return `http://127.0.0.1:${port}`;
@@ -2486,10 +2486,11 @@ export async function attestBrowserPreviewWorkspaceTrust(): Promise<boolean> {
   }
   const workspaceId = previewWorkspaceId();
   try {
-    const response = await fetchPreview(`${baseUrl()}/session/start`, {
+    const response = await fetchPreview(`${baseUrl()}/v1/coach/sessions/action`, {
       method: "POST",
       headers: asJsonHeaders(),
       body: JSON.stringify({
+        op: "start",
         workspace_id: workspaceId,
         workspace_name: DEV_WORKSPACE_NAME,
         workspace_trusted: true,
@@ -2524,10 +2525,11 @@ export async function ensureBrowserPreviewSession(existingSessionId?: string): P
 
   inFlightPreviewSessionStart = (async () => {
     try {
-      const response = await fetchPreview(`${baseUrl()}/session/start`, {
+      const response = await fetchPreview(`${baseUrl()}/v1/coach/sessions/action`, {
         method: "POST",
         headers: asJsonHeaders(),
         body: JSON.stringify({
+          op: "start",
           workspace_id: workspaceId,
           workspace_name: DEV_WORKSPACE_NAME,
         }),
@@ -2583,10 +2585,11 @@ export async function fetchBrowserPreviewBootstrap(
   const request = (async (): Promise<{ sessionId: string; message: HostMessage }> => {
     const workspaceId = previewWorkspaceId();
     const responseLanguage = resolvePreviewLanguage();
-    const settingsResponse = await fetchPreview(`${baseUrl()}/memory/settings`, {
+    const settingsResponse = await fetchPreview(`${baseUrl()}/v1/learning/memory/action`, {
       method: "POST",
       headers: asJsonHeaders(),
       body: JSON.stringify({
+        op: "settings",
         session_id: resolvedSessionId,
         workspace_id: workspaceId,
         response_language: responseLanguage,
@@ -2596,7 +2599,7 @@ export async function fetchBrowserPreviewBootstrap(
       await throwPreviewHttpFailure(settingsResponse, "bootstrap");
     }
     const snapshotResponse = await fetchPreview(
-      `${baseUrl()}/memory/summary?session_id=${encodeURIComponent(resolvedSessionId)}&workspace_id=${encodeURIComponent(
+      `${baseUrl()}/v1/learning/memory?view=summary&session_id=${encodeURIComponent(resolvedSessionId)}&workspace_id=${encodeURIComponent(
         workspaceId,
       )}`,
       {},
@@ -2723,12 +2726,13 @@ export async function sendBrowserPreviewMessage(
     };
   }
   const workspaceId = previewWorkspaceId();
-  const requestPath = usesSessionMessageRoute(request) ? "/session/message" : "/turn";
+  const mode = usesSessionMessageRoute(request) ? "message" : "turn";
   const providerOverride = buildPreviewProviderOverride();
-  const response = await fetchPreview(`${baseUrl()}${requestPath}`, {
+  const response = await fetchPreview(`${baseUrl()}/v1/coach/messages`, {
     method: "POST",
     headers: asJsonHeaders(),
     body: JSON.stringify({
+      mode,
       ...browserPreviewTurnPayload(request, resolvedSessionId, workspaceId),
       ...(providerOverride
         ? {
@@ -2759,10 +2763,11 @@ export async function saveBrowserPreviewCoachSettings(
 ): Promise<{ sessionId: string; message: HostMessage }> {
   const resolvedSessionId = await ensureBrowserPreviewSession(sessionId);
   const workspaceId = previewWorkspaceId();
-  const response = await fetchPreview(`${baseUrl()}/memory/settings`, {
+  const response = await fetchPreview(`${baseUrl()}/v1/learning/memory/action`, {
     method: "POST",
     headers: asJsonHeaders(),
     body: JSON.stringify({
+      op: "settings",
       session_id: resolvedSessionId,
       workspace_id: workspaceId,
       response_language: request.responseLanguage,
@@ -3557,7 +3562,7 @@ export async function renameBrowserPreviewSession(
   }
   await ensureBrowserPreviewSidecar();
   const workspaceId = previewWorkspaceId();
-  const response = await fetch(`${baseUrl()}/session/${encodeURIComponent(trimmedId)}`, {
+  const response = await fetch(`${baseUrl()}/v1/coach/sessions/${encodeURIComponent(trimmedId)}`, {
     method: "PATCH",
     headers: asJsonHeaders(),
     body: JSON.stringify({
@@ -3605,7 +3610,7 @@ export async function deleteBrowserPreviewSession(
   const workspaceId = previewWorkspaceId();
   const params = new URLSearchParams({ workspace_id: workspaceId });
   const response = await fetch(
-    `${baseUrl()}/session/${encodeURIComponent(trimmedId)}?${params.toString()}`,
+    `${baseUrl()}/v1/coach/sessions/${encodeURIComponent(trimmedId)}?${params.toString()}`,
     {
       method: "DELETE",
       headers: asJsonHeaders(),
@@ -3777,10 +3782,11 @@ async function refreshPreviewProviderModelState(
     );
   }
 
-  const response = await fetchPreview(`${baseUrl()}/provider/models`, {
+  const response = await fetchPreview(`${baseUrl()}/v1/providers/action`, {
     method: "POST",
     headers: asJsonHeaders(),
     body: JSON.stringify({
+      op: "models",
       provider: transport.provider,
       api_key: transport.apiKey,
     }),
@@ -3998,10 +4004,11 @@ export async function testBrowserPreviewProvider(
       });
     }
     const transport = buildPreviewProviderTransport(current, apiKey);
-    const response = await fetchPreview(`${baseUrl()}/provider/test`, {
+    const response = await fetchPreview(`${baseUrl()}/v1/providers/action`, {
       method: "POST",
       headers: asJsonHeaders(),
       body: JSON.stringify({
+        op: "test",
         provider: transport.provider,
         api_key: transport.apiKey,
         response_language: resolvePreviewLanguage(),
@@ -4072,10 +4079,11 @@ export async function testBrowserPreviewProvider(
     });
   }
 
-  const response = await fetchPreview(`${baseUrl()}/provider/test`, {
+  const response = await fetchPreview(`${baseUrl()}/v1/providers/action`, {
     method: "POST",
     headers: asJsonHeaders(),
     body: JSON.stringify({
+      op: "test",
       provider: providerOverride.provider,
       api_key: providerOverride.apiKey,
       response_language: resolvePreviewLanguage(),
@@ -4308,9 +4316,7 @@ export async function streamBrowserPreviewMessage(
 
   const workspaceId = previewWorkspaceId();
 
-  const requestPath = usesSessionMessageRoute(request)
-    ? "/session/message/stream"
-    : "/turn/stream";
+  const mode = usesSessionMessageRoute(request) ? "message" : "turn";
   const providerOverride = buildPreviewProviderOverride();
   let response: Response;
   try {
@@ -4319,13 +4325,14 @@ export async function streamBrowserPreviewMessage(
       sidecarBaseUrl: baseUrl(),
       streamId: messageId,
     });
-    response = await fetch(`${baseUrl()}${requestPath}`, {
+    response = await fetch(`${baseUrl()}/v1/coach/messages/stream`, {
       method: "POST",
       headers: {
         ...asJsonHeaders(),
         accept: "text/event-stream",
       },
       body: JSON.stringify({
+        mode,
         ...browserPreviewTurnPayload(request, resolvedSessionId, workspaceId),
         stream: true,
         stream_id: messageId,
@@ -4896,7 +4903,7 @@ export async function uploadBrowserPreviewResources(
   for (const file of limitedFiles) {
     let uploaded: ResourceRecord;
     try {
-      const uploadResponse = await fetchPreview(`${baseUrl()}/resource/upload`, {
+      const uploadResponse = await fetchPreview(`${baseUrl()}/v1/library/resources/upload`, {
         method: "POST",
         headers: asJsonHeaders(),
         body: JSON.stringify({
@@ -4931,10 +4938,11 @@ export async function uploadBrowserPreviewResources(
     uploadedRecords.push(uploaded);
 
     try {
-      const indexResponse = await fetchPreview(`${baseUrl()}/resource/index`, {
+      const indexResponse = await fetchPreview(`${baseUrl()}/v1/library/resources/action`, {
         method: "POST",
         headers: asJsonHeaders(),
         body: JSON.stringify({
+          op: "index",
           session_id: resolvedSessionId,
           workspace_id: workspaceId,
           resource_id: uploaded.id,
@@ -4968,7 +4976,7 @@ export async function uploadBrowserPreviewResources(
   }
 
   const summaryResponse = await fetchPreview(
-    `${baseUrl()}/memory/summary?session_id=${encodeURIComponent(resolvedSessionId)}&workspace_id=${encodeURIComponent(
+    `${baseUrl()}/v1/learning/memory?view=summary&session_id=${encodeURIComponent(resolvedSessionId)}&workspace_id=${encodeURIComponent(
       workspaceId,
     )}`,
     {},
@@ -5013,10 +5021,11 @@ export async function saveBrowserPreviewResearchBrief(
   const providerOverride = buildPreviewProviderOverride();
   // The fixture never fabricates a brief: the request still goes to a live
   // sidecar, and without one the honest network failure surfaces as an error.
-  const response = await fetchPreview(`${baseUrl()}/resource/research-brief/draft`, {
+  const response = await fetchPreview(`${baseUrl()}/v1/library/resources/action`, {
     method: "POST",
     headers: asJsonHeaders(),
     body: JSON.stringify({
+      op: "research_brief_draft",
       session_id: resolvedSessionId,
       workspace_id: previewWorkspaceId(),
       context_id: input.contextId ?? previewWorkspaceId(),
@@ -5207,7 +5216,7 @@ export async function fetchBrowserPreviewSessionConversation(
     fields: "full",
   });
   const response = await fetchPreview(
-    `${baseUrl()}/snapshot?${params.toString()}`,
+    `${baseUrl()}/v1/coach/snapshot?view=snapshot&${params.toString()}`,
     {
       method: "GET",
       headers: asJsonHeaders(),

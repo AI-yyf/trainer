@@ -99,8 +99,8 @@ function notifySidecarExtensionStaged(context: CommandContext, version?: string,
     return;
   }
   pendingStagedByContext.delete(context);
-  const body = { ...(version ? { version } : {}), ...(contentHash ? { content_hash: contentHash } : {}) };
-  void context.sidecarClient.postJson(status.port, '/browser/extension-staged', body, { timeoutMs: 2_000 }).catch(() => undefined);
+  const body = { op: 'extension_staged', ...(version ? { version } : {}), ...(contentHash ? { content_hash: contentHash } : {}) };
+  void context.sidecarClient.postJson(status.port, '/v1/browser-bridge/action', body, { timeoutMs: 2_000 }).catch(() => undefined);
 }
 
 export function flushPendingCaptureStagedNotice(context: CommandContext): void {

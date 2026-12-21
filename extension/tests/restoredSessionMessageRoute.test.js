@@ -244,7 +244,8 @@ test('sendMessageCommand routes default coach turns through /session/message', a
   });
 
   assert.equal(result.ok, true);
-  assert.equal(context.__postCalls[0][1], '/session/message');
+  assert.equal(context.__postCalls[0][1], '/v1/coach/messages');
+  assert.equal(context.__postCalls[0][2].mode, 'message');
   assert.equal(context.__postCalls[0][2].intent, 'coach');
   assert.deepEqual(context.__postCalls[0][3], { timeoutMs: 480_000 });
 });
@@ -341,7 +342,8 @@ test('sendMessageCommand keeps non-coach intents on /turn', async () => {
   });
 
   assert.equal(result.ok, true);
-  assert.equal(context.__postCalls[0][1], '/turn');
+  assert.equal(context.__postCalls[0][1], '/v1/coach/messages');
+  assert.equal(context.__postCalls[0][2].mode, 'turn');
   assert.equal(context.__postCalls[0][2].intent, 'review');
   assert.deepEqual(context.__postCalls[0][3], { timeoutMs: 480_000 });
 });
@@ -363,7 +365,8 @@ test('sendMessageCommand routes plan-view coach turns through /turn and carries 
   });
 
   assert.equal(result.ok, true);
-  assert.equal(context.__postCalls[0][1], '/turn');
+  assert.equal(context.__postCalls[0][1], '/v1/coach/messages');
+  assert.equal(context.__postCalls[0][2].mode, 'turn');
   assert.equal(context.__postCalls[0][2].intent, 'coach');
   assert.equal(context.__postCalls[0][2].active_view, 'plan');
   assert.deepEqual(context.__postCalls[0][3], { timeoutMs: 480_000 });
@@ -392,7 +395,8 @@ test('sendMessageCommand forwards Resources composer intent without changing cha
 
   assert.equal(result.ok, true);
   const [, requestPath, body] = context.__postCalls[0];
-  assert.equal(requestPath, '/turn');
+  assert.equal(requestPath, '/v1/coach/messages');
+  assert.equal(body.mode, 'turn');
   assert.equal(body.intent, 'coach');
   assert.equal(body.active_view, 'resources');
   assert.equal(body.message, text);
@@ -429,7 +433,8 @@ test('sendStreamMessageCommand routes default Coach turns through /session/messa
   assert.equal(result.ok, true);
   assert.equal(context.__streamCalls.length, 1);
   const [, requestPath, body, options] = context.__streamCalls[0];
-  assert.equal(requestPath, '/session/message/stream');
+  assert.equal(requestPath, '/v1/coach/messages/stream');
+  assert.equal(body.mode, 'message');
   assert.equal(body.session_id, 'session-route-test');
   assert.equal(body.intent, 'coach');
   assert.equal(body.active_view, undefined);
@@ -554,7 +559,8 @@ test('sendStreamMessageCommand routes structured Plan, Resources, and Training t
     assert.equal(result.ok, true, `${turn.activeView} stream should complete`);
     assert.equal(context.__streamCalls.length, 1);
     const [, requestPath, body, options] = context.__streamCalls[0];
-    assert.equal(requestPath, '/turn/stream');
+    assert.equal(requestPath, '/v1/coach/messages/stream');
+    assert.equal(body.mode, 'turn');
     assert.equal(body.intent, turn.intent);
     assert.equal(body.active_view, turn.activeView);
     assert.equal(body.message, turn.text);
@@ -599,7 +605,8 @@ test('cancelStreamMessageCommand aborts the active stream without reporting a pr
   assert.equal(cancelResult.ok, true);
   assert.equal(result.ok, true);
   assert.equal(streamOptions.signal.aborted, true);
-  assert.equal(context.__postCalls.at(-1)[1], '/stream/cancel');
+  assert.equal(context.__postCalls.at(-1)[1], '/v1/coach/stream/control');
+  assert.equal(context.__postCalls.at(-1)[2].op, 'cancel');
   assert.equal(context.__postCalls.at(-1)[2].stream_id, context.getStreamingState().streamMessageId);
   assert.equal(context.getStreamingState().isStreaming, false);
   assert.equal(context.getStreamingState().completionStopReason, 'cancelled');
@@ -735,7 +742,7 @@ test('sendMessageCommand discards a response that resolves after the workspace c
   });
   const originalPostJson = context.sidecarClient.postJson;
   context.sidecarClient.postJson = async (...args) => {
-    if (args[1] === '/session/message') {
+    if (args[1] === '/v1/coach/messages') {
       await responseGate;
     }
     return originalPostJson(...args);
@@ -786,7 +793,7 @@ test('steerStreamMessageCommand hands the interjection to the turn that is runni
   };
   const postJson = context.sidecarClient.postJson.bind(context.sidecarClient);
   context.sidecarClient.postJson = async (port, requestPath, body, options) => {
-    if (requestPath === '/session/steer') {
+    if (requestPath === '/v1/coach/stream/control' && body?.op === 'steer') {
       context.__postCalls.push([port, requestPath, body, options]);
       return { ok: true, session_id: body.session_id, queued: true };
     }
@@ -805,7 +812,7 @@ test('steerStreamMessageCommand hands the interjection to the turn that is runni
   const result = await steerStreamMessageCommand(context, { text: '  Skip the derivation; go straight to line 42. ' });
 
   assert.equal(result.ok, true);
-  const steerCalls = context.__postCalls.filter(([, requestPath]) => requestPath === '/session/steer');
+  const steerCalls = context.__postCalls.filter(([, requestPath, body]) => requestPath === '/v1/coach/stream/control' && body?.op === 'steer');
   assert.equal(steerCalls.length, 1);
   const [, , body] = steerCalls[0];
   assert.equal(body.session_id, 'session-route-test');
@@ -827,9 +834,10 @@ test('steerStreamMessageCommand sends the text as an ordinary follow-up when no 
   const result = await steerStreamMessageCommand(context, { text: 'And what about line 43?' });
 
   assert.equal(result.ok, true);
-  assert.equal(context.__postCalls.some(([, requestPath]) => requestPath === '/session/steer'), false);
+  assert.equal(context.__postCalls.some(([, requestPath, body]) => requestPath === '/v1/coach/stream/control' && body?.op === 'steer'), false);
   const [, requestPath, body] = context.__postCalls[0];
-  assert.equal(requestPath, '/session/message');
+  assert.equal(requestPath, '/v1/coach/messages');
+  assert.equal(body.mode, 'message');
   assert.equal(body.message, 'And what about line 43?');
 });
 

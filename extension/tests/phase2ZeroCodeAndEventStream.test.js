@@ -232,7 +232,7 @@ test('BrowserWorkspaceEventStream pushes real-time drafts and library updates wh
     setIntervalFn: () => ({ unref() {} }),
     clearIntervalFn: () => {},
     async *openEventStream(_port, requestPath, options) {
-      assert.equal(requestPath, '/browser/events/stream?workspace_id=ws-sse-1');
+      assert.equal(requestPath, '/v1/browser-bridge/events/stream?channel=host&workspace_id=ws-sse-1');
       yield {
         event: 'snapshot',
         data: JSON.stringify({

@@ -44,7 +44,8 @@ test('host remote admission derives the canonical directory from the actual gate
   const identity = await provisionRemoteProject(f.context, root.toString(), { canonicalRootPath: '/local/brain' }, f.post);
   assert.equal(identity.agentSessionId, 'session-owned');
   assert.equal(f.calls.length, 1);
-  assert.equal(f.calls[0].route, '/workspace/remote/adopt');
+  assert.equal(f.calls[0].route, '/v1/workspace/action');
+  assert.equal(f.calls[0].body.op, 'remote_adopt');
   assert.equal(f.calls[0].body.remote_project.canonical_uri, f.identity.canonicalProjectPath);
   assert.equal(f.calls[0].body.root_path, '/local/brain');
   assert.match(f.calls[0].body.workspace_id, /^remote-[a-f0-9]{64}$/);

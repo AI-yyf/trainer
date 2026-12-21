@@ -843,8 +843,8 @@ export async function testProviderCommand(
   try {
     response = await context.sidecarClient.postJson<ProviderTestResponse>(
       status.port,
-      '/provider/test',
-      buildProviderTestRequestBody(context, testConfig, apiKey, responseLanguage),
+      '/v1/providers/action',
+      { op: 'test', ...buildProviderTestRequestBody(context, testConfig, apiKey, responseLanguage) },
       {
         timeoutMs: SIDECAR_DEFAULTS.providerRequestTimeoutMs,
         ...(controller ? { signal: controller.signal } : {}),
@@ -1449,8 +1449,8 @@ export async function diagnoseProviderCommand(
   try {
     response = await context.sidecarClient.postJson<Record<string, unknown>>(
       status.port,
-      '/provider/test',
-      buildProviderTestRequestBody(context, config, apiKey, resolveProviderResponseLanguage(context)),
+      '/v1/providers/action',
+      { op: 'test', ...buildProviderTestRequestBody(context, config, apiKey, resolveProviderResponseLanguage(context)) },
       { timeoutMs: SIDECAR_DEFAULTS.providerRequestTimeoutMs },
     );
   } finally {
@@ -1468,7 +1468,7 @@ export async function diagnoseProviderCommand(
   if (status.port) {
     const memoryResponse = await context.sidecarClient.getJson<Record<string, unknown>>(
       status.port,
-      withWorkspaceQuery('/memory/summary', context),
+      withWorkspaceQuery('/v1/learning/memory?view=summary', context),
     );
     const memoryRecord = (memoryResponse.memory as Record<string, unknown> | undefined) ?? {};
     if (!await providerCheckIsCurrent(context, config, apiKey, checkWorkspaceId, checkGeneration)) {

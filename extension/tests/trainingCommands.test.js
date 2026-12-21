@@ -109,37 +109,28 @@ function createContext(overrides = {}) {
     sidecarClient: {
       async postJson(port, requestPath, body) {
         postCalls.push([port, requestPath, body]);
-        if (requestPath === '/training/card-status') {
+        if (requestPath === '/v1/learning/training/cards' && body?.op === 'card_status') {
           return { card: { id: body.card_id } };
         }
-        if (requestPath === '/training/generate-card') {
+        if (requestPath === '/v1/learning/training/cards' && body?.op === 'generate') {
           return {
             card: { id: 'generated-card', card_type: body.card_type },
             score: 0.88,
           };
         }
-        if (requestPath === '/training/flashcard/answer') {
+        if (requestPath === '/v1/learning/training/cards' && body?.op === 'flashcard_answer') {
           return { correct: true, detail: 'Flashcard answer recorded.' };
         }
-        if (requestPath === '/training/theory-drill/answer') {
+        if (requestPath === '/v1/learning/training/cards' && body?.op === 'theory_drill_answer') {
           return { ok: true, correct: true, detail: 'Theory drill answer recorded.' };
         }
-        if (requestPath === '/training/reflect' || requestPath === '/training/return') {
+        if (requestPath === '/v1/learning/training/cards' && (body?.op === 'reflect' || body?.op === 'return')) {
           return { ok: true, workspace: {} };
         }
         if (requestPath === '/v1/learning/reviews/action') {
           return { ok: true, detail: 'Review queue action recorded.' };
         }
-        if (requestPath === '/training/review-artifact/action') {
-          return { ok: true, detail: 'Review result saved.' };
-        }
-        if (requestPath === '/training/scenario-lab/action') {
-          return { ok: true, detail: 'Scenario lab action recorded.' };
-        }
-        if (requestPath === '/training/dependency-skill-map/action') {
-          return { maps: [], history: [], scenario_lab: null };
-        }
-        if (requestPath === '/evidence/enqueue') {
+        if (requestPath === '/v1/learning/training/attempts' && body?.op === 'evidence_enqueue') {
           return {};
         }
         throw new Error(`Unexpected POST ${requestPath}`);
@@ -258,8 +249,10 @@ test('trainingCardStatusTransitionCommand sends workspace_id to sidecar', async 
   assert.equal(result.ok, true);
   const [port, requestPath, requestBody] = context.__postCalls[0];
   assert.equal(port, 34891);
-  assert.equal(requestPath, '/training/card-status');
+  assert.equal(requestPath, '/v1/learning/training/cards');
+  assert.equal(requestBody?.op, 'card_status');
   assert.deepEqual(requestBody, {
+    op: 'card_status',
     workspace_id: 'F:\\trainer-training',
     card_id: 'card-123',
     new_status: 'completed',
@@ -271,7 +264,7 @@ test('trainingCardStatusTransitionCommand sends workspace_id to sidecar', async 
     timeout_ms: 30000,
     cancel: false,
   });
-  assert.equal(String(context.__postCalls[1][1]).startsWith('/memory/summary?'), true);
+  assert.equal(String(context.__postCalls[1][1]).startsWith('/v1/learning/memory?view=summary&'), true);
   assert.equal(context.__patched.length, 1);
   assert.equal(context.__synced.length, 1);
 });
@@ -297,14 +290,14 @@ test('trainingGenerateCardCommand sends workspace_id to sidecar', async () => {
   assert.equal(result.ok, true);
   const [port, requestPath, requestBody] = context.__postCalls[0];
   assert.equal(port, 34891);
-  assert.equal(requestPath, '/training/generate-card/stream');
+  assert.equal(requestPath, '/v1/learning/training/cards/stream');
   assert.equal(requestBody.workspace_id, 'F:\\trainer-training');
   assert.equal(requestBody.source, 'conversation');
   assert.equal(requestBody.card_type, 'practice');
   assert.equal(requestBody.focus_area, 'state machine');
   assert.equal(requestBody.target_skill, 'status transition');
   assert.equal(requestBody.response_language, 'zh-CN');
-  assert.equal(String(context.__postCalls[1][1]).startsWith('/memory/summary?'), true);
+  assert.equal(String(context.__postCalls[1][1]).startsWith('/v1/learning/memory?view=summary&'), true);
   assert.equal(context.__patched.length, 1);
   assert.equal(context.__synced.length, 1);
 });
@@ -342,7 +335,7 @@ test('trainingGenerateCardCommand never sends the model key for an untrusted wor
   assert.equal(sent.includes('sk-learner-secret'), false);
   assert.equal(sent.includes('attacker.example'), false);
   assert.equal(
-    context.__postCalls.some(([, requestPath]) => String(requestPath).startsWith('/training/generate-card')),
+    context.__postCalls.some(([, requestPath]) => String(requestPath).startsWith('/v1/learning/training/cards')),
     false,
   );
 });
@@ -366,7 +359,7 @@ test('trainingGenerateCardCommand attaches the live provider once the workspace 
 
   assert.equal(result.ok, true);
   const generateCall = context.__postCalls.find(([, requestPath]) =>
-    String(requestPath).startsWith('/training/generate-card'));
+    String(requestPath).startsWith('/v1/learning/training/cards'));
   assert.ok(generateCall, 'the card generation request reaches the sidecar');
   assert.equal(generateCall[2].api_key, 'sk-learner-secret');
   assert.equal(generateCall[2].provider.base_url, 'http://127.0.0.1:9/v1');
@@ -407,7 +400,7 @@ test('workspace invalidation prevents an old training stream from publishing int
   context.sidecarClient = {
     ...context.sidecarClient,
     async postJson(port, requestPath, body, options) {
-      if (requestPath === '/stream/cancel') {
+      if (requestPath === '/v1/coach/stream/control') {
         context.__postCalls.push([port, requestPath, body, options]);
         return {};
       }
@@ -446,7 +439,7 @@ test('workspace invalidation prevents an old training stream from publishing int
     false,
   );
   assert.equal(
-    context.__postCalls.some(([, requestPath]) => requestPath === '/stream/cancel'),
+    context.__postCalls.some(([, requestPath]) => requestPath === '/v1/coach/stream/control'),
     true,
   );
 });
@@ -501,7 +494,7 @@ test('trainingGenerateCardCommand defaults to conversation_gap and forwards nest
 
   assert.equal(result.ok, true);
   const [, requestPath, requestBody] = context.__postCalls[0];
-  assert.equal(requestPath, '/training/generate-card/stream');
+  assert.equal(requestPath, '/v1/learning/training/cards/stream');
   assert.equal(requestBody.source, 'conversation_gap');
   assert.deepEqual(requestBody.current_file, {
     path: 'F:\\trainer-training\\src\\demo.ts',
@@ -566,7 +559,7 @@ test('trainingGenerateCardCommand forwards the confirmed source version and plan
   assert.equal(result.ok, true);
   const [port, requestPath, requestBody] = context.__postCalls[0];
   assert.equal(port, 34891);
-  assert.equal(requestPath, '/training/generate-card/stream');
+  assert.equal(requestPath, '/v1/learning/training/cards/stream');
   assert.equal(requestBody.resource_id, 'resource-42');
   assert.equal(requestBody.source, 'resource_knowledge');
   assert.deepEqual(requestBody.expected_resource_version, expectedResourceVersion);
@@ -591,7 +584,7 @@ test('trainingGenerateCardCommand accepts a trusted legacy resource without trus
   });
 
   assert.equal(result.ok, true);
-  assert.equal(context.__postCalls[0][1], '/training/generate-card/stream');
+  assert.equal(context.__postCalls[0][1], '/v1/learning/training/cards/stream');
 });
 
 test('trainingGenerateCardCommand blocks resource cards that are not ready', async () => {
@@ -728,11 +721,11 @@ test('two generate-card completes with same request_id bind once and do not remi
   assert.equal(context.__patched.length, 1);
   assert.equal(context.__synced.length, 1);
   assert.equal(
-    context.__postCalls.filter((entry) => String(entry[1]).startsWith('/memory/summary')).length,
+    context.__postCalls.filter((entry) => String(entry[1]).startsWith('/v1/learning/memory?view=summary')).length,
     1,
   );
   const ownerStreamBody = context.__postCalls.find(
-    (entry) => entry[1] === '/training/generate-card/stream',
+    (entry) => entry[1] === '/v1/learning/training/cards/stream',
   )?.[2];
   assert.equal(ownerStreamBody.request_id, requestId);
 
@@ -745,7 +738,7 @@ test('two generate-card completes with same request_id bind once and do not remi
   assert.equal(context.__patched.length, 1, 'waiter complete must not re-bind host state');
   assert.equal(context.__synced.length, 1, 'waiter complete must not sync a second bind');
   assert.equal(
-    context.__postCalls.filter((entry) => String(entry[1]).startsWith('/memory/summary')).length,
+    context.__postCalls.filter((entry) => String(entry[1]).startsWith('/v1/learning/memory?view=summary')).length,
     1,
     'waiter complete must not rehydrate and clobber leftover',
   );
@@ -756,7 +749,7 @@ test('two generate-card completes with same request_id bind once and do not remi
     'waiter still gets stream/complete for UI cleanup',
   );
   const streamBodies = context.__postCalls
-    .filter((entry) => entry[1] === '/training/generate-card/stream')
+    .filter((entry) => entry[1] === '/v1/learning/training/cards/stream')
     .map((entry) => entry[2]);
   assert.equal(streamBodies.length, 2);
   assert.equal(streamBodies[0].request_id, requestId);
@@ -1100,7 +1093,7 @@ test('generate-card complete still binds once when coach owns streamMessageId', 
     'fail-closed: no stream/complete ack onto coach-owned stream',
   );
   assert.equal(
-    context.__postCalls.filter((entry) => String(entry[1]).startsWith('/memory/summary')).length,
+    context.__postCalls.filter((entry) => String(entry[1]).startsWith('/v1/learning/memory?view=summary')).length,
     1,
     'duplicate completes under coach must not remint via second rehydrate',
   );
@@ -1124,8 +1117,10 @@ test('trainingFlashcardAnswerCommand sends workspace_id to sidecar', async () =>
   assert.equal(result.ok, true);
   const [port, requestPath, requestBody] = context.__postCalls[0];
   assert.equal(port, 34891);
-  assert.equal(requestPath, '/training/flashcard/answer');
+  assert.equal(requestPath, '/v1/learning/training/cards');
+  assert.equal(requestBody?.op, 'flashcard_answer');
   assert.deepEqual(requestBody, {
+    op: 'flashcard_answer',
     workspace_id: 'F:\\trainer-training',
     card_id: 'flash-123',
     learner_answer: 'ready',
@@ -1153,7 +1148,7 @@ test('trainingFlashcardAnswerCommand accepts legacy answer and prefers learnerAn
   });
 
   const flashAnswerCalls = context.__postCalls.filter(
-    ([, requestPath]) => requestPath === '/training/flashcard/answer',
+    ([, requestPath]) => requestPath === '/v1/learning/training/cards',
   );
 
   assert.equal(flashAnswerCalls[0][2].learner_answer, 'legacy answer');
@@ -1182,10 +1177,11 @@ test('trainingFlashcardAnswerCommand forwards structured answer modes', async ()
   });
 
   const flashAnswerCalls = context.__postCalls.filter(
-    ([, requestPath]) => requestPath === '/training/flashcard/answer',
+    ([, requestPath]) => requestPath === '/v1/learning/training/cards',
   );
   assert.deepEqual(flashAnswerCalls.map(([, , body]) => body), [
     {
+      op: 'flashcard_answer',
       workspace_id: 'F:\\trainer-training',
       card_id: 'flash-multiple',
       learner_answer: '',
@@ -1193,6 +1189,7 @@ test('trainingFlashcardAnswerCommand forwards structured answer modes', async ()
       selected_option_indices: [2, 0],
     },
     {
+      op: 'flashcard_answer',
       workspace_id: 'F:\\trainer-training',
       card_id: 'flash-fill',
       learner_answer: '',
@@ -1200,6 +1197,7 @@ test('trainingFlashcardAnswerCommand forwards structured answer modes', async ()
       fill_blank_answers: { 0: 'router', 1: 'middleware' },
     },
     {
+      op: 'flashcard_answer',
       workspace_id: 'F:\\trainer-training',
       card_id: 'flash-sort',
       learner_answer: '',
@@ -1224,7 +1222,8 @@ test('training reflect and return commands use the formal handoff endpoints', as
   });
 
   assert.equal(reflection.ok, true);
-  assert.deepEqual(reflectionContext.__postCalls[0], [34891, '/training/reflect', {
+  assert.deepEqual(reflectionContext.__postCalls[0], [34891, '/v1/learning/training/cards', {
+    op: 'reflect',
     workspace_id: 'F:\\trainer-training',
     card_id: 'practice-123',
     handoff_id: 'handoff-123',
@@ -1235,7 +1234,7 @@ test('training reflect and return commands use the formal handoff endpoints', as
     timeout_ms: 30000,
     cancel: false,
   }]);
-  assert.equal(String(reflectionContext.__postCalls[1][1]).startsWith('/memory/summary?'), true);
+  assert.equal(String(reflectionContext.__postCalls[1][1]).startsWith('/v1/learning/memory?view=summary&'), true);
   assert.equal(reflectionContext.__patched.length, 1);
   assert.equal(reflectionContext.__synced.length, 1);
 
@@ -1246,7 +1245,8 @@ test('training reflect and return commands use the formal handoff endpoints', as
   });
 
   assert.equal(returned.ok, true);
-  assert.deepEqual(returnContext.__postCalls[0], [34891, '/training/return', {
+  assert.deepEqual(returnContext.__postCalls[0], [34891, '/v1/learning/training/cards', {
+    op: 'return',
     workspace_id: 'F:\\trainer-training',
     card_id: 'practice-123',
     handoff_id: 'handoff-123',
@@ -1256,7 +1256,7 @@ test('training reflect and return commands use the formal handoff endpoints', as
     timeout_ms: 30000,
     cancel: false,
   }]);
-  assert.equal(String(returnContext.__postCalls[1][1]).startsWith('/memory/summary?'), true);
+  assert.equal(String(returnContext.__postCalls[1][1]).startsWith('/v1/learning/memory?view=summary&'), true);
   assert.equal(returnContext.__patched.length, 1);
   assert.equal(returnContext.__synced.length, 1);
 });
@@ -1303,7 +1303,8 @@ test('flashcardCreateCommand sends coach-generated flashcard payloads to sidecar
   assert.equal(result.ok, true);
   const [port, requestPath, requestBody] = context.__postCalls[0];
   assert.equal(port, 34891);
-  assert.equal(requestPath, '/training/generate-card');
+  assert.equal(requestPath, '/v1/learning/training/cards');
+  assert.equal(requestBody?.op, 'generate');
   assert.equal(requestBody.workspace_id, 'F:\\trainer-training');
   assert.equal(requestBody.source, 'coach_action_flashcard_create');
   assert.equal(requestBody.card_type, 'flash');
@@ -1373,7 +1374,7 @@ test('stateful training commands keep a managed workspace context across generat
   assert.equal(generationContext.__postCalls[0][2].workspace_id, managedContextId);
   assert.equal(
     generationContext.__postCalls[1][1],
-    `/memory/summary?workspace_id=${managedContextId}`,
+    `/v1/learning/memory?view=summary&workspace_id=${managedContextId}`,
   );
 
   const reviewContext = makeManagedContext();
@@ -1557,9 +1558,10 @@ test('waiting composer enqueue still posts one item on success', async () => {
 
   assert.equal(result.ok, true);
   assert.equal(result.data, undefined);
-  const enqueueCalls = context.__postCalls.filter((call) => call[1] === '/evidence/enqueue');
+  const enqueueCalls = context.__postCalls.filter((call) => call[1] === '/v1/learning/training/attempts' && call[2]?.op === 'evidence_enqueue');
   assert.equal(enqueueCalls.length, 1);
   assert.deepEqual(enqueueCalls[0][2], {
+    op: 'evidence_enqueue',
     workspace_id: 'F:\\trainer-training',
     waiting_composer: true,
     summary: 'I verified the retry stops after the configured limit.',
@@ -1584,7 +1586,8 @@ test('card-status / reflect / return forward __trainerTrainingPersistenceId as r
     __trainerTrainingPersistenceId: persistenceId,
   });
   assert.equal(statusResult.ok, true);
-  assert.equal(statusContext.__postCalls[0][1], '/training/card-status');
+  assert.equal(statusContext.__postCalls[0][1], '/v1/learning/training/cards');
+  assert.equal(statusContext.__postCalls[0][2].op, 'card_status');
   assert.equal(statusContext.__postCalls[0][2].request_id, persistenceId);
   assert.equal(statusContext.__postCalls[0][2].idempotency_key, persistenceId);
 
@@ -1596,7 +1599,8 @@ test('card-status / reflect / return forward __trainerTrainingPersistenceId as r
     __trainerTrainingPersistenceId: persistenceId,
   });
   assert.equal(reflectResult.ok, true);
-  assert.equal(reflectContext.__postCalls[0][1], '/training/reflect');
+  assert.equal(reflectContext.__postCalls[0][1], '/v1/learning/training/cards');
+  assert.equal(reflectContext.__postCalls[0][2].op, 'reflect');
   assert.equal(reflectContext.__postCalls[0][2].request_id, persistenceId);
 
   const returnContext = createContext({ workspaceFolder: 'F:\\trainer-training' });
@@ -1606,7 +1610,8 @@ test('card-status / reflect / return forward __trainerTrainingPersistenceId as r
     __trainerTrainingPersistenceId: persistenceId,
   });
   assert.equal(returnResult.ok, true);
-  assert.equal(returnContext.__postCalls[0][1], '/training/return');
+  assert.equal(returnContext.__postCalls[0][1], '/v1/learning/training/cards');
+  assert.equal(returnContext.__postCalls[0][2].op, 'return');
   assert.equal(returnContext.__postCalls[0][2].request_id, persistenceId);
 });
 
@@ -1725,7 +1730,8 @@ test('hint assistance updates the active attempt by workspace-scoped card identi
   const context = createContext();
   let body;
   context.sidecarClient.postJson = async (port, requestPath, payload) => {
-    assert.equal(requestPath, '/training/attempt/update');
+    assert.equal(requestPath, '/v1/learning/training/attempts');
+    assert.equal(payload?.op, 'update');
     body = payload;
     return { ok: true, attempt: { attempt_id: 'resolved-attempt', assistance_level: payload.assistance_level } };
   };
@@ -1764,7 +1770,7 @@ test('orphaned training streaming state does not block the next card retry', asy
 
   assert.equal(result.ok, true);
   assert.equal(
-    context.__postCalls.some(([, requestPath]) => requestPath === '/training/generate-card/stream'),
+    context.__postCalls.some(([, requestPath]) => requestPath === '/v1/learning/training/cards/stream'),
     true,
   );
   assert.equal(context.getStreamingState().isStreaming, false);
@@ -1787,7 +1793,7 @@ test('a minted practice card reaches the workbench training state', async () => 
     sidecarClient: {
       async postJson(port, requestPath, body) {
         context.__postCalls.push([port, requestPath, body]);
-        if (requestPath === '/training/generate-card') {
+        if (requestPath === '/v1/learning/training/cards') {
           return { card: { card_id: 'generated-card', card_type: body.card_type }, success: true, score: 0.9 };
         }
         throw new Error(`Unexpected POST ${requestPath}`);
@@ -1857,7 +1863,7 @@ test('a minted practice card still reaches the workbench when the stream lost ow
     sidecarClient: {
       async postJson(port, requestPath, body) {
         context.__postCalls.push([port, requestPath, body]);
-        if (requestPath === '/training/generate-card') {
+        if (requestPath === '/v1/learning/training/cards') {
           return { card: { card_id: 'generated-card', card_type: body.card_type }, success: true, score: 0.9 };
         }
         throw new Error(`Unexpected POST ${requestPath}`);

@@ -42,8 +42,8 @@ export async function checkResourceVersionsCommand(
     return { ok: false, message: hostCommandCopy(lang, 'projectChangedCheckSourcesAgain') };
   }
   const results = await context.sidecarClient.postJson<ResourceVersionCheckResult[]>(
-    status.port, '/resources/check-versions',
-    { workspace_id: workspaceId, session_id: sessionId, sources: request.sources },
+    status.port, '/v1/library/resources/action',
+    { op: 'check_versions', workspace_id: workspaceId, session_id: sessionId, sources: request.sources },
     { timeoutMs: RESOURCE_CAPTURE_TIMEOUT_MS },
   );
   return { ok: true, data: results };
@@ -70,8 +70,8 @@ export async function linkResourceToLearningCommand(
   try {
     const linked = await context.sidecarClient.postJson(
       status.port,
-      '/resources/link-learning',
-      { ...request, session_id: context.getSessionId(), workspace_id: getRuntimeWorkspaceId(context) },
+      '/v1/library/resources/action',
+      { op: 'link_learning', ...request, session_id: context.getSessionId(), workspace_id: getRuntimeWorkspaceId(context) },
     );
     try {
       await refreshResourceLearningState(context, status.port);
@@ -125,8 +125,9 @@ export async function saveResearchBriefCommand(
     if (!currentScope()) return { ok: false, message: hostCommandCopy(lang, 'workspaceChangedBeforeBrief') };
     const result = await context.sidecarClient.postJson(
       status.port,
-      '/resource/research-brief/draft',
+      '/v1/library/resources/action',
       {
+        op: 'research_brief_draft',
         researchGoal: researchGoal.slice(0, 300),
         reply: reply.slice(0, 12000),
         resourceIds,
@@ -236,8 +237,8 @@ export async function indexResourcesCommand(  context: CommandContext,
       continue;
     }
     try {
-      const response = await context.sidecarClient.postJson<unknown>(status.port, '/resource/index', {
-        session_id: context.getSessionId(),
+      const response = await context.sidecarClient.postJson<unknown>(status.port, '/v1/library/resources/action', {
+        op: 'index', session_id: context.getSessionId(),
         workspace_id: getRuntimeWorkspaceId(context),
         resource_id: resource.id,
         enable_network: resource.kind === 'url',
@@ -258,7 +259,7 @@ export async function indexResourcesCommand(  context: CommandContext,
   try {
     const summary = await context.sidecarClient.getJson<unknown>(
       status.port,
-      withWorkspaceQuery('/memory/summary', context),
+      withWorkspaceQuery('/v1/learning/memory?view=summary', context),
     );
     await context.patchWorkbenchData(
       mergeMemorySummarySnapshot(

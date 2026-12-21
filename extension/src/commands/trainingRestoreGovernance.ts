@@ -24,7 +24,7 @@ export function buildMemorySummaryQueryPath(workspaceId: string, sessionId?: str
   if (sessionId) {
     params.set('session_id', sessionId);
   }
-  return `/memory/summary?${params.toString()}`;
+  return `/v1/learning/memory?view=summary&${params.toString()}`;
 }
 
 export function resolveLatestTrainingNextHopFromSummary(

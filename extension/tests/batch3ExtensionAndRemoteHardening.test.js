@@ -838,7 +838,7 @@ test('Batch 3 #4: trainingGenerateCardCommand refuses cleanly without clobbering
       },
       async *fetchSSE(port, reqPath, body) {
         postCalls.push([port, reqPath, body]);
-        if (reqPath === '/session/message/stream') {
+        if (reqPath === '/v1/coach/messages/stream') {
           yield { event: 'chunk', data: JSON.stringify({ chunk: 'Coach explanation in progress' }) };
           coachInFlight();
           await coachHold;
@@ -900,7 +900,7 @@ test('Batch 3 #4: trainingGenerateCardCommand refuses cleanly without clobbering
     'must NEVER post stream/error against live Coach stream',
   );
   assert.equal(
-    postCalls.some(([, reqPath]) => String(reqPath).startsWith('/training/generate-card')),
+    postCalls.some(([, reqPath]) => String(reqPath).startsWith('/v1/learning/training/cards')),
     false,
     'must not issue generate-card request while Coach is live',
   );

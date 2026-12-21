@@ -195,10 +195,11 @@ test('P0 redirect: sendMessageCommand sends directly with no /provider/test pref
   const requestedPaths = [];
   const context = createContext({
     sidecarClient: {
-      async postJson(port, requestPath) {
+      async postJson(port, requestPath, body) {
         assert.equal(port, 34891);
         requestedPaths.push(requestPath);
-        assert.equal(requestPath, '/session/message');
+        assert.equal(requestPath, '/v1/coach/messages');
+        assert.equal(body?.mode, 'message');
         return {
           session_id: 'session-provider-state-inconclusive',
           reply: {
@@ -238,7 +239,7 @@ test('P0 redirect: sendMessageCommand sends directly with no /provider/test pref
   // The historical inconclusive probe does not block or pre-probe: the real
   // send is the only network call.
   assert.equal(result.ok, true);
-  assert.deepEqual(requestedPaths, ['/session/message']);
+  assert.deepEqual(requestedPaths, ['/v1/coach/messages']);
   assert.equal(context.__sessionIds.at(-1), 'session-provider-state-inconclusive');
 });
 
@@ -254,10 +255,11 @@ test('P0 redirect: a historical connectivity failure no longer blocks the send â
   const requestedPaths = [];
   const context = createContext({
     sidecarClient: {
-      async postJson(port, requestPath) {
+      async postJson(port, requestPath, body) {
         assert.equal(port, 34891);
         requestedPaths.push(requestPath);
-        assert.equal(requestPath, '/session/message');
+        assert.equal(requestPath, '/v1/coach/messages');
+        assert.equal(body?.mode, 'message');
         return {
           session_id: 'session-provider-state-after-network-error',
           reply: {
@@ -297,7 +299,7 @@ test('P0 redirect: a historical connectivity failure no longer blocks the send â
   // The past failure is diagnostic history: the real request is the proof and
   // a real failure would surface in the conversation as request_failed.
   assert.equal(result.ok, true);
-  assert.deepEqual(requestedPaths, ['/session/message']);
+  assert.deepEqual(requestedPaths, ['/v1/coach/messages']);
   assert.equal(context.__sessionIds.at(-1), 'session-provider-state-after-network-error');
 });
 
@@ -315,7 +317,7 @@ test('sendStreamMessageCommand degrades provider state when stream completion re
     sidecarClient: {
       async *fetchSSE(port, requestPath) {
         assert.equal(port, 34891);
-        assert.equal(requestPath, '/session/message/stream');
+        assert.equal(requestPath, '/v1/coach/messages/stream');
         yield {
           event: 'complete',
           data: JSON.stringify({
@@ -380,7 +382,7 @@ test('P0 redirect: sendStreamMessageCommand starts the stream despite historical
     sidecarClient: {
       async *fetchSSE(port, requestPath) {
         assert.equal(port, 34891);
-        assert.equal(requestPath, '/session/message/stream');
+        assert.equal(requestPath, '/v1/coach/messages/stream');
         yield {
           event: 'complete',
           data: JSON.stringify({
@@ -445,7 +447,7 @@ test('sendStreamMessageCommand clears stale failed lastTestResult and error stat
     sidecarClient: {
       async *fetchSSE(port, requestPath) {
         assert.equal(port, 34891);
-        assert.equal(requestPath, '/session/message/stream');
+        assert.equal(requestPath, '/v1/coach/messages/stream');
         yield {
           event: 'complete',
           data: JSON.stringify({

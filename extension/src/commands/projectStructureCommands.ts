@@ -63,7 +63,7 @@ export async function projectStructureCommand(
     const query = new URLSearchParams({ workspace_id: workspaceId, resource_id: resourceId });
     const structure = await context.sidecarClient.getJson<unknown>(
       status.port,
-      `/project/summary?${query.toString()}`,
+      `/v1/workspace/state?kind=project_summary&${query.toString()}`,
     );
     await answerProjectStructure(context, requestId, true, '', structure);
     return { ok: true };

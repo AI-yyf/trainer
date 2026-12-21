@@ -264,8 +264,9 @@ test('evaluateCurrentFileCommand reads IDE file content and diagnostics for trai
   assert.equal(context.__posts.length, 1);
   assert.deepEqual(context.__posts[0], {
     port: 34891,
-    requestPath: '/evaluate/current-file',
+    requestPath: '/v1/verify/evaluate',
     body: {
+      target: 'current_file',
       session_id: 'session-1',
       workspace_id: 'F:\\trainer\\workspace-a',
       task_spec_id: 'task-from-card',
@@ -294,7 +295,7 @@ test('evaluateCurrentFileCommand reads IDE file content and diagnostics for trai
   assert.deepEqual(context.__gets, [
     {
       port: 34891,
-      requestPath: '/memory/summary?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1',
+      requestPath: '/v1/learning/memory?view=summary&workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-1',
     },
   ]);
   assert.equal(context.__patches.length, 2);
@@ -356,7 +357,7 @@ test('evaluateCurrentFileCommand uses the managed workspace context for evaluati
   assert.deepEqual(context.__gets, [
     {
       port: 34891,
-      requestPath: `/memory/summary?workspace_id=${managedContextId}&session_id=session-1`,
+      requestPath: `/v1/learning/memory?view=summary&workspace_id=${managedContextId}&session_id=session-1`,
     },
   ]);
 });

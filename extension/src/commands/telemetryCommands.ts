@@ -35,7 +35,7 @@ export async function refreshTelemetryStatusCommand(
   }
   let consent: unknown;
   try {
-    consent = await context.sidecarClient.getJson<unknown>(status.port, '/telemetry/status');
+    consent = await context.sidecarClient.getJson<unknown>(status.port, '/v1/learning/state?kind=telemetry_status');
   } catch (error) {
     return { ok: false, message: trainingHostCopy(lang, 'telemetryStatusUnreadable') };
   }
@@ -60,7 +60,8 @@ export async function setTelemetryOptInCommand(
   }
   let consent: unknown;
   try {
-    consent = await context.sidecarClient.postJson<unknown>(status.port, '/telemetry/consent', {
+    consent = await context.sidecarClient.postJson<unknown>(status.port, '/v1/learning/memory/action', {
+      op: 'telemetry_consent',
       opt_in: enabled,
       source: 'settings',
     });

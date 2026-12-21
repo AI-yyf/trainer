@@ -130,7 +130,7 @@ export function applyExcludedWorkspacesToBootstrap(
 
 async function postTransferPromotionScopeNow(
   context: CommandContext,
-  requestPath: '/memory/transfer/exclude-workspace' | '/memory/transfer/include-workspace',
+  op: 'transfer_exclude' | 'transfer_include',
   workspaceIds: string[],
   failureLog: string,
 ): Promise<boolean> {
@@ -151,7 +151,7 @@ async function postTransferPromotionScopeNow(
     context.sidecarClient.setTrainerAdmissionMode?.(undefined);
   }
   try {
-    await context.sidecarClient.postJson(port, requestPath, { workspaceIds });
+    await context.sidecarClient.postJson(port, '/v1/learning/memory/action', { op, workspaceIds });
     return true;
   } catch (error) {
     context.outputChannel.appendLine(
@@ -175,9 +175,8 @@ export async function postOrQueueTransferPromotionScope(
   if (ids.length === 0) {
     return;
   }
-  const requestPath =
-    action === 'exclude' ? '/memory/transfer/exclude-workspace' : '/memory/transfer/include-workspace';
-  const posted = await postTransferPromotionScopeNow(context, requestPath, ids, failureLog);
+  const op = action === 'exclude' ? 'transfer_exclude' : 'transfer_include';
+  const posted = await postTransferPromotionScopeNow(context, op, ids, failureLog);
   if (!posted) {
     await queuePendingTransferPromotionScope(context, action, ids);
   }
@@ -199,7 +198,7 @@ export async function flushPendingTransferPromotionScope(context: CommandContext
   if (pending.excludeWorkspaceIds.length > 0) {
     const excluded = await postTransferPromotionScopeNow(
       context,
-      '/memory/transfer/exclude-workspace',
+      'transfer_exclude',
       pending.excludeWorkspaceIds,
       'Trainer kept the project deleted, but could not exclude leftover transfer scenes',
     );
@@ -218,7 +217,7 @@ export async function flushPendingTransferPromotionScope(context: CommandContext
   if (pending.includeWorkspaceIds.length > 0) {
     const included = await postTransferPromotionScopeNow(
       context,
-      '/memory/transfer/include-workspace',
+      'transfer_include',
       pending.includeWorkspaceIds,
       'Trainer added the project, but could not restore leftover transfer scenes to the promotion set',
     );

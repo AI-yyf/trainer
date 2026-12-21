@@ -153,7 +153,7 @@ function createContext(overrides = {}) {
     },
     sidecarClient: {
       async getJson(port, requestPath) {
-        if (requestPath.startsWith('/memory/summary')) {
+        if (requestPath.startsWith('/v1/learning/memory?view=summary')) {
           return {
             session_id: 'session-target',
             messages: [],
@@ -165,14 +165,14 @@ function createContext(overrides = {}) {
             plan: { id: 'plan-1', title: 'Plan', frozen: false, stages: [] },
           };
         }
-        if (requestPath.startsWith('/session/history')) {
+        if (requestPath.startsWith('/v1/coach/snapshot?view=history')) {
           return [{ session_id: 'session-target', summary: 'Resume me' }];
         }
         throw new Error(`Unexpected GET ${requestPath}`);
       },
-      async postJson(port, requestPath) {
-        postCalls.push([port, requestPath, arguments[2]]);
-        if (requestPath === '/session/start') {
+      async postJson(port, requestPath, body) {
+        postCalls.push([port, requestPath, body]);
+        if (requestPath === '/v1/coach/sessions/action' && body?.op === 'start') {
           return {
             session_id: 'session-started',
             messages: [],
@@ -437,8 +437,10 @@ test('restartSessionCommand forwards the workspace path to the sidecar', async (
 
   assert.equal(result.ok, true);
   const [, requestPath, requestBody] = context.__postCalls[0];
-  assert.equal(requestPath, '/session/start');
+  assert.equal(requestPath, '/v1/coach/sessions/action');
+  assert.equal(requestBody?.op, 'start');
   assert.deepEqual(requestBody, {
+    op: 'start',
     workspace_id: 'F:\\trainer-a',
     workspace_name: 'trainer-a',
     workspace_path: 'F:\\trainer-a',
@@ -535,7 +537,7 @@ test('first coaching messages reach the sidecar before library or project admiss
     const result = await sendMessageCommand(context, { text: 'Explain this function.', intent: 'coach', includeCurrentFile: false });
     assert.equal(result.ok, true, result.message);
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].route, '/session/message');
+    assert.equal(calls[0].route, '/v1/coach/messages');
     assert.equal(calls[0].body.message, 'Explain this function.');
   }
 });
@@ -588,7 +590,8 @@ test('restartSessionCommand prefers activeWorkspaceRoot when it differs from wor
   await restartSessionCommand(context);
 
   const [, requestPath, requestBody] = context.__postCalls[0];
-  assert.equal(requestPath, '/session/start');
+  assert.equal(requestPath, '/v1/coach/sessions/action');
+  assert.equal(requestBody?.op, 'start');
   assert.equal(requestBody.workspace_id, 'F:\\trainer-root');
   assert.equal(requestBody.workspace_path, 'F:\\trainer-root');
   assert.equal(requestBody.workspace_name, 'trainer-root');
@@ -619,7 +622,7 @@ test('restartSessionCommand refetches authoritative memory summary before restor
   context.sidecarClient = {
     async postJson(port, requestPath, body) {
       context.__postCalls.push([port, requestPath, body]);
-      if (requestPath === '/session/start') {
+      if (requestPath === '/v1/coach/sessions/action' && body?.op === 'start') {
         return {
           session_id: 'session-started',
           messages: [],
@@ -635,7 +638,7 @@ test('restartSessionCommand refetches authoritative memory summary before restor
     },
     async getJson(port, requestPath) {
       context.__postCalls.push([port, requestPath, null]);
-      if (requestPath === '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-started') {
+      if (requestPath === '/v1/learning/memory?view=summary&workspace_id=F%3A%5Ctrainer-a&session_id=session-started') {
         return {
           session_id: 'session-started',
           messages: [],
@@ -654,10 +657,11 @@ test('restartSessionCommand refetches authoritative memory summary before restor
   const result = await restartSessionCommand(context);
 
   assert.equal(result.ok, true);
-  assert.equal(context.__postCalls[0][1], '/session/start');
+  assert.equal(context.__postCalls[0][1], '/v1/coach/sessions/action');
+  assert.equal(context.__postCalls[0][2]?.op, 'start');
   assert.equal(
     context.__postCalls[1][1],
-    '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-started',
+    '/v1/learning/memory?view=summary&workspace_id=F%3A%5Ctrainer-a&session_id=session-started',
   );
   assert.ok(
     context.__patches.some(
@@ -782,7 +786,7 @@ test('saveProviderFromWebviewCommand syncs runtime preferences into sidecar memo
         if (requestPath === '/provider/workspace-secret/save') {
           return { ok: true, configured: true };
         }
-        if (requestPath === '/provider/models') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'models') {
           return {
             ok: true,
             detail: 'Loaded 1 live model.',
@@ -790,7 +794,7 @@ test('saveProviderFromWebviewCommand syncs runtime preferences into sidecar memo
             resolved_model: 'mimo-v2.5',
           };
         }
-        if (requestPath === '/provider/test') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'test') {
           return {
             ok: true,
             status: 'connected',
@@ -801,7 +805,7 @@ test('saveProviderFromWebviewCommand syncs runtime preferences into sidecar memo
             status_code: 200,
           };
         }
-        if (requestPath === '/memory/settings') {
+        if (requestPath === '/v1/learning/memory/action' && body?.op === 'settings') {
           return { ok: true };
         }
         throw new Error(`Unexpected POST ${requestPath}`);
@@ -863,7 +867,7 @@ test('saveProviderFromWebviewCommand syncs runtime preferences into sidecar memo
   assert.equal(result.ok, true);
   // P0 save-and-go: saving is local persistence — no /provider/models call.
   // Runtime preferences sync to the sidecar is not part of this command.
-  const modelCall = context.__postCalls.find(([, requestPath]) => requestPath === '/provider/models');
+  const modelCall = context.__postCalls.find(([, requestPath, body]) => requestPath === '/v1/providers/action' && body?.op === 'models');
   assert.equal(modelCall, undefined, 'saving must not call /provider/models');
   assert.deepEqual(savedConfigs[0].requestDefaults, {
     extra_body: {
@@ -931,7 +935,7 @@ test('saveProviderFromWebviewCommand keeps remote workspace keys proxied from lo
     sidecarClient: {
       async postJson(port, requestPath, body) {
         context.__postCalls.push([port, requestPath, body]);
-        if (requestPath === '/provider/models') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'models') {
           return {
             ok: true,
             detail: 'Loaded 1 live model.',
@@ -939,7 +943,7 @@ test('saveProviderFromWebviewCommand keeps remote workspace keys proxied from lo
             resolved_model: 'remote-model',
           };
         }
-        if (requestPath === '/provider/test') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'test') {
           return {
             ok: true,
             status: 'connected',
@@ -1070,7 +1074,7 @@ test('saveProviderFromWebviewCommand keeps workspace_secret keys in SecretStorag
     sidecarClient: {
       async postJson(port, requestPath, body) {
         context.__postCalls.push([port, requestPath, body]);
-        if (requestPath === '/provider/models') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'models') {
           return {
             ok: true,
             detail: 'Loaded 1 live model.',
@@ -1078,7 +1082,7 @@ test('saveProviderFromWebviewCommand keeps workspace_secret keys in SecretStorag
             resolved_model: 'remote-model',
           };
         }
-        if (requestPath === '/provider/test') {
+        if (requestPath === '/v1/providers/action' && body?.op === 'test') {
           assert.equal(body.workspace_id, 'F:\\trainer-a');
           assert.match(body.api_key_ref, /^trainer\.provider\.[0-9a-f-]{36}$/i);
           assert.equal(body.apiKey, 'sk-workspace-secret');
@@ -1232,7 +1236,7 @@ test('sendMessageCommand forwards a workspace_secret key only to the local sidec
   context.sidecarClient = {
     async postJson(port, requestPath, body) {
       context.__postCalls.push([port, requestPath, body]);
-      if (requestPath === '/session/message') {
+      if (requestPath === '/v1/coach/messages') {
         assert.equal(body.workspace_id, 'F:\\trainer-a');
         assert.equal(body.api_key_ref, 'trainer.remote');
         assert.equal(body.api_key, 'sk-local-fallback');
@@ -1273,7 +1277,7 @@ test('saveCoachSettingsCommand normalizes legacy resource search modes before pe
       },
       async postJson(port, requestPath, body) {
         context.__postCalls.push([port, requestPath, body]);
-        if (requestPath === '/memory/settings') {
+        if (requestPath === '/v1/learning/memory/action' && body?.op === 'settings') {
           return {
             memory: {
               workspace: {
@@ -1295,8 +1299,9 @@ test('saveCoachSettingsCommand normalizes legacy resource search modes before pe
   assert.deepEqual(context.__postCalls, [
     [
       34891,
-      '/memory/settings',
+      '/v1/learning/memory/action',
       {
+        op: 'settings',
         session_id: undefined,
         workspace_id: 'F:\\trainer-a',
         response_language: undefined,
@@ -1367,7 +1372,8 @@ test('saveCoachSettingsCommand preserves persisted settings and uses the canonic
     assert.equal(result.data, response, responseLanguage);
     assert.deepEqual(response, originalResponse, responseLanguage);
     assert.deepEqual(settings, originalSettings, responseLanguage);
-    assert.deepEqual(context.__postCalls, [[34891, '/memory/settings', {
+    assert.deepEqual(context.__postCalls, [[34891, '/v1/learning/memory/action', {
+      op: 'settings',
       session_id: 'session-settings',
       workspace_id: 'F:\\trainer-a',
       response_language: responseLanguage,
@@ -1461,18 +1467,17 @@ test('saveCoachSettingsCommand syncs global coaching preferences via /user/profi
 
     assert.equal(result.ok, true, status);
     assert.equal(sidecarStarts, 1, status);
-    assert.deepEqual(puts, [
-      {
-        requestPath: '/user/profile',
-        body: {
-          teachingStyle: 'hands-on',
-          answerPolicy: 'balanced',
-          responseLanguage: 'zh-CN',
-        },
-      },
-    ]);
-    assert.equal(posts.length, 1, status);
-    assert.equal(posts[0].requestPath, '/memory/settings', status);
+    assert.deepEqual(posts.map((entry) => entry.requestPath), [
+      '/v1/learning/user/action',
+      '/v1/learning/memory/action',
+    ], status);
+    assert.deepEqual(posts[0].body, {
+      op: 'profile_put',
+      teachingStyle: 'hands-on',
+      answerPolicy: 'balanced',
+      responseLanguage: 'zh-CN',
+    }, status);
+    assert.equal(posts[1].body.op, 'settings', status);
     assert.equal(context.__synced.length, 1, status);
   }
 
@@ -1487,7 +1492,10 @@ test('saveCoachSettingsCommand syncs global coaching preferences via /user/profi
       async putJson() {
         throw new Error('upstream /user/profile write failed');
       },
-      async postJson() {
+      async postJson(_port, requestPath) {
+        if (requestPath === '/v1/learning/user/action') {
+          throw new Error('upstream /user/profile write failed');
+        }
         throw new Error('should not post /memory/settings after /user/profile failure');
       },
     },
@@ -1715,7 +1723,7 @@ test('updatePlanCommand restores formal plan history through the governed plan A
     },
     async postJson(port, requestPath, body) {
       context.__postCalls.push([port, requestPath, body]);
-      if (requestPath === '/provider/test') {
+      if (requestPath === '/v1/providers/action' && body?.op === 'test') {
         return {
           ok: true,
           status: 'connected',
@@ -1724,7 +1732,7 @@ test('updatePlanCommand restores formal plan history through the governed plan A
           resolved_model: 'demo-model',
         };
       }
-      if (requestPath === '/plan/update') {
+      if (requestPath === '/v1/learning/plan/action' && body?.op === 'update') {
         return {
           plan: { id: 'plan-1', title: 'Plan', frozen: false, stages: [] },
           plan_runtime_status: {},
@@ -1769,8 +1777,9 @@ test('updatePlanCommand restores formal plan history through the governed plan A
   assert.equal(result.ok, true);
   // P0 redirect: governed plan writes go straight to the plan API — no
   // /provider/test preflight precedes the restore.
-  assert.equal(context.__postCalls[0][1], '/plan/update');
+  assert.equal(context.__postCalls[0][1], '/v1/learning/plan/action');
   assert.deepEqual(context.__postCalls[0][2], {
+    op: 'update',
     plan_id: 'plan-1',
     workspace_id: 'F:\\trainer-a',
     instructions: 'Explicitly restore the current formal project plan from governed history.',
@@ -1829,10 +1838,11 @@ test('updatePlanCommand forwards explicit formal plan history version restores t
     instructions: 'Restore the authoritative formal project plan from governed version 3.',
   });
 
-  const planUpdateCall = [...context.__postCalls].reverse().find((call) => call[1] === '/plan/update')
+  const planUpdateCall = [...context.__postCalls].reverse().find((call) => call[1] === '/v1/learning/plan/action' && call[2]?.op === 'update')
     ?? context.__postCalls.at(-1);
   assert.ok(planUpdateCall);
   assert.deepEqual(planUpdateCall[2], {
+    op: 'update',
     plan_id: 'plan-1',
     workspace_id: 'F:\\trainer-a',
     instructions: 'Restore the authoritative formal project plan from governed version 3.',
@@ -1889,10 +1899,11 @@ test('updatePlanCommand restores formal plan history by version even without an 
     instructions: 'Restore the authoritative formal project plan from governed version 3.',
   });
 
-  const planUpdateCall = [...context.__postCalls].reverse().find((call) => call[1] === '/plan/update')
+  const planUpdateCall = [...context.__postCalls].reverse().find((call) => call[1] === '/v1/learning/plan/action' && call[2]?.op === 'update')
     ?? context.__postCalls.at(-1);
   assert.ok(planUpdateCall);
   assert.deepEqual(planUpdateCall[2], {
+    op: 'update',
     plan_id: 'plan-1',
     workspace_id: 'F:\\trainer-a',
     instructions: 'Restore the authoritative formal project plan from governed version 3.',
@@ -2015,7 +2026,7 @@ test('trainingRestoreOrchestrationCommand restores authoritative memory summary 
   assert.equal(result.message, 'Training state restored from the authoritative memory summary.');
   assert.equal(
     context.__postCalls[0][1],
-    '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-training-1',
+    '/v1/learning/memory?view=summary&workspace_id=F%3A%5Ctrainer-a&session_id=session-training-1',
   );
   assert.equal(context.__postCalls.at(-1)[1], 'postMessage');
   assert.deepEqual(context.__postCalls.at(-1)[2], {
@@ -2043,7 +2054,7 @@ test('debugRestoreViewCommand refreshes memory summary before ui restore without
   context.sidecarClient = {
     async getJson(port, requestPath) {
       context.__postCalls.push([port, requestPath, null]);
-      if (requestPath.startsWith('/memory/summary?')) {
+      if (requestPath.startsWith('/v1/learning/memory?view=summary&')) {
         return {
           memory: {
             weak_spots: [],
@@ -2094,7 +2105,7 @@ test('debugRestoreViewCommand refreshes memory summary before ui restore without
   });
 
   assert.equal(result.ok, true);
-  assert.equal(String(context.__postCalls[0][1]).startsWith('/memory/summary?'), true);
+  assert.equal(String(context.__postCalls[0][1]).startsWith('/v1/learning/memory?view=summary&'), true);
   assert.equal(context.__postCalls[1][1], 'show');
   assert.equal(context.__postCalls[2][1], 'syncState');
   assert.equal(context.__postCalls[3][1], 'postMessage');
@@ -2117,7 +2128,7 @@ test('debugRestoreViewCommand carries restored next hop authority into ui restor
   context.sidecarClient = {
     async getJson(port, requestPath) {
       context.__postCalls.push([port, requestPath, null]);
-      if (requestPath.startsWith('/memory/summary?')) {
+      if (requestPath.startsWith('/v1/learning/memory?view=summary&')) {
         return {
           memory: {
             weak_spots: [],
@@ -2179,7 +2190,7 @@ test('debugRestoreViewCommand carries restored next hop authority into ui restor
   });
 
   assert.equal(result.ok, true);
-  assert.equal(String(context.__postCalls[0][1]).startsWith('/memory/summary?'), true);
+  assert.equal(String(context.__postCalls[0][1]).startsWith('/v1/learning/memory?view=summary&'), true);
   assert.match(String(context.__postCalls[0][1]), /session_id=session-next-hop-override/);
   assert.equal(
     (String(context.__postCalls[0][1]).match(/session_id=/g) ?? []).length,
@@ -2242,7 +2253,7 @@ test('debugRestoreViewCommand carries resource restore hints into the ui restore
   context.sidecarClient = {
     async getJson(port, requestPath) {
       context.__postCalls.push([port, requestPath, null]);
-      if (requestPath.startsWith('/memory/summary?')) {
+      if (requestPath.startsWith('/v1/learning/memory?view=summary&')) {
         return {
           memory: {
             weak_spots: [],
@@ -2426,7 +2437,7 @@ test('debugRestoreViewCommand backfills next hop from ledger when workspace next
   context.sidecarClient = {
     async getJson(port, requestPath) {
       context.__postCalls.push([port, requestPath, null]);
-      if (requestPath.startsWith('/memory/summary?')) {
+      if (requestPath.startsWith('/v1/learning/memory?view=summary&')) {
         return {
           memory: {
             weak_spots: [],
@@ -2596,7 +2607,7 @@ test('sendMessageCommand does not transparently retry session message after time
   context.sidecarClient = {
     async postJson(port, requestPath, body, options) {
       context.__postCalls.push([port, requestPath, body, options]);
-      if (requestPath === '/session/message') {
+      if (requestPath === '/v1/coach/messages') {
         turnAttempts += 1;
         if (turnAttempts === 1) {
           throw new Error('Sidecar request timed out: POST /session/message');
@@ -2623,7 +2634,7 @@ test('sendMessageCommand does not transparently retry session message after time
     },
     async getJson(port, requestPath) {
       context.__postCalls.push([port, requestPath, null, null]);
-      if (requestPath.startsWith('/session/history')) {
+      if (requestPath.startsWith('/v1/coach/snapshot?view=history')) {
         return [{ session_id: 'session-send-timeout-retry', summary: 'Coach resumed.' }];
       }
       throw new Error(`Unexpected GET ${requestPath}`);
@@ -2639,7 +2650,7 @@ test('sendMessageCommand does not transparently retry session message after time
   });
 
   assert.equal(result.ok, false);
-  const coachCalls = context.__postCalls.filter((call) => call[1] === '/session/message');
+  const coachCalls = context.__postCalls.filter((call) => call[1] === '/v1/coach/messages');
   assert.equal(coachCalls.length, 1);
   assert.match(result.message, /timed out|timeout/i);
 });
@@ -2721,7 +2732,7 @@ test('sendMessageCommand does not retry non-timeout errors and patches provider 
   context.sidecarClient = {
     async postJson(port, requestPath, body, options) {
       context.__postCalls.push([port, requestPath, body, options]);
-      if (requestPath === '/session/message') {
+      if (requestPath === '/v1/coach/messages') {
         turnAttempts += 1;
         assert.equal(body.provider.protocol, 'anthropic_messages');
         throw new Error('Sidecar request failed (403): invalid api key');
@@ -2744,7 +2755,7 @@ test('sendMessageCommand does not retry non-timeout errors and patches provider 
     /invalid api key/i,
   );
   assert.equal(turnAttempts, 1);
-  const coachCalls = context.__postCalls.filter((call) => call[1] === '/session/message');
+  const coachCalls = context.__postCalls.filter((call) => call[1] === '/v1/coach/messages');
   assert.equal(coachCalls.length, 1);
   const errorPatch = context.__patches.find(
     (patch) => patch?.providerConfig?.modelListStatus === 'error',
@@ -2971,7 +2982,7 @@ test('P0 redirect: an unusable-reply history no longer blocks the send — the r
   let turnAttempts = 0;
   context.sidecarClient = {
     async postJson(port, requestPath) {
-      if (requestPath === '/session/message') {
+      if (requestPath === '/v1/coach/messages') {
         turnAttempts += 1;
         return {
           session_id: 'session-send-blocked-by-last-test',
@@ -3039,7 +3050,7 @@ test('P0 redirect: a zh-CN turn sends directly without consulting proof language
   context.sidecarClient = {
     async postJson(_port, requestPath) {
       requestCount += 1;
-      assert.equal(requestPath, '/session/message');
+      assert.equal(requestPath, '/v1/coach/messages');
       return {
         session_id: 'session-send-language-guard',
         reply: { content: '好的，先检查中文输入。', metadata: {} },
@@ -3105,11 +3116,11 @@ test('P0 redirect: the first coach send goes straight to the turn — no provide
   context.sidecarClient = {
     async postJson(_port, requestPath) {
       requestPaths.push(requestPath);
-      if (requestPath === '/provider/test') {
+      if (requestPath === '/v1/providers/action' && body?.op === 'test') {
         testCalls += 1;
         throw new Error('No preflight is allowed before a coach send.');
       }
-      if (requestPath === '/session/message') {
+      if (requestPath === '/v1/coach/messages') {
         turnCalls += 1;
         return {
           session_id: 'session-send-needs-validation',
@@ -3140,7 +3151,7 @@ test('P0 redirect: the first coach send goes straight to the turn — no provide
   assert.equal(result.ok, true);
   assert.equal(testCalls, 0);
   assert.equal(turnCalls, 1);
-  assert.deepEqual(requestPaths, ['/session/message']);
+  assert.deepEqual(requestPaths, ['/v1/coach/messages']);
 });
 
 test('P0 redirect: no automatic preflight runs, so an unusable-reply history never stops the turn', async () => {
@@ -3178,11 +3189,11 @@ test('P0 redirect: no automatic preflight runs, so an unusable-reply history nev
   let turnCalls = 0;
   context.sidecarClient = {
     async postJson(_port, requestPath) {
-      if (requestPath === '/provider/test') {
+      if (requestPath === '/v1/providers/action' && body?.op === 'test') {
         testCalls += 1;
         throw new Error('No automatic preflight is allowed before a coach send.');
       }
-      if (requestPath === '/session/message') {
+      if (requestPath === '/v1/coach/messages') {
         turnCalls += 1;
         return {
           session_id: 'session-send-needs-validation-fail',
@@ -3253,11 +3264,11 @@ test('P0 redirect: without an automatic preflight there is nothing to rate-limit
   };
   context.sidecarClient = {
     async postJson(_port, requestPath) {
-      if (requestPath === '/provider/test') {
+      if (requestPath === '/v1/providers/action' && body?.op === 'test') {
         testCalls += 1;
         throw new Error('No automatic preflight is allowed before a coach send.');
       }
-      if (requestPath === '/session/message') {
+      if (requestPath === '/v1/coach/messages') {
         turnCalls += 1;
         return {
           session_id: 'session-send-preflight-rate-limit',
@@ -3335,7 +3346,7 @@ test('sendMessageCommand patches provider failure when turn returns empty_respon
 
   context.sidecarClient = {
     async postJson(port, requestPath) {
-      if (requestPath === '/session/message') {
+      if (requestPath === '/v1/coach/messages') {
         throw new Error(
           'Sidecar request failed (502): {"detail":"Coach reply unusable: empty_response: Provider replied with reasoning-only content and no final coaching reply content."}',
         );
@@ -3410,7 +3421,7 @@ test('sendMessageCommand keeps non-coach intents on /turn', async () => {
   context.sidecarClient = {
     async postJson(port, requestPath, body) {
       context.__postCalls.push([port, requestPath, body]);
-      if (requestPath === '/turn') {
+      if (requestPath === '/v1/coach/messages' && body?.mode === 'turn') {
         return {
           session_id: 'session-review-turn-route',
           reply: {
@@ -3439,7 +3450,8 @@ test('sendMessageCommand keeps non-coach intents on /turn', async () => {
   });
 
   assert.equal(result.ok, true);
-  assert.equal(context.__postCalls[0][1], '/turn');
+  assert.equal(context.__postCalls[0][1], '/v1/coach/messages');
+  assert.equal(context.__postCalls[0][2]?.mode, 'turn');
   assert.equal(context.__postCalls[0][2].intent, 'review');
   assert.equal(context.__postCalls[0][2].remote_name, '');
   assert.equal(context.__postCalls[0][2].workspace_trusted, false);
@@ -3503,7 +3515,7 @@ test('sendMessageCommand blocks image attachments when the provider lacks real i
   assert.equal(result.ok, false);
   assert.match(result.message ?? '', /pictures cannot be sent right now/i);
   assert.match(result.message ?? '', /text coaching still works/i);
-  const coachCalls = context.__postCalls.filter((call) => call[1] === '/session/message');
+  const coachCalls = context.__postCalls.filter((call) => call[1] === '/v1/coach/messages');
   assert.equal(coachCalls.length, 0);
 });
 
@@ -3566,7 +3578,7 @@ test('sendStreamMessageCommand blocks image attachments when the provider lacks 
   assert.equal(result.ok, false);
   assert.match(result.message ?? '', /pictures cannot be sent right now/i);
   assert.match(result.message ?? '', /text coaching still works/i);
-  const streamCalls = context.__postCalls.filter((call) => call[1] === '/session/message/stream');
+  const streamCalls = context.__postCalls.filter((call) => call[1] === '/v1/coach/messages/stream');
   assert.equal(streamCalls.length, 0);
 });
 
@@ -3606,7 +3618,7 @@ test('sendStreamMessageCommand starts the first Chinese coach stream without a s
   let streamCalls = 0;
   context.sidecarClient = {
     async postJson(port, requestPath) {
-      if (requestPath === '/provider/test') {
+      if (requestPath === '/v1/providers/action' && body?.op === 'test') {
         testCalls += 1;
         return {
           ok: true,
@@ -3618,7 +3630,7 @@ test('sendStreamMessageCommand starts the first Chinese coach stream without a s
       throw new Error(`Unexpected POST ${requestPath}`);
     },
     async *fetchSSE(port, requestPath) {
-      assert.equal(requestPath, '/session/message/stream');
+      assert.equal(requestPath, '/v1/coach/messages/stream');
       assert.ok(
         context.__postCalls.some(
           (call) => call[0] === 'workbench' && call[1] === 'postMessage' && call[2]?.type === 'stream/start',
@@ -3734,7 +3746,7 @@ test('P0 redirect: a known unusable Chinese history does not stop the stream', a
   let streamCalls = 0;
   context.sidecarClient = {
     async postJson(_port, requestPath) {
-      if (requestPath === '/provider/test') {
+      if (requestPath === '/v1/providers/action' && body?.op === 'test') {
         testCalls += 1;
         throw new Error('No preflight is allowed before a stream.');
       }
@@ -3742,7 +3754,7 @@ test('P0 redirect: a known unusable Chinese history does not stop the stream', a
     },
     async *fetchSSE(_port, requestPath) {
       streamCalls += 1;
-      assert.equal(requestPath, '/session/message/stream');
+      assert.equal(requestPath, '/v1/coach/messages/stream');
       yield {
         event: 'complete',
         data: JSON.stringify({
@@ -3815,13 +3827,13 @@ test('sendStreamMessageCommand does not probe again for a stale successful conne
   let streamCalls = 0;
   context.sidecarClient = {
     async postJson(_port, requestPath) {
-      if (requestPath === '/provider/test') {
+      if (requestPath === '/v1/providers/action' && body?.op === 'test') {
         probeCalls += 1;
       }
       throw new Error(`Unexpected POST ${requestPath}`);
     },
     async *fetchSSE(_port, requestPath) {
-      assert.equal(requestPath, '/session/message/stream');
+      assert.equal(requestPath, '/v1/coach/messages/stream');
       streamCalls += 1;
       yield {
         event: 'complete',
@@ -4363,6 +4375,15 @@ test('global plan commands use explicit local routes without requiring a provide
   context.sidecarClient = {
     async postJson(port, requestPath, body) {
       requests.push(['POST', port, requestPath, body]);
+      const link = body?.op === 'global_projects'
+        ? {
+            global_plan_id: 'global-1',
+            workspace_id: 'F:\\trainer-a',
+            project_plan_id: 'plan-1',
+            linked_at: '2026-07-11T00:00:00.000Z',
+            updated_at: '2026-07-11T00:00:00.000Z',
+          }
+        : null;
       return {
         global_plan: {
           id: 'global-1',
@@ -4372,7 +4393,7 @@ test('global plan commands use explicit local routes without requiring a provide
           stages: [],
           frozen: false,
         },
-        project_plan_link: null,
+        project_plan_link: link,
         snapshot: {
           plan: { id: 'plan-1', title: 'Plan', frozen: false, stages: [] },
           global_plan: {
@@ -4383,7 +4404,7 @@ test('global plan commands use explicit local routes without requiring a provide
             stages: [],
             frozen: false,
           },
-          project_plan_link: null,
+          project_plan_link: link,
         },
       };
     },
@@ -4439,8 +4460,9 @@ test('global plan commands use explicit local routes without requiring a provide
     [
       'POST',
       34891,
-      '/plan/global',
+      '/v1/learning/plan/action',
       {
+        op: 'global_create',
         session_id: 'session-global',
         workspace_id: 'F:\\trainer-a',
         title: 'Long-term engineering mastery',
@@ -4448,10 +4470,11 @@ test('global plan commands use explicit local routes without requiring a provide
       },
     ],
     [
-      'PUT',
+      'POST',
       34891,
-      '/plan/global/projects',
+      '/v1/learning/plan/action',
       {
+        op: 'global_projects',
         session_id: 'session-global',
         workspace_id: 'F:\\trainer-a',
         project_plan_id: 'plan-1',
@@ -4492,7 +4515,7 @@ test('resumeLatestCoachCheckpointCommand restores the current Coach thread from 
       requests.push(['GET', port, requestPath]);
       if (
         requestPath ===
-        '/session/checkpoints?workspace_id=F%3A%5Ctrainer-a&session_id=session-current&limit=1'
+        '/v1/coach/snapshot?view=checkpoints&workspace_id=F%3A%5Ctrainer-a&session_id=session-current&limit=1'
       ) {
         return {
           checkpoints: [
@@ -4507,7 +4530,7 @@ test('resumeLatestCoachCheckpointCommand restores the current Coach thread from 
       }
       if (
         requestPath ===
-        '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-current'
+        '/v1/learning/memory?view=summary&workspace_id=F%3A%5Ctrainer-a&session_id=session-current'
       ) {
         return {
           session_id: 'session-current',
@@ -4523,7 +4546,7 @@ test('resumeLatestCoachCheckpointCommand restores the current Coach thread from 
     },
     async postJson(port, requestPath, body) {
       requests.push(['POST', port, requestPath, body]);
-      if (requestPath === `/session/checkpoints/${checkpointId}/resume`) {
+      if (requestPath === '/v1/coach/sessions/action' && body?.op === 'checkpoint_resume' && body?.checkpoint_id === checkpointId) {
         return {
           checkpoint_id: checkpointId,
           session_id: 'session-current',
@@ -4542,18 +4565,18 @@ test('resumeLatestCoachCheckpointCommand restores the current Coach thread from 
     [
       'GET',
       34891,
-      '/session/checkpoints?workspace_id=F%3A%5Ctrainer-a&session_id=session-current&limit=1',
+      '/v1/coach/snapshot?view=checkpoints&workspace_id=F%3A%5Ctrainer-a&session_id=session-current&limit=1',
     ],
     [
       'POST',
       34891,
-      `/session/checkpoints/${checkpointId}/resume`,
-      { workspaceId: 'F:\\trainer-a', sessionId: 'session-current' },
+      '/v1/coach/sessions/action',
+      { op: 'checkpoint_resume', checkpoint_id: checkpointId, workspaceId: 'F:\\trainer-a', sessionId: 'session-current' },
     ],
     [
       'GET',
       34891,
-      '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-current',
+      '/v1/learning/memory?view=summary&workspace_id=F%3A%5Ctrainer-a&session_id=session-current',
     ],
   ]);
   assert.deepEqual(context.__sessionIds, ['session-current']);
@@ -4576,8 +4599,7 @@ test('resumeLatestCoachCheckpointCommand restores the current Coach thread from 
       },
     },
   ]);
-  assert.equal(requests.some(([, , requestPath]) => requestPath === '/session/message'), false);
-  assert.equal(requests.some(([, , requestPath]) => requestPath === '/turn'), false);
+  assert.equal(requests.some(([, , requestPath]) => requestPath === '/v1/coach/messages'), false);
 });
 
 test('replayLatestCoachCheckpointCommand only opens the stored trace and leaves the Coach thread untouched', async () => {
@@ -4623,7 +4645,7 @@ test('replayLatestCoachCheckpointCommand only opens the stored trace and leaves 
     },
     async postJson(port, requestPath, body) {
       requests.push(['POST', port, requestPath, body]);
-      if (requestPath !== `/session/checkpoints/${checkpointId}/replay`) {
+      if (requestPath !== '/v1/coach/sessions/action' || body?.op !== 'checkpoint_replay' || body?.checkpoint_id !== checkpointId) {
         throw new Error(`Replay must not use ${requestPath}`);
       }
       return {
@@ -4650,13 +4672,13 @@ test('replayLatestCoachCheckpointCommand only opens the stored trace and leaves 
     [
       'GET',
       34891,
-      '/session/checkpoints?workspace_id=F%3A%5Ctrainer-a&session_id=session-current&limit=1',
+      '/v1/coach/snapshot?view=checkpoints&workspace_id=F%3A%5Ctrainer-a&session_id=session-current&limit=1',
     ],
     [
       'POST',
       34891,
-      `/session/checkpoints/${checkpointId}/replay`,
-      { workspaceId: 'F:\\trainer-a', sessionId: 'session-current' },
+      '/v1/coach/sessions/action',
+      { op: 'checkpoint_replay', checkpoint_id: checkpointId, workspaceId: 'F:\\trainer-a', sessionId: 'session-current' },
     ],
   ]);
   assert.equal(openedDocuments.length, 1);
@@ -4892,13 +4914,13 @@ test('a session activation while a coach send is in flight discards the late res
     },
     async postJson(port, requestPath, body) {
       context.__postCalls.push([port, requestPath, body]);
-      if (requestPath === '/session/activate') {
+      if (requestPath === '/v1/coach/sessions/action' && body?.op === 'activate') {
         return {
           session_id: 'session-new',
           snapshot: { session_id: 'session-new', messages: [], memory: {} },
         };
       }
-      if (requestPath === '/session/message' || requestPath === '/turn') {
+      if (requestPath === '/v1/coach/messages') {
         return new Promise((resolve) => {
           releaseSend = () =>
             resolve({
@@ -4977,7 +4999,7 @@ test('updatePlanCommand sends the observed plan revision even at a zero head', a
     },
     async postJson(port, requestPath, body) {
       context.__postCalls.push([port, requestPath, body]);
-      if (requestPath === '/plan/update') {
+      if (requestPath === '/v1/learning/plan/action' && body?.op === 'update') {
         return {
           plan: { id: 'plan-1', title: 'Plan', frozen: true, stages: [] },
           plan_revision: 1,

@@ -167,7 +167,8 @@ test('studyProjectAdmission builds deterministic study:// URIs and calls /worksp
   );
 
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].requestPath, '/workspace/study/adopt');
+  assert.equal(calls[0].requestPath, '/v1/workspace/action');
+  assert.equal(calls[0].body.op, 'study_adopt');
   assert.equal(calls[0].body.project_path, 'study://transformer-math');
   assert.equal(calls[0].body.project_name, 'Transformer Math');
   assert.equal(calls[0].body.subject_family, 'math_theory');
@@ -244,10 +245,10 @@ test('createStudyProject command is registered and adopts a folderless study:// 
         setTrainerAdmissionMode() {},
         postJson: async (_port, requestPath, body) => {
           posted.push({ requestPath, body });
-          if (requestPath === '/workspace/classify') {
+          if (requestPath === '/v1/workspace/action' && body?.op === 'classify') {
             return { root_identity: { rootId: 'root-study', rootPath: tempRoot } };
           }
-          if (requestPath === '/workspace/study/adopt') {
+          if (requestPath === '/v1/workspace/action' && body?.op === 'study_adopt') {
             return {
               project_identity: {
                 rootId: 'root-study',
@@ -298,7 +299,8 @@ test('createStudyProject command is registered and adopts a folderless study:// 
     assert.ok(
       posted.some(
         (call) =>
-          call.requestPath === '/workspace/study/adopt' &&
+          call.requestPath === '/v1/workspace/action' &&
+          call.body?.op === 'study_adopt' &&
           call.body.project_path === 'study://linear-algebra' &&
           call.body.subject_family === 'math_theory',
       ),

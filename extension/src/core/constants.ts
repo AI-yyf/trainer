@@ -219,13 +219,13 @@ export const BROWSER_CAPTURE = {
    * receipt arrives, so a dropped delivery can never look delivered.
    */
   draftReceiptTimeoutMs: 4_000,
-  /** Sidecar contract paths (see the pair_api_contract in the delivery notes). */
-  pairCodePath: '/browser/pair-code',
-  pairPath: '/browser/pair',
-  pendingDraftsPath: '/browser/pending-drafts',
-  pendingDraftsAckPath: '/browser/pending-drafts/ack',
-  libraryRevisionPath: '/browser/library-revision',
-  eventsStreamPath: '/browser/events/stream',
+  /** Sidecar contract paths (converged `/v1/` API surface). */
+  pairCodePath: '/v1/browser-bridge/action',
+  pairPath: '/v1/browser-bridge/pair',
+  pendingDraftsPath: '/v1/browser-bridge/state',
+  pendingDraftsAckPath: '/v1/browser-bridge/action',
+  libraryRevisionPath: '/v1/browser-bridge/state',
+  eventsStreamPath: '/v1/browser-bridge/events/stream',
   eventsReconnectBaseMs: 1_000,
   eventsReconnectMaxMs: 30_000,
 } as const;
@@ -234,7 +234,7 @@ export const SIDECAR_DEFAULTS = {
   host: '127.0.0.1',
   portStart: 34891,
   portEnd: 34911,
-  healthPath: '/health',
+  healthPath: '/v1/coach/health',
   // Health probes answer "is the HTTP endpoint up" — they must fail fast so a
   // busy sidecar event loop cannot stall UI actions for a full request window.
   healthProbeTimeoutMs: 2_000,

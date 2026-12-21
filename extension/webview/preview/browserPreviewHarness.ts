@@ -663,7 +663,8 @@ async function runBrowserPreviewLiveTrainingAction(
     let response: Response;
     switch (commandId) {
       case trainerCommands.trainingCardLibrary:
-        response = await requestFor("/training/card/library", {
+        response = await requestFor("/v1/learning/training/cards", {
+          op: "library",
           workspace_id: workspaceId,
           card_id: payload?.cardId,
           action: payload?.action,
@@ -672,17 +673,18 @@ async function runBrowserPreviewLiveTrainingAction(
         });
         break;
       case trainerCommands.trainingCardMarkImportant:
-        response = await requestFor("/training/card/importance", {
-          workspace_id: workspaceId, card_id: payload?.cardId, important: payload?.important,
+        response = await requestFor("/v1/learning/training/cards", {
+          op: "importance", workspace_id: workspaceId, card_id: payload?.cardId, important: payload?.important,
         });
         break;
       case trainerCommands.trainingCardSetPriority:
-        response = await requestFor("/training/card/priority", {
-          workspace_id: workspaceId, card_id: payload?.cardId, priority: payload?.priority,
+        response = await requestFor("/v1/learning/training/cards", {
+          op: "priority", workspace_id: workspaceId, card_id: payload?.cardId, priority: payload?.priority,
         });
         break;
       case trainerCommands.trainingCardMerge:
-        response = await requestFor("/training/cards/merge", {
+        response = await requestFor("/v1/learning/training/cards", {
+          op: "merge",
           workspace_id: workspaceId,
           keep_card_id: payload?.keepCardId,
           duplicate_card_ids: payload?.duplicateCardIds,
@@ -704,7 +706,7 @@ async function runBrowserPreviewLiveTrainingAction(
           });
           const providerOverride = browserPreviewProviderRequestOverride();
           response = await requestFor(
-            "/training/generate-card/stream",
+            "/v1/learning/training/cards/stream",
             {
               workspace_id: workspaceId,
               source: browserPreviewString(payload?.source) || "conversation_gap",
@@ -770,7 +772,8 @@ async function runBrowserPreviewLiveTrainingAction(
           break;
         }
       case trainerCommands.trainingCardStatusTransition:
-        response = await requestFor("/training/card-status", {
+        response = await requestFor("/v1/learning/training/cards", {
+          op: "card_status",
           workspace_id: workspaceId,
           card_id: browserPreviewString(payload?.cardId),
           new_status: browserPreviewString(payload?.newStatus) || "active",
@@ -779,7 +782,8 @@ async function runBrowserPreviewLiveTrainingAction(
         });
         break;
       case trainerCommands.trainingAttemptStart:
-        response = await requestFor("/training/attempt/start", {
+        response = await requestFor("/v1/learning/training/attempts", {
+          op: "start",
           workspace_id: workspaceId,
           card_id: browserPreviewString(payload?.cardId),
           file_path: browserPreviewString(payload?.filePath) || undefined,
@@ -789,7 +793,8 @@ async function runBrowserPreviewLiveTrainingAction(
         });
         break;
       case trainerCommands.trainingAttemptUpdate:
-        response = await requestFor("/training/attempt/update", {
+        response = await requestFor("/v1/learning/training/attempts", {
+          op: "update",
           workspace_id: workspaceId,
           attempt_id: browserPreviewString(payload?.attemptId),
           card_id: browserPreviewString(payload?.cardId) || undefined,
@@ -799,7 +804,8 @@ async function runBrowserPreviewLiveTrainingAction(
         });
         break;
       case trainerCommands.trainingAttemptEvidence:
-        response = await requestFor("/training/attempt/evidence", {
+        response = await requestFor("/v1/learning/training/attempts", {
+          op: "evidence",
           attempt_id: browserPreviewString(payload?.attemptId),
           artifact_hash: browserPreviewString(payload?.artifactHash),
           result: browserPreviewString(payload?.result),
@@ -813,19 +819,22 @@ async function runBrowserPreviewLiveTrainingAction(
         });
         break;
       case trainerCommands.trainingAttemptRecover:
-        response = await requestFor("/training/attempt/recover", {
+        response = await requestFor("/v1/learning/training/attempts", {
+          op: "recover",
           workspace_id: workspaceId,
           card_id: browserPreviewString(payload?.cardId),
         });
         break;
       case trainerCommands.trainingAttemptClose:
-        response = await requestFor("/training/attempt/close", {
+        response = await requestFor("/v1/learning/training/attempts", {
+          op: "close",
           attempt_id: browserPreviewString(payload?.attemptId),
           workspace_id: workspaceId,
         });
         break;
       case trainerCommands.trainingFlashcardAnswer:
-        response = await requestFor("/training/flashcard/answer", {
+        response = await requestFor("/v1/learning/training/cards", {
+          op: "flashcard_answer",
           workspace_id: workspaceId,
           card_id: browserPreviewString(payload?.cardId),
           learner_answer: browserPreviewString(payload?.learnerAnswer) || browserPreviewString(payload?.answer),
@@ -834,7 +843,8 @@ async function runBrowserPreviewLiveTrainingAction(
         });
         break;
       case trainerCommands.trainingPracticeReturn:
-        response = await requestFor("/training/practice-return", {
+        response = await requestFor("/v1/learning/training/cards", {
+          op: "practice_return",
           workspace_id: workspaceId,
           card_id: browserPreviewString(payload?.cardId),
           passed: browserPreviewBoolean(payload?.passed),
@@ -848,7 +858,8 @@ async function runBrowserPreviewLiveTrainingAction(
         });
         break;
       case trainerCommands.trainingReflect:
-        response = await requestFor("/training/reflect", {
+        response = await requestFor("/v1/learning/training/cards", {
+          op: "reflect",
           workspace_id: workspaceId,
           card_id: browserPreviewString(payload?.cardId),
           handoff_id: browserPreviewString(payload?.handoffId),
@@ -857,7 +868,8 @@ async function runBrowserPreviewLiveTrainingAction(
         });
         break;
       case trainerCommands.trainingReturn:
-        response = await requestFor("/training/return", {
+        response = await requestFor("/v1/learning/training/cards", {
+          op: "return",
           workspace_id: workspaceId,
           card_id: browserPreviewString(payload?.cardId),
           handoff_id: browserPreviewString(payload?.handoffId),
@@ -866,15 +878,17 @@ async function runBrowserPreviewLiveTrainingAction(
         break;
       case trainerCommands.evidenceEnqueue:
         response = await requestFor(
-          "/evidence/enqueue",
+          "/v1/learning/training/attempts",
           payload?.waitingComposer === true
             ? {
+                op: "evidence_enqueue",
                 session_id: livePreviewSessionId,
                 workspace_id: workspaceId,
                 waiting_composer: true,
                 summary: browserPreviewString(payload?.summary),
               }
             : {
+                op: "evidence_enqueue",
                 session_id: livePreviewSessionId,
                 workspace_id: workspaceId,
                 source: browserPreviewString(payload?.source) || "card_result",
@@ -891,7 +905,7 @@ async function runBrowserPreviewLiveTrainingAction(
         );
         break;
       case trainerCommands.trainingReviewQueueAction:
-        response = await requestFor("/training/review-queue/action", {
+        response = await requestFor("/v1/learning/reviews/action", {
           workspace_id: workspaceId,
           concept: browserPreviewString(payload?.concept),
           action: browserPreviewString(payload?.action),
@@ -1235,13 +1249,14 @@ async function runBrowserPreviewLiveAction(
     if (isGlobalPlanCreate || isGlobalPlanLink) {
       const snapshot = await refreshLiveBrowserPreviewBootstrap();
       const response = await fetch(
-        `${sidecarBaseUrl}${isGlobalPlanCreate ? "/plan/global" : "/plan/global/projects"}`,
+        `${sidecarBaseUrl}/v1/learning/plan/action`,
         {
-          method: isGlobalPlanCreate ? "POST" : "PUT",
+          method: "POST",
           headers: requestHeaders,
           body: JSON.stringify(
             isGlobalPlanCreate
               ? {
+                  op: "global_create",
                   session_id: livePreviewSessionId,
                   workspace_id: workspaceId,
                   title: browserPreviewString(payload?.title) || undefined,
@@ -1253,6 +1268,7 @@ async function runBrowserPreviewLiveAction(
                   frozen: browserPreviewBoolean(payload?.frozen),
                 }
               : {
+                  op: "global_projects",
                   session_id: livePreviewSessionId,
                   workspace_id: workspaceId,
                   project_plan_id:
@@ -1310,10 +1326,11 @@ async function runBrowserPreviewLiveAction(
           : payload && "frozen" in payload
             ? browserPreviewBoolean(payload.frozen)
             : true;
-      const response = await fetch(`${sidecarBaseUrl}/plan/update`, {
+      const response = await fetch(`${sidecarBaseUrl}/v1/learning/plan/action`, {
         method: "POST",
         headers: requestHeaders,
         body: JSON.stringify({
+          op: "update",
           plan_id: planId,
           workspace_id: workspaceId,
           expected_revision: browserPreviewNumber(snapshot.plan?.revision) ?? 0,
@@ -1346,7 +1363,6 @@ async function runBrowserPreviewLiveAction(
 
     if (isNextTask || isTaskSpecify) {
       const snapshot = await refreshLiveBrowserPreviewBootstrap();
-      const requestPath = isNextTask ? "/task/next" : "/task/specify";
       const naturalLanguageGoal =
         browserPreviewString(payload?.naturalLanguageGoal) ||
         browserPreviewString(payload?.goal) ||
@@ -1354,12 +1370,13 @@ async function runBrowserPreviewLiveAction(
         browserPreviewString(snapshot.profile?.goals?.[0]) ||
         browserPreviewString(snapshot.coachFocus?.currentFocus) ||
         "current learning goal";
-      const response = await fetch(`${sidecarBaseUrl}${requestPath}`, {
+      const response = await fetch(`${sidecarBaseUrl}/v1/coach/tasks/action`, {
         method: "POST",
         headers: requestHeaders,
         body: JSON.stringify(
           isNextTask
             ? {
+                op: "next",
                 session_id: livePreviewSessionId,
                 workspace_id: workspaceId,
                 focus_area:
@@ -1368,6 +1385,7 @@ async function runBrowserPreviewLiveAction(
                 response_language: language,
               }
             : {
+                op: "specify",
                 session_id: livePreviewSessionId,
                 workspace_id: workspaceId,
                 natural_language_goal: naturalLanguageGoal,
@@ -1402,10 +1420,11 @@ async function runBrowserPreviewLiveAction(
       let indexedCount = 0;
       let failedCount = 0;
       for (const resource of candidates) {
-        const response = await fetch(`${sidecarBaseUrl}/resource/index`, {
+        const response = await fetch(`${sidecarBaseUrl}/v1/library/resources/action`, {
           method: "POST",
           headers: requestHeaders,
           body: JSON.stringify({
+            op: "index",
             session_id: livePreviewSessionId,
             workspace_id: workspaceId,
             resource_id: resource.id,
@@ -1489,7 +1508,7 @@ async function runBrowserPreviewLiveAction(
       let uploadedCount = 0;
       let failedCount = 0;
       for (const upload of uploads) {
-        const uploadResponse = await fetch(`${sidecarBaseUrl}/resource/upload`, {
+        const uploadResponse = await fetch(`${sidecarBaseUrl}/v1/library/resources/upload`, {
           method: "POST",
           headers: requestHeaders,
           body: JSON.stringify({
@@ -1515,10 +1534,11 @@ async function runBrowserPreviewLiveAction(
           uploadedCount += 1;
           continue;
         }
-        const indexResponse = await fetch(`${sidecarBaseUrl}/resource/index`, {
+        const indexResponse = await fetch(`${sidecarBaseUrl}/v1/library/resources/action`, {
           method: "POST",
           headers: requestHeaders,
           body: JSON.stringify({
+            op: "index",
             session_id: livePreviewSessionId,
             workspace_id: workspaceId,
             resource_id: resourceId,
@@ -1639,9 +1659,9 @@ async function runBrowserPreviewLiveAction(
 
     if (commandId === trainerCommands.userProfileSave) {
       await executeLiveUserMutation(
-        "/user/profile",
-        "PUT",
-        payload ?? {},
+        "/v1/learning/user/action",
+        "POST",
+        { op: "profile_put", ...(payload ?? {}) },
         "已保存你的教练档案。",
         "Saved your coaching profile.",
       );
@@ -1651,9 +1671,9 @@ async function runBrowserPreviewLiveAction(
     if (commandId === trainerCommands.userSkillsSave) {
       const rawSkills = payload?.skills ?? payload?.customSkills;
       await executeLiveUserMutation(
-        "/user/skills",
-        "PUT",
-        { skills: Array.isArray(rawSkills) ? rawSkills : [] },
+        "/v1/learning/user/action",
+        "POST",
+        { op: "skills_put", skills: Array.isArray(rawSkills) ? rawSkills : [] },
         "已保存全局自定义技能。",
         "Saved personal custom skills.",
       );
@@ -1662,9 +1682,10 @@ async function runBrowserPreviewLiveAction(
 
     if (commandId === trainerCommands.userMemoryCreate) {
       await executeLiveUserMutation(
-        "/user/memory",
+        "/v1/learning/user/action",
         "POST",
         {
+          op: "memory_create",
           ...(payload ?? {}),
           provenance: browserPreviewString(payload?.provenance) || "explicit_user",
         },
@@ -1686,9 +1707,9 @@ async function runBrowserPreviewLiveAction(
       }
       const { id: _id, memoryId: _memoryId, ...updates } = payload ?? {};
       await executeLiveUserMutation(
-        `/user/memory/${encodeURIComponent(memoryId)}`,
-        "PATCH",
-        updates,
+        "/v1/learning/user/action",
+        "POST",
+        { op: "memory_update", memory_id: memoryId, ...updates },
         "已更新个人记忆。",
         "Updated personal memory.",
       );
@@ -1706,9 +1727,9 @@ async function runBrowserPreviewLiveAction(
         return;
       }
       await executeLiveUserMutation(
-        `/user/memory/${encodeURIComponent(memoryId)}/confirm`,
+        "/v1/learning/user/action",
         "POST",
-        { provenance: "explicit_user" },
+        { op: "memory_confirm", memory_id: memoryId, provenance: "explicit_user" },
         "已确认该条个人记忆。",
         "Confirmed personal memory.",
       );
@@ -1726,9 +1747,9 @@ async function runBrowserPreviewLiveAction(
         return;
       }
       await executeLiveUserMutation(
-        `/user/memory/${encodeURIComponent(memoryId)}`,
-        "DELETE",
-        undefined,
+        "/v1/learning/user/action",
+        "POST",
+        { op: "memory_delete", memory_id: memoryId },
         "已删除个人记忆。",
         "Deleted personal memory.",
       );
@@ -1737,9 +1758,9 @@ async function runBrowserPreviewLiveAction(
 
     if (commandId === trainerCommands.userSoulSave) {
       await executeLiveUserMutation(
-        "/user/soul",
-        "PUT",
-        { content: typeof payload?.content === "string" ? payload.content : "" },
+        "/v1/learning/user/action",
+        "POST",
+        { op: "soul_put", content: typeof payload?.content === "string" ? payload.content : "" },
         "已保存 SOUL.md。",
         "Saved SOUL.md.",
       );

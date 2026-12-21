@@ -291,8 +291,8 @@ sources = [
 refs = [{"kind": "resource", "ref": resources[title].id, "metadata": {"excerpt": quote}}
         for title, quote in sources]
 with TestClient(app) as client:
-    response = client.post("/resource/research-brief", json={
-        "contextId": context_id, "title": "Canonical citation check",
+    response = client.post("/v1/library/resources/action", json={
+        "op": "research_brief", "contextId": context_id, "title": "Canonical citation check",
         "brief": {"researchGoal": "Trace both notes to their indexed sources", "findings": [
             {"statement": "The PDF discusses quorum acknowledgement, and the note has a direct source marker.",
              "claimStatus": "sourced", "sourceRefs": refs},
