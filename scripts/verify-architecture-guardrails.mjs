@@ -114,6 +114,13 @@ const forbiddenLegacyFiles = [
   'browser-extension/background/pairingAndDiscovery.js',
   'browser-extension/background/queueAndCapture.js',
   'browser-extension/background/relayAndCommands.js',
+  'extension/webview/src/styles.css',
+  'extension/webview/src/styles/sections',
+  'extension/webview/src/styles/sections/message-bubble-refinement-pass-premium-surfaces-calmer-hierarchy.css',
+  'extension/webview/src/styles/sections/settings-ia-rebuild-status-summary-bar-section-anchors.css',
+  'extension/webview/src/styles/sections/resources-workbench-w1-collapsesection-collections-row.css',
+  'extension/webview/src/styles/sections/plan-view-staging-w3-w1-stage-collapsesections-with-the.css',
+  'extension/webview/src/styles/sections/plan-stage-learning-materials-f1-training-card-mismatch-recovery-f2.css',
 ];
 for (const rel of forbiddenLegacyFiles) {
   if (fs.existsSync(path.join(repoRoot, rel))) {

@@ -32,7 +32,7 @@ test('Wave 7 browser extension, Markdown code block, readable citations & export
   );
 
   const codeCss = fs.readFileSync(
-    path.join(repoRoot, 'extension', 'webview', 'src', 'styles', 'sections', 'code-block-with-copy-button.css'),
+    path.join(repoRoot, 'extension', 'webview', 'src', 'styles', 'primitives', 'code-block.css'),
     'utf8',
   );
   assert.match(codeCss, /\.code-block-header\s*\{/);
@@ -1028,7 +1028,7 @@ test('Wave 7 post-audit fixes: 1-line fenced code, c++ language tags, PDF citati
   }
 
   const bubbleCss = fs.readFileSync(
-    path.join(repoRoot, 'extension', 'webview', 'src', 'styles', 'sections', 'message-bubbles.css'),
+    path.join(repoRoot, 'extension', 'webview', 'src', 'styles', 'features', 'coach', 'message-citations.css'),
     'utf8',
   );
   assert.match(bubbleCss, /\.resource-citation-chip\[data-popover-align="end"\]\s+\.resource-citation-chip__popover/);

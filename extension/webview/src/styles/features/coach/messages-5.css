@@ -1,0 +1,223 @@
+/* Calm Editorial Studio 2.0 — features/coach/messages-5 */
+
+.coach-thinking-block__content--rich .message-markdown .katex {
+  font-size: 0.96em;
+  color: inherit;
+}
+
+.coach-thinking-block__content--rich .message-markdown .katex-display {
+  margin: 0.35em 0;
+  overflow-x: auto;
+}
+
+@keyframes coach-memory-pill-in {
+  from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+}
+
+@keyframes coach-memory-pill-gleam {
+  0% {
+      transform: translateX(-120%) skewX(-18deg);
+      opacity: 0;
+    }
+    20% {
+      opacity: 0.7;
+    }
+    100% {
+      transform: translateX(260%) skewX(-18deg);
+      opacity: 0;
+    }
+}
+
+.coach-memory-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-hair);
+  background: color-mix(in srgb, var(--bg-1) 88%, var(--bg-0));
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  overflow: hidden;
+  animation: coach-memory-pill-in 200ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.coach-memory-pill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--fg-0) 10%, transparent),
+    transparent
+  );
+  animation: coach-memory-pill-gleam 950ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)) 160ms 1 both;
+}
+
+.coach-memory-pill__icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: color-mix(in srgb, var(--fg-1) 76%, var(--fg-muted));
+}
+
+.coach-memory-pill__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-1);
+}
+
+.coach-memory-pill__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  margin-inline-start: 2px;
+}
+
+.coach-memory-pill__sep {
+  opacity: 0.5;
+}
+
+.coach-memory-pill__action, .coach-memory-pill__dismiss {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  padding: 1px 4px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out),
+    transform 100ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.coach-memory-pill__action:hover, .coach-memory-pill__action:focus-visible, .coach-memory-pill__dismiss:hover, .coach-memory-pill__dismiss:focus-visible {
+  color: var(--fg-0);
+  background: color-mix(in srgb, var(--fg-0) 8%, transparent);
+}
+
+.coach-memory-pill__action:focus-visible, .coach-memory-pill__dismiss:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.coach-memory-pill__action:active, .coach-memory-pill__dismiss:active {
+  transform: scale(0.95);
+}
+
+.coach-memory-pill__dismiss {
+  padding: 0 5px;
+  font-size: 13px;
+  line-height: 1.1;
+}
+
+.message-bubble__more-menu {
+  max-width: calc(100vw - 24px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-bubble__icon-action[data-action-label]::after {
+    transition: none;
+  }
+  .coach-work-trail__summary, .coach-work-trail__chevron, .coach-work-trail__collapse, .coach-work-trail__jump, .coach-work-trail__target {
+    transition: none;
+  }
+  .coach-streaming-orb {
+    animation: none;
+    transform: none;
+  }
+  .coach-streaming-orb::after {
+    animation: none;
+    opacity: 0;
+  }
+  .coach-working__label--shimmer {
+    background: none;
+    -webkit-background-clip: initial;
+    background-clip: initial;
+    color: var(--fg-1);
+    animation: none;
+  }
+  .onboarding-setup, .onboarding-setup__panel {
+    animation: none;
+  }
+  .coach-working__stage-icon, .coach-working__pip {
+    opacity: 0.9;
+    transition: none;
+  }
+  .message-bubble.coach-msg-enter, .message-bubble--user.coach-msg-enter, .coach-cursor, .coach-artifact-card, .coach-artifact-card:hover, .coach-thinking-block, .coach-thinking-block__toggle, .coach-thinking-block__ring, .coach-thinking-block__ring-arc, .coach-thinking-block__pulse, .coach-thinking-block__chevron, .coach-thinking-block__collapse, .coach-thinking-block.is-thinking .coach-thinking-block__viewport, .message-attachment-gallery__thumb, .coach-memory-pill, .coach-memory-pill::after, .coach-memory-pill__action, .coach-memory-pill__dismiss {
+    animation: none;
+    transition: none;
+  }
+  .coach-thinking-block__label--sweeping {
+    background: none;
+    -webkit-background-clip: initial;
+    background-clip: initial;
+    color: var(--fg-1);
+    animation: none;
+  }
+  .coach-thinking-block__pulse {
+    transform: rotate(45deg);
+    opacity: 0.9;
+  }
+  .coach-memory-pill::after {
+    opacity: 0;
+  }
+  .coach-artifact-card:hover {
+    transform: none;
+  }
+  .message-bubble__details > summary::before {
+    transition: none;
+    animation: none;
+  }
+  .message-bubble__continue-btn {
+    transition: none;
+    animation: none;
+  }
+  .message-bubble--streaming .message-bubble__body::after {
+    transition: none;
+    animation: none;
+  }
+  .message-bubble__icon-action[data-action-label]:hover:not(:disabled)::after {
+    transition: none;
+    animation: none;
+  }
+  .message-bubble__icon-action[data-action-label]:focus-visible::after {
+    transition: none;
+    animation: none;
+  }
+  .settings-quick-setup__done {
+    transition: none;
+    animation: none;
+  }
+  .settings-view section {
+    transition: none;
+    animation: none;
+  }
+  .coach-work-trail[data-open="true"] .coach-work-trail__collapse {
+    transition: none;
+    animation: none;
+  }
+  .coach-thinking-block.is-open .coach-thinking-block__collapse {
+    transition: none;
+    animation: none;
+  }
+}

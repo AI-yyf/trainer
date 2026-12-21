@@ -1,0 +1,359 @@
+/* Calm Editorial Studio 2.0 — features/shell/templates-2 */
+
+.template-next-action > button {
+  margin-top: 4px;
+}
+
+.template-system-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 24px 0;
+}
+
+.template-system-state h3 {
+  margin: 0;
+  color: var(--fg-0);
+  font-size: var(--trainer-font-md);
+  font-weight: 600;
+}
+
+.template-system-state__detail {
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-sm);
+  line-height: 1.5;
+}
+
+.template-system-state__skeleton {
+  width: 100%;
+  height: 48px;
+}
+
+.template-system-state--error h3, .template-system-state--recoverable-error h3 {
+  color: var(--danger);
+}
+
+.template-activity-header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding-block: 12px 16px;
+}
+
+.template-activity-header h2 {
+  margin: 0;
+  font-size: var(--trainer-font-lg);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.template-back--with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.template-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--trainer-font-sm);
+  cursor: pointer;
+}
+
+.template-back:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.template-back:hover {
+  color: var(--fg-0);
+}
+
+.template-context [aria-pressed="true"] {
+  color: var(--fg-0);
+  font-weight: 600;
+}
+
+.template-secondary-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.template-secondary-links--learning {
+  display: flex;
+  gap: 16px;
+  margin-top: 2px;
+  padding: 0;
+}
+
+.template-learning-route {
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.3;
+  text-align: start;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.template-learning-route:hover {
+  color: var(--fg-0);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.template-learning-route:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.template-learning-home > header .eyebrow {
+  margin: 0;
+}
+
+.template-learning-home__header--row, .template-learning-home__header--row .coach-plan-view__surface-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+
+.template-learning-home__header--row .eyebrow {
+  margin: 0;
+}
+
+.template-learning-home > .template-next-action {
+  padding-top: 10px;
+}
+
+.template-surface {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.template-surface[hidden] {
+  display: none;
+}
+
+@keyframes trainer-overlay-backdrop-in {
+  from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes trainer-overlay-backdrop-out {
+  from { opacity: 1; }
+    to { opacity: 0; }
+}
+
+@keyframes trainer-overlay-panel-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes trainer-overlay-panel-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+    to { opacity: 0; transform: translateY(8px) scale(0.985); }
+}
+
+@keyframes trainer-history-panel-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes trainer-history-panel-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+    to { opacity: 0; transform: translateY(-5px) scale(0.985); }
+}
+
+.app-shell-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+}
+
+.app-shell-overlay[data-state="closing"] {
+  pointer-events: none;
+}
+
+.app-shell-overlay__backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  animation: trainer-overlay-backdrop-in 200ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.app-shell-overlay[data-state="closing"] .app-shell-overlay__backdrop {
+  animation: trainer-overlay-backdrop-out 130ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)) forwards;
+}
+
+.app-shell-overlay__panel {
+  position: absolute;
+  inset: 68px 8px auto;
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--bg-0);
+  box-shadow: var(--shadow-md);
+  transform-origin: top right;
+  animation: trainer-history-panel-in 200ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.app-shell-overlay[data-state="closing"] .app-shell-overlay__panel {
+  animation: trainer-history-panel-out 135ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)) forwards;
+}
+
+.app-shell-overlay__panel:focus {
+  outline: none;
+}
+
+.app-shell-overlay__close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -4px 0 4px -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    color 140ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform 120ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.app-shell-overlay__close:hover {
+  background: var(--bg-1);
+  color: var(--fg-0);
+}
+
+.app-shell-overlay__close:active {
+  transform: scale(0.94);
+}
+
+.app-shell-overlay__close:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.app-shell-overlay[data-overlay="history"] .app-shell-overlay__close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  margin: 0;
+}
+
+.app-shell-overlay[data-overlay="learning"] .app-shell-overlay__close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  margin: 0;
+}
+
+.app-shell-overlay[data-overlay="history"] .composer-menu-panel__header {
+  padding-right: 30px;
+}
+
+.app-shell-overlay[data-overlay="history"] .app-shell-overlay__backdrop {
+  background: color-mix(in srgb, var(--bg-0) 26%, transparent);
+}
+
+.app-shell-overlay[data-overlay="learning"] {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+}
+
+.app-shell-overlay[data-overlay="learning"] .app-shell-overlay__backdrop {
+  background: color-mix(in srgb, var(--bg-0) 78%, transparent);
+  backdrop-filter: blur(6px);
+}
+
+@container trainer (max-width: 520px) {
+  .app-shell-overlay[data-overlay="history"] .app-shell-overlay__panel {
+    inset: 44px 0 0;
+    max-height: calc(100% - 44px);
+    border: 0;
+    border-top: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
+.app-shell-overlay[data-overlay="learning"] .app-shell-overlay__panel {
+  inset: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 12px var(--trainer-gutter) 16px;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg-0);
+  box-shadow: none;
+  transform-origin: center top;
+  animation: trainer-overlay-panel-in 210ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.app-shell-overlay[data-overlay="learning"][data-state="closing"] .app-shell-overlay__panel {
+  animation: trainer-overlay-panel-out 135ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)) forwards;
+}
+
+.inline-practice-slot {
+  width: 100%;
+  max-width: var(--coach-content-max, 660px);
+  margin: 10px auto 6px;
+}
+
+.inline-practice-slot__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-1) 86%, var(--bg-0));
+}
+
+.inline-practice-slot__header--expanded {
+  justify-content: flex-end;
+  padding: 0 2px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.inline-practice-slot__summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-0);
+  font-size: var(--trainer-font-xs);
+  font-weight: var(--trainer-font-weight-medium);
+}

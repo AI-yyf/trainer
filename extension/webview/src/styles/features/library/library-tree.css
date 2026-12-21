@@ -1,0 +1,64 @@
+/* Calm Editorial Studio 2.0 — features/library/library-tree */
+
+.resources-library-tree__node {
+  appearance: none;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 8px 0 24px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-1);
+  font-family: inherit;
+  font-size: var(--trainer-font-2xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.resources-library-tree__node:hover {
+  color: var(--fg-0);
+  background: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--bg-2) 56%, transparent));
+}
+
+.resources-library-tree__node:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.resources-library-tree__node.is-selected, .resources-library-tree__node.is-marked {
+  background: var(--selection-bg);
+  color: var(--selection-fg);
+}
+
+.resources-library-tree__node.is-marked:not(.is-selected) {
+  background: color-mix(in srgb, var(--bg-2) 54%, transparent);
+}
+
+.resources-library-tree__node strong {
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resources-library-tree__node:hover .resources-library-tree__preview, .resources-library-tree__node:focus-within .resources-library-tree__preview, .resources-library-tree__node.is-selected .resources-library-tree__preview, .resources-library-tree__node:hover .resources-library-tree__open, .resources-library-tree__node:focus-within .resources-library-tree__open, .resources-library-tree__node.is-selected .resources-library-tree__open {
+  opacity: 1;
+}
+
+.trainer-shell[dir="rtl"] .resources-library-tree__node {
+  text-align: start;
+}
+
+.resources-library-tree__node:focus {
+  background: var(--selection-bg);
+  color: var(--selection-fg);
+}

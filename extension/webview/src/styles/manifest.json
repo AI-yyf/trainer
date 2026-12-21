@@ -1,0 +1,239 @@
+[
+  {
+    "file": "styles/tokens/palette.css"
+  },
+  {
+    "file": "styles/tokens/scale.css"
+  },
+  {
+    "file": "styles/tokens/reset.css"
+  },
+  {
+    "file": "styles/primitives/surface.css"
+  },
+  {
+    "file": "styles/primitives/button.css"
+  },
+  {
+    "file": "styles/primitives/disclosure.css"
+  },
+  {
+    "file": "styles/primitives/popover.css"
+  },
+  {
+    "file": "styles/primitives/empty-and-skeleton.css"
+  },
+  {
+    "file": "styles/primitives/markdown-prose.css"
+  },
+  {
+    "file": "styles/primitives/markdown-prose-2.css"
+  },
+  {
+    "file": "styles/primitives/code-block.css"
+  },
+  {
+    "file": "styles/primitives/table-and-mermaid.css"
+  },
+  {
+    "file": "styles/features/shell/app-shell.css"
+  },
+  {
+    "file": "styles/features/shell/templates.css"
+  },
+  {
+    "file": "styles/features/shell/templates-2.css"
+  },
+  {
+    "file": "styles/features/shell/templates-3.css"
+  },
+  {
+    "file": "styles/features/shell/templates-4.css"
+  },
+  {
+    "file": "styles/features/shell/templates-5.css"
+  },
+  {
+    "file": "styles/features/shell/templates-6.css"
+  },
+  {
+    "file": "styles/features/shell/views-layout.css"
+  },
+  {
+    "file": "styles/features/shell/board-and-progress.css"
+  },
+  {
+    "file": "styles/features/shell/board-and-progress-2.css"
+  },
+  {
+    "file": "styles/features/shell/panel-and-surfaces.css"
+  },
+  {
+    "file": "styles/features/coach/conversation.css"
+  },
+  {
+    "file": "styles/features/coach/conversation-2.css"
+  },
+  {
+    "file": "styles/features/coach/conversation-3.css"
+  },
+  {
+    "file": "styles/features/coach/empty-state.css"
+  },
+  {
+    "file": "styles/features/coach/empty-state-2.css"
+  },
+  {
+    "file": "styles/features/coach/messages.css"
+  },
+  {
+    "file": "styles/features/coach/messages-2.css"
+  },
+  {
+    "file": "styles/features/coach/messages-3.css"
+  },
+  {
+    "file": "styles/features/coach/messages-4.css"
+  },
+  {
+    "file": "styles/features/coach/messages-5.css"
+  },
+  {
+    "file": "styles/features/coach/message-citations.css"
+  },
+  {
+    "file": "styles/features/coach/artifact-card.css"
+  },
+  {
+    "file": "styles/features/coach/activity-strip.css"
+  },
+  {
+    "file": "styles/features/coach/activity-strip-2.css"
+  },
+  {
+    "file": "styles/features/composer/composer-shell.css"
+  },
+  {
+    "file": "styles/features/composer/composer-shell-2.css"
+  },
+  {
+    "file": "styles/features/composer/composer-shell-3.css"
+  },
+  {
+    "file": "styles/features/composer/composer-shell-4.css"
+  },
+  {
+    "file": "styles/features/composer/composer-shell-5.css"
+  },
+  {
+    "file": "styles/features/composer/composer-controls.css"
+  },
+  {
+    "file": "styles/features/composer/composer-controls-2.css"
+  },
+  {
+    "file": "styles/features/composer/composer-controls-3.css"
+  },
+  {
+    "file": "styles/features/composer/composer-context.css"
+  },
+  {
+    "file": "styles/features/composer/composer-attachments.css"
+  },
+  {
+    "file": "styles/features/composer/composer-command-deck.css"
+  },
+  {
+    "file": "styles/features/composer/composer-responsive.css"
+  },
+  {
+    "file": "styles/features/plan-and-training/plan-view.css"
+  },
+  {
+    "file": "styles/features/plan-and-training/plan-view-2.css"
+  },
+  {
+    "file": "styles/features/plan-and-training/plan-view-3.css"
+  },
+  {
+    "file": "styles/features/plan-and-training/plan-stages.css"
+  },
+  {
+    "file": "styles/features/plan-and-training/plan-stages-2.css"
+  },
+  {
+    "file": "styles/features/plan-and-training/training-workbench.css"
+  },
+  {
+    "file": "styles/features/plan-and-training/training-workbench-2.css"
+  },
+  {
+    "file": "styles/features/plan-and-training/training-workbench-3.css"
+  },
+  {
+    "file": "styles/features/library/library-toolbar.css"
+  },
+  {
+    "file": "styles/features/library/library-toolbar-2.css"
+  },
+  {
+    "file": "styles/features/library/library-toolbar-3.css"
+  },
+  {
+    "file": "styles/features/library/library-tree.css"
+  },
+  {
+    "file": "styles/features/library/library-panels.css"
+  },
+  {
+    "file": "styles/features/library/library-panels-2.css"
+  },
+  {
+    "file": "styles/features/library/library-panels-3.css"
+  },
+  {
+    "file": "styles/features/settings/settings-layout.css"
+  },
+  {
+    "file": "styles/features/settings/settings-layout-2.css"
+  },
+  {
+    "file": "styles/features/settings/settings-layout-3.css"
+  },
+  {
+    "file": "styles/features/settings/settings-layout-4.css"
+  },
+  {
+    "file": "styles/features/settings/settings-layout-5.css"
+  },
+  {
+    "file": "styles/features/settings/settings-layout-6.css"
+  },
+  {
+    "file": "styles/features/settings/settings-sections.css"
+  },
+  {
+    "file": "styles/features/settings/settings-fields.css"
+  },
+  {
+    "file": "styles/features/settings/settings-provider.css"
+  },
+  {
+    "file": "styles/features/settings/settings-provider-2.css"
+  },
+  {
+    "file": "styles/features/settings/settings-provider-3.css"
+  },
+  {
+    "file": "styles/features/settings/settings-workspace.css"
+  },
+  {
+    "file": "styles/features/settings/settings-workspace-2.css"
+  },
+  {
+    "file": "styles/features/shell/narrow-and-clarity.css"
+  },
+  {
+    "file": "styles/tokens/forced-colors.css"
+  }
+]

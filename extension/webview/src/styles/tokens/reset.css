@@ -1,0 +1,152 @@
+/* Calm Editorial Studio 2.0 — tokens/reset */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-size: var(--trainer-font-base);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  font-family: var(--font-body);
+  font-size: var(--trainer-font-xs);
+  background: var(--surface-canvas);
+  color: var(--fg-0);
+  line-height: var(--leading-body);
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "kern" 1,
+    "liga" 1,
+    "calt" 1;
+  overflow: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--fg-muted) 36%, transparent) transparent;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--link) 24%, var(--selection-bg));
+  color: var(--fg-0);
+}
+
+.trainer-shell, .trainer-shell * {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.trainer-shell .training-current h2 {
+  font-weight: var(--trainer-font-weight-medium);
+}
+
+button, input, textarea, select {
+  font: inherit;
+}
+
+:where(.trainer-shell) :where(button, input, textarea, select, summary, a, [tabindex]):focus:not(:focus-visible) {
+  outline: 1px solid transparent;
+}
+
+.trainer-shell h1, .trainer-shell h2, .trainer-shell h3, .trainer-shell h4, .trainer-shell h5, .trainer-shell h6, .trainer-startup-error h1, .trainer-startup-error h2, .trainer-startup-error h3, .trainer-startup-error h4, .trainer-startup-error h5, .trainer-startup-error h6, .trainer-startup-shell h1, .trainer-startup-shell h2, .trainer-startup-shell h3, .trainer-startup-shell h4, .trainer-startup-shell h5, .trainer-startup-shell h6 {
+  font-size: var(--trainer-font-xs);
+  line-height: var(--leading-heading);
+  letter-spacing: 0;
+}
+
+.trainer-shell .status-pill, .trainer-shell .resources-library-stat strong, .trainer-shell .collapse-section__badge, .trainer-shell .learning-drawer__jump-badge, .trainer-shell .learning-drawer__due-preview-meta, .trainer-shell .browser-wizard__version, .trainer-shell .settings-browser-companion__version {
+  font-variant-numeric: tabular-nums;
+}
+
+.trainer-shell .button, .trainer-shell .status-pill, .trainer-shell .quick-action-btn__label, .trainer-shell .action-button__label, .trainer-shell .resources-library-stat strong, .trainer-shell .training-next-move strong, .trainer-shell .training-verification-return strong, .trainer-shell .settings-sheet__simple-row > strong, .trainer-shell .message-bubble__agent-status-summary, .trainer-shell .coach-empty-state__lead, .trainer-shell .resource-library-row__copy h3, .trainer-shell .coach-empty-state__copy h3, .trainer-shell .coach-super-entry__copy h3, .trainer-shell .message-markdown strong {
+  font-size: var(--trainer-font-xs);
+  font-weight: var(--trainer-font-weight-strong);
+}
+
+.katex-mathml {
+  clip: rect(1px, 1px, 1px, 1px);
+  border: 0;
+  height: 1px;
+  width: 1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.muted {
+  color: var(--fg-muted);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.eyebrow {
+  font-size: var(--trainer-font-2xs);
+  font-weight: var(--trainer-font-weight-medium);
+  text-transform: none;
+  letter-spacing: var(--tracking-meta);
+  color: var(--fg-muted);
+}
+
+.trainer-startup-error, .trainer-startup-shell {
+  min-height: 100vh;
+  padding: var(--space-4);
+  background: var(--surface-canvas);
+  color: var(--fg-0);
+  font-family: var(--font-ui);
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.trainer-startup-error__eyebrow, .trainer-startup-shell__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--trainer-font-3xs);
+  font-weight: var(--trainer-font-weight-medium);
+  letter-spacing: var(--tracking-meta);
+  text-transform: none;
+  color: var(--fg-1);
+}
+
+.trainer-startup-error__panel, .trainer-startup-shell__card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-soft);
+  padding: var(--space-4);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.trainer-startup-error__heading, .trainer-startup-shell__heading {
+  font-size: var(--trainer-font-sm);
+  font-weight: var(--trainer-font-weight-strong);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-tight);
+  color: var(--fg-0);
+}
+
+.trainer-startup-error__message, .trainer-startup-shell__message {
+  margin: 0;
+  font-size: var(--trainer-font-xs);
+  line-height: var(--leading-body);
+  color: var(--fg-1);
+  white-space: pre-wrap;
+}

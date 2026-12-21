@@ -16,8 +16,46 @@ const path = require('node:path');
  * reduced motion still got the movement.
  */
 
-const sectionsDir = path.resolve(__dirname, '..', 'webview', 'src', 'styles', 'sections');
-const SHEETS = ['views-panes.css', 'code-block-with-copy-button.css'];
+const sectionsDir = path.resolve(__dirname, '..', 'webview', 'src', 'styles');
+const TARGETS = ['features/library', 'primitives/code-block.css'];
+
+function readTargetCss(target) {
+  const full = path.join(sectionsDir, target);
+  if (fs.statSync(full).isDirectory()) {
+    return fs
+      .readdirSync(full)
+      .filter((name) => name.endsWith('.css'))
+      .sort()
+      .map((name) => fs.readFileSync(path.join(full, name), 'utf8'))
+      .join('\n');
+  }
+  return fs.readFileSync(full, 'utf8');
+}
+
+function combinedReducedMotionBody(css) {
+  const cleaned = stripComments(css);
+  const bodies = [];
+  const opening = '@media (prefers-reduced-motion: reduce)';
+  let cursor = 0;
+  while (cursor < cleaned.length) {
+    const index = cleaned.indexOf(opening, cursor);
+    if (index < 0) break;
+    const braceAt = cleaned.indexOf('{', index);
+    if (braceAt < 0) break;
+    let depth = 0;
+    let end = braceAt;
+    for (; end < cleaned.length; end += 1) {
+      if (cleaned[end] === '{') depth += 1;
+      else if (cleaned[end] === '}') {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    bodies.push(cleaned.slice(braceAt + 1, end));
+    cursor = end + 1;
+  }
+  return bodies.length > 0 ? bodies.join('\n') : null;
+}
 
 function stripComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, ' ');
@@ -92,10 +130,10 @@ function animatedSelectors(css) {
   return found;
 }
 
-for (const sheet of SHEETS) {
+for (const sheet of TARGETS) {
   test(`${sheet} neutralises everything it animates when motion is reduced`, () => {
-    const css = fs.readFileSync(path.join(sectionsDir, sheet), 'utf8');
-    const fallback = blockBody(css, '@media (prefers-reduced-motion: reduce)');
+    const css = readTargetCss(sheet);
+    const fallback = combinedReducedMotionBody(css);
     assert.ok(fallback, `${sheet} has a prefers-reduced-motion block of its own`);
 
     const animated = animatedSelectors(css);

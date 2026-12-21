@@ -1,0 +1,261 @@
+/* Calm Editorial Studio 2.0 — features/composer/composer-shell-5 */
+
+.coach-goal-bar__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.coach-goal-bar__icon {
+  display: flex;
+  flex: none;
+  color: var(--fg-muted);
+}
+
+.coach-goal-bar__eyebrow {
+  flex: none;
+  font-size: var(--trainer-font-2xs);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.coach-goal-bar__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--trainer-font-xs);
+  font-weight: 400;
+  color: var(--fg-0);
+}
+
+.coach-goal-bar__paused {
+  flex: none;
+  font-size: var(--trainer-font-2xs);
+  color: var(--fg-muted);
+}
+
+.coach-goal-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.coach-goal-bar__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.coach-goal-bar__action:hover {
+  background: color-mix(in srgb, var(--bg-2) 70%, transparent);
+  color: var(--fg-0);
+}
+
+.coach-goal-bar__action:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.coach-goal-bar__chevron {
+  display: inline-flex;
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+
+.coach-goal-bar__chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.coach-goal-bar__details {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0 0 1px 20px;
+  font-size: var(--trainer-font-2xs);
+  color: var(--fg-muted);
+  line-height: 1.5;
+}
+
+.coach-goal-bar__details p {
+  margin: 0;
+}
+
+.composer__mention-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.composer__mention-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: var(--space-2);
+  row-gap: 2px;
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-0);
+  text-align: start;
+  cursor: pointer;
+}
+
+.composer__mention-item--active, .composer__mention-item:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.composer__mention-kind {
+  grid-row: 1 / span 2;
+  align-self: start;
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-family: var(--font-ui);
+  font-size: var(--trainer-font-3xs);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.composer__mention-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-0);
+  font-family: var(--font-body);
+  font-size: var(--type-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer__mention-detail {
+  grid-column: 2;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-1);
+  font-family: var(--font-ui);
+  font-size: var(--trainer-font-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer__mention-empty {
+  padding: var(--space-2);
+  color: var(--fg-1);
+  font-size: var(--trainer-font-xs);
+}
+
+.composer-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: transparent;
+}
+
+.composer__accessory > :not(.composer-menu-backdrop) {
+  position: relative;
+  z-index: 1;
+}
+
+.composer__mention-menu {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + var(--space-1));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-block-size: min(34vh, 260px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  box-shadow: var(--shadow-md);
+  scrollbar-width: thin;
+  z-index: 2;
+}
+
+.composer__accessory > .composer-menu-panel--provider {
+  max-block-size: min(64vh, 520px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-shell--quiet .composer {
+    transition: none;
+    animation: none;
+  }
+  .composer__stop-btn {
+    transition: none;
+    animation: none;
+  }
+  .composer-shell--quiet .composer__send {
+    transition: none;
+    animation: none;
+  }
+  .composer-shell--quiet .composer-secondary-button {
+    transition: none;
+    animation: none;
+  }
+  .composer__queue-btn {
+    transition: none;
+    animation: none;
+  }
+  .composer__send {
+    transition: none;
+    animation: none;
+  }
+  .icon-button::after {
+    transition: none;
+    animation: none;
+  }
+  .composer__drop-prompt {
+    transition: none;
+    animation: none;
+  }
+  .composer__drop-prompt-pulse {
+    transition: none;
+    animation: none;
+  }
+  .composer-history-new {
+    transition: none;
+    animation: none;
+  }
+  .composer-history-search input {
+    transition: none;
+    animation: none;
+  }
+  .composer-session-list__actions {
+    transition: none;
+    animation: none;
+  }
+  .composer-session-list__action-btn {
+    transition: none;
+    animation: none;
+  }
+  .composer-session-list__confirm-btn {
+    transition: none;
+    animation: none;
+  }
+  .composer-session-list__cancel-btn {
+    transition: none;
+    animation: none;
+  }
+  .coach-goal-bar__chevron {
+    transition: none;
+    animation: none;
+  }
+}

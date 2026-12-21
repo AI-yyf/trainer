@@ -1,0 +1,103 @@
+/* Calm Editorial Studio 2.0 — features/library/library-panels-3 */
+
+.resources-stream-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 28px 16px;
+  max-width: 480px;
+  margin: auto;
+}
+
+.resources-stream-empty__lead {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-xs);
+  line-height: 1.55;
+}
+
+.resources-stream-empty__starters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.resources-starter-pill {
+  appearance: none;
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--fg-1);
+  font: inherit;
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+
+.resources-starter-pill:hover {
+  border-color: var(--border-default);
+  background: var(--surface-elevated);
+  color: var(--fg-0);
+}
+
+.view-stack--resources > .view-stack__primary > .resources-view {
+  inline-size: 100%;
+  width: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  min-height: 0;
+  padding: 0;
+  align-self: stretch;
+  height: auto;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.view-stack--resources > .view-stack__primary > .resources-view > .resources-knowledge {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@container trainer (min-width: 720px) {
+  .coach-plan-view__leftover-note, .coach-leftover-note, .resources-empty p {
+    max-width: none;
+  }
+  .resources-knowledge__actions {
+    gap: var(--space-2);
+  }
+}
+
+.resources-boundary-note {
+  margin: 0 0 var(--space-2);
+  padding: 7px 11px;
+  border-inline-start: 2px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  background: var(--surface-subtle);
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  line-height: var(--leading-meta);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .resource-library-authority > summary::after {
+    transition: none;
+    animation: none;
+  }
+  .resource-library-row {
+    transition: none;
+    animation: none;
+  }
+  .resources-starter-pill {
+    transition: none;
+    animation: none;
+  }
+}

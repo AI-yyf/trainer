@@ -1,0 +1,78 @@
+/* Calm Editorial Studio 2.0 — features/coach/conversation-3 */
+
+.coach-scroll-fab:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.coach-scroll-fab.is-streaming {
+  border-color: color-mix(in srgb, var(--link) 46%, var(--line));
+}
+
+.coach-scroll-fab__live-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--link);
+  animation: coach-scroll-fab-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes coach-scroll-fab-pulse {
+  0%, 100% {
+      opacity: 0.45;
+      transform: scale(0.85);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.15);
+    }
+}
+
+.coach-scroll-fab.is-visible:active {
+  transform: translateX(-50%) translateY(0) scale(0.95);
+}
+
+.coach-conversation-view__list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  min-width: 0;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--line) 60%, transparent) transparent;
+  scroll-padding-bottom: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coach-conversation-view .message-bubble__icon-action {
+    transition: none;
+  }
+  .coach-conversation-view .message-bubble__more-item {
+    transition: none;
+  }
+  .coach-conversation-view .message-bubble__edit-btn, .coach-conversation-view .message-bubble__tools, .coach-conversation-view .message-bubble__more-menu, .coach-conversation-view .message-bubble__more-menu[data-menu-placement="above"], .coach-scroll-fab, .coach-scroll-fab.is-visible, .coach-scroll-fab__live-dot {
+    animation: none;
+    transition: none;
+  }
+  .coach-scroll-fab {
+    transform: translateX(-50%);
+  }
+  .coach-scroll-fab.is-visible:hover, .coach-scroll-fab.is-visible:active {
+    transform: translateX(-50%);
+  }
+  .coach-conversation-view .message-bubble__quick-tools {
+    transition: none;
+    animation: none;
+  }
+  .coach-conversation-view .message-bubble--user .message-bubble__quick-tools {
+    transition: none;
+    animation: none;
+  }
+  .coach-conversation-view .message-bubble__branch-link {
+    transition: none;
+    animation: none;
+  }
+}

@@ -67,14 +67,15 @@ const SETTINGS_SECTION_CSS = path.join(
   webviewRoot,
   'src',
   'styles',
-  'sections',
-  'settings-section.css',
+  'features',
+  'settings',
+  'settings-sections.css',
 );
 const FORCED_COLORS_CSS = path.join(
   webviewRoot,
   'src',
   'styles',
-  'sections',
+  'tokens',
   'forced-colors.css',
 );
 

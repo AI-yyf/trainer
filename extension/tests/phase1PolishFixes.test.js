@@ -25,17 +25,22 @@ test('isUsableLocalDataDirectory is pure read-only and rejects URLs and files', 
   }
 });
 
-test('bootstrapWorkbench CSS import order matches styles/sections/manifest.json verbatim', () => {
+test('bootstrapWorkbench CSS import order matches styles/manifest.json verbatim', () => {
   const manifest = JSON.parse(
-    fs.readFileSync(path.join(REPO, 'extension/webview/src/styles/sections/manifest.json'), 'utf8'),
+    fs.readFileSync(path.join(REPO, 'extension/webview/src/styles/manifest.json'), 'utf8'),
   );
   const bootstrapSrc = fs.readFileSync(
     path.join(REPO, 'extension/webview/src/bootstrapWorkbench.tsx'),
     'utf8',
   );
+  assert.match(bootstrapSrc, /import\s+"\.\/styles\/index";/);
+  const stylesIndexSrc = fs.readFileSync(
+    path.join(REPO, 'extension/webview/src/styles/index.ts'),
+    'utf8',
+  );
   const imported = Array.from(
-    bootstrapSrc.matchAll(/import\s+"\.\/(styles\/sections\/[^"]+\.css)";/g),
-    (m) => m[1],
+    stylesIndexSrc.matchAll(/import\s+"\.\/((?:tokens|primitives|features)\/[^"]+\.css)";/g),
+    (m) => `styles/${m[1]}`,
   );
   assert.deepEqual(
     imported,

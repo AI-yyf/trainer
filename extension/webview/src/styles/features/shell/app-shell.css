@@ -1,0 +1,97 @@
+/* Calm Editorial Studio 2.0 — features/shell/app-shell */
+
+:root {
+  --ease-trainer-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-trainer-settle: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-trainer-exit: cubic-bezier(0.4, 0, 1, 1);
+  --motion-breathe: 2200ms;
+}
+
+.trainer-shell {
+  --trainer-gutter: 12px;
+  --coach-gutter: clamp(16px, 4vw, 28px);
+  --coach-content-max: 660px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  isolation: isolate;
+  background: var(--bg-0);
+  color: var(--fg-0);
+  container-type: inline-size;
+  container-name: trainer;
+}
+
+html, body, #root {
+  height: 100%;
+  width: 100%;
+}
+
+.trainer-shell::before, .trainer-shell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.trainer-shell::before {
+  background: none;
+}
+
+.trainer-shell::after {
+  background: none;
+}
+
+.trainer-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.trainer-shell > * {
+  position: relative;
+  z-index: 1;
+}
+
+.button__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: inherit;
+}
+
+.app-shell-nav {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, auto));
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px;
+  border-radius: calc(var(--radius-sm) + 2px);
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-2) 58%, var(--bg-0));
+}
+
+.trainer-shell[data-surface="editor"] {
+  --coach-content-max: 740px;
+  --type-ui: 14.5px;
+}
+
+.trainer-preview-sidebar {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+@container trainer (max-width: 240px) {
+  .resources-knowledge__add-resource > span {
+    display: none;
+  }
+}

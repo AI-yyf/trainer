@@ -1,0 +1,195 @@
+/* Calm Editorial Studio 2.0 — features/settings/settings-layout-6 */
+
+.settings-added-projects__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--accent-soft);
+  color: var(--fg-0);
+  font-size: var(--trainer-font-3xs);
+  font-weight: var(--trainer-font-weight-medium);
+  line-height: 1.4;
+}
+
+@keyframes trainer-view-in {
+  from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+}
+
+.view-content--enter > * {
+  animation: trainer-view-in var(--motion-slow, 280ms) var(--motion-ease) both;
+}
+
+.settings-quick-setup {
+  display: grid;
+  gap: var(--space-2);
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  animation: trainer-pop-in var(--motion-base, 180ms) var(--motion-ease);
+}
+
+.settings-quick-setup__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.settings-section--flat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 10px;
+  padding: 13px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
+
+.settings-section--flat > .settings-section-head {
+  padding: 0 0 9px;
+  border-bottom: 1px solid var(--line-hair);
+}
+
+.settings-section--flat > .settings-sheet__minor-body, .settings-section--flat > .settings-sheet__defaults-body {
+  padding-top: 2px;
+}
+
+.settings-status-bar--blockers .template-system-state {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+}
+
+.settings-status-bar--blockers .template-system-state h3 {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--trainer-font-2xs);
+  font-weight: 400;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.settings-status-bar--blockers .template-system-state .action-button {
+  flex: none;
+}
+
+.browser-wizard__connected-badge, .settings-browser-companion__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-0);
+  font-size: var(--trainer-font-2xs);
+  font-weight: var(--trainer-font-weight-medium);
+}
+
+.settings-browser-companion__badge.is-connected {
+  padding: 2px 9px;
+  border: 1px solid color-mix(in srgb, var(--success) 30%, var(--line));
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--success) 9%, var(--bg-1));
+  color: color-mix(in srgb, var(--success) 76%, var(--fg-0));
+}
+
+.browser-wizard__version, .settings-browser-companion__version {
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--trainer-font-3xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-sheet__defaults-preview, .settings-sheet__remembered-preview {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: end;
+}
+
+.settings-memory-sharing__summary, .settings-sheet__minor-panel > summary {
+  flex-wrap: wrap;
+  gap: 4px var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.settings-memory-sharing__trust {
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.settings-memory-sharing__trust > span {
+  min-width: 0;
+  flex: 1 1 150px;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-thinking-budget {
+    animation: none;
+  }
+  .settings-anchor--flash > .settings-section-head, .settings-anchor--flash > .collapse-section .collapse-section__header {
+    animation: none;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .view-content--enter > * {
+    animation: none;
+  }
+  .toolbar-button {
+    transition: none;
+    animation: none;
+  }
+  .settings-sheet__choice-pill {
+    transition: none;
+    animation: none;
+  }
+  .context-chip {
+    transition: none;
+    animation: none;
+  }
+  .settings-advanced-toggle {
+    transition: none;
+    animation: none;
+  }
+  .settings-token-presets-panel > summary > span:first-child::before {
+    transition: none;
+    animation: none;
+  }
+  .settings-template-entry {
+    transition: none;
+    animation: none;
+  }
+  .settings-autosave {
+    transition: none;
+    animation: none;
+  }
+  .settings-endpoint-speed {
+    transition: none;
+    animation: none;
+  }
+  .settings-endpoint-speed__row {
+    transition: none;
+    animation: none;
+  }
+  .settings-quick-setup {
+    transition: none;
+    animation: none;
+  }
+}

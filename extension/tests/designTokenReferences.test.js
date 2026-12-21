@@ -192,10 +192,13 @@ test("the scan reads a declaration written by setProperty", () => {
 });
 
 test("the shared thinking slider paints from tokens, not colour literals", () => {
-  const css = fs.readFileSync(
-    path.join(repoRoot, "extension/webview/src/styles/sections/composer.css"),
-    "utf8",
-  );
+  const composerDir = path.join(repoRoot, "extension/webview/src/styles/features/composer");
+  const css = fs
+    .readdirSync(composerDir)
+    .filter((name) => name.endsWith(".css"))
+    .sort()
+    .map((name) => fs.readFileSync(path.join(composerDir, name), "utf8"))
+    .join("\n");
   const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, " ");
   const bodies = [...cleaned.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
     .filter((match) => match[1].includes("thinking-intensity-slider"))

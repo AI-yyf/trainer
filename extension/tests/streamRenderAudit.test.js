@@ -639,7 +639,7 @@ test('mermaidDiagram & code-block CSS: theme fallback and wrapped min-width over
   assert.equal(resolveMermaidTheme(document), 'dark');
 
   const css = fs.readFileSync(
-    path.join(webviewSrc, 'styles', 'sections', 'code-block-with-copy-button.css'),
+    path.join(webviewSrc, 'styles', 'primitives', 'code-block.css'),
     'utf8',
   );
   assert.match(css, /\.code-block-wrapper\.is-wrapped[\s\S]*min-width:\s*0;/);

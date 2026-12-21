@@ -1,0 +1,364 @@
+/* Calm Editorial Studio 2.0 — features/settings/settings-layout */
+
+.settings-skill-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-skill-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+.settings-skill-row__trigger {
+  font-size: var(--trainer-font-2xs);
+  color: var(--fg-muted);
+  white-space: nowrap;
+  min-width: 64px;
+}
+
+.settings-skill-row__body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.settings-skill-row__title {
+  font-size: var(--trainer-font-xs);
+  color: var(--fg-0);
+}
+
+.settings-skill-row__detail {
+  font-size: var(--trainer-font-2xs);
+  color: var(--fg-muted);
+  line-height: 1.45;
+}
+
+.coach-pane, .plan-pane, .settings-pane {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-2) var(--trainer-gutter, var(--space-3)) 0;
+}
+
+.coach-settings-view__provider-detail {
+  gap: 6px;
+  padding: var(--space-2) 0 0;
+  background: transparent;
+  border-radius: 0;
+  margin-bottom: var(--space-2);
+}
+
+.coach-settings-view__provider-detail .collapse-section__header, .coach-settings-view__provider-detail .collapse-section__header-row {
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
+
+.coach-settings-view__provider-detail .collapse-section__header .collapse-section__title {
+  flex: 0 0 auto;
+  margin-inline-end: auto;
+}
+
+.coach-settings-view__provider-detail[open] {
+  display: block;
+}
+
+.coach-settings-view__provider-detail > summary {
+  display: block;
+}
+
+.coach-settings-view__provider-detail-body {
+  font-size: var(--trainer-font-xs);
+  color: var(--fg-1);
+}
+
+.coach-settings-view__provider-detail-body .settings-setup-checks {
+  margin-top: 2px;
+}
+
+.settings-trust-action {
+  align-self: flex-start;
+}
+
+.settings-trust-action__state {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: var(--radius-full);
+  border: 1.5px solid color-mix(in srgb, var(--warning) 78%, var(--fg-0));
+  background: transparent;
+}
+
+.settings-trust-action__state[data-trust-state="trusted"] {
+  border-color: var(--success);
+  background: var(--success);
+}
+
+.settings-quick-setup__trust {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  justify-self: start;
+  margin: 2px 0;
+  color: var(--fg-1);
+  font-size: var(--trainer-font-xs);
+}
+
+.settings-quick-setup__trust.is-trusted {
+  color: var(--fg-muted);
+}
+
+.settings-answer-style .settings-answer-style__option::before {
+  display: none;
+}
+
+.settings-answer-style .settings-answer-style__option.is-active {
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
+  color: var(--selection-fg);
+}
+
+.settings-answer-style .settings-answer-style__option.is-active:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.coach-settings-view {
+  --ok: color-mix(in srgb, var(--success) 84%, var(--fg-1));
+}
+
+.settings-sheet__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-sheet__body--hierarchical {
+  gap: 6px;
+}
+
+.settings-sheet__layout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.coach-settings-view.settings-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.settings-sheet__pane {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: var(--space-1);
+}
+
+.settings-sheet__group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-sheet__stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-sheet__stack--tight {
+  gap: var(--space-1);
+}
+
+.settings-sheet__simple-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-sheet__simple-row {
+  display: grid;
+  grid-template-columns: minmax(54px, 0.36fr) minmax(0, 1fr);
+  align-items: start;
+  min-height: 30px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-hair);
+  gap: 10px;
+}
+
+.settings-sheet__simple-row > span {
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.35;
+}
+
+.settings-sheet__simple-row > strong {
+  min-width: 0;
+  color: var(--fg-1);
+  font-size: var(--trainer-font-2xs);
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.settings-sheet__simple-row:last-child {
+  border-bottom: none;
+}
+
+.training-hint-reveal {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: var(--space-2);
+}
+
+.training-hint-reveal__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.training-hint-reveal__list li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--trainer-font-2xs);
+  color: var(--fg-1);
+}
+
+.training-hint-reveal__index {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--line) 58%, transparent);
+  font-size: var(--trainer-font-3xs);
+  color: var(--fg-muted);
+}
+
+.training-hint-reveal__button {
+  align-self: flex-start;
+}
+
+.toolbar-button, .settings-sheet__choice-pill, .context-chip {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--line) 44%, transparent);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  min-height: 24px;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease);
+}
+
+.toolbar-button:active:not(:disabled), .settings-sheet__choice-pill:active:not(:disabled), .context-chip:active:not(:disabled), .menu-list__item:active:not(:disabled), .composer-session-list__item:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.toolbar-button:hover, .settings-sheet__choice-pill:hover, .context-chip:hover {
+  background: color-mix(in srgb, var(--bg-2) 70%, var(--bg-1));
+  color: var(--fg-0);
+  border-color: color-mix(in srgb, var(--line) 58%, transparent);
+}
+
+.toolbar-button:focus-visible, .settings-sheet__choice-pill:focus-visible, .context-chip:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.toolbar-button[aria-pressed="true"], .settings-sheet__choice-pill.is-active, .context-chip.is-enabled {
+  color: var(--fg-0);
+  border-color: color-mix(in srgb, var(--accent) 18%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-1));
+  box-shadow: none;
+}
+
+.settings-sheet__choice-pill, .context-chip {
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.2;
+}
+
+.settings-sheet__choice-pill::before, .context-chip::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--fg-muted) 72%, transparent);
+  flex: none;
+}
+
+.toolbar-button[aria-pressed="true"]::before, .settings-sheet__choice-pill.is-active::before, .context-chip.is-enabled::before {
+  background: var(--fg-1);
+}
+
+.settings-sheet__note {
+  font-size: var(--trainer-font-3xs);
+  color: var(--fg-muted);
+  line-height: 1.35;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  border: 0;
+  max-width: 68ch;
+}
+
+.settings-sheet__note--compact {
+  padding: 1px 0;
+}
+
+.settings-sheet__note--warning {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 16%, transparent);
+}
+
+.settings-sheet__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) 10px;
+  border-radius: var(--radius-full);
+  font-size: var(--trainer-font-3xs);
+  font-weight: 400;
+  color: var(--fg-1);
+  background: var(--bg-1);
+  border: 1px solid color-mix(in srgb, var(--line) 58%, transparent);
+}
+
+.settings-sheet__status--dense {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.settings-sheet__status--dense .context-chip {
+  flex: 0 0 auto;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

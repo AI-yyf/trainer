@@ -58,17 +58,42 @@ export function validateCssSource(css) {
  * Validates every section in manifest order. Returns [{file, problems}].
  */
 export function validateCssSections({ webviewRoot: root = webviewRoot } = {}) {
-  const manifestPath = path.join(root, "styles", "sections", "manifest.json");
+  const stylesRoot = path.join(root, "styles");
+  const manifestPath = path.join(stylesRoot, "manifest.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  const listed = new Set();
   const results = [];
+  const validLayerPrefix = /^styles\/(?:tokens|primitives|features)\/.+\.css$/;
   for (const entry of manifest) {
+    if (!validLayerPrefix.test(entry.file)) {
+      results.push({ file: entry.file, problems: ["must live under styles/tokens/, styles/primitives/, or styles/features/"] });
+      continue;
+    }
+    listed.add(path.resolve(root, entry.file));
     const file = path.join(root, entry.file);
+    if (!fs.existsSync(file)) {
+      results.push({ file: entry.file, problems: ["file listed in manifest.json does not exist"] });
+      continue;
+    }
     const css = fs.readFileSync(file, "utf8");
     const problems = validateCssSource(css);
     if (problems.length > 0) {
       results.push({ file: entry.file, problems });
     }
   }
+  const walkCss = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkCss(full);
+      else if (entry.name.endsWith(".css") && !listed.has(path.resolve(full))) {
+        results.push({
+          file: path.relative(root, full).split(path.sep).join("/"),
+          problems: ["orphan CSS file is not listed in styles/manifest.json"],
+        });
+      }
+    }
+  };
+  walkCss(stylesRoot);
   return results;
 }
 
@@ -80,7 +105,7 @@ function main() {
   }
   for (const { file, problems } of results) {
     for (const problem of problems) {
-      console.error(`styles/sections/${file}: ${problem}`);
+      console.error(`${file}: ${problem}`);
     }
   }
   process.exit(1);

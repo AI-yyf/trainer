@@ -1,0 +1,351 @@
+/* Calm Editorial Studio 2.0 — features/plan-and-training/training-workbench */
+
+.view-stack--plan > .view-stack__primary > .plan-view, .view-stack--training > .view-stack__primary > .training-view, .view-stack--settings > .view-stack__primary > .settings-view {
+  inline-size: 100%;
+  width: 100%;
+  max-inline-size: none;
+  min-inline-size: 0;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: auto;
+}
+
+.training-pane--single-card > .training-current, .training-pane--single-card > .training-details {
+  flex: 0 0 auto;
+}
+
+.training-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  box-shadow: none;
+}
+
+.training-state__title {
+  font-size: var(--trainer-font-xs);
+  font-weight: var(--trainer-font-weight-medium);
+  color: var(--fg-0);
+}
+
+.training-active-card-route {
+  animation: trainer-pop-in var(--motion-base, 180ms) var(--motion-ease);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  box-shadow: none;
+}
+
+.training-active-card-route__pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 7px 9px;
+  border-radius: var(--radius-md);
+  border: 0;
+  background: color-mix(in srgb, var(--bg-2) 46%, var(--bg-1));
+}
+
+.training-active-card-route__pill-title {
+  font-size: var(--trainer-font-xs);
+  color: var(--fg-1);
+  font-weight: 400;
+}
+
+.training-active-card-route__factor {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: var(--space-2) 9px;
+  border-radius: var(--radius-md);
+  border: 0;
+  background: color-mix(in srgb, var(--bg-2) 32%, var(--bg-1));
+}
+
+.training-active-card-route__factor span {
+  font-size: var(--trainer-font-3xs);
+  color: var(--fg-muted);
+}
+
+.training-active-card-route__factor strong {
+  font-size: var(--trainer-font-xs);
+  line-height: 1.4;
+  color: var(--fg-0);
+}
+
+.training-current {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.training-current--single-card {
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.training-degraded {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, var(--line));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 7%, transparent);
+}
+
+.training-degraded p {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.45;
+}
+
+.training-degraded .button {
+  align-self: flex-start;
+}
+
+.training-pane--card-only .training-current--single-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.training-current h2, .training-current h3 {
+  font-size: var(--trainer-font-xs);
+  line-height: 1.35;
+  font-weight: 400;
+  color: var(--fg-1);
+}
+
+.training-current h2 {
+  font-size: var(--type-ui);
+  line-height: 1.4;
+  letter-spacing: 0;
+  font-weight: 400;
+  color: var(--fg-0);
+}
+
+.training-next-move {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 1px 6px;
+  border: 0;
+  border-inline-start: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+  border-radius: 0;
+  background: transparent;
+}
+
+.training-next-move strong {
+  color: var(--fg-1);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.45;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.training-next-move p {
+  color: var(--fg-1);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.training-next-move p span {
+  color: var(--fg-muted);
+}
+
+.training-verification-return {
+  display: grid;
+  grid-template-columns: 3px minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: 6px 7px;
+  border: 1px solid color-mix(in srgb, var(--line) 44%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-2) 16%, transparent);
+}
+
+.training-verification-return__rail {
+  width: 3px;
+  border-radius: var(--radius-full);
+  background: var(--fg-muted);
+}
+
+.training-verification-return__copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.training-verification-return__eyebrow {
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.3;
+}
+
+.training-verification-return strong {
+  min-width: 0;
+  color: var(--fg-1);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.training-verification-return p, .training-verification-return__copy > span:last-child {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.training-verification-return__copy > span:last-child {
+  color: var(--fg-muted);
+}
+
+.training-verification-return__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.training-verification-return.is-verified {
+  border-color: color-mix(in srgb, var(--success) 26%, var(--line));
+  background: color-mix(in srgb, var(--success) 6%, var(--bg-1));
+}
+
+.training-verification-return.is-verified .training-verification-return__rail {
+  background: var(--success);
+}
+
+.training-verification-return.is-needs-review {
+  border-color: color-mix(in srgb, var(--warning) 26%, var(--line));
+  background: color-mix(in srgb, var(--warning) 6%, var(--bg-1));
+}
+
+.training-verification-return.is-needs-review .training-verification-return__rail {
+  background: var(--warning);
+}
+
+.training-verification-return.is-blocked {
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--line));
+  background: color-mix(in srgb, var(--danger) 6%, var(--bg-1));
+}
+
+.training-verification-return.is-blocked .training-verification-return__rail {
+  background: var(--danger);
+}
+
+.training-source-details {
+  border-top: 1px solid color-mix(in srgb, var(--line) 34%, transparent);
+  padding-top: 5px;
+}
+
+.training-source-details > summary {
+  cursor: pointer;
+  list-style: none;
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.4;
+}
+
+.training-source-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.training-current__sentence {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.training-current__more {
+  min-width: 0;
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.35;
+}
+
+.training-current__more > summary {
+  cursor: pointer;
+  color: var(--fg-muted);
+  list-style: none;
+}
+
+.training-card-nav {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) 0 6px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 36%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 36%, transparent);
+}
+
+.training-loop-rail {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+.training-loop-step {
+  min-width: 0;
+  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: var(--space-1) 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.training-loop-step__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.2;
+}
+
+.training-loop-step.is-active {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-1));
+  color: var(--fg-1);
+}
+
+.training-loop-step.is-done {
+  color: var(--fg-1);
+}
+
+.training-loop-step.is-upcoming {
+  opacity: 0.82;
+}

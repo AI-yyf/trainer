@@ -24,9 +24,9 @@ interface AdvancedSettingsSectionProps {
  * colours cannot flatten the two states into one.
  *
  * The cell itself is painted by the stylesheet (`.settings-usage-activity__day`
- * in styles/sections/settings-section.css): the size and the corner come from
+ * in styles/features/settings/settings-sections.css): the size and the corner come from
  * tokens, and the edge that forced colours keep lives there too, next to the
- * rule that restores it in styles/sections/forced-colors.css.
+ * rule that restores it in styles/tokens/forced-colors.css.
  */
 export function UsageActivityGrid({
   language,

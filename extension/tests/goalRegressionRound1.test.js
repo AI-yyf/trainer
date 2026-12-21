@@ -173,14 +173,15 @@ test('BUNDLE-SLIM: ShikiCodeBlock imports shiki/core with curated langs instead 
 test('LIVE-BUG-12: Resources toolbar wraps cleanly at narrow sidebar widths so search input stays usable', () => {
   const fs = require('node:fs');
   const path = require('node:path');
-  const viewsPanesCss = fs.readFileSync(
-    path.join(__dirname, '../webview/src/styles/sections/views-panes.css'),
-    'utf8',
-  );
-  const workbenchCss = fs.readFileSync(
-    path.join(__dirname, '../webview/src/styles/sections/resources-workbench-w1-collapsesection-collections-row.css'),
-    'utf8',
-  );
+  const libraryDir = path.join(__dirname, '../webview/src/styles/features/library');
+  const libraryCss = fs
+    .readdirSync(libraryDir)
+    .filter((name) => name.endsWith('.css'))
+    .sort()
+    .map((name) => fs.readFileSync(path.join(libraryDir, name), 'utf8'))
+    .join('\n');
+  const viewsPanesCss = libraryCss;
+  const workbenchCss = libraryCss;
   assert.doesNotMatch(
     viewsPanesCss,
     /\.resources-knowledge__toolbar\s*\{[^}]*display:\s*grid/s,

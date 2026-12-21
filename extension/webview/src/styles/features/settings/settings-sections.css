@@ -1,0 +1,127 @@
+/* Calm Editorial Studio 2.0 — features/settings/settings-sections */
+
+.settings-sheet__body--hierarchical > .settings-section {
+  margin: 0;
+}
+
+.settings-section--summary {
+  padding-bottom: 2px;
+}
+
+.settings-section--setup .settings-actions--primary .action-button--accent {
+  width: 100%;
+  min-height: 30px;
+}
+
+.settings-section--setup .settings-setup-checks {
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 24%, transparent);
+}
+
+.settings-section:has(.settings-choice__list) {
+  position: relative;
+  z-index: 2;
+}
+
+.settings-section--setup .settings-grid--form {
+  gap: 8px;
+}
+
+.settings-section--setup .settings-sheet__minor-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-section--setup .settings-actions--primary {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
+}
+
+.settings-section--setup .settings-model-editor__footer .action-button--accent {
+  width: auto;
+  min-width: 96px;
+  order: 3;
+}
+
+.settings-token-presets-panel > summary > .settings-section-count {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.settings-section-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-section {
+  margin-bottom: var(--space-3);
+}
+
+.settings-section--panel {
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--line-hair);
+  border-radius: 0;
+  padding: var(--space-3) 0 0;
+  box-shadow: none;
+}
+
+.settings-section--panel > .settings-sheet__minor-panel:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.settings-section--setup {
+  width: 100%;
+  max-width: 720px;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  border-top: 0;
+  border-radius: 0;
+  padding: var(--space-1) 0 0;
+  box-shadow: none;
+}
+
+.settings-section--setup > .settings-sheet__summary-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: var(--space-1) 0 2px;
+  border-top: 1px solid var(--line-hair);
+}
+
+.settings-section--setup > .settings-sheet__summary-grid .settings-sheet__summary-card {
+  display: grid;
+  grid-template-columns: minmax(72px, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px var(--space-2);
+  padding: 6px 0;
+  border-top-color: var(--line-hair);
+}
+
+.settings-section--setup > .settings-sheet__summary-grid .settings-sheet__summary-card:first-child {
+  border-top: 0;
+}
+
+.settings-section--setup > .settings-sheet__summary-grid .settings-sheet__note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.settings-usage-activity__day {
+  display: inline-block;
+  width: var(--space-2);
+  height: var(--space-2);
+  margin-right: calc(var(--space-1) / 2);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: var(--line, transparent);
+}
+
+.settings-usage-activity__day[data-usage-activity="active"] {
+  background: var(--accent);
+  border-color: var(--fg-1);
+}

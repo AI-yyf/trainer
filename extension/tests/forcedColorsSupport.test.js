@@ -20,8 +20,8 @@ const path = require('node:path');
  */
 
 const webviewRoot = path.resolve(__dirname, '..', 'webview', 'src');
-const sectionsDir = path.join(webviewRoot, 'styles', 'sections');
-const FORCED_COLORS_FILE = 'forced-colors.css';
+const stylesDir = path.join(webviewRoot, 'styles');
+const FORCED_COLORS_FILE = 'styles/tokens/forced-colors.css';
 
 function stripComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, ' ');
@@ -79,9 +79,9 @@ function blockBody(css, opening) {
 
 /** The stylesheet order the bundle actually uses. */
 function cascadeOrder() {
-  const bootstrap = fs.readFileSync(path.join(webviewRoot, 'bootstrapWorkbench.tsx'), 'utf8');
-  return [...bootstrap.matchAll(/^import "\.\/styles\/sections\/([^"]+)";$/gm)].map(
-    (match) => match[1],
+  const stylesIndex = fs.readFileSync(path.join(stylesDir, 'index.ts'), 'utf8');
+  return [...stylesIndex.matchAll(/^import "\.\/((?:tokens|primitives|features)\/[^"]+)";$/gm)].map(
+    (match) => `styles/${match[1]}`,
   );
 }
 
@@ -95,7 +95,7 @@ function cascadeRules() {
   cascadeOrder()
     .filter((name) => name !== FORCED_COLORS_FILE)
     .forEach((name, fileIndex) => {
-      const css = fs.readFileSync(path.join(sectionsDir, name), 'utf8');
+      const css = fs.readFileSync(path.join(webviewRoot, name), 'utf8');
       rules(css).forEach((rule, ruleIndex) => {
         ordered.push({ file: name, order: fileIndex * 1e6 + ruleIndex, ...rule });
       });
@@ -152,7 +152,7 @@ function maskedGlyphs() {
 }
 
 function forcedColorsBlock() {
-  const css = fs.readFileSync(path.join(sectionsDir, FORCED_COLORS_FILE), 'utf8');
+  const css = fs.readFileSync(path.join(webviewRoot, FORCED_COLORS_FILE), 'utf8');
   return blockBody(css, '@media (forced-colors: active)');
 }
 
@@ -167,7 +167,7 @@ const FORCED_COLORS_VALUES = new Set(['none', 'active']);
 function forcedColorsQueries() {
   const found = [];
   for (const name of cascadeOrder()) {
-    const cleaned = stripComments(fs.readFileSync(path.join(sectionsDir, name), 'utf8'));
+    const cleaned = stripComments(fs.readFileSync(path.join(webviewRoot, name), 'utf8'));
     for (const match of cleaned.matchAll(/forced-colors\s*:\s*([^)\s,]+)/g)) {
       found.push({ file: name, value: match[1] });
     }
@@ -220,9 +220,9 @@ test('the forced-colors stylesheet is imported last and listed in the manifest',
     'it loads after every ring and tint it overrides',
   );
 
-  const manifest = JSON.parse(fs.readFileSync(path.join(sectionsDir, 'manifest.json'), 'utf8'));
-  const files = manifest.map((entry) => path.basename(entry.file));
-  assert.ok(files.includes(FORCED_COLORS_FILE), 'and the section manifest lists it');
+  const manifest = JSON.parse(fs.readFileSync(path.join(stylesDir, 'manifest.json'), 'utf8'));
+  const files = manifest.map((entry) => entry.file);
+  assert.ok(files.includes(FORCED_COLORS_FILE), 'and the manifest lists it');
 });
 
 test('a focus ring that is already an outline needs no override', () => {
@@ -277,7 +277,7 @@ test('the resources search field shows a ring the system keeps', () => {
   assert.ok(body.includes(ring), `"${ring}" is covered by the forced-colors block`);
 
   let restored = null;
-  for (const rule of rules(fs.readFileSync(path.join(sectionsDir, FORCED_COLORS_FILE), 'utf8'))) {
+  for (const rule of rules(fs.readFileSync(path.join(webviewRoot, FORCED_COLORS_FILE), 'utf8'))) {
     if (!selectorParts(rule.selector).includes(ring)) continue;
     const value = outlineValue(rule.body);
     if (value !== null) restored = value;
@@ -330,7 +330,7 @@ test('the daily activity grid keeps its two states apart in forced colours', () 
   assert.ok(activeEdge, `"${active}" paints an edge too`);
   assert.notEqual(idleEdge, activeEdge, 'the two states do not share one edge');
 
-  const forced = rules(fs.readFileSync(path.join(sectionsDir, FORCED_COLORS_FILE), 'utf8'));
+  const forced = rules(fs.readFileSync(path.join(webviewRoot, FORCED_COLORS_FILE), 'utf8'));
   const forcedIdle = lastEdgeFor(forced, idle);
   const forcedActive = lastEdgeFor(forced, active);
   assert.ok(forcedIdle, `"${idle}" is named in the forced-colors block`);

@@ -1,9 +1,0 @@
-/*
- * PR-7: this file is no longer bundled. The stylesheet is physically
- * split into styles/sections/*.css and imported IN ORDER from
- * main.tsx (CSS @import resolution proved unreliable under the vite
- * pipeline). Order is order-sensitive — see sections/manifest.json.
- *
- * Source guards read the section files concatenated via
- * readStylesSource() / readStyles() in extension/tests/*.
- */

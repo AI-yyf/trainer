@@ -1,0 +1,69 @@
+/* Calm Editorial Studio 2.0 — Typography, Spacing, Radii & Motion Scale */
+
+:root {
+  --trainer-font-ui: 13px;
+  --trainer-font-3xs: max(11px, calc(var(--trainer-font-ui) - 2px));
+  --trainer-font-2xs: max(12px, calc(var(--trainer-font-ui) - 1px));
+  --trainer-font-xs: var(--trainer-font-ui);
+  --trainer-font-sm: calc(var(--trainer-font-ui) + 0.5px);
+  --trainer-font-base: calc(var(--trainer-font-ui) + 0.5px);
+  --trainer-font-md: calc(var(--trainer-font-ui) + 1.5px);
+  --trainer-font-lg: calc(var(--trainer-font-ui) + 3px);
+  --trainer-font-xl: calc(var(--trainer-font-ui) + 6px);
+  --trainer-font-2xl: calc(var(--trainer-font-ui) + 9px);
+  --trainer-font-weight-regular: 400;
+  --trainer-font-weight-medium: 500;
+  --trainer-font-weight-strong: 600;
+
+  /* Deprecated legacy scale — kept for backward compatibility */
+  --trainer-space-1: 4px;
+  --trainer-space-2: 8px;
+  --trainer-space-3: 12px;
+  --trainer-space-4: 16px;
+  --trainer-space-5: 20px;
+  --trainer-space-6: 24px;
+
+  /* Spacing scale — mirrors shared/src/types.ts `workbenchTokens.space` */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Cohesive border-radius scale ("Calm Editorial Studio") */
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 14px;
+  --radius-xl: 16px;
+  --radius-composer: 18px;
+  --radius-pill: 999px;
+  --radius-full: 9999px;
+
+  --motion-fast: 120ms;
+  --motion-in: 160ms;
+  --motion-out: 120ms;
+  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-enter-snappy: cubic-bezier(0.23, 1, 0.32, 1);
+
+  /* Optical typography rhythm (CJK + Latin balanced) */
+  --type-meta: 11.5px;
+  --type-ui: 13.5px;
+  --leading-body: 1.66;
+  --leading-meta: 1.42;
+  --leading-heading: 1.34;
+  --tracking-tight: -0.01em;
+  --tracking-meta: 0.012em;
+  --line-hair: color-mix(in srgb, var(--line) 42%, transparent);
+}
+
+.trainer-icon {
+  display: inline-block;
+  flex: none;
+  overflow: visible;
+  vertical-align: -0.125em;
+}
+.trainer-icon.is-active {
+  color: var(--accent);
+}

@@ -1,0 +1,176 @@
+/* Calm Editorial Studio 2.0 — features/coach/message-citations */
+
+.resource-briefs__citation .resource-citation-chip {
+  width: fit-content;
+  padding: var(--space-1) 0;
+}
+
+.resource-citation-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  color: var(--fg-2);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+
+.resource-citation-chip.is-stale {
+  color: var(--warning);
+}
+
+.resource-citation-chip__action {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--bg-2) 64%, transparent);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  transition: color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+.resource-citation-chip__action:hover, .resource-citation-chip__action:focus-visible {
+  color: var(--fg-0);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-2));
+}
+
+.resource-citation-chip__title {
+  overflow: hidden;
+  max-width: 30ch;
+  color: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resource-citation-chip__anchor {
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.resource-citation-chip__arrow {
+  color: var(--fg-muted);
+  font-size: 0.85em;
+  margin-inline-start: 1px;
+}
+
+.resource-citation-chip__action:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.resource-citation-chip__stale {
+  padding-inline-start: 4px;
+  color: var(--warning);
+}
+
+.resource-citation-chip__action.is-invalid {
+  cursor: default;
+  border-color: color-mix(in srgb, var(--warning) 36%, var(--line));
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+}
+
+.resource-citation-chip__action.is-invalid .resource-citation-chip__title {
+  color: var(--warning);
+}
+
+.resource-citation-chip__action.is-invalid .resource-citation-chip__arrow {
+  color: var(--warning);
+}
+
+.resource-citation-chip__popover {
+  position: absolute;
+  inset-inline-start: 0;
+  bottom: calc(100% + 6px);
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: max-content;
+  max-width: min(240px, calc(100vw - 28px));
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  box-shadow: var(--shadow-soft);
+  color: var(--fg-0);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--motion-fast) var(--ease-out),
+    visibility 0s linear var(--motion-fast);
+}
+
+.resource-citation-chip[data-popover-align="end"] .resource-citation-chip__popover {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+}
+
+.resource-citation-chip:hover .resource-citation-chip__popover, .resource-citation-chip:focus-within .resource-citation-chip__popover {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity var(--motion-fast) var(--ease-out) 120ms,
+    visibility 0s linear 120ms;
+}
+
+.resource-citation-chip__popover-head {
+  font-size: var(--trainer-font-3xs);
+  font-weight: 500;
+  color: var(--fg-0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resource-citation-chip__popover-snippet {
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.45;
+  color: var(--fg-1);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+}
+
+@media (max-width: 420px) {
+  .resource-citation-chip__popover {
+    max-width: min(280px, calc(100vw - 24px));
+    left: 0;
+    right: auto;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .resource-citation-chip__action {
+    transition: none;
+    animation: none;
+  }
+  .resource-citation-chip__popover {
+    transition: none;
+    animation: none;
+  }
+  .resource-citation-chip:hover .resource-citation-chip__popover {
+    transition: none;
+    animation: none;
+  }
+  .resource-citation-chip:focus-within .resource-citation-chip__popover {
+    transition: none;
+    animation: none;
+  }
+}

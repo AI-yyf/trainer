@@ -1,0 +1,278 @@
+/* Calm Editorial Studio 2.0 — features/shell/views-layout */
+
+.progress-view-section, .progress-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  overflow: auto;
+}
+
+.coach-view .coach-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-inline: 0;
+}
+
+.view-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  position: relative;
+  overflow-y: auto;
+  padding: 0;
+  scrollbar-gutter: stable;
+}
+
+.view-content--docked {
+  overflow: hidden;
+  padding-top: 0;
+}
+
+.view-context-rail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 6px 0 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent);
+}
+
+.view-context-rail__facts {
+  display: flex;
+  align-items: baseline;
+  gap: 3px 10px;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.view-context-rail__fact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.35;
+}
+
+.view-context-rail__fact > span {
+  flex: none;
+  white-space: nowrap;
+}
+
+.view-context-rail__fact > strong {
+  min-width: 0;
+  color: var(--fg-1);
+  font-size: var(--trainer-font-3xs);
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.view-context-rail__fact--blocker > strong {
+  color: color-mix(in srgb, var(--danger) 76%, var(--fg-0));
+}
+
+.view-context-rail__fact--next > strong {
+  color: color-mix(in srgb, var(--accent) 78%, var(--fg-0));
+}
+
+.view-context-rail__open-coach {
+  flex: none;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-1);
+  font: inherit;
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.view-context-rail__open-coach:hover {
+  background: color-mix(in srgb, var(--bg-2) 72%, transparent);
+  color: var(--fg-0);
+}
+
+.view-context-rail__open-coach:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+@media (max-width: 420px) {
+  .view-context-rail {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .view-context-rail__facts {
+    gap: 2px var(--space-2);
+  }
+  .view-context-rail__fact > strong {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.view-stack {
+  --view-stack-divider-height: 10px;
+  --view-stack-chat-min-height: 168px;
+  --view-stack-primary-ratio: 61.0%;
+  display: grid;
+  grid-template-rows: minmax(0, var(--view-stack-primary-ratio))
+    var(--view-stack-divider-height)
+    minmax(
+      var(--view-stack-chat-min-height),
+      calc(100% - var(--view-stack-primary-ratio) - var(--view-stack-divider-height))
+    );
+  gap: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.view-stack--single {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.view-stack--resources, .view-stack--training {
+  --view-stack-divider-height: 8px;
+  --view-stack-chat-min-height: 120px;
+}
+
+.view-stack__primary {
+  min-height: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.view-stack--plan > .view-stack__primary, .view-stack--resources > .view-stack__primary, .view-stack--training > .view-stack__primary, .view-stack--settings > .view-stack__primary {
+  display: flex;
+  justify-content: stretch;
+  align-items: stretch;
+  padding: 10px var(--trainer-gutter, var(--space-3)) 0;
+  border: 0;
+  background: transparent;
+  overflow: auto;
+}
+
+.coach-pane--embedded {
+  height: 100%;
+  padding: 9px 10px 10px;
+}
+
+.coach-pane--embedded.coach-pane--secondary {
+  padding: 6px var(--space-2) var(--space-2);
+}
+
+@media (max-height: 760px) {
+  .view-stack:not(.view-stack--single) {
+    --view-stack-divider-height: 8px;
+    --view-stack-chat-min-height: 144px;
+    --view-stack-primary-ratio: 58.0%;
+    grid-template-rows: minmax(0, var(--view-stack-primary-ratio))
+      var(--view-stack-divider-height)
+      minmax(
+        var(--view-stack-chat-min-height),
+        calc(100% - var(--view-stack-primary-ratio) - var(--view-stack-divider-height))
+      );
+  }
+  .view-stack--resources, .view-stack--training {
+    --view-stack-chat-min-height: 104px;
+  }
+}
+
+.workbench-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.workbench-pane__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.workbench-pane__heading h2 {
+  font-size: var(--trainer-font-xs);
+  line-height: 1.35;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+
+.memory-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: none;
+}
+
+.trainer-training-card .card-type-icon, .trainer-training-card .hint-icon, .trainer-training-card .rating-icon, .trainer-citation .citation-icon, .trainer-citation .freshness-icon, .plan-icon, .tool-status-icon, .tool-error-icon, .tool-success-icon, .reasoning-icon, .alert-icon, .test-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--line) 54%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 32%, transparent);
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  font-weight: 400;
+  line-height: 1;
+}
+
+@keyframes trainer-pop-in {
+  from {
+      opacity: 0;
+      transform: translateY(4px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+}
+
+.resource-preview-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-top: 0;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--vscode-editor-background, var(--bg-0));
+  overflow: hidden;
+}
+
+.resource-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.2;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--bg-2) 66%, var(--bg-1));
+  color: var(--fg-muted);
+  border: 1px solid color-mix(in srgb, var(--line) 58%, transparent);
+}

@@ -1,0 +1,142 @@
+/* Calm Editorial Studio 2.0 — features/composer/composer-responsive */
+
+@media (max-width: 360px) {
+  .composer__accessory > :is(.composer-menu-panel, .command-deck, .skill-deck, .template-command-palette) {
+    max-block-size: min(34vh, 208px);
+  }
+}
+
+@media (max-width: 420px) {
+  .composer__shortcut {
+    display: none;
+  }
+  .composer-secondary-button {
+    max-width: min(100%, 200px);
+  }
+  .composer-mode-control__trigger {
+    max-width: min(100%, 168px);
+  }
+}
+
+@media (max-width: 360px) {
+  .composer-mode-menu {
+    inline-size: min(264px, calc(100vw - 24px));
+    max-inline-size: calc(100vw - 24px);
+  }
+  .composer-mode-menu__copy > span {
+    -webkit-line-clamp: 1;
+  }
+}
+
+@media (hover: none) {
+  .composer-session-list__actions {
+    position: static;
+    transform: none;
+    background: transparent;
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (max-height: 700px) {
+  .trainer-shell .template-context[data-dock-anchor="true"] {
+    display: none;
+  }
+  .trainer-shell .composer__frame textarea {
+    min-height: 30px;
+    max-block-size: 26vh;
+  }
+  .trainer-shell .composer__footer {
+    min-height: 26px;
+  }
+}
+
+@media (max-height: 520px) {
+  .trainer-shell .composer__frame textarea {
+    min-height: 26px;
+    max-block-size: 20vh;
+  }
+  .trainer-shell .coach-suggestion-chips {
+    display: none;
+  }
+}
+
+@container trainer (max-width: 220px) {
+  .composer-model-menu__provider {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  .composer-model-menu__provider-icon {
+    inline-size: 20px;
+    block-size: 20px;
+  }
+  .composer-model-menu__provider-pill, .composer-model-menu__vision {
+    display: none;
+  }
+  .composer-model-menu__provider-name {
+    font-size: var(--trainer-font-2xs);
+  }
+  .composer-model-menu__search {
+    margin-inline: 8px;
+    padding-inline: 8px;
+  }
+  .composer-model-menu__search input::placeholder {
+    text-overflow: ellipsis;
+  }
+  .composer-model-menu__scroll {
+    padding-inline: 6px;
+  }
+  .composer-model-menu .composer-provider-list__item {
+    padding-inline: 8px;
+  }
+  .composer-model-menu__thinking {
+    padding: 7px 6px 8px;
+  }
+}
+
+@media (max-width: 195px) {
+  .composer-model-menu__thinking {
+    padding: 7px 6px 8px;
+  }
+}
+
+@media (max-width: 380px) {
+  .composer--compact.composer--with-secondary-actions .composer__frame {
+    min-height: 0;
+  }
+  .composer--compact.composer--with-secondary-actions .composer__frame textarea {
+    min-height: 40px;
+    padding-bottom: var(--space-1);
+  }
+  .composer--compact.composer--with-secondary-actions .composer__summary {
+    display: none;
+  }
+  .composer--compact.composer--with-secondary-actions .composer__actions {
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 3px;
+    row-gap: 2px;
+  }
+  .composer-shell--quiet .composer--compact .composer__actions, .composer-shell--quiet .composer--compact.composer--with-secondary-actions .composer__actions {
+    justify-content: flex-start;
+    margin-inline-start: 0;
+    width: 100%;
+  }
+  .composer--compact.composer--with-secondary-actions .composer-secondary-button, .composer--compact .composer-mode-control__trigger {
+    max-width: 96px;
+  }
+  .composer-shell--quiet .composer-mode-control__trigger, .composer-shell--quiet .composer--compact .composer-mode-control__trigger {
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer__drop-prompt, .composer__drop-prompt-pulse {
+    animation: none;
+  }
+  .workbench-surface-button--icon, .learning-drawer__jump-pill, .composer-resource-chip--toggle, .browser-wizard__connected-path {
+    transition: none;
+  }
+}

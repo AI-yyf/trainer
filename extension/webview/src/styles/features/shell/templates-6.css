@@ -1,0 +1,174 @@
+/* Calm Editorial Studio 2.0 — features/shell/templates-6 */
+
+.template-command-palette__entry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  text-align: start;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-0);
+  font: inherit;
+  cursor: pointer;
+}
+
+.template-command-palette__entry:is(:hover, .is-active) {
+  background: var(--bg-1);
+}
+
+.template-command-palette__entry[aria-selected="true"] {
+  background: var(--bg-2);
+  box-shadow: none;
+}
+
+.template-command-palette__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--fg-muted);
+}
+
+.template-command-palette__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  flex: 1;
+}
+
+.template-command-palette__copy strong {
+  font-weight: 400;
+  font-size: var(--trainer-font-xs);
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.template-command-palette__detail {
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.template-command-palette__tag {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+  border-radius: var(--radius-full);
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-2xs);
+}
+
+.template-command-palette__footer {
+  padding: 2px 6px;
+}
+
+.skill-projection-entry {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding-block: 4px;
+  font-size: var(--trainer-font-sm);
+}
+
+.template-global-state {
+  padding-inline: var(--trainer-gutter);
+  flex: none;
+}
+
+.template-global-state .template-system-state {
+  flex-direction: row;
+  align-items: center;
+  padding-block: 8px;
+}
+
+.template-global-state .template-system-state h3 {
+  flex: 1;
+  font-size: var(--trainer-font-xs);
+  font-weight: 400;
+}
+
+.template-command-palette__entry:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.settings-skill-import {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-0);
+  color: var(--fg-0);
+  font: inherit;
+  resize: vertical;
+}
+
+.resources-view:has(> .unified-resource-versions) > :not(.unified-resource-versions) {
+  display: none !important;
+}
+
+.unified-resource-versions {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-block-size: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin-block: var(--space-2);
+}
+
+.resource-version-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+}
+
+.unified-resource-versions ul {
+  min-block-size: 0;
+  overflow-y: auto;
+  padding-inline-start: var(--space-4);
+}
+
+.unified-resource-versions li {
+  margin-block: var(--space-2);
+}
+
+.unified-resource-versions li span {
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell-header__utility, .app-shell-overlay__close, .inline-practice-slot__toggle, button.inline-practice-answer__cue, .learning-strip, .template-learning-route {
+    transition: none;
+  }
+  .app-shell-header__utility:active:not(:disabled), .app-shell-overlay__close:active {
+    transform: none;
+  }
+  .app-shell-overlay__backdrop, .app-shell-overlay__panel, .app-shell-overlay[data-overlay="learning"] .app-shell-overlay__panel, .app-shell-overlay[data-state="closing"] .app-shell-overlay__backdrop, .app-shell-overlay[data-state="closing"] .app-shell-overlay__panel, .app-shell-overlay[data-overlay="learning"][data-state="closing"] .app-shell-overlay__panel {
+    animation: none;
+  }
+  .app-shell-header__identity-btn {
+    transition: none;
+    animation: none;
+  }
+  .side-panel-project__chip {
+    transition: none;
+    animation: none;
+  }
+}

@@ -1,0 +1,232 @@
+/* Calm Editorial Studio 2.0 — features/composer/composer-controls-3 */
+
+:root[data-theme="light"] .thinking-intensity-slider--settings {
+  background: transparent;
+  border-color: transparent;
+}
+
+@container trainer (max-width: 220px) {
+  .thinking-intensity-slider--settings {
+    padding: 4px 0 2px;
+  }
+}
+
+.icon-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out);
+  box-shadow: none;
+}
+
+.icon-button__glyph {
+  width: 16px;
+  height: 16px;
+  border-radius: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.icon-button__glyph svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.icon-button:hover {
+  background: color-mix(in srgb, var(--bg-2) 78%, transparent);
+  color: var(--fg-0);
+  border-color: var(--line-hair);
+  transform: none;
+}
+
+.icon-button:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.icon-button:hover .icon-button__glyph {
+  background: transparent;
+}
+
+.icon-button.is-active {
+  color: var(--fg-0);
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
+}
+
+.icon-button.is-active .icon-button__glyph {
+  color: var(--fg-0);
+  border-color: transparent;
+  background: transparent;
+}
+
+.icon-button:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.icon-button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.composer__frame--with-count {
+  position: relative;
+}
+
+.composer__frame--with-count textarea {
+  padding-inline-end: 10px;
+}
+
+.composer__char-count {
+  position: absolute;
+  right: 0;
+  bottom: 2px;
+  font-size: var(--trainer-font-3xs);
+  color: color-mix(in srgb, var(--fg-1) 50%, transparent);
+  pointer-events: none;
+  padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.composer__char-count--near-limit {
+  display: inline-flex;
+  color: color-mix(in srgb, var(--warning) 80%, transparent);
+}
+
+.composer-shell--quiet .composer-secondary-button {
+  border-color: transparent;
+  background: transparent;
+}
+
+.composer-shell--quiet .composer-secondary-button:hover {
+  border-color: var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-2) 54%, transparent);
+}
+
+.composer-mode-control__trigger--label, .composer-shell--quiet .composer-mode-control__trigger--label, .composer-shell--quiet .composer--compact .composer-mode-control__trigger--label {
+  width: auto;
+  min-width: var(--composer-dock-hit, 28px);
+  min-height: var(--composer-dock-hit, 28px);
+  height: var(--composer-dock-hit, 28px);
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--composer-dock-radius, 8px);
+  background: transparent;
+  color: var(--fg-1);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.2;
+  max-width: 8.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-plus-menu {
+  position: absolute;
+  inset-inline: -1px;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  inline-size: auto;
+  max-inline-size: none;
+  max-block-size: min(48dvh, 360px);
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-soft);
+}
+
+.composer-plus-menu__heading {
+  padding: var(--space-1) var(--space-2);
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+}
+
+.composer-plus-menu__option {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 28px;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-1);
+  text-align: start;
+  cursor: pointer;
+}
+
+.composer-plus-menu__icon {
+  display: inline-flex;
+  color: var(--fg-1);
+}
+
+.composer-plus-menu__option.is-active, .composer-plus-menu__option:hover {
+  background: color-mix(in srgb, var(--bg-2) 72%, transparent);
+  color: var(--fg-0);
+}
+
+.composer-resource-chip--toggle {
+  cursor: pointer;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  color: var(--fg-1);
+  transition: border-color var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+
+.composer-resource-chip--toggle:hover {
+  border-color: var(--border-default);
+  color: var(--fg-0);
+}
+
+.composer-resource-chip--toggle.is-attached {
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
+  color: var(--selection-fg);
+}
+
+.composer-resource-chip--toggle:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-mode-menu, .composer-menu-panel--provider.composer-model-menu, .composer-context-ring, .composer-context-ring__arc, .thinking-intensity-slider__fill, .thinking-intensity-slider__tick, .thinking-intensity-slider__stop, .thinking-intensity-slider__input::-webkit-slider-thumb, .thinking-intensity-slider__input::-moz-range-thumb, .composer__queue-btn, .composer__stop-btn, .composer-session-list__actions, .composer-session-list__action-btn, .composer-session-list__confirm-btn, .composer-session-list__cancel-btn {
+    animation: none;
+    transition: none;
+  }
+  .thinking-intensity-slider__input:hover:not(:disabled)::-webkit-slider-thumb, .thinking-intensity-slider__input:active:not(:disabled)::-webkit-slider-thumb, .thinking-intensity-slider__input:hover:not(:disabled)::-moz-range-thumb, .thinking-intensity-slider__input:active:not(:disabled)::-moz-range-thumb, .thinking-intensity-slider__stop:active:not(:disabled) {
+    transform: none;
+  }
+  .icon-button {
+    transition: none;
+  }
+  .icon-button:active:not(:disabled) {
+    transform: none;
+  }
+  .composer-resource-chip--toggle {
+    transition: none;
+    animation: none;
+  }
+}

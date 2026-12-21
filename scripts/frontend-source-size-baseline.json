@@ -1,6 +1,3 @@
 {
-  "legacyCeilings": {
-    "extension/webview/src/styles/sections/composer.css": 2733,
-    "extension/webview/src/styles/sections/settings-sheet.css": 2786
-  }
+  "legacyCeilings": {}
 }

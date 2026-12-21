@@ -1,0 +1,115 @@
+/* Calm Editorial Studio 2.0 — primitives/markdown-prose-2 */
+
+.coach-inline-card__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--trainer-font-3xs);
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.coach-inline-card__badge {
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--inline-card-tone) 30%, var(--line));
+  background: color-mix(in srgb, var(--inline-card-tone) 10%, var(--bg-1));
+  color: color-mix(in srgb, var(--inline-card-tone) 76%, var(--fg-0));
+  font-weight: var(--trainer-font-weight-medium);
+}
+
+.coach-inline-card__title {
+  font-size: var(--trainer-font-sm);
+  font-weight: var(--trainer-font-weight-medium);
+  color: var(--fg-0);
+  line-height: 1.36;
+}
+
+.coach-inline-card__preview {
+  margin: 0;
+  font-size: var(--trainer-font-2xs);
+  color: var(--fg-muted);
+  line-height: 1.44;
+}
+
+.coach-inline-card__action {
+  flex: none;
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--inline-card-tone) 34%, var(--line));
+  background: color-mix(in srgb, var(--inline-card-tone) 10%, var(--bg-1));
+  color: var(--fg-0);
+  font-family: var(--font-ui);
+  font-size: var(--trainer-font-2xs);
+  font-weight: var(--trainer-font-weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
+}
+
+.coach-inline-card__action:hover, .coach-inline-card__action:focus-visible {
+  background: color-mix(in srgb, var(--inline-card-tone) 18%, var(--bg-1));
+  border-color: color-mix(in srgb, var(--inline-card-tone) 56%, var(--line));
+}
+
+.coach-inline-card__action:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.coach-inline-card__link {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.coach-inline-card__link:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: 5px;
+}
+
+@media (max-width: 360px) {
+  .coach-inline-card {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .coach-inline-card__body {
+    flex: 1 1 100%;
+  }
+  .coach-inline-card__action {
+    max-width: 100%;
+    white-space: normal;
+  }
+}
+
+@container trainer (max-width: 360px) {
+  .coach-inline-card {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .coach-inline-card__body {
+    flex: 1 1 100%;
+  }
+  .coach-inline-card__action {
+    max-width: 100%;
+    white-space: normal;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-markdown a, .trainer-markdown-content a, .cell-link, .message-markdown__file-ref, .message-markdown__inline-code--file, .coach-inline-card, .coach-inline-card__action {
+    transition: none;
+  }
+  .coach-inline-card:hover {
+    transform: none;
+  }
+}

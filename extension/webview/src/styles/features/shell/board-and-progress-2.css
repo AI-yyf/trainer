@@ -1,0 +1,81 @@
+/* Calm Editorial Studio 2.0 — features/shell/board-and-progress-2 */
+
+.board-card--evidence[data-evidence-disclosure="true"] > summary strong {
+  font-weight: 400;
+}
+
+.board-card--evidence[data-evidence-disclosure="true"] > summary span {
+  margin-inline-start: auto;
+  padding: 0 6px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--bg-2) 54%, transparent);
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.board-card--evidence[data-evidence-disclosure="true"] > .coach-plan-view__details-group {
+  padding: 0;
+}
+
+.board-card--evidence[data-evidence-disclosure="true"] .coach-plan-view__evidence-row {
+  padding: var(--space-2) 0;
+  border: 0;
+  border-top: 1px solid var(--line-hair);
+  border-radius: 0;
+  background: transparent;
+}
+
+.learning-card-group--collapsible {
+  display: block;
+}
+
+.learning-card-group--collapsible:not([open]) > .learning-card-group__cards {
+  display: none;
+}
+
+.learning-card-group--collapsible[open] > .learning-card-group__cards {
+  margin-top: 3px;
+}
+
+.learning-card-group--collapsible > summary {
+  display: block;
+  list-style: none;
+  cursor: pointer;
+}
+
+.learning-card-group--collapsible > summary::-webkit-details-marker {
+  display: none;
+}
+
+.learning-card-group--collapsible > summary .learning-card-group__header h3::before {
+  content: "▸";
+  display: inline-block;
+  margin-inline-end: 4px;
+  color: var(--fg-2);
+  transition: transform var(--motion-fast) ease;
+}
+
+.learning-card-group--collapsible[open] > summary .learning-card-group__header h3::before {
+  transform: rotate(90deg);
+}
+
+.learning-focus-more > summary:focus-visible, .learning-card-group--collapsible > summary:focus-visible, .board-card--evidence[data-evidence-disclosure="true"] > summary:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: var(--radius-sm);
+}
+
+.training-card {
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  background: color-mix(in srgb, var(--bg-1) 86%, var(--bg-0));
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-card, .learning-focus-more > summary::before, .learning-card-group--collapsible > summary .learning-card-group__header h3::before {
+    transition: none;
+  }
+}

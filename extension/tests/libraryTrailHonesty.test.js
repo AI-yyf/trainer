@@ -43,12 +43,20 @@ test('a step the turn was not allowed to run is not a failure to retry', () => {
 });
 
 test('the library row layout is declared once', () => {
-  const sections = path.resolve(__dirname, '..', 'webview', 'src', 'styles', 'sections');
-  const owners = fs.readdirSync(sections)
-    .filter((name) => name.endsWith('.css'))
-    .filter((name) => /^\.resources-library-tree__node \{/m.test(fs.readFileSync(path.join(sections, name), 'utf8')));
-  assert.deepEqual(owners, ['views-panes.css']);
-  const contract = fs.readFileSync(path.join(sections, 'views-panes.css'), 'utf8');
+  const stylesRoot = path.resolve(__dirname, '..', 'webview', 'src', 'styles');
+  const walkCss = (dir, acc = []) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkCss(full, acc);
+      else if (entry.name.endsWith('.css')) acc.push(full);
+    }
+    return acc;
+  };
+  const owners = walkCss(stylesRoot)
+    .filter((full) => /^\.resources-library-tree__node \{/m.test(fs.readFileSync(full, 'utf8')))
+    .map((full) => path.relative(stylesRoot, full).split(path.sep).join('/'));
+  assert.deepEqual(owners, ['features/library/library-tree.css']);
+  const contract = fs.readFileSync(path.join(stylesRoot, 'features/library/library-tree.css'), 'utf8');
   const row = contract.slice(contract.indexOf('.resources-library-tree__node {'));
   // [kind][title][actions]: the title owns the flexible track, the actions the last.
   assert.match(row.slice(0, row.indexOf('}')), /grid-template-columns: 20px minmax\(0, 1fr\) auto;/);

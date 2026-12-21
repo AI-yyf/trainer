@@ -1,0 +1,364 @@
+/* Calm Editorial Studio 2.0 — features/coach/messages-3 */
+
+.coach-work-trail[data-open="true"] .coach-work-trail__chevron {
+  transform: rotate(90deg);
+}
+
+.coach-work-trail__collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 220ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+    opacity 180ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)),
+    visibility 0s linear 220ms;
+}
+
+.coach-work-trail[data-open="true"] .coach-work-trail__collapse {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows 220ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+    opacity 200ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+    visibility 0s;
+}
+
+.coach-work-trail__collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.coach-work-trail__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 3px 0 4px 6px;
+  padding: 2px 0 2px 11px;
+  list-style: none;
+  border-inline-start: 1.5px solid color-mix(in srgb, var(--line) 62%, transparent);
+}
+
+.coach-work-trail__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--trainer-font-2xs);
+  color: var(--fg-1);
+  line-height: 1.48;
+}
+
+.coach-work-trail__step-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.coach-work-trail__static {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.coach-work-trail__jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.coach-work-trail__jump:hover, .coach-work-trail__jump:focus-visible {
+  color: var(--accent);
+}
+
+.coach-work-trail__jump:hover .coach-work-trail__target, .coach-work-trail__jump:focus-visible .coach-work-trail__target {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-2));
+  color: var(--fg-0);
+}
+
+.coach-work-trail__jump:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.coach-work-trail__target {
+  display: inline-block;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 66%, transparent);
+  color: var(--fg-2);
+  font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, monospace);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.45;
+  transition: color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+.coach-work-trail__hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+
+.coach-streaming-orb {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: radial-gradient(
+      circle at 32% 28%,
+      color-mix(in srgb, var(--link) 45%, var(--fg-0) 35%) 0%,
+      var(--link) 58%,
+      transparent 60%
+    ),
+    var(--link);
+  animation: coach-orb-breathe 1.6s ease-in-out infinite;
+}
+
+.coach-streaming-orb::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  animation: coach-orb-halo 1.6s ease-out infinite;
+}
+
+@keyframes coach-orb-breathe {
+  0%,
+    100% {
+      transform: scale(0.82);
+      opacity: 0.6;
+    }
+    50% {
+      transform: scale(1);
+      opacity: 1;
+    }
+}
+
+@keyframes coach-orb-halo {
+  0% {
+      transform: scale(0.72);
+      opacity: 0.85;
+    }
+    70%,
+    100% {
+      transform: scale(1.55);
+      opacity: 0;
+    }
+}
+
+.coach-onboarding {
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 var(--space-2);
+}
+
+.settings-memory-sharing__trust {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: var(--space-2) 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border));
+  background: var(--bg-1);
+  color: var(--fg-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-memory-sharing__trust.is-on {
+  border-color: var(--success);
+}
+
+.settings-memory-sharing__trust span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-memory-sharing__trust small {
+  color: var(--fg-muted);
+}
+
+.settings-memory-sharing__trust em {
+  font-style: normal;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.training-review-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-block-end: 6px;
+}
+
+.training-review-group__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.training-review-group__count {
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border));
+}
+
+.training-review-row__more {
+  margin-inline-start: auto;
+}
+
+.training-review-row__more summary {
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  cursor: pointer;
+}
+
+.training-review-row__more-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding-block-start: var(--space-1);
+}
+
+.skill-projection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-1) 0;
+}
+
+.skill-projection[data-variant="full"] {
+  padding: var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg-1) 70%, transparent);
+}
+
+.coach-conversation-view--quiet-surface .coach-empty-state--welcome {
+  width: 100%;
+  max-width: 480px;
+  margin-inline: auto;
+  padding: var(--space-3) var(--space-1);
+}
+
+.onboarding-setup {
+  display: grid;
+  gap: 12px;
+  inline-size: min(440px, 100%);
+  margin-inline: auto;
+  padding: 18px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg-1) 80%, var(--bg-0));
+}
+
+.onboarding-setup__invite {
+  margin: 0;
+  color: var(--fg-0);
+  font-size: var(--trainer-font-md);
+  font-weight: var(--trainer-font-weight-medium);
+  line-height: 1.38;
+}
+
+.onboarding-setup__hint {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.5;
+}
+
+.onboarding-setup__rows {
+  display: grid;
+  gap: 7px;
+}
+
+.onboarding-setup__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 8px 11px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-2) 38%, transparent);
+}
+
+.onboarding-setup__row:hover {
+  border-color: color-mix(in srgb, var(--line) 74%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 56%, transparent);
+}
+
+.onboarding-setup__row.is-done {
+  opacity: 0.72;
+}
+
+.onboarding-setup__marker {
+  flex: none;
+  color: var(--fg-0);
+}
+
+.onboarding-setup__name {
+  flex: 1 1 9em;
+  min-width: 0;
+  color: var(--fg-0);
+  overflow-wrap: normal;
+}
+
+.onboarding-setup__action {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.onboarding-setup__panel {
+  display: grid;
+  gap: var(--space-2);
+  padding: 11px 12px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-0) 76%, var(--bg-1));
+}
+
+.onboarding-setup__detail {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.48;
+}

@@ -1,0 +1,169 @@
+/* Calm Editorial Studio 2.0 — features/coach/activity-strip-2 */
+
+.turn-timeline__tool-summary {
+  color: color-mix(in srgb, var(--fg-muted) 88%, transparent);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.turn-timeline__tool-summary.is-failed {
+  color: var(--danger);
+}
+
+.turn-timeline__meta-badge {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--bg-2) 48%, transparent);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--trainer-font-3xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.turn-timeline__duration {
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--bg-2) 44%, transparent);
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.turn-timeline__detail-toggle {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: color-mix(in srgb, var(--fg-muted) 76%, transparent);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+.turn-timeline__detail-toggle:hover, .turn-timeline__detail-toggle:focus-visible {
+  background: color-mix(in srgb, var(--fg-0) 5%, transparent);
+  color: var(--fg-0);
+}
+
+.turn-timeline__detail-toggle:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+}
+
+.turn-timeline__detail-chevron {
+  transition: transform 180ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.turn-timeline__tool-row.is-detail-open .turn-timeline__detail-chevron {
+  transform: rotate(90deg);
+}
+
+.turn-timeline__detail-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 200ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+    opacity 160ms var(--ease-out),
+    visibility 0s linear 200ms;
+}
+
+.turn-timeline__tool-row.is-detail-open .turn-timeline__detail-collapse {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows 200ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+    opacity 180ms var(--ease-out),
+    visibility 0s;
+}
+
+.turn-timeline__detail-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.turn-timeline__detail-card {
+  margin: 4px 0 4px 12px;
+  padding: 2px 0 2px 10px;
+  border: 0;
+  border-inline-start: 1px solid var(--line-hair);
+  border-radius: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.turn-timeline__detail-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.turn-timeline__detail-lines li {
+  word-break: break-word;
+}
+
+.turn-timeline__detail-code {
+  margin: 2px 0 0;
+  padding: 7px 10px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-1) 82%, var(--bg-0));
+  color: var(--fg-1);
+  font-family: var(--font-mono);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.48;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.turn-timeline__detail-code code {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-activity-strip, .agent-activity-strip__summary, .agent-activity-strip__chevron, .agent-timeline__collapse, .agent-timeline__step, .agent-timeline__target--link, .turn-timeline__detail-chevron, .turn-timeline__detail-collapse {
+    animation: none;
+    transition: none;
+  }
+  .agent-activity-strip__lead--shimmer, .agent-timeline__verb--shimmer {
+    background: none;
+    -webkit-background-clip: initial;
+    background-clip: initial;
+    color: var(--fg-1);
+    animation: none;
+  }
+  .agent-activity-strip.is-expanded .agent-timeline__collapse {
+    transition: none;
+    animation: none;
+  }
+  .turn-timeline__detail-toggle {
+    transition: none;
+    animation: none;
+  }
+  .turn-timeline__tool-row.is-detail-open .turn-timeline__detail-collapse {
+    transition: none;
+    animation: none;
+  }
+}

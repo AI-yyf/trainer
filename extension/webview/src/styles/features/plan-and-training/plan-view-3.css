@@ -1,0 +1,66 @@
+/* Calm Editorial Studio 2.0 — features/plan-and-training/plan-view-3 */
+
+.learning-today__stats strong {
+  margin-inline-end: var(--space-1);
+  color: var(--fg-0);
+  font-size: var(--trainer-font-sm);
+  font-weight: var(--trainer-font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.learning-today__ring {
+  --learning-progress: 0%;
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: conic-gradient(
+    color-mix(in srgb, var(--link) 72%, var(--accent)) var(--learning-progress),
+    var(--line-hair) 0
+  );
+  transition: background var(--motion-base) var(--ease-out);
+}
+
+.learning-today__ring::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: var(--bg-1);
+}
+
+.learning-today__ring span {
+  position: relative;
+  color: var(--fg-0);
+  font-size: var(--trainer-font-xs);
+  font-weight: var(--trainer-font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+@media (max-width: 420px) {
+  .learning-today {
+    align-items: flex-start;
+    padding: 12px;
+  }
+  .learning-today__ring {
+    width: 58px;
+    height: 58px;
+  }
+}
+
+.learning-today__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coach-plan-view__stage-row, .learning-today__ring {
+    transition: none;
+  }
+}

@@ -1,0 +1,150 @@
+/* Calm Editorial Studio 2.0 — features/shell/narrow-and-clarity */
+
+@media (max-width: 340px) {
+  .browser-wizard__connected {
+    padding: 10px 11px;
+  }
+}
+
+.view-stack--resources > .view-stack__primary {
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.trainer-shell[dir="rtl"] {
+  direction: rtl;
+}
+
+.trainer-shell[dir="rtl"] :where( button, input, textarea, select, p, h1, h2, h3, h4, h5, h6, label, summary, li, td, th ) {
+  text-align: start;
+}
+
+.trainer-shell[dir="rtl"] .agent-activity-strip {
+  border: 0;
+  padding-inline-start: 0;
+}
+
+.trainer-shell :where(pre, code, kbd, samp) {
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: isolate;
+}
+
+.coach-view .coach-pane {
+  overflow: hidden;
+  padding-top: 0;
+}
+
+.app-shell-header {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.app-shell-header__identity {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.app-shell-header__utilities {
+  flex: none;
+  min-width: 0;
+}
+
+.learning-strip {
+  flex: none;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.learning-strip__icon, .learning-strip__label, .learning-strip__chevron {
+  flex: none;
+}
+
+.learning-strip__item {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.learning-strip__item[data-learning-strip-item="due"] {
+  flex: none;
+  overflow: visible;
+}
+
+.learning-strip__due {
+  white-space: nowrap;
+}
+
+@container trainer (max-width: 360px) {
+  .learning-strip__item[data-learning-strip-item="step"] {
+    display: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .learning-strip__item[data-learning-strip-item="step"] {
+    display: none;
+  }
+}
+
+.template-global-state .template-system-state {
+  flex-wrap: wrap;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.template-global-state .template-system-state h3, .template-global-state .template-system-state p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.composer__page-context {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.composer__page-context-chip {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.composer__page-context-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.composer__page-context-action {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-size: var(--type-meta);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.composer__page-context-action:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.composer__page-context-note {
+  font-size: 11px;
+  color: var(--fg-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

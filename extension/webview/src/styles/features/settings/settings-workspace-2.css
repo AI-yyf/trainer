@@ -1,0 +1,40 @@
+/* Calm Editorial Studio 2.0 — features/settings/settings-workspace-2 */
+
+.settings-actions--compact .action-button__copy {
+  flex: 0 1 auto;
+  display: block;
+}
+
+.settings-actions--compact .action-button__label {
+  display: block;
+  min-width: 0;
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.2;
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.settings-actions--compact .action-button__detail, .settings-actions--compact .action-button__chev {
+  display: none;
+}
+
+.settings-actions--compact.settings-model-editor__footer .action-button.action-button--accent:not(:disabled) {
+  border-color: var(--fg-0);
+  background: var(--fg-0);
+  color: var(--bg-0);
+}
+
+.settings-actions--compact.settings-model-editor__footer .action-button.action-button--accent:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--fg-0) 88%, var(--bg-0));
+  background: color-mix(in srgb, var(--fg-0) 88%, var(--bg-0));
+  color: var(--bg-0);
+}
+
+.settings-actions--compact.settings-model-editor__footer .action-button.action-button--accent:disabled {
+  border-color: color-mix(in srgb, var(--line) 46%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 65%, transparent);
+  color: var(--fg-muted);
+  opacity: 0.78;
+  cursor: default;
+}
