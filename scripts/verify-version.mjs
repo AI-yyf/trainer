@@ -5,40 +5,105 @@ import { fileURLToPath } from "node:url";
 const filename = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(filename), "..");
 
+const REQUIRED_JSON_MANIFESTS = [
+  "package.json",
+  "package-lock.json",
+  "extension/package-lock.json",
+  "browser-extension/manifest.json",
+];
+
+const WORKSPACE_JSON_MANIFESTS = [
+  "extension/webview/package.json",
+  "extension/webview/package-lock.json",
+  "packages/contract/package.json",
+  "remote-extension/package.json",
+];
+
+function extractPyprojectProjectVersion(tomlText) {
+  const projectBlock = tomlText.match(/(?:^|\n)\[project\][ \t]*\n([\s\S]*?)(?=\n\[|$)/);
+  if (!projectBlock) return null;
+  const match = projectBlock[1].match(/^version\s*=\s*"([^"]+)"/m);
+  return match ? match[1] : null;
+}
+
+function extractSidecarVersion(pyText) {
+  const match = pyText.match(/^SIDECAR_VERSION\s*=\s*["']([^"']+)["']/m);
+  return match ? match[1] : null;
+}
+
 export function verifyProductVersion({ repoRoot = root, ref = process.env.GITHUB_REF ?? "" } = {}) {
+  const isRealRepo = path.resolve(repoRoot) === root;
   const product = JSON.parse(fs.readFileSync(path.join(repoRoot, "extension/package.json"), "utf8"));
   const errors = [];
+  const checkedTargets = ["extension/package.json"];
+
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(product.version)) {
     errors.push("Extension product version is not a valid release version.");
   }
-  const versionManifests = [
-    "package.json",
-    "package-lock.json",
-    "extension/package-lock.json",
-    "browser-extension/manifest.json",
-    ...(fs.existsSync(path.join(repoRoot, "remote-extension/package.json")) ? ["remote-extension/package.json"] : []),
-  ];
-  for (const name of versionManifests) {
+
+  for (const name of REQUIRED_JSON_MANIFESTS) {
     const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, name), "utf8"));
+    checkedTargets.push(name);
     if (manifest.version !== product.version) errors.push(`${name} version differs from extension/package.json.`);
     if (manifest.packages?.[""] && manifest.packages[""].version !== product.version) {
       errors.push(`${name} root package version differs from extension/package.json.`);
     }
   }
-  for (const name of fs.readdirSync(repoRoot).filter((name) => /^README(?:_[\w-]+)?\.md$/.test(name))) {
+
+  for (const name of WORKSPACE_JSON_MANIFESTS) {
+    const full = path.join(repoRoot, name);
+    if (!fs.existsSync(full)) {
+      if (isRealRepo) errors.push(`Missing expected workspace manifest: ${name}.`);
+      continue;
+    }
+    const manifest = JSON.parse(fs.readFileSync(full, "utf8"));
+    checkedTargets.push(name);
+    if (manifest.version !== product.version) errors.push(`${name} version differs from extension/package.json.`);
+    if (manifest.packages?.[""] && manifest.packages[""].version !== product.version) {
+      errors.push(`${name} root package version differs from extension/package.json.`);
+    }
+  }
+
+  const pyprojectPath = path.join(repoRoot, "server/pyproject.toml");
+  if (fs.existsSync(pyprojectPath)) {
+    checkedTargets.push("server/pyproject.toml");
+    const pyVersion = extractPyprojectProjectVersion(fs.readFileSync(pyprojectPath, "utf8"));
+    if (pyVersion !== product.version) {
+      errors.push(`server/pyproject.toml [project].version (${pyVersion ?? "missing"}) differs from extension/package.json (${product.version}).`);
+    }
+  } else if (isRealRepo) {
+    errors.push("Missing expected Python manifest: server/pyproject.toml.");
+  }
+
+  const sidecarVersionPath = path.join(repoRoot, "server/app/platform/version.py");
+  if (fs.existsSync(sidecarVersionPath)) {
+    checkedTargets.push("server/app/platform/version.py");
+    const sidecarVersion = extractSidecarVersion(fs.readFileSync(sidecarVersionPath, "utf8"));
+    if (sidecarVersion !== product.version) {
+      errors.push(`server/app/platform/version.py SIDECAR_VERSION (${sidecarVersion ?? "missing"}) differs from extension/package.json (${product.version}).`);
+    }
+  } else if (isRealRepo) {
+    errors.push("Missing expected Sidecar version module: server/app/platform/version.py.");
+  }
+
+  for (const name of fs.readdirSync(repoRoot).filter((entry) => /^README(?:_[\w-]+)?\.md$/.test(entry))) {
     const text = fs.readFileSync(path.join(repoRoot, name), "utf8");
     if (!text.includes(`badge/source-v${product.version}-`)) {
       errors.push(`${name} source badge differs from the product version.`);
     }
   }
+
   if (ref.startsWith("refs/tags/") && ref !== `refs/tags/v${product.version}`) {
     errors.push(`Tag ${ref.slice("refs/tags/".length)} differs from product v${product.version}.`);
   }
-  if (errors.length) throw new Error(`Product version gate failed:\n${errors.map((error) => `- ${error}`).join("\n")}`);
-  return { version: product.version, source: "extension/package.json", ref };
+
+  if (errors.length) {
+    throw new Error(`Product version gate failed:\n${errors.map((error) => `- ${error}`).join("\n")}`);
+  }
+  return { version: product.version, source: "extension/package.json", checkedTargets, ref };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === filename) {
   const report = verifyProductVersion();
-  console.log(`Product version verified: ${report.version} (${report.source}).`);
+  console.log(`Product version verified: ${report.version} across ${report.checkedTargets.length} manifests/sources (${report.source}).`);
 }

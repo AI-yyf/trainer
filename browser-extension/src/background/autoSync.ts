@@ -145,7 +145,12 @@ function scheduleDeferredUpdateCheck(delayMs: number): void {
     setTimeout(() => {
       deferredReloadTimer = null;
       void (async () => {
-        if (!pendingUpdateNotice || hasVisibleOrBusyUiPort()) return;
+        if (!pendingUpdateNotice) return;
+        if (hasVisibleOrBusyUiPort()) {
+          const waitMs = remainingHiddenIdleMs(Date.now());
+          if (waitMs !== null && waitMs > 0) scheduleDeferredUpdateCheck(Math.max(50, waitMs));
+          return;
+        }
         const cached = await getTC().loadStatusCache();
         if (cached && (cached.stagedExtensionVersion || cached.stagedExtensionHash)) {
           await maybeAutoReloadUnpackedExtension(cached, { deferIfUiOpen: true }, getUpdateCoordinatorHooks());

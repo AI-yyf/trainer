@@ -379,13 +379,13 @@ def test_a_busy_port_moves_to_one_the_browser_extension_probes() -> None:
 
 
 def test_the_probed_range_is_the_one_the_browser_extension_scans() -> None:
-    shared = (
-        Path(__file__).resolve().parents[2] / "browser-extension" / "shared.js"
+    constants = (
+        Path(__file__).resolve().parents[2] / "browser-extension" / "src" / "shared" / "constants.ts"
     ).read_text(encoding="utf-8")
-    start_match = re.search(r"managedPortStart:\s*(\d+)", shared)
-    end_match = re.search(r"managedPortEnd:\s*(\d+)", shared)
-    default_match = re.search(r"defaultBaseUrl: 'http://127\.0\.0\.1:(\d+)'", shared)
-    assert start_match and end_match and default_match, "shared.js no longer states the probed ports"
+    start_match = re.search(r"managedPortStart:\s*(\d+)", constants)
+    end_match = re.search(r"managedPortEnd:\s*(\d+)", constants)
+    default_match = re.search(r"""defaultBaseUrl:\s*["']http://127\.0\.0\.1:(\d+)["']""", constants)
+    assert start_match and end_match and default_match, "constants.ts no longer states the probed ports"
     start, end, default = int(start_match.group(1)), int(end_match.group(1)), int(default_match.group(1))
     assert (start, end, default) == (MANAGED_PORT_START, MANAGED_PORT_END, DEFAULT_PORT)
 
