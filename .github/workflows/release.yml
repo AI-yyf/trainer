@@ -77,11 +77,14 @@ jobs:
       - name: Check package sources
         run: npm run check
 
-      - name: Build native Windows AppContainer sandbox helper
+      - name: Build and verify native Windows AppContainer sandbox helper (ephemeral-sid-v2)
         if: runner.os == 'Windows'
         run: |
+          cargo test --manifest-path tools/trainer-win-sandbox/Cargo.toml
           cargo build --release --manifest-path tools/trainer-win-sandbox/Cargo.toml
-          tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --probe
+          PROBE_OUT="$(tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --probe)"
+          echo "$PROBE_OUT"
+          echo "$PROBE_OUT" | grep -q "ephemeral-sid-v2"
 
       - name: Package VSIX (${{ matrix.target }})
         id: package-vsix

@@ -182,5 +182,22 @@ def test_windows_appcontainer_fails_closed_on_legacy_v1_and_passes_cache_and_den
         env={"GOCACHE": str(cache)},
     )
     assert backend == "windows_appcontainer"
+    assert "--scope" in wrapped
     assert "--rw" in wrapped and str(cache.resolve()) in wrapped
     assert "--deny" in wrapped and str(Path.home().resolve() / ".ssh") in wrapped
+
+
+def test_windows_sandbox_rust_source_implements_ephemeral_sid_v2_contract() -> None:
+    win_root = Path(__file__).resolve().parents[2] / "tools" / "trainer-win-sandbox" / "src"
+    cli_rs = (win_root / "cli.rs").read_text(encoding="utf-8")
+    win_rs = (win_root / "win_sandbox.rs").read_text(encoding="utf-8")
+    main_rs = (win_root / "main.rs").read_text(encoding="utf-8")
+    combined = f"{cli_rs}\n{win_rs}\n{main_rs}"
+    assert "Trainer.KernelSandbox.v1" not in combined
+    assert "ephemeral-sid-v2" in cli_rs
+    assert "build_ephemeral_profile_name" in cli_rs and "build_ephemeral_profile_name" in win_rs
+    assert "DeleteAppContainerProfile" in win_rs
+    assert "REVOKE_ACCESS" in win_rs
+    assert "precreate_deny_dir" in win_rs
+    assert "SetConsoleCtrlHandler" in win_rs
+    assert "Drop for AclGuard" in win_rs

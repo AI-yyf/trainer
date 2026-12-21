@@ -209,9 +209,15 @@ No subscription lock-in. Connect your own API key or local model in seconds:
 
 ## Built for Privacy & Peace of Mind
 
-- **Your coding repository is strictly read-only**: Trainer reads your files to teach and verifies solutions inside an isolated temporary directory — reinforced by OS kernel read-only protection on macOS (`sandbox-exec`) and Linux (`bwrap`), and temp-directory copy isolation on Windows (reported honestly as `sandbox_backend: "none"`, without OS kernel read-only mount) — never modifying project files or dropping hidden config folders into your repo.
+- **Your coding repository is strictly read-only**: Trainer reads your files to teach and verifies solutions inside an isolated temporary directory — reinforced by OS kernel read-only protection on macOS (`sandbox-exec`), Linux (`bwrap`), and Windows when bundled with `trainer-win-sandbox.exe` (`ephemeral-sid-v2` AppContainer + Job Object); when a Windows helper is absent or outdated, it honestly falls back to temp-directory isolation (`sandbox_backend: "none"`) without claiming kernel isolation.
 - **API keys stay protected & zero cookie vaults**: API keys are stored via VS Code's native `SecretStorage` (OS Keychain/DPAPI) — never written in plaintext into workspaces, study notes, or Git repos. Trainer never reads, stores, or syncs browser site cookies.
-- **OS-sandboxed study space & strict transport boundaries**: Scripts run inside your study library execute under OS-level kernel sandboxing on macOS (`sandbox-exec`) and Linux (`bwrap`), and **fail closed** on platforms without a kernel sandbox (Windows today disables `library_exec` except bare `echo`); web fetching enforces SSRF / DNS-rebinding / Fake-IP protection, and the Chromium MV3 companion validates sender identity and allowed deep-link schemes.
+- **OS-sandboxed study space & strict transport boundaries**: Scripts run inside your study library execute under OS-level kernel sandboxing on macOS (`sandbox-exec`), Linux (`bwrap`), and Windows (`ephemeral-sid-v2` AppContainer with deterministic ACL revocation and pre-created `--deny` guards when bundled), and **fail closed** whenever no kernel sandbox is available (bare `echo` only); web fetching enforces SSRF / DNS-rebinding / Fake-IP protection, and the Chromium MV3 companion validates sender identity and allowed deep-link schemes.
+
+| Platform | `library_exec` Kernel Sandbox | `project_verify` Kernel Isolation | Fail-Closed Fallback |
+|---|:---:|:---:|---|
+| macOS | `sandbox-exec` (Seatbelt) | `sandbox-exec` (Seatbelt RO) | Fails closed if unavailable |
+| Linux | `bwrap` (minimal empty rootfs) | `bwrap` (minimal empty rootfs RO) | Fails closed if `bwrap`/userns blocked |
+| Windows | `trainer-win-sandbox.exe` (`ephemeral-sid-v2` AppContainer) | `trainer-win-sandbox.exe` (`ephemeral-sid-v2` RO + Job Object) | Bare `echo` only / `sandbox_backend: "none"` if missing |
 - **Zero telemetry by default**: Telemetry is completely off unless you explicitly opt in, and never collects source code, file paths, or prompts.
 - **Plain files you truly own**: Your notes, memory, and saved materials live as standard local files inside `~/TrainerLibrary` — easy to back up, inspect, or take anywhere.
 

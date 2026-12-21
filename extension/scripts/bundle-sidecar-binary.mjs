@@ -327,8 +327,15 @@ function copyWindowsAppContainerHelper({ extensionDir, bundleRoot, platform }) {
     "trainer-win-sandbox.exe",
   );
   if (fs.existsSync(candidate)) {
+    const probe = spawnSync(candidate, ["--probe"], { encoding: "utf8", timeout: 5000 });
+    const stdout = String(probe.stdout ?? "").toLowerCase();
+    if (probe.status !== 0 || !stdout.includes("ephemeral-sid-v2")) {
+      throw new Error(
+        `Refusing to bundle non-ephemeral-sid-v2 trainer-win-sandbox.exe (exit=${probe.status}, stdout=${stdout.trim()}).`,
+      );
+    }
     fs.copyFileSync(candidate, path.join(bundleRoot, "trainer-win-sandbox.exe"));
-    console.log("Bundled native Windows AppContainer sandbox helper (trainer-win-sandbox.exe).");
+    console.log("Bundled native Windows AppContainer sandbox helper (ephemeral-sid-v2 trainer-win-sandbox.exe).");
   }
 }
 

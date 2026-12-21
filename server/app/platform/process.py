@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
 import os
 import re
 import shutil
@@ -221,6 +222,12 @@ def linux_bwrap_bin() -> str | None:
     """Absolute path of a usable Linux ``bwrap``, or ``None``."""
     bwrap, _reason, _detail = linux_bwrap_diagnostics()
     return bwrap
+
+
+def windows_sandbox_scope(root: Path | str | None) -> str:
+    """Short deterministic scope token passed to ``trainer-win-sandbox.exe --scope``."""
+    seed = str(root or "default")
+    return hashlib.sha256(seed.encode("utf-8", errors="ignore")).hexdigest()[:12]
 
 
 @functools.lru_cache(maxsize=1)

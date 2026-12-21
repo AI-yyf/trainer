@@ -1,25 +1,21 @@
-# `trainer-win-sandbox`
+# `trainer-win-sandbox` (`ephemeral-sid-v2`)
 
 Native Windows OS kernel sandbox helper for Trainer's `library_exec` and `project_verify` lanes.
 
-## Current Fail-Closed Status (`ephemeral-sid-v2` Required)
+## Security Contract (`ephemeral-sid-v2`)
 
-`server/app/platform/process.py` (`windows_appcontainer_bin()`) currently **fails closed** (`return None`) unless `trainer-win-sandbox.exe --probe` exits `0` AND prints `ephemeral-sid-v2` on stdout.
+- **Fresh Ephemeral AppContainer SID**: Every invocation creates a unique profile (`Trainer.<mode>.<scope>.<pid>.<nonce>`, capped at 64 ASCII characters) via `CreateAppContainerProfile` — zero global SID reuse across workspaces or lanes.
+- **Pre-created Deny Targets**: Missing `--deny` directories whose parent already exists are pre-created via `precreate_deny_dir` before applying explicit NTFS `DENY_ACCESS` ACEs so the child process cannot create `.trash`, `Identity`, or `.trainer-runtime` after launch.
+- **Deterministic Cleanup (`AclGuard`)**: On normal exit, spawn error, or console ctrl signal (`SetConsoleCtrlHandler`), `Drop` revokes the ephemeral SID via `REVOKE_ACCESS`, removes any empty placeholder `--deny` directories it created, deletes the AppContainer profile (`DeleteAppContainerProfile`), and frees the SID.
+- **Kill-on-close Job Object**: Limits active processes to `64` and terminates the entire child process tree on exit or cancellation.
+- **Fail-closed Probe Gate**: `server/app/platform/process.py` (`windows_appcontainer_bin()`) and `extension/scripts/bundle-sidecar-binary.mjs` both require `trainer-win-sandbox.exe --probe` to exit `0` and emit `ephemeral-sid-v2` on stdout. If missing or outdated, `library_exec` fails closed (bare `echo` only) and `project_verify` reports `sandbox_backend: "none"`.
 
-The legacy `v1` helper in `src/main.rs` is **disabled by default** because it:
-- reuses a single machine-wide AppContainer SID (`Trainer.KernelSandbox.v1`),
-- mutates NTFS DACLs permanently without revoking them on exit (enabling cross-lane `project_verify` → `library_exec` reads and cross-workspace `<LibraryRoot>` access), and
-- silently skips `--deny` for protected directories (`.trash`, `trash`, `Identity`, `.trainer/runtime`) that do not exist yet.
-
-Before re-enabling on Windows CI, `src/main.rs` must be upgraded to `ephemeral-sid-v2`:
-1. Create a per-run ephemeral AppContainer profile SID (and delete it on exit).
-2. Snapshot/apply minimal ACLs and reliably `REVOKE_ACCESS` in a drop guard on exit/error.
-3. Pre-create or explicitly protect non-existent `--deny` targets and emit `ephemeral-sid-v2` on `--probe`.
-
-## Build (Windows)
+## Build & Verify (Windows)
 
 ```bash
+cargo test --manifest-path tools/trainer-win-sandbox/Cargo.toml
 cargo build --release --manifest-path tools/trainer-win-sandbox/Cargo.toml
+tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --probe
 ```
 
-Place `trainer-win-sandbox.exe` next to `trainer-sidecar.exe` (handled automatically by `extension/scripts/bundle-sidecar-binary.mjs` and `.github/workflows/release.yml` on `windows-latest`).
+CI on `windows-latest` compiles, unit-tests, probes `ephemeral-sid-v2`, validates `--rw`/`--ro`/`--deny` enforcement, and checks `icacls` leaves zero residual ephemeral SIDs.

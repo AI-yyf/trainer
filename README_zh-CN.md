@@ -209,9 +209,15 @@ Trainer 为你整理好的 Markdown 学习讲稿、你拖进来的论文 PDF、�
 
 ## 隐私与安全承诺
 
-- **绝不擅动你的项目代码**：Trainer 读取你的代码和诊断信息用于教学，并在隔离临时目录中完成核验——在 macOS（`sandbox-exec`）与 Linux（`bwrap`）上额外启用操作系统内核只读限制，在 Windows 上采用临时副本隔离并如实标注无内核只读挂载（`sandbox_backend: "none"`）——绝不修改项目源码，也不会在项目里留下一堆隐藏配置目录。
+- **绝不擅动你的项目代码**：Trainer 读取你的代码和诊断信息用于教学，并在隔离临时目录中完成核验——在 macOS（`sandbox-exec`）、Linux（`bwrap`）以及随 Windows VSIX 打包的 `trainer-win-sandbox.exe`（`ephemeral-sid-v2` AppContainer + Job Object）上启用操作系统内核只读限制；当 Windows 缺少该组件或版本过旧时，诚实退化为临时副本隔离并标注 `sandbox_backend: "none"`，绝不伪造内核隔离。
 - **密钥系统钥匙串保护、零 Cookie 读取**：所有 API Key 均通过 VS Code 原生 `SecretStorage` 保存在系统钥匙串/DPAPI 中，绝不明文落盘或写入项目/日志；Trainer 不读取、不保存也不同步任何浏览器网站 Cookie。
-- **学习沙箱与扩展边界受系统级隔离保护**：在 macOS（`sandbox-exec`）与 Linux（`bwrap`）下，学习资料库中的命令全程处于操作系统内核沙箱保护之下；在缺少内核沙箱的平台（当前 Windows 仅允许裸 `echo`，其余命令直接 fail-closed 拒绝执行）绝不假装存在沙箱；网页抓取强制 SSRF / DNS-Rebinding / Fake-IP 防护，Chromium MV3 扩展严格校验同源 `sender.id` 与深链协议白名单。
+- **学习沙箱与扩展边界受系统级隔离保护**：在 macOS（`sandbox-exec`）、Linux（`bwrap`）与已打包 `ephemeral-sid-v2` AppContainer 辅助程序的 Windows 上，学习资料库中的命令全程处于操作系统内核沙箱保护之下（每次运行独立临时 SID、退出时撤销 NTFS ACL、预建 `--deny` 受保护目录）；在缺少内核沙箱的环境中仅允许裸 `echo`，其余命令直接 fail-closed 拒绝执行；网页抓取强制 SSRF / DNS-Rebinding / Fake-IP 防护，Chromium MV3 扩展严格校验同源 `sender.id` 与深链协议白名单。
+
+| 平台 | `library_exec` 内核沙箱 | `project_verify` 内核只读隔离 | 缺失时 Fail-Closed 行为 |
+|---|:---:|:---:|---|
+| macOS | `sandbox-exec`（Seatbelt） | `sandbox-exec`（Seatbelt 只读） | 不可用时 fail-closed |
+| Linux | `bwrap`（空 rootfs 最小挂载） | `bwrap`（空 rootfs 只读挂载） | `bwrap`/userns 受限时 fail-closed |
+| Windows | `trainer-win-sandbox.exe`（`ephemeral-sid-v2` AppContainer） | `trainer-win-sandbox.exe`（`ephemeral-sid-v2` 只读 + Job Object） | 缺失或非 v2 时仅裸 `echo` / `sandbox_backend: "none"` |
 - **默认零遥测**：遥测默认彻底关闭，仅在你主动开启时记录极简计数，绝不上传任何源码、路径或对话内容。
 - **数据完全归你所有**：所有笔记、记忆和资料都以标准本地文件存放在 `~/TrainerLibrary` 中，随时可备份、可查看、零平台锁定。
 

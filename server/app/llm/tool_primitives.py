@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.config import SIDECAR_SECRET_ENV_VARS
+from ..platform import process as _platform_process
 from ..platform.bwrap_sandbox import (
     append_minimal_bwrap_rootfs_args,
     default_bwrap_forbidden_roots,
@@ -54,7 +55,6 @@ from ..platform.bwrap_sandbox import (
 from ..platform.bwrap_sandbox import (
     resolve_real_host_homes as _resolve_real_host_homes,
 )
-from ..platform.process import linux_bwrap_bin, macos_seatbelt_bin, windows_appcontainer_bin
 from .learner_code_guard import is_closed_book_turn
 from .library_exec_capability import (
     LibraryExecCapability,
@@ -584,17 +584,17 @@ def _ensure_python_audit_guard_dir(library_root: Path) -> Path:
 
 def _macos_sandbox_exec_usable() -> bool:
     """Thin wrapper kept as the monkeypatch point for the library_exec tests."""
-    return macos_seatbelt_bin() is not None
+    return _platform_process.macos_seatbelt_bin() is not None
 
 
 def _linux_bwrap_bin() -> str | None:
     """Thin wrapper kept as the monkeypatch point for the library_exec tests."""
-    return linux_bwrap_bin()
+    return _platform_process.linux_bwrap_bin()
 
 
 def _windows_appcontainer_bin() -> str | None:
     """Thin wrapper kept as the monkeypatch point for Windows AppContainer tests."""
-    return windows_appcontainer_bin()
+    return _platform_process.windows_appcontainer_bin()
 
 
 def _sbpl_escape_str(raw_path: str | Path) -> str:
@@ -934,7 +934,7 @@ def _build_sandboxed_exec_argv(
     win_sandbox = _windows_appcontainer_bin()
     if win_sandbox:
         comspec = (os.environ.get("ComSpec") or "").strip() or shutil.which("cmd.exe") or "cmd.exe"
-        win_argv: list[str] = [win_sandbox, "--mode", "library-exec", "--rw", str(resolved_lib), "--cwd", str(resolved_lib)]
+        win_argv: list[str] = [win_sandbox, "--mode", "library-exec", "--scope", _platform_process.windows_sandbox_scope(resolved_lib), "--rw", str(resolved_lib), "--cwd", str(resolved_lib)]
         for rel in (*_TRASH_DIRNAMES, *_PROTECTED_LIBRARY_SUBPATHS, *_PROTECTED_LIBRARY_READ_DENY_SUBPATHS):
             win_argv.extend(["--deny", str(_lexical_norm_path(resolved_lib / rel))])
         win_argv.extend(["--", comspec, "/d", "/c", command])

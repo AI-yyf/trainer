@@ -26,6 +26,13 @@ function extractPyprojectProjectVersion(tomlText) {
   return match ? match[1] : null;
 }
 
+function extractCargoPackageVersion(tomlText) {
+  const pkgBlock = tomlText.match(/(?:^|\n)\[package\][ \t]*\n([\s\S]*?)(?=\n\[|$)/);
+  if (!pkgBlock) return null;
+  const match = pkgBlock[1].match(/^version\s*=\s*"([^"]+)"/m);
+  return match ? match[1] : null;
+}
+
 function extractSidecarVersion(pyText) {
   const match = pyText.match(/^SIDECAR_VERSION\s*=\s*["']([^"']+)["']/m);
   return match ? match[1] : null;
@@ -73,6 +80,17 @@ export function verifyProductVersion({ repoRoot = root, ref = process.env.GITHUB
     }
   } else if (isRealRepo) {
     errors.push("Missing expected Python manifest: server/pyproject.toml.");
+  }
+
+  const cargoPath = path.join(repoRoot, "tools/trainer-win-sandbox/Cargo.toml");
+  if (fs.existsSync(cargoPath)) {
+    checkedTargets.push("tools/trainer-win-sandbox/Cargo.toml");
+    const cargoVersion = extractCargoPackageVersion(fs.readFileSync(cargoPath, "utf8"));
+    if (cargoVersion !== product.version) {
+      errors.push(`tools/trainer-win-sandbox/Cargo.toml [package].version (${cargoVersion ?? "missing"}) differs from extension/package.json (${product.version}).`);
+    }
+  } else if (isRealRepo) {
+    errors.push("Missing expected Rust sandbox manifest: tools/trainer-win-sandbox/Cargo.toml.");
   }
 
   const sidecarVersionPath = path.join(repoRoot, "server/app/platform/version.py");

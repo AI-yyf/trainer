@@ -29,6 +29,9 @@ from ...platform.process import (
 from ...platform.process import (
     windows_appcontainer_bin as _windows_appcontainer_bin,
 )
+from ...platform.process import (
+    windows_sandbox_scope as _windows_sandbox_scope,
+)
 from ...platform.win_job_object import WindowsProcessJobObject
 from .sandbox_profiles import (
     SENSITIVE_HOME_RELS,
@@ -153,7 +156,7 @@ def _wrap_readonly_project_sandbox_with_backend(
 
     win_sandbox = _windows_appcontainer_bin()
     if win_sandbox:
-        win_wrapped: list[str] = [win_sandbox, "--mode", "project-verify"]
+        win_wrapped: list[str] = [win_sandbox, "--mode", "project-verify", "--scope", _windows_sandbox_scope(resolved_project or resolved_cwd)]
         if resolved_project is not None:
             win_wrapped.extend(["--ro", str(resolved_project)])
         if resolved_cwd is not None:

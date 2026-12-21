@@ -35,6 +35,7 @@ function makeFixture(version) {
   writeJson('remote-extension/package.json', { version });
   writeJson('browser-extension/manifest.json', { version });
   writeText('server/pyproject.toml', `[project]\nname = "trainer-sidecar"\nversion = "${version}"\n`);
+  writeText('tools/trainer-win-sandbox/Cargo.toml', `[package]\nname = "trainer-win-sandbox"\nversion = "${version}"\n`);
   writeText('server/app/platform/version.py', `SIDECAR_VERSION = "${version}"\n`);
   return { dir, writeJson, writeText };
 }
@@ -51,6 +52,7 @@ test('verifyProductVersion verifies all JS/TS packages and Python sidecar versio
     'remote-extension/package.json',
     'browser-extension/manifest.json',
     'server/pyproject.toml',
+    'tools/trainer-win-sandbox/Cargo.toml',
     'server/app/platform/version.py',
   ]) {
     assert.ok(report.checkedTargets.includes(target), `expected ${target} in checkedTargets`);
