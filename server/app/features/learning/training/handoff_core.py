@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from ....core.workspace_live_identity import live_training_card_title
+from ....platform.text import localized_text as _localized_text
 from .handoff_models import (
     ProjectHandoff,
     TrainingPhase,
     TrainingPhaseEvent,
-    _localized_text,
 )
 
 

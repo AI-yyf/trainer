@@ -11,13 +11,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ..platform.text import contains_cjk_text as _contains_cjk
 from .coaching_recovery import (
     _prefers_chinese,
     _trim_sentence,
 )
 from .prompts import extract_coaching_context
 from .provider.redaction import _compact_text
-from .provider.text import _contains_cjk, _protocol_prefix_start, _visible_model_text
+from .provider.text import _protocol_prefix_start, _visible_model_text
 from .reply_continuity import closing_action_step, visible_next_step
 
 _INTERNAL_COACH_META_MARKERS = (

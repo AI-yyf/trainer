@@ -34,7 +34,7 @@ from ...features.workspace.provisioning import (
 )
 from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
 from ...llm.prompts import infer_learner_signal as infer_message_learner_signal
-from .._helpers import (
+from ...platform.text import (
     localized_text,
     prefers_chinese,
     supported_response_language,

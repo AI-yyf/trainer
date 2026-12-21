@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-from ._helpers import (
+from ..platform.text import (
     contains_cjk_text,
     looks_like_mojibake_text,
     normalized_object_mapping,

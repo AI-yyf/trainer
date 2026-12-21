@@ -9,6 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from ....core.models import TrainingCardCandidateSnapshot
+from ....platform.text import localized_text as _localized_text
 from .handoff_generate_verification_checklist import (
     TrainingHandoffGeneratorGenerateVerificationChecklist,
 )
@@ -18,7 +19,6 @@ from .handoff_models import (
     ProjectHandoff,
     TrainingHandoffContent,
     TrainingPhase,
-    _localized_text,
 )
 
 logger = logging.getLogger(__name__)

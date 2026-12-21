@@ -47,9 +47,6 @@ _CARD_AND_REVIEW_TASK_ACTIONS: frozenset[str] = frozenset({
 
 
 
-def _prefers_chinese(language: str | None) -> bool:
-    return bool((language or "").strip().lower().startswith("zh"))
-
 
 PROJECT_WRITE_TOOL_NAMES: frozenset[str] = frozenset({
     "write_file",

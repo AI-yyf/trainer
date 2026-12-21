@@ -28,8 +28,8 @@ from app.features.learning.training.subject_profile import (
     get_subject_profile,
     load_subject_profiles,
     validate_subject_profile,
+    verifier_subject_family,
 )
-from app.features.learning.training.subject_taxonomy import verifier_subject_family
 from app.features.library.resources.ingest import IngestionRequest, IngestService
 from app.features.library.resources.models import ResourceKind
 from app.features.verify.hooks import (

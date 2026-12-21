@@ -39,12 +39,12 @@ from ...features.learning.training.evidence import (
 )
 from ...features.learning.training.reliability import busy_marker, should_replay
 from ...llm.provider_service import ProviderService, redact_provider_error
-from .._helpers import localized_text
-from .._singleflight import (
+from ...platform.singleflight import (
     claim_session_request_singleflight,
     fail_session_request_singleflight,
     publish_session_request_singleflight,
 )
+from ...platform.text import localized_text
 from ..domains.provider_recovery import (
     build_coaching_service,
     ensure_coach_provider_ready,

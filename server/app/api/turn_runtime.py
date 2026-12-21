@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from ..llm.harness import estimate_tokens
 from ..llm.provider_service import ProviderService, redact_provider_error
-from ._singleflight import (
+from ..platform.singleflight import (
     claim_session_request_singleflight,
     fail_session_request_singleflight,
     publish_session_request_singleflight,

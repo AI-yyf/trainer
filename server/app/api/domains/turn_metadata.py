@@ -21,7 +21,7 @@ from ...core.workspace_plan_chrome import (
     live_plan_update_persist_chrome,
 )
 from ...core.workspace_runtime_checkpoints import coach_focus_runtime_from_snapshot
-from .._helpers import (
+from ...platform.text import (
     localized_text,
     normalized_object_mapping,
     prefers_chinese,

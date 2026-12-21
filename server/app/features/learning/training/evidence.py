@@ -224,7 +224,7 @@ def record_recall_evidence(
     )
     if evidence is None:
         return None
-    from ....api.training_skill_evidence import persist_skill_projection
+    from .skill_evidence import persist_skill_projection
 
     persist_skill_projection(runtime, workspace, attempt["attempt_id"])
     if correct and canonical_assistance == "independent":

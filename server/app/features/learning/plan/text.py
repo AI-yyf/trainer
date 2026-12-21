@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from app.platform.text import localized_text as localized_text
+
 STOPWORDS = {
     "a",
     "an",
@@ -85,6 +87,4 @@ PHRASE_HINTS = [
 ]
 
 
-def localized_text(en: str, zh: str, language: str | None) -> str:
-    return zh if language == "zh-CN" else en
 

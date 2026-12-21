@@ -17,11 +17,11 @@ from threading import Lock
 
 import pytest
 
-from app.api._singleflight import claim_session_request_singleflight
 from app.llm.agent_loop_stream import (
     _await_with_stream_cancellation,
     _iterate_with_stream_cancellation,
 )
+from app.platform.singleflight import claim_session_request_singleflight
 
 
 @pytest.mark.asyncio

@@ -8,7 +8,19 @@ import { isComposerLanguage } from "../../../shared/src/types";
 import { hostCommandCopy } from "./hostCommandCopy";
 import { sidecarStatusMessage } from "../core/sidecarStatusCopy";
 import { v1Post } from "../core/v1Contract";
-import { resourceMutationAdmissionBlock, resourceResponseLanguage, RESOURCE_CAPTURE_TIMEOUT_MS, RESOURCE_INDEX_TIMEOUT_MS, libraryFailure, errorSidecarDetail, refreshResourceLearningState, buildResourceIndexMessage, asRecord, asString, asStringArray } from "./resources/shared";
+import {
+  resourceMutationAdmissionBlock,
+  resourceResponseLanguage,
+  RESOURCE_CAPTURE_TIMEOUT_MS,
+  RESOURCE_INDEX_TIMEOUT_MS,
+  libraryFailure,
+  errorSidecarDetail,
+  refreshResourceLearningState,
+  buildResourceIndexMessage,
+  asRecord,
+  asString,
+  asStringArray,
+} from "./resources/shared";
 import { isResourceCapturePayloadRecord } from "./resources/importAndExport";
 
 export async function checkResourceVersionsCommand(
@@ -317,53 +329,35 @@ export async function confirmResourceOrganizationCommand(
   }
 }
 
-/** Cancel/absent confirmation — clear host + server pending; stamp must fail-closed. */
-export async function cancelResourceOrganizationCommand(
-  context: CommandContext,
-): Promise<CommandExecutionResult> {
-  const {
-    cancelResourceOrganizationConfirm,
-    isResourceOrganizationConfirmInFlight,
-  } = await import('./session/organizationHooks');
-  const { cancelStreamMessageCommand } = await import('./sessionCommands');
-  const abortConfirmTurn = isResourceOrganizationConfirmInFlight(context);
-  cancelResourceOrganizationConfirm(context);
-  await context.workbench.postMessage({
-    type: 'resourceOrganization/pending',
-    payload: { pending: false },
-  });
-  // Clear server pending before stream abort so an in-flight stamped organize
-  // cannot consume pending after the learner cancelled.
-  try {
-    const status = await context.sidecarManager.ensureRunning();
-    if (status.lifecycle === 'ready' && status.port) {
-      await v1Post(
-        context.sidecarClient,
-        status.port,
-        '/v1/library/organization/cancel',
-        {
-          session_id: context.getSessionId(),
-          workspace_id: getRuntimeWorkspaceId(context),
-        },
-        { timeoutMs: 5000 },
-      );
-    }
-  } catch {
-    // Host pending already cleared. Server clear is best-effort; stamp stays fail-closed
-    // without host arm, and without server pending once cancel reaches the sidecar.
-  }
-  if (abortConfirmTurn) {
-    try {
-      await cancelStreamMessageCommand(context);
-    } catch {
-      // Local + server pending already cleared; stream abort is best-effort.
-    }
-  }
-  return { ok: true };
-}
+export { cancelResourceOrganizationCommand } from "./resources/organizationCancel";
 
-export { uploadResourceCommand, captureResourceCommand, exportResourceCommand, markdownOnlyMigrationCommand } from "./resources/importAndExport";
+export {
+  uploadResourceCommand,
+  captureResourceCommand,
+  exportResourceCommand,
+  markdownOnlyMigrationCommand,
+} from "./resources/importAndExport";
 
-export { openResourceCommand, deleteResourceCommand, restoreResourceCommand, refreshResourceTrashCommand, searchResourcesCommand } from "./resources/trashAndSearch";
+export {
+  openResourceCommand,
+  deleteResourceCommand,
+  restoreResourceCommand,
+  refreshResourceTrashCommand,
+  searchResourcesCommand,
+} from "./resources/trashAndSearch";
 
-export { restoreSandboxPathCommand, chooseManagedDataFolderCommand, resetManagedDataFolderCommand, moveManagedDataUnderRootCommand, chooseSandboxRootCommand, resetSandboxRootCommand, createSandboxDirectoryCommand, createSandboxFileCommand, renameSandboxPathCommand, deleteSandboxPathCommand, deleteSandboxPathsCommand, refreshSandboxCommand, revealSandboxPathCommand } from "./resources/sandboxAndRoots";
+export {
+  restoreSandboxPathCommand,
+  chooseManagedDataFolderCommand,
+  resetManagedDataFolderCommand,
+  moveManagedDataUnderRootCommand,
+  chooseSandboxRootCommand,
+  resetSandboxRootCommand,
+  createSandboxDirectoryCommand,
+  createSandboxFileCommand,
+  renameSandboxPathCommand,
+  deleteSandboxPathCommand,
+  deleteSandboxPathsCommand,
+  refreshSandboxCommand,
+  revealSandboxPathCommand,
+} from "./resources/sandboxAndRoots";

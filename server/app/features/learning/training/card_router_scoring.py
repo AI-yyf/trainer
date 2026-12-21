@@ -9,6 +9,7 @@ from ....core.models import (
     TrainingCardCandidateSnapshot,
 )
 from ....core.workspace_live_identity import live_training_card_title, live_training_why_this_card
+from ....platform.text import localized_text as _localized_text
 
 FACTOR_WEIGHTS: dict[str, float] = {
     "plan_relevance": 0.19,
@@ -49,13 +50,6 @@ FACTOR_LABELS_ZH: dict[str, str] = {
 PRACTICE_FIRST_FLASH_PENALTY = 1.2
 
 
-def _prefers_chinese(language: str | None) -> bool:
-    return bool((language or "").strip().lower().startswith("zh"))
-
-
-def _localized_text(english: str, chinese: str, language: str | None) -> str:
-    """Learner-facing routing template pick (zh catalog; others fall back)."""
-    return chinese if _prefers_chinese(language) else english
 
 
 def _clamp(value: float) -> float:

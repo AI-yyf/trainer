@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.core.models import CardGenerationContext, TrainingCardCandidateSnapshot
+from app.core.subject_taxonomy import classify_learning_subject
 from app.features.learning.memory.personal_memory_updates import _is_bilingual_near_duplicate
 from app.features.learning.pedagogy.turn_smalltalk import is_exploratory_or_research_query
 from app.features.learning.training.attest_match import artifact_matches_card_targets
@@ -20,7 +21,6 @@ from app.features.learning.training.card_generator_try_llm_generation import (
 )
 from app.features.learning.training.card_rubric_builder import enrich_non_code_practice_card
 from app.features.learning.training.subject_profile import get_subject_profile
-from app.features.learning.training.subject_taxonomy import classify_learning_subject
 from app.features.verify.verifiers import VERIFIER_REGISTRY
 from app.llm.agent_tool_context import _build_agent_tool_context_extra
 from app.llm.harness_memory_extraction import (

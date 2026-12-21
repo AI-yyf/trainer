@@ -7,17 +7,17 @@ strictly acyclic beneath the API layer.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, cast, get_args
+from typing import TYPE_CHECKING
 
 from app.core.models import ResponseLanguage
 from app.features.learning.memory.transfer_skills import normalize_transfer_skill_state_record
 from app.features.learning.pedagogy import controls_from_profile, routing_learner_overrides
+from app.platform.text import supported_response_language as _supported_response_language
 
 if TYPE_CHECKING:
     from app.api.runtime import TrainerRuntime
 
 logger = logging.getLogger(__name__)
-SUPPORTED_RESPONSE_LANGUAGES = frozenset(get_args(ResponseLanguage))
 
 
 def current_workspace_id(
@@ -159,11 +159,6 @@ def summarize_session_list_payload(payload: dict[str, object]) -> dict[str, obje
     return item
 
 
-def _supported_response_language(value: object | None) -> ResponseLanguage | None:
-    candidate = str(value or "").strip()
-    if candidate in SUPPORTED_RESPONSE_LANGUAGES:
-        return cast(ResponseLanguage, candidate)
-    return None
 
 
 def effective_response_language(

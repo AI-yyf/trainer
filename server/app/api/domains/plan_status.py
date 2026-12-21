@@ -31,7 +31,7 @@ from ...features.learning.pedagogy.evidence_controls import (
     pedagogy_evidence_confidence,
     streak_adapts_without_inventing_live_objects,
 )
-from .._helpers import localized_text
+from ...platform.text import localized_text
 from ..coach_text_sanitizer import strip_visible_next_step_prefix
 from .common import (
     active_plan_stage,

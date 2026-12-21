@@ -533,7 +533,7 @@ def _lit_card(card_id: str):
 
 
 def test_resolve_workspace_scope_votes_majority_and_ties_to_code() -> None:
-    from app.api.training_skill_evidence import resolve_workspace_projection_scope
+    from app.features.learning.training.skill_evidence import resolve_workspace_projection_scope
 
     lit_card = _lit_card("card-lit")
     code_card = None  # unknown card id → code family

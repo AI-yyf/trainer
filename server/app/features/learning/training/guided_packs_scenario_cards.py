@@ -11,6 +11,7 @@ from ....core.models import (
     TrainingCardCandidateSnapshot,
     TrainingCardType,
 )
+from ....platform.text import localized_text as _localized_text
 from .card_templates import (
     _GUIDED_SCENARIO_PACK_DEBUG,
     _GUIDED_SCENARIO_PACK_DEPENDENCY,
@@ -24,7 +25,6 @@ from .card_templates import (
     _load_guided_scenario_pack_catalog,
     _localized_string,
     _localized_string_list,
-    _localized_text,
     _normalize_function_guidance_card,
     _practice_defaults,
     _prefers_chinese,

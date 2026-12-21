@@ -10,6 +10,7 @@ from ....core.models import (
     TrainingCardCandidateSnapshot,
     TrainingCardTrustState,
 )
+from ....platform.text import localized_text as _localized_text
 from .card_generator_card_fields import (
     _make_guided_scenario_pack_card,
     _plan_acceptance_criteria,
@@ -20,7 +21,6 @@ from .card_generator_card_fields import (
 from .card_generator_try_llm_generation import CardGenerationServiceTryLlmGeneration
 from .card_templates import (
     _derive_resource_trust_state,
-    _localized_text,
     _match_guided_scenario_pack,
     _subject_lane,
 )

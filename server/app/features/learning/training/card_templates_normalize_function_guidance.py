@@ -13,13 +13,14 @@ from ....core.models import (
     CardGenerationContext,
     TrainingCardCandidateSnapshot,
 )
+from ....core.subject_taxonomy import classify_learning_subject
+from ....platform.text import prefers_chinese as _prefers_chinese
 from .card_templates_apply_context_pedagogy import _normalize_card_locale
 from .card_templates_explicit_card_fallback import (
     _GUIDED_SCENARIO_PACK_CATALOG,
     _WHY_NOW_MESSAGES,
     _WHY_NOW_MESSAGES_BY_LOCALE,
 )
-from .subject_taxonomy import classify_learning_subject
 
 logger = logging.getLogger(__name__)
 
@@ -172,12 +173,6 @@ def _normalize_function_guidance_card(
     return card.model_copy(update=update_payload) if update_payload else card
 
 
-def _prefers_chinese(language: str | None) -> bool:
-    return bool((language or "").strip().lower().startswith("zh"))
-
-
-def _localized_text(english: str, chinese: str, language: str | None) -> str:
-    return chinese if _prefers_chinese(language) else english
 
 _FALLBACK_REASON_BY_LOCALE: dict[str, dict[str, str]] = {
     "invalid_json": {

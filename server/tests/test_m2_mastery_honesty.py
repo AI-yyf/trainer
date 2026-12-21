@@ -212,7 +212,7 @@ def test_assisted_pass_severs_mastery_fsrs_weakness_and_global_transfer(tmp_path
 
         # Close assisted practice attempt; a fresh return/independent verification DOES earn genuine mastery.
         runtime.attempt_store.close_attempt(att["attempt_id"], workspace_id=ws)
-        from app.api.training_skill_evidence import record_executed_training_evidence
+        from app.features.learning.training.skill_evidence import record_executed_training_evidence
 
         record_executed_training_evidence(
             runtime,

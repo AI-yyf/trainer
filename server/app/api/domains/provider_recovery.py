@@ -26,7 +26,7 @@ from ...llm.provider_protocols import (
     normalize_provider_protocol,
 )
 from ...llm.provider_service import ProviderService
-from .._helpers import localized_text
+from ...platform.text import localized_text
 from ..provider_payload import (
     provider_api_key_from_payload,
     provider_config_from_payload,

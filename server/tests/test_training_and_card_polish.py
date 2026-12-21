@@ -17,6 +17,7 @@ from app.core.models import (
     CardGenerationContext,
     TrainingCardCandidateSnapshot,
 )
+from app.core.subject_taxonomy import classify_learning_subject
 from app.features.learning.pedagogy.controls_card import _resize_hint_ladder
 from app.features.learning.training.card_generator import CardGenerationService
 from app.features.learning.training.card_generator_parse_llm_json import (
@@ -39,7 +40,6 @@ from app.features.learning.training.fsrs_scheduler import (
     FSRSTrainerCardScheduler,
     TrainingCardState,
 )
-from app.features.learning.training.subject_taxonomy import classify_learning_subject
 from app.features.verify.runner_process import _wrap_readonly_project_sandbox_with_backend
 
 

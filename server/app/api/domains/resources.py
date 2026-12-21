@@ -23,7 +23,7 @@ from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_sce
 from ...llm.turn_grounding import (
     looks_like_narration_opening,
 )
-from .._helpers import (
+from ...platform.text import (
     normalized_object_mapping,
     prefers_chinese,
 )

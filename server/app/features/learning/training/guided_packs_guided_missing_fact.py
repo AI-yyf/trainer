@@ -9,6 +9,7 @@ from ....core.models import (
     CardGenerationContext,
     TrainingCardCandidateSnapshot,
 )
+from ....platform.text import localized_text as _localized_text
 from .card_templates import (
     _GUIDED_SCENARIO_PACK_DEBUG,
     _GUIDED_SCENARIO_PACK_DEPENDENCY,
@@ -17,7 +18,6 @@ from .card_templates import (
     _GUIDED_SCENARIO_PACK_RESOURCE,
     _guided_fact_text,
     _localized_8,
-    _localized_text,
 )
 from .guided_packs_scenario_cards import _guided_unique_items
 

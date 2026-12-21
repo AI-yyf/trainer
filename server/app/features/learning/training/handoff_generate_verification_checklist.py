@@ -5,11 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from ....core.models import TrainingCardCandidateSnapshot
+from ....platform.text import localized_text as _localized_text
 from .handoff_core import TrainingHandoffGeneratorCore
 from .handoff_models import (
     FILE_REFERENCE_PATTERN,
     ProjectHandoff,
-    _localized_text,
 )
 
 

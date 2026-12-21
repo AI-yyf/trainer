@@ -19,7 +19,7 @@ from ...core.models import (
 from ...core.workspace_live_identity import is_formal_plan_live_for_fill
 from ...features.library.resources.research_brief import preparation_requested
 from ...llm.provider_service import ProviderService
-from .._helpers import normalized_object_mapping
+from ...platform.text import normalized_object_mapping
 from ..domains.coach_context import with_runtime_coach_context
 from ..domains.common import (
     build_resume_thread_text,

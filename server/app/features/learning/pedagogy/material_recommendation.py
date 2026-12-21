@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from ....platform.text import localized_text as _localized_text
 from .context_pressure import (
     normalize_project_complexity,
     normalize_task_urgency,
@@ -49,13 +50,6 @@ def normalize_material_recommendation(value: Any) -> MaterialLane:
     return "current"
 
 
-def _prefers_chinese(language: str | None) -> bool:
-    return bool((language or "").strip().lower().startswith("zh"))
-
-
-def _localized_text(english: str, chinese: str, language: str | None) -> str:
-    """Learner-facing routing-reason pick (zh catalog; other locales fall back)."""
-    return chinese if _prefers_chinese(language) else english
 
 
 def resolve_material_routing(

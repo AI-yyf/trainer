@@ -34,11 +34,12 @@ from ...features.learning.pedagogy.productivity import (
     recent_ledger_learning_output,
     trailing_unproductive_streak_start,
 )
+from ...features.learning.training.card_identity import completed_return_feedback
 from ...features.learning.training.card_request import message_requests_explicit_training_card
 from ...llm.provider_service import (
     ProviderService,
 )
-from .._helpers import (
+from ...platform.text import (
     localized_text,
 )
 from ..coach_language_alignment import (
@@ -54,7 +55,6 @@ from ..coach_text_sanitizer import strip_visible_next_step_prefix
 from ..router_support import (
     _stamp_library_sandbox_work,
 )
-from ..training_card_identity import completed_return_feedback
 from .common import (
     active_plan_stage,
     first_look_recommended_next_from_snapshot,

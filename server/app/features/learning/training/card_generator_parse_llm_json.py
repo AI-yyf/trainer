@@ -13,6 +13,7 @@ from ....core.models import (
     CardGenerationContext,
     TrainingCardCandidateSnapshot,
 )
+from ....core.subject_taxonomy import classify_learning_subject
 from .card_generator_card_fields import (
     _LLM_CARD_FIELD_MAP,
     _acceptance_criteria_for_payload,
@@ -25,7 +26,6 @@ from .card_templates import (
     _is_zh_card_prose,
     _prefers_chinese,
 )
-from .subject_taxonomy import classify_learning_subject
 
 logger = logging.getLogger(__name__)
 def _indexed_file_practice_target(context: CardGenerationContext, source: str, card_type: str) -> str:

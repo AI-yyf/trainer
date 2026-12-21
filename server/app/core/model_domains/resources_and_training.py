@@ -604,7 +604,7 @@ class TrainingCardCandidateSnapshot(BaseModel):
         if not self.source_chain:
             self.source_chain = ["card_generation_router"]
         try:
-            from app.features.learning.training.subject_taxonomy import classify_learning_subject
+            from app.core.subject_taxonomy import classify_learning_subject
 
             subject = classify_learning_subject(
                 self.focus_area,

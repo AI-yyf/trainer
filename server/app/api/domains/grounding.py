@@ -34,7 +34,7 @@ from ...llm.turn_grounding import (
     memory_provenance_summary,
     trim_ungrounded_segments,
 )
-from .._helpers import (
+from ...platform.text import (
     localized_text,
 )
 from ..runtime import SessionState

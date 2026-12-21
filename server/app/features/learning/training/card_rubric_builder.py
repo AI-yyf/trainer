@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from ....core.models import CardGenerationContext, TrainingCardCandidateSnapshot
-from .subject_taxonomy import classify_learning_subject
+from ....core.subject_taxonomy import classify_learning_subject
 
 if TYPE_CHECKING:
     from .subject_profile import SubjectProfile

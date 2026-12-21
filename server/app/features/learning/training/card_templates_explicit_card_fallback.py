@@ -5,7 +5,7 @@ from __future__ import annotations
 from ....core.models import (
     CardGenerationContext,
 )
-from .subject_taxonomy import build_subject_blob
+from ....core.subject_taxonomy import build_subject_blob
 
 _EXPLICIT_CARD_FALLBACK_COPY: dict[str, dict[str, str]] = {
     "es-ES": {

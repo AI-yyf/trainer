@@ -39,7 +39,7 @@ from ...core.workspace_snapshot_overlay import (
 from ...features.learning.memory import collect_turn_memory_updates, current_turn_memory_updates
 from ...llm.harness import build_latest_token_usage
 from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
-from .._helpers import (
+from ...platform.text import (
     localized_text,
     normalized_object_mapping,
     supported_response_language,

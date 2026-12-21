@@ -52,12 +52,6 @@ _EN_FALLBACK_LABELS: dict[str, str] = {
 }
 
 
-def _prefers_chinese(language: str | None) -> bool:
-    return bool((language or "").strip().lower().startswith("zh"))
-
-
-def _localized_text(english: str, chinese: str, language: str | None) -> str:
-    return chinese if _prefers_chinese(language) else english
 
 
 def _build_materials_user_prompt(

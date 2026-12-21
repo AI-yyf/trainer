@@ -21,7 +21,7 @@ from ...core.workspace_snapshot_overlay import (
     live_task_thin_slice_copy,
 )
 from ...llm.prompts import infer_learner_signal as infer_message_learner_signal
-from .._helpers import (
+from ...platform.text import (
     localized_text,
     prefers_chinese,
 )

@@ -24,7 +24,7 @@ from ...core.workspace_state_projector import resolve_and_apply_workspace_projec
 from ...features.learning.memory.personal_memory import collect_turn_memory_updates
 from ...features.library.resources.research_brief import preparation_requested
 from ...llm.provider_service import ProviderService
-from .._helpers import localized_text
+from ...platform.text import localized_text
 from ..domains.coach_context import with_runtime_coach_context
 from ..domains.common import describe_request_attachment_delivery
 from ..domains.guided_focus import repair_guided_lane_memory_snapshot_for_response

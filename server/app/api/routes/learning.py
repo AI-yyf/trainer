@@ -26,7 +26,7 @@ from .core_shared import session_messages_for_workspace, trigger_memory_distilla
 def build_learning_router(runtime: TrainerRuntime, domain: DomainState) -> APIRouter:
     router = APIRouter(tags=["learning"])
 
-    from ...api.training_skill_evidence import persist_skill_projection
+    from ...features.learning.training.skill_evidence import persist_skill_projection
 
     def _stage_material_payload(asset: TeachingKnowledgeAsset) -> dict[str, object]:
         return stage_material_payload(asset).model_dump(by_alias=True)

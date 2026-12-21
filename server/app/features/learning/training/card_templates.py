@@ -9,6 +9,7 @@ from ....core.models import (
     CardGenerationContext,
     TrainingCardCandidateSnapshot,
 )
+from ....platform.text import prefers_chinese as _prefers_chinese
 from .card_templates_apply_context_pedagogy import (
     _CARD_GENERATION_ATTEMPT_TIMEOUT_SECONDS as _CARD_GENERATION_ATTEMPT_TIMEOUT_SECONDS,
 )
@@ -89,12 +90,10 @@ from .card_templates_normalize_function_guidance import _localized_string as _lo
 from .card_templates_normalize_function_guidance import (
     _localized_string_list as _localized_string_list,
 )
-from .card_templates_normalize_function_guidance import _localized_text as _localized_text
 from .card_templates_normalize_function_guidance import _localized_why_now as _localized_why_now
 from .card_templates_normalize_function_guidance import (
     _normalize_function_guidance_card as _normalize_function_guidance_card,
 )
-from .card_templates_normalize_function_guidance import _prefers_chinese as _prefers_chinese
 from .card_templates_normalize_function_guidance import _string_list as _string_list
 from .card_templates_normalize_function_guidance import _subject_lane as _subject_lane
 

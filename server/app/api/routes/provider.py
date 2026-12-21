@@ -20,7 +20,7 @@ from ...llm.provider.failure_copy import provider_quota_reply
 from ...llm.provider_gateway import NEWAPI_CONNECTION_TYPE
 from ...llm.provider_protocols import provider_protocol_family
 from ...llm.provider_service import ProviderService
-from .._helpers import contains_cjk_text, localized_text, prefers_chinese
+from ...platform.text import contains_cjk_text, localized_text, prefers_chinese
 from ..domains.provider_recovery import (
     provider_model_policy_detail,
     provider_model_policy_violation,

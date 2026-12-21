@@ -34,7 +34,6 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.api.training_card_identity import require_live_selected_card_for_status
 from app.core.config import AppSettings, Settings
 from app.core.models import (
     ActiveCardSelectionResult,
@@ -54,6 +53,7 @@ from app.features.learning.memory.review_scheduler import ReviewScheduler
 from app.features.learning.memory.service import MemoryService, StructuredMemoryService
 from app.features.learning.plan.service import PlannerService
 from app.features.learning.training.attempt_store import AttemptStore
+from app.features.learning.training.card_identity import require_live_selected_card_for_status
 from app.features.learning.training.skill_projection import project_skills
 from app.features.repository import TrainerRepository
 from app.features.workspace.provisioning import ProjectProvisioningService

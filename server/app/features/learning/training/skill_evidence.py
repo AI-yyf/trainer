@@ -5,16 +5,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from ..features.learning.training.attempt_store import content_hash
-from ..features.learning.training.evidence import pinned_card_resource
-from ..features.learning.training.skill_projection import (
+from .attempt_store import content_hash
+from .evidence import pinned_card_resource
+from .skill_projection import (
     DIMENSION_REGISTRY,
     project_skills,
 )
 
 if TYPE_CHECKING:
-    from ..core.models import EvaluateCurrentFileRequest, EvaluationReport
-    from .runtime import TrainerRuntime
+    from ....core.models import EvaluateCurrentFileRequest, EvaluationReport
 
 
 def _card_subject_family(card: Any) -> str:
@@ -26,7 +25,7 @@ def _card_subject_family(card: Any) -> str:
     """
     if card is None:
         return "code"
-    from ..features.learning.training.subject_taxonomy import classify_learning_subject
+    from ....core.subject_taxonomy import classify_learning_subject
 
     subject = classify_learning_subject(
         getattr(card, "title", ""),
@@ -77,7 +76,7 @@ def _card_capability_dimension(card: Any, *, executed_code: bool = False) -> str
 
 
 def resolve_workspace_projection_scope(
-    runtime: TrainerRuntime, workspace_id: str
+    runtime: Any, workspace_id: str
 ) -> tuple[str, tuple[str, ...], str]:
     """Dimension vocabulary for a workspace projection (P2 #21).
 
@@ -103,7 +102,7 @@ def resolve_workspace_projection_scope(
 
 
 def persist_skill_projection(
-    runtime: TrainerRuntime, workspace_id: str, attempt_id: str
+    runtime: Any, workspace_id: str, attempt_id: str
 ) -> dict[str, dict[str, Any]] | None:
     store = runtime.attempt_store
     if store is None:
@@ -138,7 +137,7 @@ def persist_skill_projection(
 
 
 def record_executed_training_evidence(
-    runtime: TrainerRuntime,
+    runtime: Any,
     *,
     workspace_id: str,
     request: EvaluateCurrentFileRequest,

@@ -37,20 +37,20 @@ from ...features.coach.branching import (
 from ...features.coach.branching import (
     resolve_session_history_state as resolve_session_history_state,
 )
+from ...features.learning.training.card_identity import (
+    require_live_selected_card_for_status as require_live_selected_card_for_status_impl,
+)
+from ...features.learning.training.card_identity import (
+    training_card_is_live_for_verify as training_card_is_live_for_verify_impl,
+)
 from ...features.workspace.provisioning import (
     ProjectProvisioningConflictError,
     ProjectProvisioningIntegrityError,
 )
-from .._helpers import (
+from ...platform.text import (
     localized_text,
 )
 from ..runtime import WorkspaceBindingError
-from ..training_card_identity import (
-    require_live_selected_card_for_status as require_live_selected_card_for_status_impl,
-)
-from ..training_card_identity import (
-    training_card_is_live_for_verify as training_card_is_live_for_verify_impl,
-)
 from .common import stateful_focus_area, structured_suggested_actions
 from .state import turn_memory_snapshot
 

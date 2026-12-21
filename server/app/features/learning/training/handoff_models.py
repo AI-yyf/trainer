@@ -16,18 +16,6 @@ FILE_REFERENCE_PATTERN = re.compile(
 )
 
 
-def _prefers_chinese(language: str | None) -> bool:
-    return bool((language or "").strip().lower().startswith("zh"))
-
-
-def _localized_text(english: str, chinese: str, language: str | None) -> str:
-    """Learner-facing handoff template pick.
-
-    Same convention as ``training.card_generator._localized_text``: zh requests
-    get the zh sentence, every other (or unknown) locale falls back to English.
-    The evidence-honesty semantics of each sentence are identical in both.
-    """
-    return chinese if _prefers_chinese(language) else english
 
 
 class HandoffStatus(Enum):

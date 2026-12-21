@@ -21,7 +21,7 @@ from ...core.models import (
     CoachTurnSummary,
     TurnRequest,
 )
-from .._helpers import (
+from ...platform.text import (
     GBK_MOJIBAKE_FRAGMENTS,
     looks_like_mojibake_text,
 )

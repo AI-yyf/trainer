@@ -35,6 +35,7 @@ from ...core.models import (
     LearningPlan,
     PlanStage,
 )
+from ...platform.text import prefers_chinese as _prefers_chinese
 from .organization_and_sandbox import (
     _sandbox_service,
 )
@@ -52,7 +53,6 @@ from .registry_core import (
     _live_formal_plan_for_task_mint,
     _normalize_workspace_relpath,
     _persist_minted_task_on_sessions,
-    _prefers_chinese,
     _resolve_workspace_root,
     _safe_path_under,
     _snapshot_file_listed,

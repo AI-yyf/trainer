@@ -33,7 +33,7 @@ from ...features.learning.training.plan_revision import validated_mint_binding
 from ...features.learning.training.project_checks import project_python_checks
 from ...learner_state import learner_memory_snapshot
 from ...llm.provider_service import ProviderService
-from .._helpers import SUPPORTED_RESPONSE_LANGUAGES, localized_text
+from ...platform.text import SUPPORTED_RESPONSE_LANGUAGES, localized_text
 from ..router_support import (
     _apply_pedagogy_controls_to_card_request,
     _pedagogy_controls_for_workspace,

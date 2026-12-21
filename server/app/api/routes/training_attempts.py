@@ -6,8 +6,10 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from ...features.learning.training.skill_evidence import (
+    persist_skill_projection as persist_workspace_skill_projection,
+)
 from ..runtime import TrainerRuntime
-from ..training_skill_evidence import persist_skill_projection as persist_workspace_skill_projection
 
 
 class AttemptStartRequest(BaseModel):

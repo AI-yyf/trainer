@@ -29,7 +29,7 @@ from ...core.workspace_scope_runtime import (
 )
 from ...features.learning.memory.models import utc_now
 from ...learner_state import learner_memory_snapshot, learner_profile
-from .._helpers import localized_text
+from ...platform.text import localized_text
 from ..domains.common import (
     active_plan_stage,
     stateful_focus_area,

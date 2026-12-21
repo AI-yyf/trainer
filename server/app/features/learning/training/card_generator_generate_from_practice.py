@@ -9,6 +9,7 @@ from ....core.models import (
     CardGenerationContext,
     TrainingCardCandidateSnapshot,
 )
+from ....platform.text import localized_text as _localized_text
 from .card_generator_card_fields import (
     _make_guided_scenario_pack_card,
     derive_acceptance_criteria,
@@ -17,7 +18,6 @@ from .card_generator_generate_from_plan import CardGenerationServiceGenerateFrom
 from .card_generator_parse_llm_json import _has_flash_answer_key, _model_card_from_fields
 from .card_templates import CardGenerationProviderFailure as CardGenerationProviderFailure
 from .card_templates import (
-    _localized_text,
     _match_guided_scenario_pack,
     _subject_lane,
 )

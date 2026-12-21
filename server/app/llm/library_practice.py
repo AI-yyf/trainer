@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .provider.text import _prefers_chinese
+from ..platform.text import prefers_chinese as _prefers_chinese
 
 _PRACTICE_REQUEST = re.compile(
     r"(?:给我|安排|设计|出|生成|留)(?:一[道个项份]?)?\s*(?:题|练习|训练任务|训练卡)"

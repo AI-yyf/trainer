@@ -74,8 +74,8 @@ SOURCE_PAIRS = (
         / "coach_context.py",
     ),
     (
-        SERVER_ROOT / "app" / "api" / "_singleflight.py",
-        REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "api" / "_singleflight.py",
+        SERVER_ROOT / "app" / "platform" / "singleflight.py",
+        REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "platform" / "singleflight.py",
     ),
     (
         SERVER_ROOT / "app" / "features" / "learning" / "memory" / "snapshot_derivation.py",

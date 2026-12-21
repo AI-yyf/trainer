@@ -4,12 +4,12 @@ from __future__ import annotations
 from typing import Literal
 
 from ...core.models import EvaluationCheck, EvaluationReport
+from ...platform.text import localized_text as _localized_text
 from .acceptance_evidence import _acceptance_progress_from_detail
 from .check_names import (
     _DYNAMIC_CHECK_NAMES,
     _EXECUTION_VERIFIED_CHECK_NAMES,
     _STATIC_CHECK_NAMES,
-    _localized_text,
 )
 from .models import CheckResult, CheckStatus
 from .models import EvaluationReport as LaneEvaluationReport

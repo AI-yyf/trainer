@@ -12,10 +12,10 @@ from ....core.models import (
     TrainingCardCandidateSnapshot,
 )
 from ....llm.prompts import CARD_FLASH_SYSTEM, CARD_PRACTICE_SYSTEM
+from ....platform.text import localized_text as _localized_text
 from .card_templates import (
     _guided_fact_text,
     _load_guided_scenario_pack_catalog,
-    _localized_text,
     _prefers_chinese,
     _resource_knowledge_evidence,
     _string_list,

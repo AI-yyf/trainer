@@ -305,23 +305,6 @@ def _has_exact_token(blob: str, token: str) -> bool:
     return f" {token} " in f" {blob} "
 
 
-def verifier_subject_family(family: LearningFamily | str | None) -> str:
-    """Map a taxonomy family or profile id onto the evaluator's verifier registry key (P1 #10/#17).
-
-    Resolves through ``subject_profile.get_subject_profile`` when a profile matches,
-    and falls back fail-closed to ``"code"`` for unknown/unregistered families.
-    """
-    from .subject_profile import load_subject_profiles
-
-    key = str(family or "").strip().lower()
-    profiles = load_subject_profiles()
-    if key in profiles:
-        return profiles[key].verifier_pack
-    if key in {"literature", "math_theory", "language_study", "research_paper", "general_study"}:
-        return key
-    return "code"
-
-
 def _has_marker(blob: str, marker: str) -> bool:
     if marker.isascii():
         return re.search(rf"(?<![a-z0-9_]){re.escape(marker)}(?![a-z0-9_])", blob) is not None

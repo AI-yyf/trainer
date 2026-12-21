@@ -31,7 +31,7 @@ from ...features.workspace.classifier import (
 )
 from ...llm.provider_service import ProviderService
 from ...llm.resource_message_parts import build_resource_display_parts
-from .._helpers import (
+from ...platform.text import (
     localized_text,
     normalized_object_mapping,
 )

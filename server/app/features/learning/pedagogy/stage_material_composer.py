@@ -7,6 +7,8 @@ Implementation lives in `material_prompt`, `material_asset`,
 
 from __future__ import annotations
 
+from ....platform.text import localized_text as _localized_text
+from ....platform.text import prefers_chinese as _prefers_chinese
 from .material_asset import (
     _asset_from_material,
     _fallback_asset,
@@ -15,8 +17,6 @@ from .material_asset import (
 from .material_prompt import (
     _build_materials_user_prompt,
     _extract_valid_materials,
-    _localized_text,
-    _prefers_chinese,
 )
 from .stage_composer import StageMaterialComposer
 from .stage_material_state import (

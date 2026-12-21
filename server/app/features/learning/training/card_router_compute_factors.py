@@ -12,12 +12,12 @@ from ....features.learning.pedagogy.material_recommendation import (
     apply_material_bias_to_factors,
     routing_from_learner_state,
 )
+from ....platform.text import prefers_chinese as _prefers_chinese
 from .card_router_scoring import (
     FACTOR_LABELS,
     FACTOR_LABELS_ZH,
     FACTOR_WEIGHTS,
     _clamp,
-    _prefers_chinese,
 )
 
 

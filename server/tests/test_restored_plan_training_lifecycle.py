@@ -54,7 +54,6 @@ from fastapi.testclient import TestClient
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from app.api.training_card_identity import completed_return_feedback
 from app.core.models import (
     ActiveCardSelectionResult,
     CardGenerationContext,
@@ -88,6 +87,7 @@ from app.features.learning.training.card_generator import (
     _build_prompt,
     derive_acceptance_criteria,
 )
+from app.features.learning.training.card_identity import completed_return_feedback
 from app.features.learning.training.card_request import message_requests_explicit_training_card
 from app.features.learning.training.handoff import (
     EvidenceRecord,

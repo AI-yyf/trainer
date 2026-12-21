@@ -20,11 +20,6 @@ _GBK_MOJIBAKE_MARKERS = (
     "鏄", "杩", "鍏", "鐩", "閸", "鐠", "娑",
 )
 _MOJIBAKE_FALLBACK_MARKERS = (*_HARD_MOJIBAKE_MARKERS, *_GBK_MOJIBAKE_MARKERS)
-_LATIN1_MOJIBAKE_PATTERN = re.compile(
-    r"(?:[\u00C2\u00C3\u00C4\u00C5\u00C6\u00C7\u00C8\u00C9\u00CF\u00D0"
-    r"\u00E2\u00E3\u00E4\u00E5\u00E6\u00E7\u00E8\u00E9\u00EF\u00F0]"
-    r"[\u0080-\u00BF]{1,2}){2,}"
-)
 #: ``<think>``, ``<thinking>``, ``<thought>``, and MiniMax's ``<mm:think>`` are reasoning blocks.
 _THINK_TAG_NAME = r"(?:mm:)?(?:think(?:ing)?|thought)"
 _THINK_BLOCK_PATTERN = re.compile(
@@ -115,27 +110,6 @@ _DSML_TRAILING_PARTIAL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _VISIBLE_MODEL_PUNCTUATION_MAP = str.maketrans({"…": "...", "\u2013": "-", "\u2014": "-"})
-
-_CJK_CHAR_PATTERN = re.compile(r"[\u3400-\u9fff]")
-
-
-def _contains_cjk(text: str | None) -> bool:
-    if not text:
-        return False
-    return bool(_CJK_CHAR_PATTERN.search(text))
-
-
-def _looks_like_mojibake_text(value: object) -> bool:
-    text = str(value or "")
-    if not text:
-        return False
-    if any(marker in text for marker in _HARD_MOJIBAKE_MARKERS):
-        return True
-    if _LATIN1_MOJIBAKE_PATTERN.search(text):
-        return True
-    # Single characters like "浣", "璇", "灏", "娑" appear in legitimate Chinese
-    # text; require at least 2 distinct GBK-as-UTF-8 markers to flag mojibake.
-    return sum(1 for marker in _GBK_MOJIBAKE_MARKERS if marker in text) >= 2
 
 
 def _parse_dsml_attrs(raw_attrs: str) -> dict[str, str]:
@@ -284,10 +258,6 @@ def _protocol_prefix_start(text: str) -> int | None:
                     best = start
                 break
     return best
-
-
-def _prefers_chinese(response_language: str | None) -> bool:
-    return bool(response_language and response_language.lower().startswith("zh"))
 
 
 def extract_think_blocks_text(value: object | None) -> str:

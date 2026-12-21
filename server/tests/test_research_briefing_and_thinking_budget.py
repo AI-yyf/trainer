@@ -12,10 +12,6 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 
-from app.api.training_skill_evidence import (
-    _card_capability_dimension,
-    record_executed_training_evidence,
-)
 from app.core.models import (
     CapabilityFlags,
     EvaluateCurrentFileRequest,
@@ -23,6 +19,10 @@ from app.core.models import (
     EvaluationReport,
     ProviderConfig,
     TrainingCardCandidateSnapshot,
+)
+from app.features.learning.training.skill_evidence import (
+    _card_capability_dimension,
+    record_executed_training_evidence,
 )
 from app.llm.provider_service import ProviderService
 from tests.client_fixtures import build_client

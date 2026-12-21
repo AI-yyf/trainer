@@ -18,9 +18,11 @@ from ....core.models import (
     TrainingCardCreatedFrom,
     utc_now,
 )
+from ....core.subject_taxonomy import classify_learning_subject
+from ....platform.text import localized_text as _localized_text
 from ..memory.proactive_review_concepts import normalize_review_concept_key
 from .card_generator import CardGenerationService
-from .card_templates import _ensure_flash_contract, _localized_text
+from .card_templates import _ensure_flash_contract
 from .coach_card_coercion import (
     activate_saved_card,
     card_response_payload,
@@ -37,7 +39,6 @@ from .coach_card_coercion import (
 )
 from .coach_card_coercion import normalize_card_type as normalize_card_type
 from .guided_packs import _ensure_practice_contract
-from .subject_taxonomy import classify_learning_subject
 
 logger = logging.getLogger(__name__)
 

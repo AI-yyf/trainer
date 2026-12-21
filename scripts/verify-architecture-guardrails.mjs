@@ -1,12 +1,18 @@
 #!/usr/bin/env node
 /**
- * Architecture CI Guardrails (Phase 6).
+ * Architecture CI Guardrails (Phase 4 / Phase 6).
  *
  * Enforces the refactored Vertical Slice + Platform + Contract invariants:
  * 1. Converged `/v1/` OpenAPI contract has <= 60 routes and zero duplicate operations.
  * 2. Generated TypeScript contract (`packages/contract/src/schema.d.ts`) is present.
  * 3. Zero `# type: ignore` comments anywhere in `server/app` or `server/tests`.
- * 4. Removed legacy/high-risk files stay deleted (Cookie vault, headless CDP, python-lsp-server adapter, stale vite.config.js).
+ * 4. Removed legacy/high-risk files stay deleted.
+ * 5. Strict backend layer boundaries across ALL indentation levels (incl. importlib/optional_import).
+ * 6. Active OpenAPI /v1/ contract bindings on Extension Host and Webview.
+ * 7. Zero untyped v1*<unknown|any> calls across all TS/JS source roots.
+ * 8. Every /v1/ 200 application/json response declares a typed schema.
+ * 9. Zero empty-shell `server/app/features/<slice>/router.py` routers.
+ * 10. Anti-line-packing: no >240-char single-line import/export lists, no Python `;` multi-statements.
  */
 
 import * as fs from 'node:fs';
@@ -80,10 +86,16 @@ const forbiddenLegacyFiles = [
   'server/app/features/learning/training/course_fork.py',
   'server/app/features/learning/training/course_pack.py',
   'server/app/features/learning/pedagogy/quality.py',
+  'server/app/features/learning/training/subject_taxonomy.py',
+  'server/app/features/providers/router.py',
   'server/app/llm/mcp_client.py',
   'server/app/llm/provider/pydantic_ai_lane.py',
   'server/app/llm/provider/pydantic_ai_dispatch.py',
   'server/app/api/routes/session_branch.py',
+  'server/app/api/_singleflight.py',
+  'server/app/api/_helpers.py',
+  'server/app/api/training_skill_evidence.py',
+  'server/app/api/training_card_identity.py',
   'extension/src/pdf/pdfStudyEditorProvider.ts',
   'extension/src/core/webviewBridge.ts',
   'extension/src/core/workbenchPanel.ts',
@@ -98,7 +110,7 @@ for (const rel of forbiddenLegacyFiles) {
   }
 }
 
-// 5. Strict top-level backend layer boundaries (no upward runtime imports).
+// 5. Strict backend layer boundaries across ALL indentation levels (no upward runtime imports).
 // Enforces platform <- core <- features/llm <- api without requiring Python in node-only checks.
 const forbiddenUpwardEdges = {
   platform: new Set(['core', 'features', 'llm', 'api', 'main', 'standalone']),
@@ -122,34 +134,42 @@ function scanBackendLayerBoundaries(layerName) {
       if (!entry.name.endsWith('.py')) continue;
       const relFromApp = path.relative(path.join(repoRoot, 'server', 'app'), full).split(path.sep);
       const lines = fs.readFileSync(full, 'utf8').split(/\r?\n/);
-      let inTypeChecking = false;
+      let typeCheckIndent = null;
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith('#')) continue;
         const indent = line.length - line.trimStart().length;
-        if (indent === 0) {
-          inTypeChecking = /^if\s+TYPE_CHECKING\s*:/.test(trimmed);
-          if (inTypeChecking) continue;
-          const absMatch = trimmed.match(/^(?:from|import)\s+app\.([a-zA-Z0-9_]+)/);
-          if (absMatch && forbidden.has(absMatch[1])) {
-            failures.push(`Forbidden upward import (${layerName} -> ${absMatch[1]}): ${path.relative(repoRoot, full)}:${i + 1}`);
-          }
-          const relMatch = trimmed.match(/^from\s+(\.+)([a-zA-Z0-9_]*)/);
-          if (relMatch) {
-            const dots = relMatch[1].length;
-            const modHead = relMatch[2];
-            const pkgParts = relFromApp.slice(0, -1);
-            const up = dots - 1;
-            if (up <= pkgParts.length) {
-              const targetParts = pkgParts.slice(0, pkgParts.length - up);
-              if (modHead) targetParts.push(modHead);
-              const targetLayer = targetParts[0];
-              if (targetLayer && forbidden.has(targetLayer)) {
-                failures.push(`Forbidden upward relative import (${layerName} -> ${targetLayer}): ${path.relative(repoRoot, full)}:${i + 1}`);
-              }
+        if (typeCheckIndent !== null && indent <= typeCheckIndent) {
+          typeCheckIndent = null;
+        }
+        if (/^if\s+TYPE_CHECKING\s*:/.test(trimmed)) {
+          typeCheckIndent = indent;
+          continue;
+        }
+        if (typeCheckIndent !== null) continue;
+        const absMatch = trimmed.match(/^(?:from|import)\s+app\.([a-zA-Z0-9_]+)/);
+        if (absMatch && forbidden.has(absMatch[1])) {
+          failures.push(`Forbidden upward import (${layerName} -> ${absMatch[1]}): ${path.relative(repoRoot, full)}:${i + 1}`);
+        }
+        const relMatch = trimmed.match(/^from\s+(\.+)([a-zA-Z0-9_]*)/);
+        if (relMatch) {
+          const dots = relMatch[1].length;
+          const modHead = relMatch[2];
+          const pkgParts = relFromApp.slice(0, -1);
+          const up = dots - 1;
+          if (up <= pkgParts.length) {
+            const targetParts = pkgParts.slice(0, pkgParts.length - up);
+            if (modHead) targetParts.push(modHead);
+            const targetLayer = targetParts[0];
+            if (targetLayer && forbidden.has(targetLayer)) {
+              failures.push(`Forbidden upward relative import (${layerName} -> ${targetLayer}): ${path.relative(repoRoot, full)}:${i + 1}`);
             }
           }
+        }
+        const dynMatch = trimmed.match(/\b(?:importlib\.import_module|optional_import)\s*\(\s*["']app\.([a-zA-Z0-9_]+)/);
+        if (dynMatch && forbidden.has(dynMatch[1])) {
+          failures.push(`Forbidden upward dynamic import (${layerName} -> ${dynMatch[1]}): ${path.relative(repoRoot, full)}:${i + 1}`);
         }
       }
     }
@@ -171,7 +191,7 @@ for (const [surfaceName, bridgePath] of [
   }
 }
 
-// 7. Ban untyped v1Get/Post/Patch/Delete<unknown> in frontend & extension sources.
+// 7. Ban untyped v1Get/Post/Put/Patch/Delete/FetchJson<unknown|any> across all TS/JS roots.
 function scanForUntypedV1Calls(dir) {
   if (!fs.existsSync(dir)) return;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -181,13 +201,19 @@ function scanForUntypedV1Calls(dir) {
       scanForUntypedV1Calls(full);
     } else if (/\.(?:ts|tsx|js|mjs)$/.test(entry.name)) {
       const text = fs.readFileSync(full, 'utf8');
-      if (/\bv1(?:Get|Post|Patch|Delete)\s*<\s*unknown\s*>/.test(text)) {
-        failures.push(`Forbidden untyped v1*<unknown> call found in ${path.relative(repoRoot, full)}`);
+      if (/\bv1(?:Get|Post|Put|Patch|Delete|FetchJson)\s*<\s*(?:unknown|any)\s*>/.test(text)) {
+        failures.push(`Forbidden untyped v1*<unknown|any> call found in ${path.relative(repoRoot, full)}`);
       }
     }
   }
 }
-for (const srcRel of ['extension/src', 'extension/webview/src', 'shared/src']) {
+for (const srcRel of [
+  'extension/src',
+  'extension/webview/src',
+  'shared/src',
+  'browser-extension',
+  'remote-extension/src',
+]) {
   scanForUntypedV1Calls(path.join(repoRoot, srcRel));
 }
 
@@ -208,6 +234,146 @@ if (fs.existsSync(openApiPath)) {
   }
 }
 
+// 9. Zero empty-shell feature routers under server/app/features/*/router.py
+const featuresDir = path.join(repoRoot, 'server', 'app', 'features');
+if (fs.existsSync(featuresDir)) {
+  for (const entry of fs.readdirSync(featuresDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const routerFile = path.join(featuresDir, entry.name, 'router.py');
+    if (!fs.existsSync(routerFile)) continue;
+    const text = fs.readFileSync(routerFile, 'utf8');
+    if (!/(?:@router\.(?:get|post|put|patch|delete|api_route)\b|\brouter\.add_api_route\b)/.test(text)) {
+      failures.push(`Empty-shell feature router found: ${path.relative(repoRoot, routerFile)}`);
+    }
+  }
+}
+
+// 10. Anti-line-packing guardrail (strict downward-only ratchet for 10 legacy Phase-5 monoliths)
+const legacyPackedImportCeiling = new Map([
+  ['extension/src/commands/resources/trashAndSearch.ts', 1],
+  ['extension/src/commands/session/streaming.ts', 2],
+  ['extension/src/commands/sessionCommands.ts', 1],
+  ['extension/src/commands/trainingCommands.ts', 1],
+  ['extension/src/core/workbenchData/memoryAndResourceMappers.ts', 2],
+  ['extension/src/core/workbenchData/planAndCoachingMappers.ts', 3],
+  ['extension/src/core/workbenchData/recovery.ts', 2],
+  ['extension/src/core/workbenchData.ts', 2],
+  ['extension/webview/src/components/resources/ResourcesWorkbenchView.tsx', 3],
+  ['extension/webview/src/lib/types.ts', 1],
+]);
+const packedImportCounts = new Map();
+
+function stripPythonStringsAndComments(source) {
+  const out = [];
+  let i = 0;
+  let quote = null;
+  let triple = false;
+  while (i < source.length) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === '\n') {
+        out.push('\n');
+        i += 1;
+        continue;
+      }
+      if (ch === '\\' && i + 1 < source.length) {
+        if (source[i + 1] === '\n') out.push('\n');
+        i += 2;
+        continue;
+      }
+      if (triple && source.slice(i, i + 3) === quote.repeat(3)) {
+        quote = null;
+        triple = false;
+        i += 3;
+        continue;
+      }
+      if (!triple && ch === quote) {
+        quote = null;
+        i += 1;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '#') {
+      while (i < source.length && source[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      if (source.slice(i, i + 3) === ch.repeat(3)) {
+        quote = ch;
+        triple = true;
+        i += 3;
+      } else {
+        quote = ch;
+        triple = false;
+        i += 1;
+      }
+      continue;
+    }
+    out.push(ch);
+    i += 1;
+  }
+  return out.join('');
+}
+
+function scanAntiLinePacking(dir, { checkPythonSemicolons }) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '__pycache__' || entry.name.startsWith('.')) {
+      continue;
+    }
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      scanAntiLinePacking(full, { checkPythonSemicolons });
+      continue;
+    }
+    if (!/\.(?:py|ts|tsx)$/.test(entry.name)) continue;
+    const relPath = path.relative(repoRoot, full).split(path.sep).join('/');
+    const text = fs.readFileSync(full, 'utf8');
+    const lines = text.split(/\r?\n/);
+    let packedCount = 0;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (
+        line.length > 240 &&
+        /^\s*(?:import\s+\{[^}]+\}|export\s+\{[^}]+\}|from\s+\S+\s+import\s+.+)/.test(line)
+      ) {
+        packedCount += 1;
+        if (!legacyPackedImportCeiling.has(relPath)) {
+          failures.push(`Packed single-line import/export (>240 chars): ${relPath}:${i + 1}`);
+        }
+      }
+    }
+    if (packedCount > 0) {
+      packedImportCounts.set(relPath, packedCount);
+    }
+    if (checkPythonSemicolons && entry.name.endsWith('.py')) {
+      const codeOnlyLines = stripPythonStringsAndComments(text).split(/\r?\n/);
+      for (let i = 0; i < codeOnlyLines.length; i += 1) {
+        const trimmed = codeOnlyLines[i].trim();
+        if (trimmed && trimmed.includes(';')) {
+          failures.push(`Python semicolon multi-statement line: ${relPath}:${i + 1}`);
+        }
+      }
+    }
+  }
+}
+
+for (const rel of ['server/app', 'extension/src', 'extension/webview/src', 'shared/src', 'remote-extension/src']) {
+  scanAntiLinePacking(path.join(repoRoot, rel), { checkPythonSemicolons: rel === 'server/app' });
+}
+scanAntiLinePacking(path.join(repoRoot, 'server/tests'), { checkPythonSemicolons: true });
+
+for (const [relPath, ceiling] of legacyPackedImportCeiling.entries()) {
+  const actual = packedImportCounts.get(relPath) || 0;
+  if (actual > ceiling) {
+    failures.push(`Legacy packed import/export grew (${actual} > ${ceiling}): ${relPath}`);
+  } else if (actual < ceiling) {
+    failures.push(`Stale legacyPackedImportCeiling (${actual} < ${ceiling}); tighten or remove ${relPath}`);
+  }
+}
+
 if (failures.length > 0) {
   console.error('[verify-architecture-guardrails] FAILED:');
   for (const item of failures) {
@@ -216,4 +382,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log('[verify-architecture-guardrails] OK (v1 contract <= 60 routes, zero # type: ignore, strict layer boundaries, legacy removals intact)');
+console.log('[verify-architecture-guardrails] OK (v1 contract <= 60 routes, zero # type: ignore, deep layer boundaries, zero empty routers, anti-line-packing, legacy removals intact)');

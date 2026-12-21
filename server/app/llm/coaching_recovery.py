@@ -11,17 +11,15 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ..features.learning.training.subject_taxonomy import classify_learning_subject
+from ..core.subject_taxonomy import classify_learning_subject
+from ..platform.text import looks_like_mojibake_text as _looks_like_mojibake_text
+from ..platform.text import prefers_chinese as _prefers_chinese
 from .provider.redaction import _compact_text
-from .provider.text import _looks_like_mojibake_text, _prefers_chinese
 
 
 def _localized_text(english: str, chinese: str, response_language: str | None) -> str:
     if _prefers_chinese(response_language) and _looks_like_mojibake_text(chinese):
-        return (
-            "\u5f53\u524d\u65e0\u6cd5\u5b89\u5168\u663e\u793a\u8fd9\u6761\u4e2d\u6587\u63d0\u793a\u3002"
-            "\u8bf7\u68c0\u67e5 provider\u3001model \u548c\u8fde\u63a5\u540e\u91cd\u8bd5\u3002"
-        )
+        return "\u5f53\u524d\u65e0\u6cd5\u5b89\u5168\u663e\u793a\u8fd9\u6761\u4e2d\u6587\u63d0\u793a\u3002\u8bf7\u68c0\u67e5 provider\u3001model \u548c\u8fde\u63a5\u540e\u91cd\u8bd5\u3002"
     return chinese if _prefers_chinese(response_language) else english
 
 

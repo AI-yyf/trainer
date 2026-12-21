@@ -51,7 +51,7 @@ from ...llm.turn_grounding import (
     GroundingDecision,
     sanitize_memory_anchor,
 )
-from .._helpers import (
+from ...platform.text import (
     localized_text,
 )
 from .common import (

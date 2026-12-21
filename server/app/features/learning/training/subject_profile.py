@@ -21,9 +21,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ....features.verify.hooks import SUPPORTED_HOOK_LOCALES, normalize_hook_locale
-from ....features.verify.verifiers import VERIFIER_REGISTRY
-
 SUBJECT_PROFILE_TYPE = "trainer.subject.profile"
 SUBJECT_PROFILE_VERSION = 1
 ALLOWED_DELIVERABLE_KINDS = frozenset({"file_based", "text_payload"})
@@ -143,6 +140,9 @@ def validate_subject_profile(
     family = str(payload.get("family") or "").strip().lower()
     if not profile_id or not family:
         raise ValueError("subject.profile requires non-empty 'id' and 'family'")
+
+    from ....features.verify.hook_locales import SUPPORTED_HOOK_LOCALES, normalize_hook_locale
+    from ....features.verify.verifiers import VERIFIER_REGISTRY
 
     verifier_pack = str(payload.get("verifier_pack") or "").strip().lower()
     if verifier_pack not in VERIFIER_REGISTRY:
@@ -288,3 +288,17 @@ def get_subject_profile(family_or_id: str | None, *, directory: Path | None = No
     if "code" in registry:
         return registry["code"]
     raise LookupError("built-in 'code' subject.profile is missing")
+
+
+def verifier_subject_family(family: str | None) -> str:
+    """Map a taxonomy family or profile id onto the evaluator's verifier registry key.
+
+    Falls back fail-closed to ``"code"`` for unknown/unregistered families.
+    """
+    key = str(family or "").strip().lower()
+    profiles = load_subject_profiles()
+    if key in profiles:
+        return profiles[key].verifier_pack
+    if key in {"literature", "math_theory", "language_study", "research_paper", "general_study"}:
+        return key
+    return "code"

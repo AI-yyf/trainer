@@ -597,7 +597,7 @@ def test_sandbox_operation_log_enforces_lru_bound_and_path_invalidation() -> Non
 async def test_singleflight_completed_requests_enforce_true_lru_touch_on_hit() -> None:
     from threading import Lock
 
-    from app.api._singleflight import (
+    from app.platform.singleflight import (
         claim_session_request_singleflight,
         get_completed_request,
         publish_session_request_singleflight,

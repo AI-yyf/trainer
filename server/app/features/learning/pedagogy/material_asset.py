@@ -13,11 +13,11 @@ from ....core.models import (
     TeachingAssetKind,
     TeachingKnowledgeAsset,
 )
+from ....platform.text import localized_text as _localized_text
 from .material_prompt import (
     _CONTENT_FIELD_BY_KIND,
     _EN_FALLBACK_LABELS,
     _ZH_FALLBACK_LABELS,
-    _localized_text,
 )
 
 logger = logging.getLogger(__name__)

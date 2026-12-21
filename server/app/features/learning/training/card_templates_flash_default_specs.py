@@ -9,6 +9,7 @@ from ....core.models import (
     ResourceKnowledgeEvidence,
     TrainingCardCandidateSnapshot,
 )
+from ....platform.text import localized_text as _localized_text
 from .card_templates_explicit_card_fallback import (
     _GUIDED_SCENARIO_PACK_DEBUG,
     _GUIDED_SCENARIO_PACK_FUNCTION,
@@ -16,7 +17,6 @@ from .card_templates_explicit_card_fallback import (
     _RESOURCE_BLOCKING_FLAGS,
 )
 from .card_templates_normalize_function_guidance import (
-    _localized_text,
     _subject_taxonomy,
 )
 from .card_templates_practice_default_specs import _PRACTICE_DEFAULT_SPECS

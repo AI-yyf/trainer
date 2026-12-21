@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 
 from ..core.models import WorkbenchSnapshot
-from ._helpers import localized_text, looks_like_mojibake_text
+from ..platform.text import localized_text, looks_like_mojibake_text
 
 _VISIBLE_COACH_TEXT_FIELDS = {
     "blocked_reason",

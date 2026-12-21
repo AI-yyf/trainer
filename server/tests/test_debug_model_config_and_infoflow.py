@@ -26,7 +26,6 @@ from app.llm.agent_binding import (
 from app.llm.agent_loop import AgentProvider, CoachAgentLoop
 from app.llm.harness import compact_history
 from app.llm.provider.capability import _allows_keyless_local_provider
-from app.llm.provider.text import _looks_like_mojibake_text
 from app.llm.provider.thinking import (
     clamp_anthropic_thinking_budget,
     learned_param_repairs,
@@ -37,6 +36,7 @@ from app.llm.provider.thinking import (
 )
 from app.llm.provider_service import ProviderService
 from app.llm.tools import ToolContext, _handle_run_diagnostics
+from app.platform.text import looks_like_mojibake_text as _looks_like_mojibake_text
 
 
 def test_provider_payload_distinguishes_empty_key_and_preserves_local_no_auth_and_zero_ttl() -> None:

@@ -23,7 +23,7 @@ from ...features.learning.memory.personal_memory import current_turn_memory_upda
 from ...llm.coaching_replies import preserve_streamed_reply_prefix
 from ...llm.provider.service_support import has_successful_agent_tool_result
 from ...llm.provider_service import ProviderService, redact_provider_error
-from .._helpers import looks_like_mojibake_text
+from ...platform.text import looks_like_mojibake_text
 from ..domains.coach_context import with_runtime_coach_context
 from ..domains.grounding import (
     apply_grounding_decision,

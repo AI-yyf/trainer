@@ -35,8 +35,13 @@ from ...core.workspace_snapshot_overlay import (
     live_task_clean_step_candidates,
 )
 from ...features.learning.training import assistance
+from ...features.learning.training.card_identity import (
+    prepare_training_file_evaluation,
+    training_card_is_live_for_verify,
+)
 from ...features.learning.training.reliability import busy_marker
-from .._helpers import (
+from ...features.learning.training.skill_evidence import record_executed_training_evidence
+from ...platform.text import (
     contains_cjk_text,
     localized_text,
     looks_like_mojibake_text,
@@ -65,11 +70,6 @@ from ..domains.workspace import (
     require_live_selected_card_for_status,
 )
 from ..runtime import TrainerRuntime
-from ..training_card_identity import (
-    prepare_training_file_evaluation,
-    training_card_is_live_for_verify,
-)
-from ..training_skill_evidence import record_executed_training_evidence
 from .core_shared import (
     record_goal_evaluation,
     session_messages_for_workspace,

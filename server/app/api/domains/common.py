@@ -35,7 +35,7 @@ from ...core.workspace_scope_runtime import (
 from ...llm.provider_service import (
     ProviderService,
 )
-from .._helpers import (
+from ...platform.text import (
     localized_text,
     looks_like_mojibake_text,
     normalized_object_mapping,
