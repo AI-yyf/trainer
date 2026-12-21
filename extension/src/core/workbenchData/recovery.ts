@@ -281,15 +281,11 @@ export function mapReviewQueueChrome(
   const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
   const incomingSummary = reviewQueueTextForScope(summaryValue, incomingWorkspaceId, workspaceChanged);
   const incomingDue = reviewQueueTextForScope(dueValue, incomingWorkspaceId, workspaceChanged);
-  if (workspaceChanged) {
-    return {
-      reviewQueueSummary: incomingSummary ?? '',
-      nextReviewDue: incomingDue,
-    };
-  }
+  const clearSummary = workspaceChanged || summaryValue === null || summaryValue === '';
+  const clearDue = workspaceChanged || dueValue === null || dueValue === '';
   return {
-    reviewQueueSummary: incomingSummary ?? fallbackSummary ?? '',
-    nextReviewDue: incomingDue ?? fallbackDue,
+    reviewQueueSummary: incomingSummary ?? (clearSummary ? '' : fallbackSummary ?? ''),
+    nextReviewDue: incomingDue ?? (clearDue ? undefined : fallbackDue),
   };
 }
 

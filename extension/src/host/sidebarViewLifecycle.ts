@@ -14,9 +14,9 @@
 import * as vscode from 'vscode';
 
 import { TRAINER_SIDEBAR_VIEW_ID } from '../core/constants';
-import type { TrainerWebviewMessage } from '../core/types';
+import type { TrainerHostState, TrainerWebviewMessage } from '../core/types';
 import { formatRuntimeMetrics, recordWebviewVisibilityShow, snapshotRuntimeMetrics } from '../core/runtimeMetrics';
-import type { SidebarRenderState } from './sidebarRenderState';
+import { syncWebviewLocalResourceRoots, type SidebarRenderState } from './sidebarRenderState';
 import type { SidebarVisibilityRecovery } from './sidebarVisibilityRecovery';
 
 export interface SidebarLifecycleHost {
@@ -24,6 +24,7 @@ export interface SidebarLifecycleHost {
   readonly outputChannel: vscode.OutputChannel;
   readonly render: SidebarRenderState;
   readonly visibility: SidebarVisibilityRecovery;
+  getState?: () => TrainerHostState;
   setView(view: vscode.WebviewView | undefined): void;
   currentView(): vscode.WebviewView | undefined;
   resetSyncedPayload(): void;
@@ -43,6 +44,9 @@ export function resolveSidebarWebviewUri(host: SidebarLifecycleHost, filePath: s
     return undefined;
   }
   try {
+    if (host.getState) {
+      syncWebviewLocalResourceRoots(view.webview, host.extensionContext.extensionUri, host.getState(), filePath);
+    }
     return view.webview.asWebviewUri(vscode.Uri.file(filePath)).toString();
   } catch {
     return undefined;

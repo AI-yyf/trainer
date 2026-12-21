@@ -103,3 +103,24 @@ export function directoryIsEmpty(targetPath: string): boolean {
     return false;
   }
 }
+
+export function isEsrchError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'ESRCH'
+  );
+}
+
+export function isOsPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !isEsrchError(error);
+  }
+}

@@ -19,6 +19,7 @@ import {
 } from './providerWebviewCommands';
 import { evaluateCurrentFileCommand, evaluateSelectionCommand } from './evaluationCommands';
 import { goalControlCommand } from './goalCommands';
+import { buildLearningClearRegistrations } from './learningClearCommands';
 import {
   debugRestoreViewCommand,
   refreshMemoryCommand,
@@ -514,17 +515,10 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
     { commandId: COMMAND_IDS.userMemoryDelete, register: (ctx, payload) => userMemoryDeleteCommand(ctx, payload) },
     { commandId: COMMAND_IDS.userIdentityRefresh, register: (ctx) => userIdentityRefreshCommand(ctx) },
     { commandId: COMMAND_IDS.userSoulSave, register: (ctx, payload) => userSoulSaveCommand(ctx, payload) },
-    // Session history rename & delete commands (registered last to preserve historical order).
-    {
-      commandId: COMMAND_IDS.renameSession,
-      register: (ctx, payload) =>
-        renameSessionCommand(ctx, payload as Parameters<typeof renameSessionCommand>[1]),
-    },
-    {
-      commandId: COMMAND_IDS.deleteSession,
-      register: (ctx, payload) => deleteSessionCommand(ctx, payload as Parameters<typeof deleteSessionCommand>[1]),
-    },
+    { commandId: COMMAND_IDS.renameSession, register: (ctx, payload) => renameSessionCommand(ctx, payload as Parameters<typeof renameSessionCommand>[1]) },
+    { commandId: COMMAND_IDS.deleteSession, register: (ctx, payload) => deleteSessionCommand(ctx, payload as Parameters<typeof deleteSessionCommand>[1]) },
     { commandId: COMMAND_IDS.exportChat, register: (ctx, payload) => exportChatCommand(ctx, payload) },
     { commandId: INTERNAL_FETCH_SESSION_BLOB_COMMAND, register: (ctx, payload) => fetchSessionBlobCommand(ctx, payload) },
+    ...buildLearningClearRegistrations(),
   ];
 }

@@ -583,7 +583,7 @@ export async function branchAndAdoptSession(
   }
   const activationGeneration = bumpSessionActivationGeneration(context);
   const requestedWorkspaceId = getRuntimeWorkspaceContext(context).workspaceId;
-  await invalidateActiveTrainerStreams(context);
+  await invalidateActiveTrainerStreams(context, { resetStreamingState: true });
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
     return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'coachServiceUnreachable') };
@@ -790,7 +790,7 @@ export async function deleteSessionCommand(
     ? bumpSessionActivationGeneration(context)
     : undefined;
   if (deletingActiveSession) {
-    await invalidateActiveTrainerStreams(context);
+    await invalidateActiveTrainerStreams(context, { awaitCancel: true, resetStreamingState: true });
   }
 
   const status = await context.sidecarManager.ensureRunning();
@@ -928,7 +928,7 @@ export async function activateCoachSessionCommand(
   }
   const activationGeneration = bumpSessionActivationGeneration(context);
   const requestedWorkspaceId = getRuntimeWorkspaceContext(context).workspaceId;
-  await invalidateActiveTrainerStreams(context);
+  await invalidateActiveTrainerStreams(context, { resetStreamingState: true });
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
     return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'coachServiceUnreachable') };

@@ -202,34 +202,32 @@ export function mapPlanRuntimeStatus(
     }
   }
   const latestRuntime = recoveredPlanRuntimeFromSnapshot(snapshot);
-  const latestOverlay = incomingWorkspaceId
-    ? planRuntimeStatusFromRecovery(latestRuntime, incomingWorkspaceId)
-    : undefined;
-  const incomingOverlay =
-    incomingWorkspaceId && incomingRecord
-      ? planRuntimeStatusFromRecovery(incomingRecord, incomingWorkspaceId)
-      : incomingRecord?.recovered === true
-        ? planRuntimeStatusFromRecovery(incomingRecord, pickRawStr(incomingRecord, 'workspaceId') ?? '')
-        : undefined;
+  const latestOverlay = incomingWorkspaceId ? planRuntimeStatusFromRecovery(latestRuntime, incomingWorkspaceId) : undefined;
+  const incomingOverlay = incomingWorkspaceId && incomingRecord
+    ? planRuntimeStatusFromRecovery(incomingRecord, incomingWorkspaceId)
+    : incomingRecord?.recovered === true
+      ? planRuntimeStatusFromRecovery(incomingRecord, pickRawStr(incomingRecord, 'workspaceId') ?? '')
+      : undefined;
   const overlay = latestOverlay ?? incomingOverlay;
-  const recovered = incomingWorkspaceId
-    ? selectPlanRuntimeForScope(latestRuntime, { workspaceId: incomingWorkspaceId })
-    : latestRuntime;
+  const recovered = incomingWorkspaceId ? selectPlanRuntimeForScope(latestRuntime, { workspaceId: incomingWorkspaceId }) : latestRuntime;
   const record = incomingRecord ?? asRecord(recovered);
   if (!record) {
     if (!snapshot) return scopedFallback;
+    if (snapshot.plan_runtime_status === null || snapshot.planRuntimeStatus === null) return undefined;
     const derivedCurrentStage = deriveCurrentStageFromSnapshot(snapshot);
-    const reviewQueueSummary = asString(snapshot.review_queue_summary) ?? scopedFallback?.reviewQueueSummary;
-    const nextReviewDue = asString(snapshot.next_review_due) ?? scopedFallback?.nextReviewDue;
-    if (!derivedCurrentStage && !reviewQueueSummary && !nextReviewDue) return scopedFallback;
+    const clearSummary = snapshot.review_queue_summary === null || snapshot.review_queue_summary === '';
+    const clearDue = snapshot.next_review_due === null || snapshot.next_review_due === '';
+    const reviewQueueSummary = asString(snapshot.review_queue_summary) ?? (clearSummary ? '' : scopedFallback?.reviewQueueSummary);
+    const nextReviewDue = asString(snapshot.next_review_due) ?? (clearDue ? undefined : scopedFallback?.nextReviewDue);
+    if (!derivedCurrentStage && !reviewQueueSummary && !nextReviewDue && !clearSummary && !clearDue) return scopedFallback;
+    const keepPlan = snapshot.plan !== null;
     return {
-      currentStage: derivedCurrentStage ?? scopedFallback?.currentStage,
-      currentMainThread: scopedFallback?.currentMainThread,
+      currentStage: derivedCurrentStage ?? (keepPlan ? scopedFallback?.currentStage : undefined),
+      currentMainThread: keepPlan ? scopedFallback?.currentMainThread : undefined,
       reviewPoints: scopedFallback?.reviewPoints ?? [],
-      coachJudgment: scopedFallback?.coachJudgment,
-      nextTrainingAction: scopedFallback?.nextTrainingAction,
-      reviewQueueSummary,
-      nextReviewDue,
+      coachJudgment: keepPlan ? scopedFallback?.coachJudgment : undefined,
+      nextTrainingAction: keepPlan ? scopedFallback?.nextTrainingAction : undefined,
+      reviewQueueSummary, nextReviewDue,
     };
   }
 

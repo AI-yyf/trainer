@@ -154,6 +154,7 @@ export class WorkbenchSidebarController
       outputChannel: this.outputChannel,
       render: this.render,
       visibility: this.visibility,
+      getState: () => this.getState(),
       setView: (view) => { this.view = view; },
       currentView: () => this.view,
       resetSyncedPayload: () => this.resetSyncedPayload(),
@@ -245,16 +246,16 @@ export class WorkbenchSidebarController
 
   async deliverMessage(message: HostMessage): Promise<boolean> {
     const view = this.view;
-    if (!view) return false;
+    if (!view) {
+      this.outboundLog.queueRestoreUntilReady(message, true);
+      return false;
+    }
     try {
       await this.render.ensureRendered(view, 'postMessage');
       if (this.view !== view) return false;
       const record = message && typeof message === 'object' ? message as Record<string, unknown> : undefined;
       const operation = this.operationScope.current();
       const stateMessage = record?.type === 'bootstrap' || record?.type === 'state/patch' || record?.type === 'state/syncStatus';
-      // The identity is copied: a request may move to another conversation
-      // mid-flight (adoptOperationScope), and frames already posted, or queued
-      // until the webview is ready, keep the identity they were posted with.
       const scopedMessage = record && !stateMessage && (operation || record.scope) ? { ...record,
         scope: record.scope ?? (operation ? { ...operation, ...this.currentScope(), messageId: '' } : this.currentScope()),
         ...(operation && !record.operation ? { operation: { ...operation } } : {}),

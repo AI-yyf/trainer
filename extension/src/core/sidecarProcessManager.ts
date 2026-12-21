@@ -11,7 +11,7 @@ import { recordSidecarReadyMs, recordSidecarStart } from './runtimeMetrics';
 import { SidecarHttpClient } from './httpClient';
 import { killProcessTree } from '../host/sidecarManager'; import { enrichMacQuarantineHint } from './macosQuarantineRecovery';
 import { sidecarPortFallbackMessage } from './hostProgressCopy'; import { resolveHostCommandLanguage } from '../commands/hostCommandCopy';
-import { directoryIsEmpty, hasTrainerDatabaseFile, isNestedPath, isUsableLocalDataDirectory, normalizeDirectoryPath, pathsEqual } from './sidecarDataDirHelpers';
+import { directoryIsEmpty, hasTrainerDatabaseFile, isEsrchError, isNestedPath, isOsPidAlive, isUsableLocalDataDirectory, normalizeDirectoryPath, pathsEqual } from './sidecarDataDirHelpers';
 import type { ManagedDataFolderView, SidecarDetailCode, SidecarStatus } from './types';
 
 interface LaunchCandidate {
@@ -30,18 +30,6 @@ interface SidecarPidRecord {
   parentPid: number;
   port: number;
   startedAt: string;
-}
-
-function isOsPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return false;
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return !isEsrchError(error);
-  }
 }
 
 export interface ManagedDataFolderChangeResult {
@@ -100,6 +88,7 @@ export class SidecarProcessManager implements vscode.Disposable {
   private hostExitHookRegistered = false;
   private ensurePromise?: Promise<SidecarStatus>;
   private startPromise?: Promise<SidecarStatus>;
+  private restartPromise?: Promise<SidecarStatus>;
   // A managed-data switch (learning-folder change, migration, backup restore) in flight. Requests
   // that need the sidecar wait for it instead of starting a process against the folder being replaced.
   private managedDataSwitch?: Promise<void>;
@@ -375,7 +364,7 @@ export class SidecarProcessManager implements vscode.Disposable {
         this.status.lifecycle === 'ready' &&
         this.status.port &&
         this.process !== this.terminatingChild &&
-        (!this.process || isChildProcessAlive(this.process)) &&
+        (!this.process || (isChildProcessAlive(this.process) && (!this.spawnedChildren.has(this.process) || !this.process.pid || isOsPidAlive(this.process.pid)))) &&
         lastCheckAge < SIDECAR_DEFAULTS.healthCheckTtlMs
       ) {
         return this.getStatus();
@@ -571,17 +560,17 @@ export class SidecarProcessManager implements vscode.Disposable {
   }
 
   async restart(): Promise<SidecarStatus> {
-    await this.stop();
-    return this.ensureRunning();
+    if (this.restartPromise) return this.restartPromise;
+    const pending = (async () => {
+      await this.stop();
+      return this.ensureRunning();
+    })();
+    this.restartPromise = pending;
+    try { return await pending; } finally { if (this.restartPromise === pending) this.restartPromise = undefined; }
   }
 
   dispose(): void {
-    // Keep the synchronous exit hook armed while a live child is still shutting
-    // down asynchronously; stop() removes it once the child exits (or immediately
-    // when no child is running).
-    if (!isChildProcessAlive(this.process)) {
-      this.removeHostExitHook();
-    }
+    if (!isChildProcessAlive(this.process)) this.removeHostExitHook();
     void this.stop().catch(() => undefined);
     this.disposeSidecarOutput();
     this.statusEmitter.dispose();
@@ -1546,15 +1535,6 @@ export class SidecarProcessManager implements vscode.Disposable {
 
 function isChildProcessAlive(child: ChildProcessWithoutNullStreams | undefined): boolean {
   return child !== undefined && child.exitCode === null && (child.signalCode ?? null) === null;
-}
-
-function isEsrchError(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === 'ESRCH'
-  );
 }
 
 function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {

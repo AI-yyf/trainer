@@ -1,3 +1,4 @@
+import { sanitizeErrorSurfaceText } from '../../../shared/src/errorSurfaceSanitizer';
 import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult } from '../core/types';
 import { normalizeGoalSession } from '../core/workbenchData';
@@ -52,11 +53,12 @@ export async function goalControlCommand(
       },
     );
     await context.patchWorkbenchData({ goal: normalizeGoalSession(result.goal) });
+    await context.workbench?.syncState?.();
     return { ok: true, message: '', data: result };
   } catch (error) {
     return {
       ok: false,
-      message: error instanceof Error ? error.message : String(error),
+      message: sanitizeErrorSurfaceText(error).trim() || hostCommandCopy(lang, 'actionFailed'),
     };
   }
 }

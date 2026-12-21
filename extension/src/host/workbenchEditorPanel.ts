@@ -62,6 +62,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
   private focusedView: WorkbenchPanelView = 'coach';
   private pendingMessagesBeforeReady: HostMessage[] = [];
   private disposed = false;
+  private refreshHandler?: () => Promise<void>;
   private draftPrefillReceiptHandler?: (draftId: string) => void;
   private readonly operationScope = new SidebarOperationScope();
   private readonly stateTransport: WebviewStateTransport;
@@ -107,11 +108,9 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
   }
 
   reveal(): void {
-    if (!this.panel || this.disposed) {
-      return;
-    }
+    if (!this.panel || this.disposed) return;
     try {
-      this.panel.reveal(vscode.ViewColumn.Active);
+      this.panel.reveal(this.panel.viewColumn ?? vscode.ViewColumn.Active);
     } catch {
       // A panel in the process of being disposed is replaced on the next open.
     }
@@ -144,68 +143,77 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
   }
 
   async open(view?: unknown): Promise<void> {
-    if (this.disposed) {
-      return;
-    }
+    if (this.disposed) return;
     this.onFirstSurfaceOpen?.();
     const target = normalizeWorkbenchPanelView(view) ?? 'coach';
     this.focusedView = target;
 
     if (!this.panel) {
-      const panel = vscode.window.createWebviewPanel(
-        WORKBENCH_VIEW_TYPE,
-        'Trainer',
-        vscode.ViewColumn.Active,
-        {
-          enableScripts: true,
-          localResourceRoots: collectWebviewLocalResourceRoots(this.extensionContext.extensionUri, this.getState()),
-          retainContextWhenHidden: true,
-        },
-      );
-      this.panel = panel;
-      this.ready = false;
-      this.pendingFocusView = target;
-      this.pendingMessagesBeforeReady = [];
-
-      panel.onDidDispose(() => {
-        if (this.panel === panel) {
-          this.panel = undefined;
-          this.ready = false;
-          this.pendingFocusView = undefined;
-          this.pendingMessagesBeforeReady = [];
-        }
-        this.stateTransport.reset();
+      const panel = vscode.window.createWebviewPanel(WORKBENCH_VIEW_TYPE, 'Trainer', vscode.ViewColumn.Active, {
+        enableScripts: true,
+        localResourceRoots: collectWebviewLocalResourceRoots(this.extensionContext.extensionUri, this.getState()),
+        retainContextWhenHidden: true,
       });
-
-      panel.onDidChangeViewState(() => {
-        if (panel.active || panel.visible) {
-          void this.syncState();
-        }
-      });
-
-      panel.webview.onDidReceiveMessage((message: TrainerWebviewMessage) => {
-        void this.handleMessage(message);
-      });
-
-      this.outputChannel.appendLine('[workbench-panel] opening editor surface');
-      try {
-        panel.webview.html = await buildWorkbenchHtml(
-          this.extensionContext,
-          panel.webview,
-          this.getState(),
-          { surface: 'editor' },
-        );
-      } catch (error) {
-        this.outputChannel.appendLine(
-          `[workbench-panel] html build failed: ${sanitizeErrorSurfaceText(error)}`,
-        );
-      }
+      await this.attachPanel(panel, target, 'opening editor surface');
       return;
     }
 
     this.reveal();
     await this.focusView(target);
     await this.syncState();
+  }
+
+  /** Restore an editor panel serialized across VS Code window reload. */
+  async revive(panel: vscode.WebviewPanel, state?: unknown): Promise<void> {
+    if (this.disposed) {
+      panel.dispose();
+      return;
+    }
+    if (this.panel && this.panel !== panel) {
+      this.panel.dispose();
+    }
+    const rawView = state && typeof state === 'object' ? (state as { activeView?: unknown; view?: unknown }).activeView ?? (state as { view?: unknown }).view : undefined;
+    const target = normalizeWorkbenchPanelView(rawView) ?? 'coach';
+    this.focusedView = target;
+    panel.webview.options = {
+      enableScripts: true,
+      localResourceRoots: collectWebviewLocalResourceRoots(this.extensionContext.extensionUri, this.getState()),
+    };
+    this.onFirstSurfaceOpen?.();
+    await this.attachPanel(panel, target, 'restoring serialized editor surface');
+  }
+
+  private async attachPanel(panel: vscode.WebviewPanel, target: WorkbenchPanelView, reason: string): Promise<void> {
+    this.panel = panel;
+    this.ready = false;
+    this.pendingFocusView = target;
+    this.pendingMessagesBeforeReady = [];
+
+    panel.onDidDispose(() => {
+      if (this.panel === panel) {
+        this.panel = undefined;
+        this.ready = false;
+        this.pendingFocusView = undefined;
+        this.pendingMessagesBeforeReady = [];
+      }
+      this.stateTransport.reset();
+    });
+    panel.onDidChangeViewState(() => {
+      if (panel.active || panel.visible) void this.syncState();
+    });
+    panel.webview.onDidReceiveMessage((message: TrainerWebviewMessage) => {
+      void this.handleMessage(message);
+    });
+    this.outputChannel.appendLine(`[workbench-panel] ${reason}`);
+    try {
+      panel.webview.html = await buildWorkbenchHtml(this.extensionContext, panel.webview, this.getState(), { surface: 'editor' });
+    } catch (error) {
+      this.outputChannel.appendLine(`[workbench-panel] html build failed: ${sanitizeErrorSurfaceText(error)}`);
+    }
+  }
+
+  setRefreshHandler(handler: (() => Promise<void>) | undefined): void {
+    this.refreshHandler = handler;
   }
 
   /** Dispose the editor surface and return to the governed sidebar view. */
@@ -316,7 +324,11 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
       transportMaxRevision: () => this.stateTransport.debug.revision,
       syncState: (options) => this.syncState(options),
       refreshHostAndSync: async (_reason, options) => {
-        await this.onCommandComplete?.();
+        if (this.refreshHandler) {
+          await this.refreshHandler();
+        } else {
+          await this.onCommandComplete?.();
+        }
         await this.syncState(options);
       },
       synchronizeAppliedState: async () => {

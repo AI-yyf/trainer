@@ -6,7 +6,7 @@ import { recordSendFirstTokenMs } from "../../core/runtimeMetrics";
 import { currentSessionActivationGeneration, ensureInitialSession, isCurrentSessionActivation } from "../../core/runtimeRehydration";
 import { sameProviderRequestIdentity } from "../../../../shared/src/providerProtocols";
 import type { CommandExecutionResult, ProviderConfig } from "../../core/types";
-import { mergeMemorySummarySnapshot, mergeSessionMessageSnapshot } from "../../core/workbenchData";
+import { mergeSessionMessageSnapshot } from "../../core/workbenchData";
 import { getRuntimeWorkspaceContext, getRuntimeWorkspaceId } from "../workspaceContext";
 import { providerBaseUrlIsLocalService } from "../../../../shared/src/providerStatus";
 import { buildWorkspaceFileSnapshot, noteRequestedWorkspaceFileToolResult, noteRequestedWorkspaceFilesFromSessionResponse } from "../../core/workspaceFileSnapshot";
@@ -19,10 +19,11 @@ import { sanitizeErrorSurfaceText, sanitizeHostToolResult } from "../../../../sh
 import { asNonEmptyString } from "../trainingRestoreGovernance";
 import { cancelTrainingCardStreamCommand, hasActiveTrainingCardStream } from "../trainingCommands";
 import { sidecarStatusMessage } from "../../core/sidecarStatusCopy";
-import { isLibraryMutatingActivity, noteResourceOrganizationToolResult, noteResourceOrganizationFromSessionResponse, consumeResourceOrganizationConfirmed, notifyResourceOrganizationPending } from "./organizationHooks";
+import { noteResourceOrganizationToolResult, noteResourceOrganizationFromSessionResponse, consumeResourceOrganizationConfirmed, notifyResourceOrganizationPending } from "./organizationHooks";
 import { type StreamAgentCompletionMeta, extractSessionPayload, resourceComposerIntentWire, normalizeAttachments, extractBranchFrom, extractStreamPayload, getCurrentFilePayload, normalizeAnswerMode, usesSessionMessageRoute } from "./contextPayload";
 import { activeCoachStreamContexts, type ActiveCoachStream, activeCoachStreams, streamGenerations, nextStreamGeneration, isCurrentCoachStream, isWorkspaceInvalidatedCoachStream, trainerWorkspaceSessionGate, providerImageInputGuard, resolveProviderGuardLanguage, streamAlreadyInProgressMessage, ensureCoachProviderReady, currentStreamingState, updateStreamingState, normalizeErrorText, userFacingErrorText, classifyProviderFailure, patchProviderFailureState, providerUsesWorkspaceSecret, buildCoachProviderRequestBody, friendlyStreamFailureMessage, unusableReplyFailure, extractUnusableReplyFailureFromResponse, resolveStreamOperationReliability, markProviderReplyUnusable, isRetryableTimeoutFailure, extractStreamAgentCompletion } from "./guards";
-import { activeWorkspaceRoot, fetchMemorySummaryForWorkspace, branchAndAdoptSession } from "./checkpointsAndSessions";
+import { activeWorkspaceRoot, branchAndAdoptSession } from "./checkpointsAndSessions";
+import { isLearningStateMutatingActivity, refreshStateAfterCoachTurn } from "./postTurnRefresh";
 import { sessionHostCopy } from "./sessionHostCopy";
 
 export async function sendMessageCommand(
@@ -273,6 +274,11 @@ export async function sendMessageCommand(
     if (organizationPending) {
       await notifyResourceOrganizationPending(context, organizationPending);
     }
+    await refreshStateAfterCoachTurn(context, {
+      response,
+      port: status.port,
+      isStillCurrent: () => !responseIsStale(),
+    });
   }
   const replyFailure = extractUnusableReplyFailureFromResponse(response);
   if (replyFailure && requestIsCurrent()) {
@@ -923,38 +929,22 @@ export async function sendStreamMessageCommand(
           return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
         }
         await context.patchWorkbenchData(patch);
-        // Agent resource tools mutate the library inside the sidecar. The turn
-        // snapshot can be built before those writes land, so refresh the
-        // authoritative resource list once when a mutating resource tool ran.
-        const usedResourceOrCardTool = (context.getStreamingState().agentActivity ?? []).some(
-          (activity) =>
-            isLibraryMutatingActivity(activity.name, activity.args, activity.result) ||
-            isCardMutatingActivity(activity.name, activity.args, activity.result),
+        // Refresh authoritative memory/plan/training/review/identity state when
+        // any agent tool mutated learning state, library files, or memory.
+        const postTurnStillCurrent = () =>
+          Boolean(activeCoachStream && isCurrentCoachStream(context, activeCoachStream));
+        const hasMutatingActivity = (context.getStreamingState().agentActivity ?? []).some((activity) =>
+          isCardMutatingActivity(activity.name, activity.args, activity.result),
         );
-        if (usedResourceOrCardTool) {
-          try {
-            const runtimeWorkspaceId = getRuntimeWorkspaceId(context);
-            const summary = await fetchMemorySummaryForWorkspace(
-              context,
-              runtimeWorkspaceId,
-              context.getSessionId(),
-            );
-            if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-              return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
-            }
-            await context.patchWorkbenchData(
-              mergeMemorySummarySnapshot(
-                context.getHostState().bootstrap,
-                summary,
-                runtimeWorkspaceId,
-              ),
-            );
-          } catch (error) {
-            context.outputChannel?.appendLine(
-              `[trainer] post-agent resource refresh failed: ${
-                error instanceof Error ? error.message : String(error)
-              }`,
-            );
+        if (hasMutatingActivity || effectiveResponse) {
+          await refreshStateAfterCoachTurn(context, {
+            activities: context.getStreamingState().agentActivity,
+            response: effectiveResponse,
+            port: status.port,
+            isStillCurrent: postTurnStillCurrent,
+          });
+          if (!postTurnStillCurrent()) {
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
         }
         break;
@@ -1710,7 +1700,8 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
     });
   const combinedPartial = `${streamingState.streamedContent}${buffered?.content ?? ''}`;
   const partialContent = combinedPartial || undefined;
-  await postStreamReliabilityStatus(context, 'failed', responseLanguage);
+  // Release `isStreaming` BEFORE awaiting outbound reliability frames so a
+  // follow-up send triggered right after clicking Cancel is never rejected.
   await updateStreamingState(context, (state) => ({
     ...state,
     isStreaming: false,
@@ -1724,6 +1715,7 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
     reliabilityPhase: 'acked',
     reliabilityOutcome: 'failure',
   }));
+  await postStreamReliabilityStatus(context, 'failed', responseLanguage);
   await postStreamReliabilityStatus(context, 'acked', responseLanguage);
   await context.workbench.postMessage({
     type: 'stream/cancelled',
@@ -1754,13 +1746,7 @@ function isCardMutatingActivity(
   args?: Record<string, unknown>,
   result?: unknown,
 ): boolean {
-  const normalized = toolName.trim();
-  const action = args && typeof args === 'object' ? String(args.action ?? '').trim().toLowerCase() : '';
-  const rec = result && typeof result === 'object' && !Array.isArray(result) ? (result as Record<string, unknown>) : undefined;
-  if (rec?.card_created === true || rec?.cardCreated === true) return true;
-  if (normalized === 'generate_training_card' || normalized === 'generate_cards') return true;
-  return (normalized === 'manage_learning_task' || normalized === 'learning_action') &&
-    (action === 'create_review_card' || action === 'create_practice_card' || action === 'schedule_review' || action === 'complete_task');
+  return isLearningStateMutatingActivity(toolName, args, result);
 }
 
 const HOST_STAGE_KINDS = new Set<NonNullable<TrainerStreamingState['liveStageKind']>>([

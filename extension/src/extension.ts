@@ -12,7 +12,7 @@ import { createBrowserCaptureRuntime } from './browserCapture/runtime';
 import { evaluatePublishedFileCommand } from './commands/evaluationCommands';
 import { invalidateActiveTrainerStreams } from './commands/sessionCommands';
 import { getRuntimeWorkspaceContext } from './commands/workspaceContext';
-import { COMMAND_IDS, CONTEXT_KEYS, OUTPUT_CHANNEL_NAME, STORAGE_KEYS } from './core/constants';
+import { COMMAND_IDS, CONTEXT_KEYS, OUTPUT_CHANNEL_NAME, TRAINER_SIDEBAR_VIEW_ID, WORKBENCH_VIEW_TYPE } from './core/constants';
 import type { CommandContext } from './core/commandContext';
 import { BootstrapSnapshotCache } from './core/bootstrapSnapshotCache';
 import { CodingGapTracker } from './core/codingGapTracker';
@@ -34,7 +34,12 @@ import { resolveTrainerWorkspaceAdmission, resolveTrainerProjectsList } from './
 import { ProviderConfigStore } from './provider/providerConfigStore';
 import { disposeTrialProviderServer } from './provider/trialProviderServer';
 import { TrainerTestController } from './testing/testController';
-import { TRAINER_SIDEBAR_VIEW_ID } from './core/constants';
+import {
+  attachPreferredWorkspaceProjectPersistence,
+  createDocumentLifecycleDisposables,
+  createUnexpectedSidecarExitRecovery,
+  resolvePersistedSessionStorageKey,
+} from './host/sidecarAutoRecovery';
 import {
   buildTrainerRuntimeStatus,
   rehydrateWorkbenchRuntime,
@@ -82,6 +87,7 @@ export async function activate(
   const sidecarManager = new SidecarProcessManager(extensionContext, outputChannel);
   sidecarClient.setInstanceTokenProvider(() => sidecarManager.getInstanceToken());
   const trustGuard = new WorkspaceTrustGuard();
+  attachPreferredWorkspaceProjectPersistence(extensionContext, trustGuard);
   const codingGapTracker = new CodingGapTracker();
   const trainerWorkspace = new TrainerWorkspaceService(extensionContext);
   const bootstrapCache = new BootstrapSnapshotCache(extensionContext);
@@ -111,6 +117,7 @@ export async function activate(
   const persistedInitialSessionId = getPersistedWorkspaceSessionId(
     extensionContext,
     initialWorkspace.workspaceFolder,
+    initialTrainerWorkspaceAdmission?.contextId ?? 'workspace-default',
   );
   let hostState: TrainerHostState = withTrainerWorkspaceSnapshot(
     {
@@ -431,31 +438,24 @@ export async function activate(
     },
     getSessionId: () => hostState.sessionId,
     setSessionId: async (sessionId) => {
-      hostState = {
-        ...hostState,
-        sessionId,
-      };
-      await persistWorkspaceSessionId(extensionContext, trustGuard.getSnapshot().workspaceFolder, sessionId);
+      hostState = { ...hostState, sessionId };
+      await persistWorkspaceSessionId(extensionContext, trustGuard.getSnapshot().workspaceFolder, sessionId, getRuntimeWorkspaceContext({ getHostState }).workspaceId);
       await updateDerivedHostState();
     },
     clearBootstrapCache: async () => {
-      await bootstrapCache.clear(
-        getRuntimeWorkspaceContext({ getHostState }).workspaceId,
-      );
+      await bootstrapCache.clear(getRuntimeWorkspaceContext({ getHostState }).workspaceId);
     },
   };
   registry.setContext(commandContext);
 
-  // Browser capture lane: one runtime owns the pairing ledger, the
-  // visibility-gated pending-draft poller, and the deep-link entry
-  // (vscode://local.trainer-extension/library/<resourceId>).
   const browserCapture = createBrowserCaptureRuntime({
     sidecarClient,
     refreshLibrary: async () => {
       const result = await registry.execute(COMMAND_IDS.refreshMemory, { silent: true });
-      if (!result.ok) {
-        throw new Error(result.message || 'Trainer memory refresh failed.');
-      }
+      if (!result.ok) throw new Error(result.message || 'Trainer memory refresh failed.');
+    },
+    refreshLearningState: async () => {
+      await registry.execute(COMMAND_IDS.refreshMemory, { silent: true });
     },
     getWorkspaceId: () => getRuntimeWorkspaceContext({ getHostState }).workspaceId,
     getSidecarStatus: () => {
@@ -520,10 +520,7 @@ export async function activate(
   }, 30 * 60_000);
   extensionContext.subscriptions.push({ dispose: () => clearInterval(coachStatusBarRefreshTimer) });
 
-  workbench.setRefreshHandler(async () => {
-    // Visibility/refresh must never re-initialize the runtime: the Trainer
-    // Engine keeps session, memory, and the provider session alive behind the
-    // panel. A refresh only re-derives host state and pushes a patch.
+  workbenchHost.setRefreshHandler(async () => {
     browserCapture.events.wake();
     await syncExtensionState(commandContext);
   });
@@ -532,14 +529,15 @@ export async function activate(
     vscode.window.registerWebviewViewProvider(TRAINER_SIDEBAR_VIEW_ID, workbench, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
-    vscode.window.registerCustomEditorProvider(
-      PDF_STUDY_VIEW_TYPE,
-      new PdfStudyEditorProvider(commandContext),
-      {
-        webviewOptions: { retainContextWhenHidden: true },
-        supportsMultipleEditorsPerDocument: true,
-      },
-    ),
+    ...(typeof vscode.window.registerWebviewPanelSerializer === 'function'
+      ? [vscode.window.registerWebviewPanelSerializer(WORKBENCH_VIEW_TYPE, {
+          deserializeWebviewPanel: (panel, state) => editorPanel.revive(panel, state),
+        })]
+      : []),
+    vscode.window.registerCustomEditorProvider(PDF_STUDY_VIEW_TYPE, new PdfStudyEditorProvider(commandContext), {
+      webviewOptions: { retainContextWhenHidden: true },
+      supportsMultipleEditorsPerDocument: true,
+    }),
   );
 
   // Browser auto-pair ranks sidecars by the window that last had focus. Post
@@ -588,31 +586,30 @@ export async function activate(
       void syncExtensionState(commandContext);
     }),
     (() => {
+      const unexpectedExitRecovery = createUnexpectedSidecarExitRecovery({
+        isTrusted: () => vscode.workspace.isTrusted,
+        isSurfaceVisible: () => Boolean(workbenchHost.isVisible?.()),
+        ensureRunning: () => sidecarManager.ensureRunning(),
+        onLog: (line) => outputChannel.appendLine(line),
+      });
       const readinessWatcher = createReadinessTransitionWatcher({
         onBecameReady: async () => {
           flushPendingCaptureStagedNotice(commandContext);
-          await rehydrateWorkbenchRuntime(commandContext, {
-            ensureSidecar: false,
-            syncWorkbench: true,
-          });
+          await rehydrateWorkbenchRuntime(commandContext, { ensureSidecar: false, syncWorkbench: true });
           scheduleHostFocus();
         },
-        onOtherStatus: async () => {
-          await syncExtensionState(commandContext);
-        },
+        onOtherStatus: async () => { await syncExtensionState(commandContext); },
         onError: (error) => {
-          outputChannel.appendLine(
-            `[sidecar] readiness rehydration failed: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
+          outputChannel.appendLine(`[sidecar] readiness rehydration failed: ${error instanceof Error ? error.message : String(error)}`);
           void syncExtensionState(commandContext);
         },
       });
-      return sidecarManager.onDidChangeStatus((status) => {
+      const statusSub = sidecarManager.onDidChangeStatus((status) => {
         browserCapture.events.wake();
         readinessWatcher.handleStatus(status);
+        unexpectedExitRecovery.handleStatus(status);
       });
+      return { dispose: () => { unexpectedExitRecovery.dispose(); statusSub.dispose(); } };
     })(),
     vscode.workspace.onDidGrantWorkspaceTrust?.(() => {
       void (async () => {
@@ -735,11 +732,19 @@ export async function activate(
         };
       });
     }),
-    ...(vscode.workspace.onDidCloseTextDocument
-      ? [vscode.workspace.onDidCloseTextDocument((document) => { trustGuard.forgetClosedDocument(document); })]
-      : []),
+    ...createDocumentLifecycleDisposables(trustGuard, () => {
+      scheduleSyncLiveContext(() => {
+        const nextWorkspace = trustGuard.getSnapshot();
+        hostState = {
+          ...hostState,
+          workspace: nextWorkspace,
+          bootstrap: { ...hostState.bootstrap, liveContext: toLiveContext(nextWorkspace) },
+        };
+      });
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       const previousWorkspaceFolder = hostState.workspace.workspaceFolder;
+      const previousWorkspaceId = getRuntimeWorkspaceContext({ getHostState }).workspaceId;
       const previousSessionId = hostState.sessionId;
       const nextWorkspace = trustGuard.getSnapshot();
       workspaceGateway = nextWorkspace.isRemoteWorkspace
@@ -748,7 +753,13 @@ export async function activate(
       commandContext.workspaceGateway = workspaceGateway;
 
       if (previousWorkspaceFolder === nextWorkspace.workspaceFolder) {
+        hostState = {
+          ...hostState,
+          workspace: nextWorkspace,
+          bootstrap: { ...hostState.bootstrap, liveContext: toLiveContext(nextWorkspace) },
+        };
         void workbench.syncLiveContext();
+        void editorPanel.syncLiveContext();
         return;
       }
 
@@ -783,14 +794,13 @@ export async function activate(
 
       void trustAndRoots.enqueueRootSwitch(async ({ isStale }) => {
         await bootstrapCache.flush();
-        if (previousSessionId) {
-          await persistWorkspaceSessionId(extensionContext, previousWorkspaceFolder, previousSessionId);
-        }
+        await persistWorkspaceSessionId(extensionContext, previousWorkspaceFolder, previousSessionId, previousWorkspaceId);
         if (isStale()) return;
         await updateDerivedHostState();
         const restoredSessionId = getPersistedWorkspaceSessionId(
           extensionContext,
           trustGuard.getSnapshot().workspaceFolder,
+          getRuntimeWorkspaceContext({ getHostState }).workspaceId,
         );
         if (restoredSessionId && !isStale()) {
           hostState = { ...hostState, sessionId: restoredSessionId };
@@ -848,21 +858,14 @@ export async function activate(
   const restoredSessionId = getPersistedWorkspaceSessionId(
     extensionContext,
     trustGuard.getSnapshot().workspaceFolder,
+    getRuntimeWorkspaceContext({ getHostState }).workspaceId,
   );
   if (restoredSessionId) {
-    hostState = {
-      ...hostState,
-      sessionId: restoredSessionId,
-    };
+    hostState = { ...hostState, sessionId: restoredSessionId };
     await updateDerivedHostState();
   }
-  // First paint path above is already registered; now fold the keyring answer
-  // in and refresh the derived flag before the provider cache restore.
   const { value: initialApiKey } = await initialApiKeyReady;
-  hostState = {
-    ...hostState,
-    providerApiKeyConfigured: Boolean(initialApiKey?.trim()),
-  };
+  hostState = { ...hostState, providerApiKeyConfigured: Boolean(initialApiKey?.trim()) };
   await updateDerivedHostState();
   await restoreProviderModelCache();
   await syncExtensionState(commandContext);
@@ -894,12 +897,9 @@ export async function activate(
           void postHostFocus();
           const runtimeStatus = buildTrainerRuntimeStatus(commandContext);
           if (runtimeStatus.tone === 'error') {
-            await workbench.postMessage({
+            await workbenchHost.postMessage({
               type: 'operation/status',
-              payload: {
-                tone: runtimeStatus.tone,
-                message: runtimeStatus.message,
-              },
+              payload: { tone: runtimeStatus.tone, message: runtimeStatus.message },
             });
           }
         },
@@ -1025,22 +1025,19 @@ async function syncExtensionState(context: CommandContext): Promise<void> {
 function getPersistedWorkspaceSessionId(
   extensionContext: vscode.ExtensionContext,
   workspaceFolder: string | undefined,
+  fallbackWorkspaceId?: string,
 ): string | undefined {
-  if (!workspaceFolder) {
-    return undefined;
-  }
-  const storageKey = `${STORAGE_KEYS.sessionByWorkspacePrefix}:${workspaceFolder}`;
-  return extensionContext.workspaceState.get<string>(storageKey);
+  const storageKey = resolvePersistedSessionStorageKey(workspaceFolder, fallbackWorkspaceId);
+  return storageKey ? extensionContext.workspaceState.get<string>(storageKey) : undefined;
 }
 
 async function persistWorkspaceSessionId(
   extensionContext: vscode.ExtensionContext,
   workspaceFolder: string | undefined,
   sessionId: string | undefined,
+  fallbackWorkspaceId?: string,
 ): Promise<void> {
-  if (!workspaceFolder) {
-    return;
-  }
-  const storageKey = `${STORAGE_KEYS.sessionByWorkspacePrefix}:${workspaceFolder}`;
+  const storageKey = resolvePersistedSessionStorageKey(workspaceFolder, fallbackWorkspaceId);
+  if (!storageKey) return;
   await extensionContext.workspaceState.update(storageKey, sessionId);
 }

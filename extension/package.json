@@ -28,6 +28,7 @@
   ],
   "activationEvents": [
     "onView:trainer.sidebar",
+    "onWebviewPanel:trainer.workbench",
     "onCustomEditor:trainer.pdfViewer",
     "onUri"
   ],

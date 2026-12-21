@@ -27,7 +27,7 @@ import { stripHostLastTestSecrets } from "../../../shared/src/hostLastTestGovern
 import { normalizeAssistanceLevel } from "../../../shared/src/assistanceLevel";
 import { hostCommandCopy, resolveHostCommandLanguage } from "./hostCommandCopy";
 import { trainingHostCopy, type TrainingHostCopyKey } from "./trainingHostCopy";
-import { sidecarStatusMessage } from "../core/sidecarStatusCopy"; import { v1Post } from "../core/v1Contract"; import { ensureReadySidecarStatus, resolveUsableTextEditor } from "../core/editorContextHelpers";
+import { sidecarStatusMessage } from "../core/sidecarStatusCopy"; import { v1Post } from "../core/v1Contract"; import { ensureReadySidecarStatus, resolveUsableTextEditor } from "../core/editorContextHelpers"; import { looksLikeBinaryText, MAX_CONTEXT_FILE_CHARS, MAX_CONTEXT_SELECTION_CHARS, readBoundedDocumentHead, readBoundedSelectionText } from "../core/documentContextSafety";
 
 type ActiveTrainingCardStream = {
   messageId: string;
@@ -515,13 +515,14 @@ function getCurrentTrainingFilePayload(
     return undefined;
   }
 
-  const content = editor.document.getText();
-  if (!content.trim()) {
+  const content = readBoundedDocumentHead(editor.document, MAX_CONTEXT_FILE_CHARS).text;
+  if (!content.trim() || looksLikeBinaryText(content)) {
     return undefined;
   }
 
   const selection = editor.selection;
-  const selectionText = selection.isEmpty ? undefined : editor.document.getText(selection);
+  const rawSelection = selection.isEmpty ? undefined : readBoundedSelectionText(editor.document, selection, MAX_CONTEXT_SELECTION_CHARS).text;
+  const selectionText = rawSelection && !looksLikeBinaryText(rawSelection) ? rawSelection : undefined;
   const selectionRange = selection.isEmpty
     ? undefined
     : `${selection.start.line + 1}:${selection.start.character + 1}-${selection.end.line + 1}:${selection.end.character + 1}`;
@@ -839,7 +840,7 @@ export async function trainingCardStatusTransitionCommand(
     context.outputChannel.appendLine(
       `[training] Card status transition error: ${error}`,
     );
-    return leftoverCardStatusHttpFailure(context, error) ?? { ok: false, message: String(error) };
+    return leftoverCardStatusHttpFailure(context, error) ?? { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -876,7 +877,7 @@ async function postCardManagement(
     return { ok: true };
   } catch (error) {
     context.outputChannel.appendLine(`[training] Card management error: ${error}`);
-    return { ok: false, message: String(error) };
+    return { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -1556,7 +1557,7 @@ export async function evidenceDeferCommand(
     return { ok: true };
   } catch (error) {
     context.outputChannel.appendLine(`[evidence] Defer error: ${error}`);
-    return { ok: false, message: String(error) };
+    return { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -1595,7 +1596,7 @@ export async function evidenceAdoptCommand(
     return { ok: true, data: response };
   } catch (error) {
     context.outputChannel.appendLine(`[evidence] Adopt error: ${error}`);
-    return { ok: false, message: String(error) };
+    return { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -1630,7 +1631,7 @@ export async function evidenceRejectCommand(
     return { ok: true };
   } catch (error) {
     context.outputChannel.appendLine(`[evidence] Reject error: ${error}`);
-    return { ok: false, message: String(error) };
+    return { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -1672,7 +1673,7 @@ export async function evidenceRefreshQueueCommand(
     await context.workbench.syncState();
     return { ok: true };
   } catch (error) {
-    return { ok: false, message: String(error) };
+    return { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -1745,7 +1746,7 @@ export async function flashcardCreateCommand(
     context.outputChannel.appendLine(
       `[training] Flashcard creation error: ${error}`,
     );
-    return { ok: false, message: String(error) };
+    return { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -1838,7 +1839,7 @@ export async function trainingFlashcardAnswerCommand(
     return { ok: true, data: response };
   } catch (error) {
     context.outputChannel.appendLine(`[training] Flashcard answer error: ${error}`);
-    return { ok: false, message: String(error) };
+    return { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -1885,7 +1886,7 @@ export async function trainingPracticeReturnCommand(
     return { ok: true, data: response };
   } catch (error) {
     context.outputChannel.appendLine(`[training] Practice return error: ${error}`);
-    return { ok: false, message: String(error) };
+    return { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -1929,7 +1930,7 @@ async function postTrainingAttempt(
     await context.workbench.syncState();
     return { ok: true, data: response };
   } catch (error) {
-    return { ok: false, message: String(error) };
+    return { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -2085,7 +2086,7 @@ export async function trainingReflectCommand(
     return { ok: true, data: response };
   } catch (error) {
     context.outputChannel.appendLine(`[training] Reflection error: ${error}`);
-    return leftoverCardStatusHttpFailure(context, error) ?? { ok: false, message: String(error) };
+    return leftoverCardStatusHttpFailure(context, error) ?? { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -2120,7 +2121,7 @@ export async function trainingReturnCommand(
     return { ok: true, data: response };
   } catch (error) {
     context.outputChannel.appendLine(`[training] Return error: ${error}`);
-    return leftoverCardStatusHttpFailure(context, error) ?? { ok: false, message: String(error) };
+    return leftoverCardStatusHttpFailure(context, error) ?? { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -2162,7 +2163,7 @@ export async function trainingReliabilityControlCommand(
     return { ok: true, data: response };
   } catch (error) {
     context.outputChannel.appendLine(`[training] Reliability control error: ${error}`);
-    return { ok: false, message: String(error) };
+    return { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 
@@ -2206,7 +2207,7 @@ export async function trainingReviewQueueActionCommand(
     return { ok: true, data: response };
   } catch (error) {
     context.outputChannel.appendLine(`[training] Review queue action error: ${error}`);
-    return { ok: false, message: String(error) };
+    return { ok: false, message: sanitizeErrorSurfaceText(error) };
   }
 }
 

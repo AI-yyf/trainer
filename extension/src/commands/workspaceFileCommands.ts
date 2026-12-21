@@ -8,20 +8,13 @@ import type { CommandExecutionResult } from '../core/types';
 import type { ComposerLanguage } from '../../../shared/src/types';
 import { resolveHostCommandLanguage } from './hostCommandCopy';
 import { getRuntimeWorkspaceContext } from './workspaceContext';
+import { PDF_STUDY_VIEW_TYPE, PdfStudyEditorProvider } from '../features/pdf/pdfjsViewer';
 
 /**
- * Open a project or library file the coach named, read-only, at the line it named.
- *
- * The learner owns every edit in the project: the file opens in preview mode
- * (a single-click tab that is replaced by the next one), the line or range is
- * selected and revealed, and a short-lived highlight marks it. Nothing is
- * written and nothing is saved.
- *
- * Only a file of this project or its managed Trainer Library opens. A reply is
- * model text, and a page or a document can steer it: a reference to `/etc/hosts`,
- * a path that climbs out with `..`, or a link inside the project that leads out
- * of it is refused — after resolution, so a `..` that stays inside an allowed
- * root still opens.
+ * Open a project or library file the coach named, read-only, at the line or PDF
+ * page it named. Only files inside this project or its managed Trainer Library
+ * open; references that climb outside allowed roots are refused after symlink
+ * resolution.
  */
 
 const HIGHLIGHT_MS = 4000;
@@ -361,11 +354,12 @@ export async function openWorkspaceFileCommand(
   const record = payload && typeof payload === 'object' && !Array.isArray(payload)
     ? (payload as Record<string, unknown>)
     : undefined;
-  const rawPath = typeof record?.path === 'string' ? record.path.trim() : '';
+  const rawPathInput = typeof record?.path === 'string' ? record.path.trim() : '';
   const language = hostLanguage(context);
-  if (!rawPath) {
-    return { ok: false, message: say(language, 'noFile', {}) };
-  }
+  if (!rawPathInput) return { ok: false, message: say(language, 'noFile', {}) };
+  const pdfFragmentMatch = /\.pdf#(?:page=|p=)?(\d+)$/i.exec(rawPathInput);
+  const rawPath = pdfFragmentMatch ? rawPathInput.slice(0, rawPathInput.lastIndexOf('#')) : rawPathInput;
+  const pdfPage = parseLine(record?.page ?? (pdfFragmentMatch ? Number(pdfFragmentMatch[1]) : undefined));
   const line = parseLine(record?.line);
   const endLine = parseLine(record?.endLine);
   const uri = await resolveFileUri(context, rawPath);
@@ -373,18 +367,19 @@ export async function openWorkspaceFileCommand(
     const key = (await pointsOutsideProject(context, rawPath)) ? 'outsideProject' : 'notFound';
     return { ok: false, message: say(language, key, { path: rawPath }) };
   }
+  if (/\.pdf$/i.test(uri.path) && typeof vscode.commands?.executeCommand === 'function') {
+    if (pdfPage !== undefined) PdfStudyEditorProvider.requestOpenAtPage(uri, pdfPage);
+    try {
+      await vscode.commands.executeCommand('vscode.openWith', uri, PDF_STUDY_VIEW_TYPE, vscode.ViewColumn.Beside);
+      return { ok: true };
+    } catch { /* Fall back if custom editor command is unavailable in headless mock. */ }
+  }
   const isLibraryMarkdown =
-    line === undefined &&
-    /\.(?:md|markdown)$/i.test(uri.path) &&
+    line === undefined && /\.(?:md|markdown)$/i.test(uri.path) &&
     libraryRootUris(context).some((libRoot) => isUnderRoot(libRoot, uri)) &&
     !rootUris(context).some((projRoot) => isUnderRoot(projRoot, uri));
   if (isLibraryMarkdown) {
-    try {
-      await vscode.commands.executeCommand('markdown.showPreviewToSide', uri);
-      return { ok: true };
-    } catch {
-      // Fall back to regular beside preview text document below.
-    }
+    try { await vscode.commands.executeCommand('markdown.showPreviewToSide', uri); return { ok: true }; } catch { /* fallback */ }
   }
   let document: vscode.TextDocument;
   try {

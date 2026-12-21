@@ -160,7 +160,9 @@ export async function openCoachScenarioCommand(
 ): Promise<CommandExecutionResult> {
   const language = resolveHostCommandLanguage(context);
 
-  await context.workbench.show();
+  await (context.workbench.revealActiveSurface
+    ? context.workbench.revealActiveSurface()
+    : context.workbench.show());
   await context.workbench.syncState();
   await context.workbench.postMessage({
     type: 'ui/coachPrompt',

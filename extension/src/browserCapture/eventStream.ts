@@ -25,6 +25,7 @@ interface BrowserWorkspaceEventStreamOptions {
   onDraftsPayload: (payload: { drafts: unknown[] }) => Promise<void>;
   onLibraryPayload: (payload: unknown) => Promise<void>;
   onPairingChanged?: (pairedCredentials: number) => void;
+  onLearningStateChanged?: (payload: Record<string, unknown>) => Promise<void> | void;
   onError?: (message: string) => void;
   watchdogIntervalMs?: number;
   reconnectBaseMs?: number;
@@ -192,7 +193,11 @@ export class BrowserWorkspaceEventStream {
   }
 
   private async dispatchFrame(frame: SSEMessage): Promise<void> {
-    if (frame.event !== 'snapshot' && frame.event !== 'workspace_event') {
+    if (
+      frame.event !== 'snapshot' &&
+      frame.event !== 'workspace_event' &&
+      frame.event !== 'learning_state_changed'
+    ) {
       return;
     }
     let parsed: unknown;
@@ -217,6 +222,16 @@ export class BrowserWorkspaceEventStream {
       typeof record.paired_credentials === 'number'
     ) {
       this.options.onPairingChanged?.(record.paired_credentials);
+    }
+    if (
+      frame.event === 'learning_state_changed' ||
+      (frame.event === 'workspace_event' &&
+        (record.kind === 'learning_state_changed' ||
+          record.kind === 'plan_changed' ||
+          record.kind === 'training_changed' ||
+          record.kind === 'memory_changed'))
+    ) {
+      await this.options.onLearningStateChanged?.(record);
     }
   }
 
