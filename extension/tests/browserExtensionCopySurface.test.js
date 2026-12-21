@@ -29,8 +29,22 @@ const vm = require('node:vm');
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const BROWSER_EXT_DIR = path.join(REPO_ROOT, 'browser-extension');
 const SHARED_PATH = path.join(BROWSER_EXT_DIR, 'shared.js');
+const SHARED_SOURCE_PATH = path.join(BROWSER_EXT_DIR, 'src', 'shared', 'index.ts');
 const PDF_FLOAT_PATH = path.join(BROWSER_EXT_DIR, 'pdf-float.js');
 const TESTS_DIR = path.join(REPO_ROOT, 'extension', 'tests');
+const GENERATED_BUNDLES = new Set([
+  path.join(BROWSER_EXT_DIR, 'shared.js'),
+  path.join(BROWSER_EXT_DIR, 'background.js'),
+  path.join(BROWSER_EXT_DIR, 'popup', 'popup.js'),
+  path.join(BROWSER_EXT_DIR, 'content-selection.js'),
+  path.join(BROWSER_EXT_DIR, 'pdf-float.js'),
+]);
+const COPY_TABLE_FILES = new Set([
+  path.join(BROWSER_EXT_DIR, 'src', 'shared', 'copy', 'enZh.ts'),
+  path.join(BROWSER_EXT_DIR, 'src', 'shared', 'copy', 'esFr.ts'),
+  path.join(BROWSER_EXT_DIR, 'src', 'shared', 'copy', 'deJa.ts'),
+  path.join(BROWSER_EXT_DIR, 'src', 'shared', 'copy', 'koPt.ts'),
+]);
 
 const SUPPORTED_LOCALES = ['zh', 'en', 'es', 'fr', 'de', 'ja', 'ko', 'pt'];
 
@@ -120,66 +134,11 @@ function collectProductionFiles(dir, acc = []) {
         continue;
       }
       collectProductionFiles(full, acc);
-    } else if (/\.(js|html)$/.test(entry.name)) {
+    } else if (/\.(ts|js|html)$/.test(entry.name) && !GENERATED_BUNDLES.has(full)) {
       acc.push(full);
     }
   }
   return acc;
-}
-
-/**
- * Remove the COPY table from shared.js so the table itself cannot satisfy a
- * "is this key referenced?" check. Brace matching skips string literals and
- * comments so a brace inside a translation cannot end the table early.
- */
-function stripCopyTable(source) {
-  const marker = 'const COPY = {';
-  const start = source.indexOf(marker);
-  assert.notEqual(start, -1, 'shared.js must declare the COPY table');
-  let depth = 0;
-  let index = source.indexOf('{', start);
-  for (; index < source.length; index += 1) {
-    const ch = source[index];
-    if (ch === "'" || ch === '"' || ch === '`') {
-      const quote = ch;
-      index += 1;
-      while (index < source.length) {
-        if (source[index] === '\\') {
-          index += 2;
-          continue;
-        }
-        if (source[index] === quote) {
-          break;
-        }
-        index += 1;
-      }
-      continue;
-    }
-    if (ch === '/' && source[index + 1] === '/') {
-      while (index < source.length && source[index] !== '\n') {
-        index += 1;
-      }
-      continue;
-    }
-    if (ch === '/' && source[index + 1] === '*') {
-      index += 2;
-      while (index < source.length && !(source[index] === '*' && source[index + 1] === '/')) {
-        index += 1;
-      }
-      index += 1;
-      continue;
-    }
-    if (ch === '{') {
-      depth += 1;
-    } else if (ch === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        index += 1;
-        break;
-      }
-    }
-  }
-  return source.slice(0, start) + source.slice(index);
 }
 
 /**
@@ -196,11 +155,10 @@ function buildProductionCorpus() {
   const files = collectProductionFiles(BROWSER_EXT_DIR);
   const parts = [];
   for (const file of files) {
-    if (file === SHARED_PATH) {
-      parts.push(stripCopyTable(fs.readFileSync(file, 'utf8')));
-    } else {
-      parts.push(fs.readFileSync(file, 'utf8'));
+    if (COPY_TABLE_FILES.has(file)) {
+      continue;
     }
+    parts.push(fs.readFileSync(file, 'utf8'));
   }
   return parts.join('\n');
 }
@@ -214,14 +172,14 @@ function collectTestCorpus() {
 }
 
 function readExportedNames() {
-  const source = fs.readFileSync(SHARED_PATH, 'utf8');
-  const start = source.indexOf('global.TrainerCapture = {');
-  assert.notEqual(start, -1, 'shared.js must publish global.TrainerCapture');
-  const end = source.indexOf('\n  };', start);
-  assert.notEqual(end, -1, 'shared.js must close the export block');
+  const source = fs.readFileSync(SHARED_SOURCE_PATH, 'utf8');
+  const start = source.indexOf('const TrainerCapture: TrainerCaptureApi = {');
+  assert.notEqual(start, -1, 'src/shared/index.ts must declare TrainerCapture');
+  const end = source.indexOf('\n};', start);
+  assert.notEqual(end, -1, 'src/shared/index.ts must close the TrainerCapture export block');
   const block = source.slice(start, end);
   const names = [];
-  for (const match of block.matchAll(/^\s{4}([A-Za-z_][A-Za-z0-9_]*),?\s*$/gm)) {
+  for (const match of block.matchAll(/^\s{2}([A-Za-z_][A-Za-z0-9_]*),?\s*$/gm)) {
     names.push(match[1]);
   }
   return names;

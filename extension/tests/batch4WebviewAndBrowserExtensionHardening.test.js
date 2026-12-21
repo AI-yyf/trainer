@@ -669,14 +669,14 @@ test('Bug 5: unpaired queued captures & drafts can be explicitly bound & deliver
   // Verify popup UI exposes explicit queue bind/deliver & clear controls, and repo archive context menu includes Gitee/GitLab.
   const popupHtml = fs.readFileSync(path.join(repoRoot, 'browser-extension/popup/popup.html'), 'utf8');
   const popupJs = fs.readFileSync(path.join(repoRoot, 'browser-extension/popup/popup.js'), 'utf8');
-  const bgJs = fs.readFileSync(path.join(repoRoot, 'browser-extension/background.js'), 'utf8');
+  const bgState = fs.readFileSync(path.join(repoRoot, 'browser-extension/src/background/state.ts'), 'utf8');
   for (const id of ['queue-panel', 'queue-summary', 'queue-deliver', 'queue-clear', 'queue-feedback']) {
     assert.match(popupHtml, new RegExp(`id="${id}"`), `popup.html must declare #${id}`);
   }
   assert.match(popupJs, /trainer:deliver-unscoped/);
   assert.match(popupJs, /trainer:clear-queue/);
-  assert.match(bgJs, /'https:\/\/gitee\.com\/\*'/);
-  assert.match(bgJs, /'https:\/\/gitlab\.com\/\*'/);
+  assert.match(bgState, /"https:\/\/gitee\.com\/\*"/);
+  assert.match(bgState, /"https:\/\/gitlab\.com\/\*"/);
 });
 
 // ===========================================================================
@@ -1275,9 +1275,9 @@ test('Bug 5 hardening: GitLab PDF URLs detect as pdf (not gitlab_repo), popup av
     '#queue-feedback must sit outside #queue-panel so success feedback stays visible after queue drains to 0',
   );
 
-  const popupJs = fs.readFileSync(path.join(repoRoot, 'browser-extension/popup/popup.js'), 'utf8');
-  const clearFnMatch = popupJs.match(/async function clearPendingQueue\(\)[\s\S]*?\n\}/);
-  assert.ok(clearFnMatch, 'expected clearPendingQueue() in popup.js');
+  const popupActionsTs = fs.readFileSync(path.join(repoRoot, 'browser-extension/src/popup/actions.ts'), 'utf8');
+  const clearFnMatch = popupActionsTs.match(/export async function clearPendingQueue\(\)[\s\S]*?\n\}/);
+  assert.ok(clearFnMatch, 'expected clearPendingQueue() in src/popup/actions.ts');
   const clearFnCode = clearFnMatch[0].replace(/^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(
     clearFnCode,
@@ -1354,19 +1354,21 @@ test('Bug 6 hardening: resource training handoff loads paired auth lazily before
 
 test('Popup disconnectAndRepair uses inline two-click confirmation and zero window.confirm calls remain in browser-extension/popup/', async () => {
   const popupDir = path.join(repoRoot, 'browser-extension/popup');
-  const popupFiles = fs.readdirSync(popupDir);
-  for (const name of popupFiles) {
-    const filePath = path.join(popupDir, name);
-    if (!fs.statSync(filePath).isFile()) continue;
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const withoutComments = raw
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/^\s*\/\/.*$/gm, '');
-    assert.doesNotMatch(
-      withoutComments,
-      /\bwindow\.confirm\s*\(/,
-      `browser-extension/popup/${name} must not call window.confirm() (closes MV3 popups)`,
-    );
+  const popupSrcDir = path.join(repoRoot, 'browser-extension/src/popup');
+  for (const dir of [popupDir, popupSrcDir]) {
+    for (const name of fs.readdirSync(dir)) {
+      const filePath = path.join(dir, name);
+      if (!fs.statSync(filePath).isFile()) continue;
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const withoutComments = raw
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '');
+      assert.doesNotMatch(
+        withoutComments,
+        /\bwindow\.confirm\s*\(/,
+        `${path.relative(repoRoot, filePath)} must not call window.confirm() (closes MV3 popups)`,
+      );
+    }
   }
 
   for (const locale of Object.keys(TrainerCapture.COPY)) {

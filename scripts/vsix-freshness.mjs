@@ -34,6 +34,15 @@ const IGNORED_DIRECTORIES = new Set([
 /** File suffixes that never ship as packaged sources. */
 const IGNORED_SUFFIXES = [".log", ".pyc", ".pyo", ".vsix"];
 
+/** Compiled browser-extension MV3 bundles regenerated during prepublish. */
+const IGNORED_RELATIVE_FILES = new Set([
+  "browser-extension/shared.js",
+  "browser-extension/background.js",
+  "browser-extension/content-selection.js",
+  "browser-extension/pdf-float.js",
+  "browser-extension/popup/popup.js",
+]);
+
 /** Source directories that the prepublish step packages into the VSIX. */
 const SOURCE_DIRECTORIES = [
   ["extension", "src"],
@@ -62,7 +71,7 @@ function isIgnoredFile(name) {
   return IGNORED_SUFFIXES.some((suffix) => name.toLowerCase().endsWith(suffix));
 }
 
-function collectFiles(root, collected) {
+function collectFiles(root, collected, repoRoot) {
   let entries;
   try {
     entries = fs.readdirSync(root, { withFileTypes: true });
@@ -75,10 +84,14 @@ function collectFiles(root, collected) {
       if (isIgnoredDirectory(entry.name)) {
         continue;
       }
-      collectFiles(absolute, collected);
+      collectFiles(absolute, collected, repoRoot);
       continue;
     }
     if (!entry.isFile() || isIgnoredFile(entry.name)) {
+      continue;
+    }
+    const relative = path.relative(repoRoot, absolute).split(path.sep).join("/");
+    if (IGNORED_RELATIVE_FILES.has(relative)) {
       continue;
     }
     try {
@@ -99,7 +112,7 @@ function collectFiles(root, collected) {
 export function collectVsixSourceInputs({ repoRoot }) {
   const collected = [];
   for (const segments of SOURCE_DIRECTORIES) {
-    collectFiles(path.join(repoRoot, ...segments), collected);
+    collectFiles(path.join(repoRoot, ...segments), collected, repoRoot);
   }
   for (const segments of SOURCE_FILES) {
     const absolute = path.join(repoRoot, ...segments);

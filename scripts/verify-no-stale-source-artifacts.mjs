@@ -46,8 +46,16 @@ const SKIP_DIR_NAMES = new Set([
   "tmp",
 ]);
 
-// `browser-extension/sidepanel` is a committed Vite build output, not source.
-const SKIP_PATHS = new Set(["browser-extension/sidepanel"]);
+// Generated build outputs under browser-extension/ (sidepanel Vite bundle and
+// compiled MV3 bundles from browser-extension/src/).
+const SKIP_PATHS = new Set([
+  "browser-extension/sidepanel",
+  "browser-extension/shared.js",
+  "browser-extension/background.js",
+  "browser-extension/content-selection.js",
+  "browser-extension/pdf-float.js",
+  "browser-extension/popup/popup.js",
+]);
 
 // Authored TypeScript extensions that a stale artifact can shadow.
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"];
@@ -111,7 +119,10 @@ for (const scanRoot of SCAN_ROOTS) {
   )) {
     scannedDirectories += 1;
     const names = entries
-      .filter((entry) => entry.isFile() || entry.isSymbolicLink())
+      .filter((entry) => {
+        if (!entry.isFile() && !entry.isSymbolicLink()) return false;
+        return !SKIP_PATHS.has(`${relativeDir}/${entry.name}`);
+      })
       .map((entry) => entry.name);
     scannedFiles += names.length;
     const present = new Set(names);

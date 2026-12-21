@@ -59,8 +59,16 @@ const SKIP_DIR_NAMES = new Set([
   "tmp",
 ]);
 
-// `browser-extension/sidepanel` is a committed Vite build output, not source.
-const SKIP_PATHS = new Set(["browser-extension/sidepanel"]);
+// Generated build outputs under browser-extension/ (sidepanel Vite bundle and
+// compiled MV3 bundles from browser-extension/src/).
+const SKIP_PATHS = new Set([
+  "browser-extension/sidepanel",
+  "browser-extension/shared.js",
+  "browser-extension/background.js",
+  "browser-extension/content-selection.js",
+  "browser-extension/pdf-float.js",
+  "browser-extension/popup/popup.js",
+]);
 
 const SOURCE_EXTENSIONS = [".py", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".css"];
 
@@ -87,6 +95,7 @@ function* walkSourceFiles(absoluteDir, relativeDir) {
       yield* walkSourceFiles(path.join(absoluteDir, entry.name), childRelative);
       continue;
     }
+    if (SKIP_PATHS.has(childRelative)) continue;
     if (!SOURCE_EXTENSIONS.some((extension) => entry.name.endsWith(extension))) continue;
     if (entry.isFile()) {
       yield childRelative;

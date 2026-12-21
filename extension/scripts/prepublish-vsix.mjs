@@ -106,6 +106,18 @@ export function prepublishVsix({
       label: "node ./scripts/sync-browser-sidepanel.mjs",
     });
   }
+  const buildBrowserExtensionScript = path.join(
+    resolvedRepoRoot,
+    "scripts",
+    "build-browser-extension.mjs",
+  );
+  if (fs.existsSync(buildBrowserExtensionScript)) {
+    runNode(buildBrowserExtensionScript, {
+      cwd: resolvedRepoRoot,
+      env,
+      label: "node ./scripts/build-browser-extension.mjs",
+    });
+  }
   for (const scriptName of ["clean", "build"]) {
     runScript(scriptName, { extensionDir: resolvedExtensionDir, env });
   }

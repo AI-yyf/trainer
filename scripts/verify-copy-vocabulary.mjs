@@ -69,7 +69,14 @@ const CODE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs"]);
 // is the compiled webview bundle synced in by scripts/sync-browser-sidepanel.mjs
 // and is gitignored; scanning it would flag minified build artifacts.
 const SKIP_DIRECTORIES = new Set(["node_modules", "dist", "bundled"]);
-const SKIP_PATHS = new Set(["browser-extension/sidepanel"]);
+const SKIP_PATHS = new Set([
+  "browser-extension/sidepanel",
+  "browser-extension/shared.js",
+  "browser-extension/background.js",
+  "browser-extension/content-selection.js",
+  "browser-extension/pdf-float.js",
+  "browser-extension/popup/popup.js",
+]);
 
 function collectFiles(targetPath) {
   const full = path.join(root, targetPath);
@@ -88,6 +95,8 @@ function collectFiles(targetPath) {
       if (SKIP_DIRECTORIES.has(entry.name) || SKIP_PATHS.has(rel)) continue;
       files.push(...collectFiles(rel));
     } else if (entry.isFile() && CODE_EXTENSIONS.has(path.extname(entry.name))) {
+      const rel = path.relative(root, child).split(path.sep).join("/");
+      if (SKIP_PATHS.has(rel)) continue;
       files.push(child);
     }
   }

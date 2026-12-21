@@ -18,6 +18,13 @@ extension/browser-capture/
 # Compiled shared webview bundle synced into browser-extension/sidepanel/ by
 # scripts/sync-browser-sidepanel.mjs during `npm run build`.
 browser-extension/sidepanel/
+# Compiled MV3 bundles built from browser-extension/src/ by
+# scripts/build-browser-extension.mjs during `npm run build`.
+browser-extension/shared.js
+browser-extension/background.js
+browser-extension/content-selection.js
+browser-extension/pdf-float.js
+browser-extension/popup/popup.js
 *.tsbuildinfo
 
 # VS Code local test harness

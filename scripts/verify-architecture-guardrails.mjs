@@ -108,6 +108,12 @@ const forbiddenLegacyFiles = [
   'extension/webview/src/features/coach/coachUiStore.ts',
   'extension/src/host/sidebarCommandDispatch.ts',
   'extension/src/host/editorPanelMessageRouter.ts',
+  'browser-extension/background/autoSync.js',
+  'browser-extension/background/autoSyncStream.js',
+  'browser-extension/background/pageAndCookies.js',
+  'browser-extension/background/pairingAndDiscovery.js',
+  'browser-extension/background/queueAndCapture.js',
+  'browser-extension/background/relayAndCommands.js',
 ];
 for (const rel of forbiddenLegacyFiles) {
   if (fs.existsSync(path.join(repoRoot, rel))) {
@@ -216,7 +222,7 @@ for (const srcRel of [
   'extension/src',
   'extension/webview/src',
   'shared/src',
-  'browser-extension',
+  'browser-extension/src',
   'remote-extension/src',
 ]) {
   scanForUntypedV1Calls(path.join(repoRoot, srcRel));
@@ -365,7 +371,7 @@ function scanAntiLinePacking(dir, { checkPythonSemicolons }) {
   }
 }
 
-for (const rel of ['server/app', 'extension/src', 'extension/webview/src', 'shared/src', 'remote-extension/src']) {
+for (const rel of ['server/app', 'extension/src', 'extension/webview/src', 'shared/src', 'remote-extension/src', 'browser-extension/src']) {
   scanAntiLinePacking(path.join(repoRoot, rel), { checkPythonSemicolons: rel === 'server/app' });
 }
 scanAntiLinePacking(path.join(repoRoot, 'server/tests'), { checkPythonSemicolons: true });

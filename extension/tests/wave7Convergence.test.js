@@ -188,13 +188,9 @@ test('Wave 7 browser extension, Markdown code block, readable citations & export
 });
 
 test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview export, PDF zoom, callout & i18n', async () => {
-  // 1. All browser-extension JS files must parse cleanly (guards against syntax errors like /* *://*/ */)
+  // 1. All compiled browser-extension MV3 JS bundles must parse cleanly (guards against broken comments/syntax)
   for (const rel of [
     'browser-extension/background.js',
-    'browser-extension/background/queueAndCapture.js',
-    'browser-extension/background/pairingAndDiscovery.js',
-    'browser-extension/background/pageAndCookies.js',
-    'browser-extension/background/relayAndCommands.js',
     'browser-extension/shared.js',
     'browser-extension/content-selection.js',
     'browser-extension/pdf-float.js',
@@ -236,6 +232,8 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
       assert.ok(!entryName.endsWith('.map'), `packaged ZIP must exclude sourcemaps: ${entryName}`);
       assert.ok(!entryName.endsWith('.DS_Store'), `packaged ZIP must exclude .DS_Store: ${entryName}`);
       assert.ok(!entryName.endsWith('.zip'), `packaged ZIP must exclude nested archives: ${entryName}`);
+      assert.ok(!entryName.startsWith('src/'), `packaged ZIP must exclude TS sources: ${entryName}`);
+      assert.ok(entryName !== 'tsconfig.json', `packaged ZIP must exclude tsconfig.json: ${entryName}`);
     }
   } finally {
     fs.rmSync(tmpPackDir, { recursive: true, force: true });
@@ -1213,7 +1211,7 @@ test('Wave 7 post-audit fixes: 1-line fenced code, c++ language tags, PDF citati
   }
 
   const selectionSrc = fs.readFileSync(
-    path.join(repoRoot, 'browser-extension', 'content-selection.js'),
+    path.join(repoRoot, 'browser-extension', 'src', 'content', 'selection.ts'),
     'utf8',
   );
   assert.match(selectionSrc, /isEditableTarget\(document\.activeElement\)/);

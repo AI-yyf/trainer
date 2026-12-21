@@ -34,6 +34,15 @@ function writeFile(filePath, content) {
   fs.writeFileSync(filePath, content);
 }
 
+async function waitForCondition(predicate, { timeoutMs = 2000, intervalMs = 15 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  return Boolean(predicate());
+}
+
 function createFakePort(name) {
   const messageListeners = [];
   const disconnectListeners = [];
@@ -604,7 +613,8 @@ test('store installs never auto-reload; brief tab-switch never kills an open Sid
 
   // Staying hidden+idle continuously past the threshold completes silent reload.
   panelPort.emitMessage({ type: 'trainer:panel-activity', streaming: false, hasDraft: false, hidden: true });
-  await sustainedWorker.settle(230);
+  const reloadedSustained = await waitForCondition(() => sustainedWorker.reloadCalls.length === 1);
+  assert.equal(reloadedSustained, true, 'sustained continuous hidden+idle past full window must reload cleanly');
   assert.equal(sustainedWorker.reloadCalls.length, 1, 'sustained continuous hidden+idle past full window must reload cleanly');
 });
 
@@ -640,7 +650,8 @@ test('runtime.sendMessage trainer:panel-activity blocks auto-reload identically 
 
   // Once sender transitions to continuous hidden+idle past threshold, deferred reload fires cleanly.
   await worker.send({ type: 'trainer:panel-activity', streaming: false, hasDraft: false, hidden: true }, sender);
-  await worker.settle(220);
+  const reloadedRuntime = await waitForCondition(() => worker.reloadCalls.length === 1);
+  assert.equal(reloadedRuntime, true, 'clearing runtime.sendMessage activity past hidden-idle window must allow reload');
   assert.equal(worker.reloadCalls.length, 1, 'clearing runtime.sendMessage activity past hidden-idle window must allow reload');
 });
 

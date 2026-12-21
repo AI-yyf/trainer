@@ -31,6 +31,16 @@ const SIDEPANEL_PRODUCER_FILES = [
   "scripts/sync-browser-sidepanel.mjs",
 ];
 
+const BROWSER_EXTENSION_PRODUCER_FILES = [
+  "browser-extension/tsconfig.json",
+  "browser-extension/src/shared/index.ts",
+  "browser-extension/src/background/index.ts",
+  "browser-extension/src/popup/index.ts",
+  "browser-extension/src/content/selection.ts",
+  "browser-extension/src/content/pdfFloat.ts",
+  "scripts/build-browser-extension.mjs",
+];
+
 export function runVerifyBrowserExtension({
   root = repoRoot,
   mode = "artifacts",
@@ -66,6 +76,14 @@ export function runVerifyBrowserExtension({
       const absProducer = path.join(root, relProducer);
       if (!fs.existsSync(absProducer)) {
         errors.push(`Missing sidepanel build producer required for generated manifest assets: ${relProducer}`);
+      }
+    }
+    if (isSourceOnly) {
+      for (const relProducer of BROWSER_EXTENSION_PRODUCER_FILES) {
+        const absProducer = path.join(root, relProducer);
+        if (!fs.existsSync(absProducer)) {
+          errors.push(`Missing browser extension TS build producer: ${relProducer}`);
+        }
       }
     }
   }

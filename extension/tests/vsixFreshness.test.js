@@ -37,6 +37,7 @@ function makeFixture() {
   write("extension/webview/src/App.tsx", "export const App = 1;\n");
   write("shared/src/models.ts", "export type Model = 1;\n");
   write("server/app/main.py", "app = 1\n");
+  write("browser-extension/src/shared/index.ts", "export const shared = 1;\n");
   write("browser-extension/shared.js", "const shared = 1;\n");
   write("remote-extension/src/extension.ts", "export const remote = 1;\n");
   // Build outputs and dependency trees never ship as packaged sources.
@@ -129,11 +130,12 @@ test("packaged sources cover the extension, webview, shared, server and browser 
     "extension/webview/src/App.tsx",
     "shared/src/models.ts",
     "server/app/main.py",
-    "browser-extension/shared.js",
+    "browser-extension/src/shared/index.ts",
     "remote-extension/src/extension.ts",
   ]) {
     assert.ok(files.includes(expected), `missing packaged source: ${expected}`);
   }
+  assert.ok(!files.includes("browser-extension/shared.js"), "generated browser bundle must be ignored");
   assert.ok(!files.some((file) => file.includes("/node_modules/")));
   assert.ok(!files.some((file) => file.includes("/webview/dist/")));
 });

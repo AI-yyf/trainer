@@ -1,11 +1,6 @@
 {
   "ceiling": 400,
   "ceilings": {
-    "browser-extension/background.js": 594,
-    "browser-extension/background/pairingAndDiscovery.js": 1136,
-    "browser-extension/background/queueAndCapture.js": 801,
-    "browser-extension/popup/popup.js": 540,
-    "browser-extension/shared.js": 3088,
     "extension/src/browserCapture/hostCopy.ts": 734,
     "extension/src/browserCapture/installBundle.ts": 813,
     "extension/src/commands/browserCaptureCommands.ts": 943,

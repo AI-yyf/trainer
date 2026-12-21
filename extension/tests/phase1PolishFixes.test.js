@@ -68,11 +68,11 @@ test('sidecarProcessManager, chromeSidePanelTransport, autoSync, and UI polish c
   assert.match(streamRunnerSrc, /if \(state\.sessionSwitchEpoch !== forkEpoch\) return false;/);
 
   const autoSync = fs.readFileSync(
-    path.join(REPO, 'browser-extension/background/autoSync.js'),
+    path.join(REPO, 'browser-extension/src/background/autoSync.ts'),
     'utf8',
   );
   assert.match(autoSync, /AUTO_SYNC_DEFERRED_ALARM/);
-  const bg = fs.readFileSync(path.join(REPO, 'browser-extension/background.js'), 'utf8');
+  const bg = fs.readFileSync(path.join(REPO, 'browser-extension/src/background/index.ts'), 'utf8');
   assert.match(bg, /alarm\?\.name === AUTO_SYNC_DEFERRED_ALARM/);
 
   const sanitizer = fs.readFileSync(

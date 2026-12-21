@@ -13,6 +13,8 @@ import vm from "node:vm";
 
 export const BROWSER_EXTENSION_EXCLUDED_PATTERNS = [
   /^(browser-home|bootstrap-pair)\.json$/,
+  /^src$/,
+  /^tsconfig\.json$/,
   /^\.DS_Store$/,
   /^\._/,
   /\.map$/,
@@ -24,7 +26,6 @@ export const BROWSER_EXTENSION_EXCLUDED_PATTERNS = [
 export const BROWSER_EXTENSION_STATIC_ROOTS = [
   "manifest.json",
   "shared.js",
-  "background",
   "popup",
   "sidepanel",
   "icons",
@@ -33,11 +34,18 @@ export const BROWSER_EXTENSION_STATIC_ROOTS = [
 ];
 
 /**
- * Generated subtrees under browser-extension/ produced by `npm run build`
- * (specifically `scripts/sync-browser-sidepanel.mjs` after `extension/webview`
- * builds) and gitignored in clean checkouts.
+ * Generated subtrees and compiled MV3 bundles under browser-extension/
+ * produced by `npm run build` (`scripts/sync-browser-sidepanel.mjs` and
+ * `scripts/build-browser-extension.mjs`) and gitignored in clean checkouts.
  */
-export const BROWSER_EXTENSION_GENERATED_ROOTS = ["sidepanel"];
+export const BROWSER_EXTENSION_GENERATED_ROOTS = [
+  "sidepanel",
+  "shared.js",
+  "background.js",
+  "content-selection.js",
+  "pdf-float.js",
+  "popup/popup.js",
+];
 
 export function isGeneratedBrowserExtensionEntry(relativePath) {
   const normalized = normalizeRelativeEntry(relativePath);
@@ -142,12 +150,19 @@ export function collectManifestMessageKeys(manifest) {
   return [...keys].sort();
 }
 
-export function collectBrowserExtensionSourceScripts(sourceDir, manifest) {
+export function collectBrowserExtensionSourceScripts(sourceDir, manifest, { requireBuiltArtifacts = true } = {}) {
   const scripts = new Set(["shared.js"]);
   for (const ref of collectManifestReferencedFiles(manifest)) {
     if (ref.endsWith(".js") && !ref.startsWith("sidepanel/assets/")) {
       scripts.add(ref);
     }
+  }
+  if (
+    requireBuiltArtifacts &&
+    (manifest?.action?.default_popup === "popup/popup.html" ||
+      fs.existsSync(path.join(sourceDir, "src", "popup", "index.ts")))
+  ) {
+    scripts.add("popup/popup.js");
   }
   for (const subDir of ["popup", "background"]) {
     const absSubDir = path.join(sourceDir, subDir);
@@ -295,7 +310,10 @@ export function verifyBrowserExtensionSource({ sourceDir, requireBuiltArtifacts 
   }
 
   // Syntax-check every browser-extension source JS file (guards against broken comments/syntax).
-  const checkedScripts = collectBrowserExtensionSourceScripts(sourceDir, manifest);
+  // Generated MV3 bundles are deferred to `--artifacts` so clean checkouts pass `--source`.
+  const checkedScripts = collectBrowserExtensionSourceScripts(sourceDir, manifest, {
+    requireBuiltArtifacts,
+  }).filter((relScript) => requireBuiltArtifacts || !isGeneratedBrowserExtensionEntry(relScript));
   for (const relScript of checkedScripts) {
     const absScript = path.join(sourceDir, relScript);
     if (!fs.existsSync(absScript)) {
