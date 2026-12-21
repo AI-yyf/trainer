@@ -39,7 +39,7 @@ if (!providerBase || !providerKey) {
 
 // Fail loudly if a stale sidecar owns the port.
 try {
-  await fetch(`${baseUrl}/health`);
+  await fetch(`${baseUrl}/v1/coach/health`);
   console.error(`port 34979 already served — kill the stale sidecar first`);
   process.exit(4);
 } catch {}
@@ -79,7 +79,7 @@ async function waitForHealth(timeoutMs = 60_000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
-      const r = await fetch(`${baseUrl}/health`, { headers: { "x-trainer-token": sidecarToken } });
+      const r = await fetch(`${baseUrl}/v1/coach/health`, { headers: { "x-trainer-token": sidecarToken } });
       if (r.ok) return;
     } catch {}
     await new Promise((r) => setTimeout(r, 500));
@@ -408,11 +408,12 @@ async function waitForLedgerEvent(eventType, timeoutMs = 10_000) {
 }
 
 async function streamTurn(body) {
-  const r = await fetchWithRetry(`${baseUrl}/turn/stream`, {
+  const r = await fetchWithRetry(`${baseUrl}/v1/coach/messages/stream`, {
     method: "POST",
     headers: { accept: "text/event-stream", "content-type": "application/json" },
     body: JSON.stringify({
       ...body,
+      mode: "turn",
       // Per-request provider override: the fresh journey sidecar has no saved
       // provider, and last_test_result alone does not satisfy the gate
       // (build_coaching_service needs provider/api_key to build a service).

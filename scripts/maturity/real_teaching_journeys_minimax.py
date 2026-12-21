@@ -2151,7 +2151,7 @@ def run_real_journeys(provider: dict, api_key: str, cases: list[dict]) -> dict:
             client = httpx.Client(timeout=300, trust_env=False)  # never proxy localhost
             for _ in range(30):
                 try:
-                    if client.get(f"{base}/health").status_code == 200:
+                    if client.get(f"{base}/v1/coach/health").status_code == 200:
                         break
                 except httpx.HTTPError:
                     time.sleep(2)
@@ -2162,8 +2162,9 @@ def run_real_journeys(provider: dict, api_key: str, cases: list[dict]) -> dict:
                 case_root.mkdir(parents=True, exist_ok=True)
                 if not session_id or case["new_session"]:
                     started = client.post(
-                        f"{base}/session/start",
+                        f"{base}/v1/coach/sessions/action",
                         json={
+                            "op": "start",
                             "workspace_id": WORKSPACE.as_posix(),
                             "workspace_name": "maturity-teaching-journeys",
                             # The extension always sends the real project root;
@@ -2193,16 +2194,19 @@ def run_real_journeys(provider: dict, api_key: str, cases: list[dict]) -> dict:
                     error: str | None = None
                     try:
                         response = client.post(
-                            f"{base}/turn",
-                            json=turn_payload(
-                                session_id,
-                                case,
-                                message,
-                                code_text,
-                                file_path=file_path,
-                                provider=provider,
-                                api_key=api_key,
-                            ),
+                            f"{base}/v1/coach/messages",
+                            json={
+                                "mode": "turn",
+                                **turn_payload(
+                                    session_id,
+                                    case,
+                                    message,
+                                    code_text,
+                                    file_path=file_path,
+                                    provider=provider,
+                                    api_key=api_key,
+                                ),
+                            },
                         )
                         if response.status_code != 200:
                             error = f"HTTP {response.status_code}"

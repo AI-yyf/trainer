@@ -8,7 +8,7 @@
  *   → load the shipped extension in Chromium and type the code into the real
  *     popup, exactly like a learner
  *   → read the study back through the panel's own first request
- *     (`/browser/chat/bootstrap`) with the credential the extension now holds
+ *     (`/v1/coach/snapshot?view=bootstrap`) with the credential the extension now holds
  *
  * No page is captured here: that needs the sidecar's controlled fetcher to
  * reach a public address, which `run-browser-capture-e2e.mjs` covers.

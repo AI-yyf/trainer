@@ -61,7 +61,7 @@ async function request(method, pathName, body, headers = {}) {
 async function waitHealth() {
   for (let attempt = 0; attempt < 240; attempt += 1) {
     try {
-      const response = await fetch(`${baseUrl}/health`, { headers: { 'x-trainer-token': sidecarToken } });
+      const response = await fetch(`${baseUrl}/v1/coach/health`, { headers: { 'x-trainer-token': sidecarToken } });
       if (response.ok) return;
     } catch { /* keep polling */ }
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -191,7 +191,7 @@ function ledgerInventory(db) {
 
 try {
   try {
-    const stale = await fetch(`${baseUrl}/health`);
+    const stale = await fetch(`${baseUrl}/v1/coach/health`);
     if (stale.ok) throw new Error(`port ${port} is already served; kill the stale sidecar first`);
   } catch (error) {
     if (String(error?.message || '').includes('already served')) throw error;

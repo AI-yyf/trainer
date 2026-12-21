@@ -94,7 +94,7 @@ def _start_sidecar(
             if proc.poll() is not None:
                 raise RuntimeError(f"Sidecar exited early with code {proc.returncode}; see {log_path}")
             try:
-                res = client.get("/health")
+                res = client.get("/v1/coach/health")
                 if res.status_code == 200 and res.json().get("status") == "ok":
                     return proc
             except httpx.HTTPError:
@@ -134,8 +134,9 @@ def _send_turn(
     response_language: str = "zh-CN",
 ) -> dict[str, Any]:
     resp = client.post(
-        "/turn",
+        "/v1/coach/messages",
         json={
+            "mode": "turn",
             "workspace_id": workspace_id,
             "session_id": session_id,
             "message": message,
@@ -170,16 +171,16 @@ def run_verification() -> dict[str, Any]:
             with httpx.Client(base_url=f"http://127.0.0.1:{port_1}", timeout=60.0) as client:
                 provider_a = _provider_payload(base_url, model_a)
                 test_res = client.post(
-                    "/provider/test",
-                    json={"provider": provider_a, "apiKey": api_key, "response_language": "zh-CN"},
+                    "/v1/providers/action",
+                    json={"op": "test", "provider": provider_a, "apiKey": api_key, "response_language": "zh-CN"},
                 )
                 test_res.raise_for_status()
                 test_body = test_res.json()
                 assert test_body.get("ok") is True, f"Provider test failed: {test_body}"
 
                 models_res = client.post(
-                    "/provider/models",
-                    json={"provider": provider_a, "apiKey": api_key},
+                    "/v1/providers/action",
+                    json={"op": "models", "provider": provider_a, "apiKey": api_key},
                 )
                 models_res.raise_for_status()
                 available_models = list(models_res.json().get("available_models") or [])
@@ -196,8 +197,9 @@ def run_verification() -> dict[str, Any]:
 
                 # Adopt Project A (Python) under <LibraryRoot>.
                 adopt_a = client.post(
-                    "/workspace/study/adopt",
+                    "/v1/workspace/action",
                     json={
+                        "op": "study_adopt",
                         "root_path": str(library_root),
                         "project_name": "python-debugging-lab",
                         "subject_family": "python",
@@ -207,16 +209,17 @@ def run_verification() -> dict[str, Any]:
                 ws_a = adopt_a.json()["project_provisioning"]["context_id"]
 
                 start_a = client.post(
-                    "/session/start",
-                    json={"workspace_id": ws_a, "workspace_name": "python-debugging-lab"},
+                    "/v1/coach/sessions/action",
+                    json={"op": "start", "workspace_id": ws_a, "workspace_name": "python-debugging-lab"},
                 )
                 start_a.raise_for_status()
                 sess_a = start_a.json()["session_id"]
 
                 # Populate owner identity & personal cognitive habit.
-                prof = client.put(
-                    "/user/profile",
+                prof = client.post(
+                    "/v1/learning/user/action",
                     json={
+                        "op": "profile_put",
                         "workspaceId": ws_a,
                         "sessionId": sess_a,
                         "name": "Lin",
@@ -236,8 +239,9 @@ def run_verification() -> dict[str, Any]:
                     ("Direct conceptual answers", "Do not quiz or output generic multi-line footer templates on casual Q&A."),
                 ):
                     m_res = client.post(
-                        "/user/memory",
+                        "/v1/learning/user/action",
                         json={
+                            "op": "memory_create",
                             "kind": "cognitive_habit",
                             "scope": "global",
                             "title": title,
@@ -252,8 +256,9 @@ def run_verification() -> dict[str, Any]:
 
                 # ── Scenario 1: Cross-project continuity (Python -> brand-new Transformer/English project, zero intake) ──
                 adopt_b = client.post(
-                    "/workspace/study/adopt",
+                    "/v1/workspace/action",
                     json={
+                        "op": "study_adopt",
                         "root_path": str(library_root),
                         "project_name": "transformer-english-lab",
                         "subject_family": "general_study",
@@ -263,8 +268,8 @@ def run_verification() -> dict[str, Any]:
                 ws_b = adopt_b.json()["project_provisioning"]["context_id"]
 
                 start_b = client.post(
-                    "/session/start",
-                    json={"workspace_id": ws_b, "workspace_name": "transformer-english-lab"},
+                    "/v1/coach/sessions/action",
+                    json={"op": "start", "workspace_id": ws_b, "workspace_name": "transformer-english-lab"},
                 )
                 start_b.raise_for_status()
                 snap_b = start_b.json()
@@ -292,11 +297,13 @@ def run_verification() -> dict[str, Any]:
                 }
 
                 # ── Scenario 2 (pre-restart mutations) ──
-                mem_list = client.get("/user/memory").json()["items"]
+                mem_list = client.get("/v1/learning/user", params={"section": "memory"}).json()["items"]
                 target_id = next(item["id"] for item in mem_list if item["title"] == "先给最小反例再推导")
                 sup_res = client.post(
-                    f"/user/memory/{target_id}/supersede",
+                    "/v1/learning/user/action",
                     json={
+                        "op": "memory_supersede",
+                        "memory_id": target_id,
                         "title": "先用数值例子对比边界",
                         "content": "讲解注意力机制或系统概念时，先用一个 2x2 数值例子指出偏差，再给公式。",
                         "provenance": "explicit_user",
@@ -305,8 +312,9 @@ def run_verification() -> dict[str, Any]:
                 sup_res.raise_for_status()
 
                 panda_res = client.post(
-                    "/user/memory",
+                    "/v1/learning/user/action",
                     json={
+                        "op": "memory_create",
                         "kind": "preference",
                         "title": "Throwaway note",
                         "content": "DO_NOT_RECALL_MAGENTA_PANDA preference token.",
@@ -315,11 +323,14 @@ def run_verification() -> dict[str, Any]:
                 )
                 panda_res.raise_for_status()
                 panda_id = panda_res.json()["item"]["id"]
-                del_res = client.delete(f"/user/memory/{panda_id}", params={"reason": "live verification cleanup"})
+                del_res = client.post(
+                    "/v1/learning/user/action",
+                    json={"op": "memory_delete", "memory_id": panda_id, "reason": "live verification cleanup"},
+                )
                 del_res.raise_for_status()
 
                 soul_text = "# Trainer Soul (Custom Live)\n\nStay candid, human, and evidence-grounded across all projects.\n"
-                soul_put = client.put("/user/soul", json={"content": soul_text})
+                soul_put = client.post("/v1/learning/user/action", json={"op": "soul_put", "content": soul_text})
                 soul_put.raise_for_status()
         finally:
             _stop_sidecar(proc_1)
@@ -333,12 +344,12 @@ def run_verification() -> dict[str, Any]:
                 provider_b = _provider_payload(base_url, model_b)
 
                 # Verify restart persistence + read-only Identity projections.
-                after_mem = client.get("/user/memory").json()["items"]
+                after_mem = client.get("/v1/learning/user", params={"section": "memory"}).json()["items"]
                 assert any("2x2 数值例子" in item["content"] for item in after_mem), after_mem
                 assert not any("DO_NOT_RECALL_MAGENTA_PANDA" in item["content"] for item in after_mem)
-                assert client.get("/user/memory", params={"q": "MAGENTA_PANDA"}).json()["items"] == []
+                assert client.get("/v1/learning/user", params={"section": "memory", "q": "MAGENTA_PANDA"}).json()["items"] == []
 
-                id_files = client.get("/user/identity-files").json()
+                id_files = client.get("/v1/learning/user", params={"section": "identity_files"}).json()
                 assert "Custom Live" in id_files["soul"]["content"]
                 assert id_files["memory"]["readOnly"] is True
                 assert "2x2 数值例子" in id_files["memory"]["content"]
@@ -356,29 +367,30 @@ def run_verification() -> dict[str, Any]:
                 # ── Scenario 3: Cross-model & cross-client (VS Code Host <-> Chrome Side Panel) consistency ──
                 pair_code = "552299"
                 client.post(
-                    "/browser/pair-code",
-                    json={"code": pair_code, "expires_in": 600, "workspace_id": ws_b, "session_id": sess_b},
+                    "/v1/browser-bridge/action",
+                    json={"op": "pair_code", "code": pair_code, "expires_in": 600, "workspace_id": ws_b, "session_id": sess_b},
                 ).raise_for_status()
-                paired = client.post("/browser/pair", json={"code": pair_code})
+                paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": pair_code})
                 paired.raise_for_status()
                 browser_headers = {"Authorization": f"Bearer {paired.json()['credential']}"}
 
-                panel_prof = client.get("/browser/chat/user/profile", headers=browser_headers).json()["profile"]
-                host_prof = client.get("/user/profile").json()["profile"]
+                panel_prof = client.get("/v1/learning/user", params={"section": "profile"}, headers=browser_headers).json()["profile"]
+                host_prof = client.get("/v1/learning/user", params={"section": "profile"}).json()["profile"]
                 assert panel_prof["name"] == host_prof["name"] == "Lin"
                 assert panel_prof["longTermGoals"] == host_prof["longTermGoals"]
 
                 panel_create = client.post(
-                    "/browser/chat/user/memory",
+                    "/v1/learning/user/action",
                     headers=browser_headers,
                     json={
+                        "op": "memory_create",
                         "kind": "cognitive_habit",
                         "title": "SidePanel Matrix Check",
                         "content": "Show tensor matrix dimensions explicitly when explaining attention.",
                     },
                 )
                 panel_create.raise_for_status()
-                host_hits = client.get("/user/memory", params={"q": "matrix dimensions"}).json()["items"]
+                host_hits = client.get("/v1/learning/user", params={"section": "memory", "q": "matrix dimensions"}).json()["items"]
                 assert any("matrix dimensions" in item["content"] for item in host_hits)
 
                 turn_m2 = _send_turn(
@@ -400,7 +412,7 @@ def run_verification() -> dict[str, Any]:
                 }
 
                 # ── Scenario 4: Subject mastery honesty in unassessed domain ──
-                cap = client.get("/user/capability").json()
+                cap = client.get("/v1/learning/user", params={"section": "capability"}).json()
                 assert "rust" not in json.dumps(cap.get("capabilityProfile", {})).lower()
                 turn_s4 = _send_turn(
                     client,

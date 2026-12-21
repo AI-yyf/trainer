@@ -150,7 +150,7 @@ async function main() {
         body: JSON.stringify({ code }),
       });
       if (!pairRes.ok) {
-        throw new Error(`/browser/pair failed on port ${port}: HTTP ${pairRes.status} ${await pairRes.text()}`);
+        throw new Error(`/v1/browser-bridge/pair failed on port ${port}: HTTP ${pairRes.status} ${await pairRes.text()}`);
       }
       const pairBody = await pairRes.json();
       if (pairBody && pairBody.binding_secret) {

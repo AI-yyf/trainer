@@ -26,7 +26,7 @@ if (!providerBase || !providerKey) {
 
 // Fail loudly if a stale sidecar owns the port (zombie lesson, T-wave 1).
 try {
-  await fetch(`${baseUrl}/health`);
+  await fetch(`${baseUrl}/v1/coach/health`);
   console.error(`port 34978 already served — kill the stale sidecar first`);
   process.exit(4);
 } catch {}
@@ -46,7 +46,7 @@ sidecar.stderr.on("data", (c) => (sidecarLog += c));
 async function waitForHealth() {
   for (let i = 0; i < 240; i++) {
     try {
-      const r = await fetch(`${baseUrl}/health`, { headers: { "x-trainer-token": sidecarToken } });
+      const r = await fetch(`${baseUrl}/v1/coach/health`, { headers: { "x-trainer-token": sidecarToken } });
       if (r.ok) return;
     } catch {}
     await new Promise((r) => setTimeout(r, 500));
@@ -78,10 +78,10 @@ const providerPayload = {
 };
 
 async function streamTurn(body) {
-  const r = await fetch(`${baseUrl}/turn/stream`, {
+  const r = await fetch(`${baseUrl}/v1/coach/messages/stream`, {
     method: "POST",
     headers: { accept: "text/event-stream", "content-type": "application/json", "x-trainer-token": sidecarToken },
-    body: JSON.stringify({ ...body, last_test_result: body.last_test_result ?? providerTestResult }),
+    body: JSON.stringify({ ...body, mode: "turn", last_test_result: body.last_test_result ?? providerTestResult }),
   });
   const text = await r.text();
   const chunks = [...text.matchAll(/"chunk"\s*:\s*"((?:\\.|[^"\\])*)"/g)]
@@ -157,7 +157,7 @@ try {
     session_id: sessionId,
     workspace_id: "journey-ws-a",
     message: "我在学 Python 多线程。请解释上面这段 Queue 代码里锁的作用，并给我一个最小、可验证的第一步。",
-    mode: "guided",
+    answer_mode: "guided",
     response_language_override: "zh-CN",
     use_agent_loop: toolsReady,
     provider: providerPayload,
@@ -224,7 +224,7 @@ try {
     session_id: sessionId,
     workspace_id: "journey-ws-a",
     message: "继续：把我刚才那一步写出来，并说明怎么验证。",
-    mode: "guided",
+    answer_mode: "guided",
     response_language_override: "zh-CN",
     use_agent_loop: toolsReady,
     provider: providerPayload,
@@ -261,7 +261,7 @@ try {
     session_id: sessionB,
     workspace_id: "journey-ws-b",
     message: "你好，这是另一个工作区。请确认你能看到什么上下文？",
-    mode: "guided",
+    answer_mode: "guided",
     response_language_override: "zh-CN",
     use_agent_loop: toolsReady,
     provider: providerPayload,
@@ -295,7 +295,7 @@ try {
     session_id: sessionId,
     workspace_id: "journey-ws-a",
     message: "换一个模型继续。请用一句话确认你在。",
-    mode: "guided",
+    answer_mode: "guided",
     response_language_override: "zh-CN",
     use_agent_loop: false,
     provider: switchProvider,
@@ -305,7 +305,7 @@ try {
   step("08-model-switch", { status: switched.status, visible_chars: switched.visible.length, model: modelSwitch });
 
   // Step 9 — memory summary (review/evidence of the loop state)
-  const memory = await fetch(`${baseUrl}/memory/summary?workspace_id=journey-ws-a`, {
+  const memory = await fetch(`${baseUrl}/v1/learning/memory?view=summary&workspace_id=journey-ws-a`, {
     headers: { "x-trainer-token": sidecarToken },
   });
   const memoryJson = await memory.json().catch(() => null);

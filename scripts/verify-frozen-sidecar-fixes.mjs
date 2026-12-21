@@ -183,7 +183,7 @@ async function main() {
     const deadline = Date.now() + 40_000;
     while (Date.now() < deadline) {
       try {
-        const response = await fetch(`${baseUrl}/health`, { headers: { "x-trainer-token": token } });
+        const response = await fetch(`${baseUrl}/v1/coach/health`, { headers: { "x-trainer-token": token } });
         if (response.ok) return { baseUrl, port };
       } catch {
         // still booting

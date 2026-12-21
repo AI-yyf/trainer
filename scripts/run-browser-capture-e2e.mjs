@@ -5,7 +5,7 @@
  * Exercises the shipped extension source, not a stub:
  *   discover sidecar → pair once with a host-issued one-time code
  *   → capture a public page through the background worker → verify the
- *   library through the paired `/browser/status` → revoke → old credential 401.
+ *   library through the paired `/v1/browser-bridge/status` → revoke → old credential 401.
  *
  * The first pairing always needs the code (only an origin that already
  * redeemed one may pair without one). The script registers the code on the
@@ -130,10 +130,11 @@ async function waitForHealth(baseUrl, deadlineMs = 30000) {
 }
 
 async function startSession(baseUrl, projectDir) {
-  const response = await hostFetch(`${baseUrl}/session/start`, {
+  const response = await hostFetch(`${baseUrl}/v1/coach/sessions/action`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
+      op: "start",
       workspace_id: WORKSPACE_ID,
       workspace_name: WORKSPACE_NAME,
       workspace_path: projectDir,
@@ -188,7 +189,7 @@ async function main() {
         env: offlineEnv({
           TRAINER_DATA_DIR: dataDir,
           TRAINER_ENABLE_NETWORK_FETCH: "1",
-          // Host boundary for /browser/pair-code: only the host holds this.
+          // Host boundary for /v1/browser-bridge/action (op="pair_code"): only the host holds this.
           TRAINER_SIDECAR_TOKEN: instanceToken,
         }),
         stdio: ["ignore", "pipe", "pipe"],

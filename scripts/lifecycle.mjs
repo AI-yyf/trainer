@@ -461,7 +461,7 @@ export async function smoke({ root = repoRoot, options = {} } = {}) {
   const ports = getSmokePorts(options);
   let health;
   for (const port of ports) {
-    const result = await healthCheck(`http://${options.host}:${port}/health`);
+    const result = await healthCheck(`http://${options.host}:${port}/v1/coach/health`);
     if (result) {
       health = { port, result };
       break;
