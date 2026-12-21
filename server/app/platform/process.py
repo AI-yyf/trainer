@@ -30,6 +30,11 @@ SEATBELT_BRIDGING_HELPERS: tuple[str, ...] = (
     "/usr/bin/pbpaste",
     "/usr/bin/automator",
     "/usr/bin/shortcuts",
+    "/usr/bin/mdfind",
+    "/usr/bin/mdls",
+    "/usr/bin/mdutil",
+    "/usr/bin/defaults",
+    "/usr/bin/qlmanage",
 )
 
 
@@ -258,5 +263,9 @@ def windows_appcontainer_bin() -> str | None:
         except (OSError, subprocess.SubprocessError):
             continue
         if probe.returncode == 0:
-            return str(cand.resolve())
+            probe_out = (probe.stdout or b"").decode("utf-8", errors="ignore").lower()
+            # Fail closed on legacy v1 global-SID binaries that leave permanent
+            # cross-lane / cross-workspace NTFS DACLs on disk.
+            if "ephemeral-sid-v2" in probe_out:
+                return str(cand.resolve())
     return None

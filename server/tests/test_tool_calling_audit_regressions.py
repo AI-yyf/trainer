@@ -6,7 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
@@ -28,7 +28,6 @@ from app.llm.agent_loop_helpers import _tool_results_signature
 from app.llm.agent_loop_replies import clip_before_trainer_image_ref
 from app.llm.agent_tool_context import _build_agent_tool_context_extra
 from app.llm.harness import is_prompt_too_long_error, split_tool_result_channels
-from app.llm.mcp_client import McpProtocolError, McpSessionManager, normalize_tool_call_result
 from app.llm.provider.agentic_execution import _downgrade_plain_attachment_delivery
 from app.llm.provider.thinking import (
     chat_parameter_repairs,
@@ -326,21 +325,6 @@ async def test_schema_scoping_coercion_path_hygiene_and_mcp_protocol_error(tmp_p
     assert read_res["ok"] is True and "x = 42" in str(read_res.get("content", ""))
     abs_dir = await _handle_list_workspace_files(ctx, {"directory": "/etc"})
     assert abs_dir["ok"] is False and abs_dir["error"] == "absolute_pattern_rejected"
-
-    mgr = McpSessionManager()
-    closed = {"flag": False}
-
-    class _AliveClient:
-        is_running = True
-        async def call_tool(self, *_a: Any, **_kw: Any) -> dict[str, Any]: raise McpProtocolError("MCP error -32602: Invalid params")
-        async def close(self) -> None: closed["flag"] = True
-
-    mgr._sessions["demo"] = cast(Any, _AliveClient())
-    mcp_res = await mgr.call("demo", "list_repos", {"page": 1})
-    assert mcp_res["ok"] is False and mcp_res["error"] == "mcp_protocol_error"
-    assert closed["flag"] is False and "demo" in mgr._sessions
-    norm = normalize_tool_call_result({"isError": True, "content": [{"type": "resource", "resource": {"text": "bad query"}}]})
-    assert norm["ok"] is False and norm["detail"] == "bad query"
 
 
 @pytest.mark.asyncio

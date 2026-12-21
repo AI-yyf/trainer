@@ -80,6 +80,7 @@ const forbiddenLegacyFiles = [
   'server/app/features/learning/training/course_fork.py',
   'server/app/features/learning/training/course_pack.py',
   'server/app/features/learning/pedagogy/quality.py',
+  'server/app/llm/mcp_client.py',
   'extension/src/pdf/pdfStudyEditorProvider.ts',
   'extension/src/core/webviewBridge.ts',
   'extension/src/core/workbenchPanel.ts',

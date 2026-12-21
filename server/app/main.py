@@ -320,14 +320,11 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
             with contextlib.suppress(asyncio.CancelledError):
                 await organizer_task
             from .api.routes.core import drain_background_tail_tasks
-            from .llm.mcp_client import aclose_runtime_mcp_sessions
 
             # An exception thrown into this generator at the yield point used to skip every
-            # line below it, and one failing teardown step used to cancel all the later ones
-            # — stranding the SQLite connection and MCP child processes until the process died.
+            # line below it, and one failing teardown step used to cancel all the later ones.
             for step_name, step in (
                 ("drain_background_tail_tasks", lambda: drain_background_tail_tasks(timeout=3.0)),
-                ("aclose_runtime_mcp_sessions", lambda: aclose_runtime_mcp_sessions(runtime)),
             ):
                 try:
                     await step()

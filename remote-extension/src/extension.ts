@@ -19,7 +19,7 @@ import type {
   RemoteSnapshotOptions,
   RemoteSnapshotResult,
 } from '../../shared/src/remoteProtocol';
-import { createVerificationSessionManager } from './verificationSessions'; import { wrapLinuxBwrapVerification } from './linuxBwrapSandbox';
+import { createVerificationSessionManager } from './verificationSessions'; import { resolveVerificationWorkspaceRoots, wrapLinuxBwrapVerification } from './linuxBwrapSandbox';
 const COMPANION_VERSION: string = (() => { try { return String((require('../../../package.json') as { version?: string }).version || '1.6.7'); } catch { return '1.6.7'; } })();
 
 const MAX_READ_BYTES = 1_000_000;
@@ -59,10 +59,12 @@ function spawnVerificationProcess(
   cwd: string | undefined,
 ) {
   const detached = process.platform !== 'win32';
-  const rootFolder = vscode.workspace.workspaceFolders?.[0]?.uri;
-  const wrapped = wrapLinuxBwrapVerification(spec.executable, spec.args, cwd, rootFolder?.scheme === 'file' ? rootFolder.fsPath : undefined);
+  const roots = resolveVerificationWorkspaceRoots(vscode.workspace.workspaceFolders, cwd);
+  const wrapped = wrapLinuxBwrapVerification(spec.executable, spec.args, cwd, roots);
+  const baseEnv = spec.env ? { ...process.env, ...spec.env } : process.env;
+  const childEnv = wrapped.executable !== spec.executable ? { ...baseEnv, TMPDIR: '/tmp' } : baseEnv;
   const child = spawn(wrapped.executable, wrapped.args, {
-    cwd, env: spec.env ? { ...process.env, ...spec.env } : process.env, shell: false, stdio: ['ignore', 'pipe', 'pipe'], detached,
+    cwd, env: childEnv, shell: false, stdio: ['ignore', 'pipe', 'pipe'], detached,
   });
   const stdoutChunks: Array<(chunk: string) => void> = [];
   const stderrChunks: Array<(chunk: string) => void> = [];

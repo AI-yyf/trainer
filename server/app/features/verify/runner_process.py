@@ -31,7 +31,9 @@ from ...platform.process import (
 )
 from ...platform.win_job_object import WindowsProcessJobObject
 from .sandbox_profiles import (
+    SENSITIVE_HOME_RELS,
     build_seatbelt_profile,
+    build_verify_bwrap_argv,
     prepare_sandbox_temp_env,
     safe_writable_cache_dirs,
 )
@@ -66,7 +68,7 @@ def _sensitive_host_dirs_to_isolate(
     candidates: list[Path] = []
     with contextlib.suppress(OSError, RuntimeError):
         home = Path.home().resolve()
-        for rel in (".trainer", ".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".config/gh", "TrainerLibrary"):
+        for rel in SENSITIVE_HOME_RELS:
             candidates.append(home / rel)
     raw_data_dir = (os.environ.get("TRAINER_DATA_DIR") or "").strip()
     if raw_data_dir:
@@ -139,20 +141,14 @@ def _wrap_readonly_project_sandbox_with_backend(
 
     bwrap = _linux_bwrap_bin()
     if bwrap:
-        wrapped: list[str] = [bwrap, "--die-with-parent", "--unshare-net", "--dev-bind", "/", "/"]
-        if resolved_project is not None:
-            wrapped.extend(["--ro-bind", str(resolved_project), str(resolved_project)])
-        if resolved_cwd is not None:
-            wrapped.extend(["--bind", str(resolved_cwd), str(resolved_cwd)])
-        for secret_path in isolated_dirs:
-            if secret_path.is_dir():
-                wrapped.extend(["--tmpfs", str(secret_path)])
-            elif secret_path.is_file():
-                wrapped.extend(["--ro-bind", "/dev/null", str(secret_path)])
-        for cache_path in cache_dirs:
-            if cache_path.is_dir():
-                wrapped.extend(["--bind", str(cache_path), str(cache_path)])
-        wrapped.extend(["--", *argv])
+        wrapped = build_verify_bwrap_argv(
+            bwrap,
+            argv,
+            resolved_project=resolved_project,
+            resolved_cwd=resolved_cwd,
+            isolated_dirs=isolated_dirs,
+            safe_cache_dirs=cache_dirs,
+        )
         return wrapped, "linux_bwrap"
 
     win_sandbox = _windows_appcontainer_bin()
@@ -162,6 +158,10 @@ def _wrap_readonly_project_sandbox_with_backend(
             win_wrapped.extend(["--ro", str(resolved_project)])
         if resolved_cwd is not None:
             win_wrapped.extend(["--rw", str(resolved_cwd), "--cwd", str(resolved_cwd)])
+        for cache_path in cache_dirs:
+            win_wrapped.extend(["--rw", str(cache_path)])
+        for secret_path in isolated_dirs:
+            win_wrapped.extend(["--deny", str(secret_path)])
         win_wrapped.extend(["--", *argv])
         return win_wrapped, "windows_appcontainer"
 

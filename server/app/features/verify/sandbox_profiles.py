@@ -8,6 +8,13 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ...platform.bwrap_sandbox import (
+    append_minimal_bwrap_rootfs_args,
+    default_bwrap_forbidden_roots,
+    is_within_lexical,
+    lexical_norm_path,
+    resolve_real_host_homes,
+)
 from ...platform.process import SEATBELT_BRIDGING_HELPERS
 
 _CACHE_ENV_KEYS: tuple[str, ...] = (
@@ -23,13 +30,29 @@ _CACHE_ENV_KEYS: tuple[str, ...] = (
     "PIP_CACHE_DIR",
 )
 
-_SENSITIVE_NON_TRAINER_HOME_RELS: tuple[str, ...] = (
+SENSITIVE_HOME_RELS: tuple[str, ...] = (
+    ".trainer",
     ".ssh",
     ".aws",
     ".gnupg",
     ".kube",
     ".netrc",
     ".config/gh",
+    "TrainerLibrary",
+    "Library/Keychains",
+    "Library/Cookies",
+    ".npmrc",
+    ".git-credentials",
+    ".docker",
+    ".azure",
+    ".config/gcloud",
+    ".zsh_history",
+    ".bash_history",
+    ".pypirc",
+)
+
+_SENSITIVE_NON_TRAINER_HOME_RELS: tuple[str, ...] = tuple(
+    rel for rel in SENSITIVE_HOME_RELS if rel not in {".trainer", "TrainerLibrary"}
 )
 
 
@@ -113,7 +136,6 @@ def safe_writable_cache_dirs(
         if any(_is_within(cache_path, cred_root) for cred_root in sensitive_cred_roots):
             continue
         if resolved_cwd is not None and _is_within(cache_path, resolved_cwd):
-            # Already covered by cwd read/write grant; skip redundant allow rule.
             continue
         seen.add(cache_path)
         out.append(cache_path)
@@ -168,6 +190,76 @@ def build_seatbelt_profile(
     if resolved_project is not None:
         lines.append(f'(deny file-write* (subpath "{sbpl_escape(resolved_project)}"))')
     return "\n".join(lines)
+
+
+def _executable_readonly_prefixes(argv: Sequence[str]) -> list[Path]:
+    if not argv:
+        return []
+    raw_exe = str(argv[0] or "").strip()
+    if not raw_exe or not os.path.isabs(raw_exe):
+        return []
+    exe_dir = lexical_norm_path(raw_exe).parent
+    if exe_dir.name == "bin" and exe_dir.parent != Path("/"):
+        return [exe_dir.parent, exe_dir]
+    return [exe_dir]
+
+
+def build_verify_bwrap_argv(
+    bwrap: str,
+    argv: Sequence[str],
+    *,
+    resolved_project: Path | None,
+    resolved_cwd: Path | None,
+    isolated_dirs: Sequence[Path],
+    safe_cache_dirs: Sequence[Path],
+) -> list[str]:
+    """Build an empty-rootfs Linux ``bwrap`` command for project/snippet verification."""
+    wrapped: list[str] = [
+        bwrap,
+        "--die-with-parent",
+        "--unshare-net",
+        "--unshare-pid",
+        "--unshare-ipc",
+    ]
+    mounted_targets: set[str] = set()
+    host_homes = resolve_real_host_homes()
+    forbidden_roots = default_bwrap_forbidden_roots(host_homes)
+    exclude_roots: list[Path] = list(isolated_dirs)
+    if resolved_project is not None:
+        exclude_roots.append(resolved_project)
+    if resolved_cwd is not None:
+        exclude_roots.append(resolved_cwd)
+
+    append_minimal_bwrap_rootfs_args(
+        wrapped,
+        mounted_targets=mounted_targets,
+        forbidden_roots=forbidden_roots,
+        host_homes=host_homes,
+        extra_readonly_prefixes=_executable_readonly_prefixes(argv),
+        exclude_roots=exclude_roots,
+    )
+    mounted_roots: list[Path] = [Path(t) for t in mounted_targets]
+    if resolved_project is not None:
+        wrapped.extend(["--ro-bind", str(resolved_project), str(resolved_project)])
+        mounted_roots.append(resolved_project)
+    if resolved_cwd is not None:
+        wrapped.extend(["--bind", str(resolved_cwd), str(resolved_cwd)])
+        mounted_roots.append(resolved_cwd)
+    for cache_path in safe_cache_dirs:
+        if cache_path.is_dir():
+            wrapped.extend(["--bind", str(cache_path), str(cache_path)])
+            mounted_roots.append(cache_path)
+    for secret_path in isolated_dirs:
+        if not any(is_within_lexical(secret_path, root) for root in mounted_roots):
+            continue
+        if secret_path.is_dir():
+            wrapped.extend(["--tmpfs", str(secret_path)])
+        elif secret_path.is_file():
+            wrapped.extend(["--ro-bind", "/dev/null", str(secret_path)])
+    if resolved_cwd is not None:
+        wrapped.extend(["--chdir", str(resolved_cwd)])
+    wrapped.extend(["--", *argv])
+    return wrapped
 
 
 def prepare_sandbox_temp_env(

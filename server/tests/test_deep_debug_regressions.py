@@ -34,7 +34,6 @@ from app.features.repository import TrainerRepository
 from app.features.verify.check_cache import CheckResultCache
 from app.features.verify.models import CheckCommand, CheckResult, CheckStatus, EvaluationRequest
 from app.features.verify.pipeline import EvaluationPipeline
-from app.llm.mcp_client import MAX_TOOL_NAME_LENGTH, McpServerConfig, McpStdioClient
 from app.llm.tool_handlers.registry_core import ToolContext
 from app.llm.tool_handlers.review_cards_tool import (
     _handle_schedule_review,
@@ -328,7 +327,7 @@ def test_schedule_review_avoids_double_fsrs_advance_and_schema_includes_card_id(
     assert fsrs_calls == []
 
 
-def test_vision_flatten_handles_pa_rgba_and_i16_and_mcp_guards() -> None:
+def test_vision_flatten_handles_pa_rgba_and_i16() -> None:
     img_pa = Image.new("PA", (8, 8), (128, 0))
     assert _flatten_image_to_rgb(img_pa).getpixel((0, 0)) == (255, 255, 255)
     img_i16 = Image.new("I;16", (4, 4), 32768)
@@ -345,14 +344,3 @@ def test_vision_flatten_handles_pa_rgba_and_i16_and_mcp_guards() -> None:
     with Image.open(io.BytesIO(base64.b64decode(b64))) as out:
         rgb_px = out.getpixel((0, 0))
         assert isinstance(rgb_px, tuple) and rgb_px[:3] == (255, 255, 255)
-
-    assert MAX_TOOL_NAME_LENGTH == 64
-    client = McpStdioClient(McpServerConfig(name="t", command="echo"))
-    loop = asyncio.new_event_loop()
-    try:
-        fut = loop.create_future()
-        client._pending[1] = fut
-        client._dispatch({"jsonrpc": "2.0", "id": True, "result": {"bad": True}})
-        assert not fut.done()
-    finally:
-        loop.close()

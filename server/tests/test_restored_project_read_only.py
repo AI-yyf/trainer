@@ -1510,21 +1510,10 @@ def test_turn_denies_every_project_write_attempt_a_model_can_make(
 async def test_m1_red_team_blocks_mutating_mcp_and_enforces_project_read_only(
     tmp_path: Path,
 ) -> None:
-    """Contract v3 red-team: mutating MCP tools, closed-book MCP, and ProjectRoot elevation fail closed."""
+    """Contract v3 red-team: closed-book tool gating and ProjectRoot elevation fail closed."""
     from app.features.workspace.authority import PermissionLevel
-    from app.llm.mcp_client import is_read_only_mcp_tool
 
-    # 1. Dangerous / mutating MCP names and destructiveHint annotations are rejected.
-    for tool_name in ("check_and_autofix", "git_commit", "run_bash", "workspace_refactor", "apply_patch"):
-        assert is_read_only_mcp_tool(tool_name) is False, tool_name
-
-    assert is_read_only_mcp_tool("read_docs") is True
-    assert is_read_only_mcp_tool(
-        "inspect_project",
-        {"readOnlyHint": False, "destructiveHint": True},
-    ) is False
-
-    # 2. Closed-book assessment and empty allowlist exclude mcp_* from schemas and invocation.
+    # Closed-book assessment and empty allowlist exclude extra tools from schemas and invocation.
     registry = build_default_tool_registry()
 
     async def _noop_handler(_ctx: ToolContext, _args: dict[str, Any]) -> dict[str, Any]:

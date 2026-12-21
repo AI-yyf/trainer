@@ -244,7 +244,6 @@ async def _prepare_agentic_turn(
         }
     resolved_profile = profile or UserProfile()
     from ..agent_loop import CoachAgentLoop
-    from ..mcp_client import build_coach_mcp_tools
     from ..tools import ToolContext, build_default_tool_registry
 
     supports_tools_fn = getattr(service, "supports_executable_tools", None)
@@ -296,7 +295,7 @@ async def _prepare_agentic_turn(
         messages, runtime_obj=runtime_obj, message=str(message or ""),
         workspace_id=workspace_id, profile=resolved_profile, coach_context=coach_context,
     )
-    registry = build_default_tool_registry(extra_tools=await build_coach_mcp_tools(runtime_obj, workspace_id))
+    registry = build_default_tool_registry()
     context = ToolContext(
         runtime=runtime_obj, workspace_id=workspace_id, session_id=session_id or None,
         profile=resolved_profile, response_language=response_language, extra=tool_context_extra,

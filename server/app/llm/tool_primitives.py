@@ -41,6 +41,19 @@ from pathlib import Path
 from typing import Any
 
 from ..core.config import SIDECAR_SECRET_ENV_VARS
+from ..platform.bwrap_sandbox import (
+    append_minimal_bwrap_rootfs_args,
+    default_bwrap_forbidden_roots,
+)
+from ..platform.bwrap_sandbox import (
+    is_within_lexical as _is_within_lexical,
+)
+from ..platform.bwrap_sandbox import (
+    lexical_norm_path as _lexical_norm_path,
+)
+from ..platform.bwrap_sandbox import (
+    resolve_real_host_homes as _resolve_real_host_homes,
+)
 from ..platform.process import linux_bwrap_bin, macos_seatbelt_bin, windows_appcontainer_bin
 from .learner_code_guard import is_closed_book_turn
 from .library_exec_capability import (
@@ -584,57 +597,12 @@ def _windows_appcontainer_bin() -> str | None:
     return windows_appcontainer_bin()
 
 
-def _lexical_norm_path(raw: str | Path) -> Path:
-    return Path(os.path.normpath(os.path.abspath(str(raw))))
-
-
 def _sbpl_escape_str(raw_path: str | Path) -> str:
     return str(raw_path).replace("\\", "\\\\").replace('"', '\\"')
 
 
 def _sbpl_escape(path: Path) -> str:
     return _sbpl_escape_str(path.resolve())
-
-
-def _resolve_real_host_homes() -> list[Path]:
-    """Return deduplicated host home directories, lexically and symlink-resolved.
-
-    The lexical form is kept because it never touches the filesystem. The resolved form
-    is required because SBPL matches the path the kernel resolves: a home reached through
-    a symlink (``/tmp`` -> ``/private/tmp``, a symlinked home directory) would otherwise
-    never match the deny rules, leaving ``~/.trainer/browser/provider.json`` and the rest
-    of that home readable from inside ``library_exec``.
-    """
-    raw_candidates: list[str] = []
-    if hasattr(os, "getuid"):
-        with contextlib.suppress(Exception):
-            import pwd
-
-            pw_dir = pwd.getpwuid(os.getuid()).pw_dir
-            if pw_dir:
-                raw_candidates.append(pw_dir)
-    for env_key in ("HOME", "USERPROFILE"):
-        env_val = os.environ.get(env_key, "").strip()
-        if env_val:
-            raw_candidates.append(env_val)
-
-    homes: list[Path] = []
-    seen: set[str] = set()
-    for raw in raw_candidates:
-        if not raw or not os.path.isabs(raw):
-            continue
-        normed = _lexical_norm_path(raw)
-        variants = [normed]
-        if str(normed).startswith("/var/"):
-            variants.append(_lexical_norm_path(f"/private{normed}"))
-        with contextlib.suppress(OSError, ValueError):
-            variants.append(_lexical_norm_path(os.path.realpath(normed)))
-        for variant in variants:
-            key = str(variant)
-            if key not in seen:
-                seen.add(key)
-                homes.append(variant)
-    return homes
 
 
 def _library_root_ancestors(resolved_root: Path) -> list[Path]:
@@ -651,14 +619,6 @@ def _library_root_ancestors(resolved_root: Path) -> list[Path]:
             break
         node = node.parent
     return ancestors
-
-
-def _is_within_lexical(root: Path, candidate: Path) -> bool:
-    try:
-        _lexical_norm_path(candidate).relative_to(_lexical_norm_path(root))
-        return True
-    except ValueError:
-        return False
 
 
 def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None) -> str:
@@ -922,98 +882,15 @@ def _build_sandboxed_exec_argv(
         mounted_targets: set[str] = set()
         resolved_proj = project_root.resolve() if project_root is not None else None
         host_homes = _resolve_real_host_homes()
-
-        for sys_root in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32"):
-            if sys_root in mounted_targets:
-                continue
-            if os.path.islink(sys_root):
-                with contextlib.suppress(OSError):
-                    argv.extend(["--symlink", os.readlink(sys_root), sys_root])
-                    mounted_targets.add(sys_root)
-            elif os.path.isdir(sys_root):
-                argv.extend(["--ro-bind", sys_root, sys_root])
-                mounted_targets.add(sys_root)
-
-        for etc_entry in (
-            "/etc/alternatives",
-            "/etc/ld.so.cache",
-            "/etc/ld.so.conf",
-            "/etc/ld.so.conf.d",
-            "/etc/localtime",
-            "/etc/timezone",
-            "/etc/ssl",
-            "/etc/ca-certificates",
-            "/etc/pki",
-            "/etc/locale.alias",
-            "/etc/default/locale",
-            "/etc/terminfo",
-            "/etc/protocols",
-            "/etc/services",
-            "/etc/nsswitch.conf",
-            "/etc/magic",
-            "/etc/mime.types",
-        ):
-            if etc_entry in mounted_targets:
-                continue
-            if os.path.exists(etc_entry):
-                argv.extend(["--ro-bind", etc_entry, etc_entry])
-                mounted_targets.add(etc_entry)
-
-        # Bind active Python runtime / safe system toolchain prefixes read-only when
-        # they live outside /usr (e.g., virtualenv, /opt/hostedtoolcache, /nix/store),
-        # never exposing <ProjectRoot>, host $HOME roots, or ~/.trainer/.
-        forbidden_runtime_roots = {
-            Path("/"),
-            Path("/home"),
-            Path("/root"),
-            Path("/Users"),
-            Path("/tmp"),
-            Path("/private/tmp"),
-            Path("/var"),
-            Path("/etc"),
-            *(_lexical_norm_path(h) for h in host_homes),
-            *(_lexical_norm_path(h / ".trainer") for h in host_homes),
-        }
-        runtime_prefix_candidates: list[Path] = []
-        for raw_prefix in (sys.prefix, sys.base_prefix, "/opt/hostedtoolcache", "/nix/store"):
-            if not raw_prefix:
-                continue
-            cand = _lexical_norm_path(raw_prefix)
-            if cand not in runtime_prefix_candidates:
-                runtime_prefix_candidates.append(cand)
-        for cand in runtime_prefix_candidates:
-            cand_str = str(cand)
-            if cand_str in mounted_targets or cand in forbidden_runtime_roots:
-                continue
-            if cand_str == "/usr" or cand_str.startswith("/usr/"):
-                continue
-            if any(_is_within_lexical(cand, h) for h in host_homes):
-                continue
-            if any(_is_within_lexical(h / ".trainer", cand) for h in host_homes):
-                continue
-            if _is_within_lexical(cand, resolved_lib) or _is_within_lexical(resolved_lib, cand):
-                continue
-            if resolved_proj is not None and (
-                _is_within_lexical(cand, resolved_proj) or _is_within_lexical(resolved_proj, cand)
-            ):
-                continue
-            if cand.is_dir():
-                argv.extend(["--ro-bind", cand_str, cand_str])
-                mounted_targets.add(cand_str)
-
-        argv.extend(
-            [
-                "--dev",
-                "/dev",
-                "--proc",
-                "/proc",
-                "--tmpfs",
-                "/tmp",
-                "--bind",
-                str(resolved_lib),
-                str(resolved_lib),
-            ]
+        exclude_roots = [resolved_lib, *([resolved_proj] if resolved_proj is not None else [])]
+        append_minimal_bwrap_rootfs_args(
+            argv,
+            mounted_targets=mounted_targets,
+            forbidden_roots=default_bwrap_forbidden_roots(host_homes),
+            host_homes=host_homes,
+            exclude_roots=exclude_roots,
         )
+        argv.extend(["--bind", str(resolved_lib), str(resolved_lib)])
         mounted_targets.add(str(resolved_lib))
 
         guard_exists = False

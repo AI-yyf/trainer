@@ -634,16 +634,13 @@ def _audit(event: str, args: tuple) -> None:
         target = _resolve_arg(args[0] if args else None)
         if target is not None:
             _check_read(target, event)
-    elif event in (
-        "os.remove",
-        "os.unlink",
-        "os.rmdir",
-        "shutil.rmtree",
-        "os.symlink",
-        "os.link",
-        "os.chmod",
-        "os.chown",
-    ):
+    elif event in ("os.remove", "os.unlink", "os.rmdir", "shutil.rmtree", "os.chmod"):
+        tmp_root = Path(os.path.realpath(str(_LIB_ROOT / ".trainer-tmp")))
+        target = _resolve_arg(args[0] if args else None)
+        real_target = Path(os.path.realpath(str(target))) if target is not None else None
+        if real_target is None or real_target == tmp_root or not _under(tmp_root, real_target):
+            raise PermissionError(f"Sandbox blocked destructive {event}; use library_write(action='soft_delete').")
+    elif event in ("os.symlink", "os.link", "os.chown"):
         raise PermissionError(f"Sandbox blocked destructive {event}; use library_write(action='soft_delete').")
     elif event in ("os.rename", "os.replace"):
         src = _resolve_arg(args[0] if len(args) > 0 else None)
