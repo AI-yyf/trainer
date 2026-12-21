@@ -12,7 +12,7 @@ import {
   handleBrowserWindowFocused,
   stopBackgroundEventStream,
 } from "./autoSyncStream";
-import { askCoach, ensureSidePanelDefaults } from "./coachDraftsAndPanel";
+import { askCoach, coachDraft, ensureSidePanelDefaults } from "./coachDraftsAndPanel";
 import { ensureMenus, handleMenuClick, isTrustedExtensionMessageSender } from "./menusAndSecurity";
 import { MESSAGE_HANDLERS } from "./messageHandlers";
 import { openDeepLink, readNotificationLinks, updateBadge } from "./notificationsAndBadge";
@@ -145,3 +145,4 @@ globalScope.flushQueue = (options?: { notify?: boolean; allowUnscopedBind?: bool
   flushQueue(options, getCaptureDeps());
 globalScope.revokePairing = revokePairing;
 globalScope.askCoach = askCoach;
+globalScope.coachDraft = coachDraft;

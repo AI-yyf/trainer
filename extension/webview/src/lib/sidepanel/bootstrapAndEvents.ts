@@ -317,7 +317,8 @@ export function createBootstrapController(
         }
       }
       return payload;
-    } catch {
+    } catch (error) {
+      console.warn("[trainer-sidepanel] bootstrap load failed:", error instanceof Error ? error.message : String(error));
       await emitOfflineBootstrap(false, pinnedWorkspaceId);
       return undefined;
     }

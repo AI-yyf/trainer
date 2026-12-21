@@ -110,7 +110,7 @@ export function createChromeSidePanelTransport(
     getFromStorage: platform?.storageGet ?? storageGet,
     setInStorage: platform?.storageSet ?? storageSet,
     sendToRuntime: platform?.sendRuntimeMessage ?? sendRuntimeMessage,
-    doFetch: platform?.fetchFn ?? fetch,
+    doFetch: platform?.fetchFn ?? ((input, init) => fetch(input, init)),
     subscriptions,
     shouldConnectEventStream:
       options.enableEventStream === true || (options.enableEventStream !== false && !platform?.fetchFn),
