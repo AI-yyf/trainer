@@ -37,8 +37,8 @@ def test_a_pending_candidate_reaches_the_snapshot_the_workbench_reads(tmp_path: 
     workspace_id = "workspace-card-reachability"
     with build_client(tmp_path) as client:
         started = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": workspace_id},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id},
         )
         assert started.status_code == 200, started.text
         runtime = runtime_of(client)
@@ -54,8 +54,8 @@ def test_a_pending_candidate_reaches_the_snapshot_the_workbench_reads(tmp_path: 
         )
 
         summary = client.get(
-            "/memory/summary",
-            params={"workspace_id": workspace_id},
+            "/v1/learning/memory",
+            params={"view": "summary", "workspace_id": workspace_id},
         )
         assert summary.status_code == 200, summary.text
         payload = summary.json()
@@ -75,8 +75,8 @@ def test_a_candidate_is_not_active_until_the_learner_accepts_it(tmp_path: Path) 
     workspace_id = "workspace-card-acceptance"
     with build_client(tmp_path) as client:
         client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": workspace_id},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id},
         )
         runtime = runtime_of(client)
         runtime.memory_service.upsert_card(
@@ -91,29 +91,25 @@ def test_a_candidate_is_not_active_until_the_learner_accepts_it(tmp_path: Path) 
         )
 
         started = client.post(
-            "/training/card/library",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/learning/training/cards",
+            json={"op": "library", "workspace_id": workspace_id,
                 "card_id": "card-acceptance-1",
-                "action": "start",
-            },
+                "action": "start",},
         )
         # The card is still pending: the learner has to accept it first.
         assert started.status_code >= 400, started.text
 
         accepted = client.post(
-            "/training/card/library",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/learning/training/cards",
+            json={"op": "library", "workspace_id": workspace_id,
                 "card_id": "card-acceptance-1",
-                "action": "save",
-            },
+                "action": "save",},
         )
         assert accepted.status_code == 200, accepted.text
 
         summary = client.get(
-            "/memory/summary",
-            params={"workspace_id": workspace_id},
+            "/v1/learning/memory",
+            params={"view": "summary", "workspace_id": workspace_id},
         )
         assert summary.status_code == 200, summary.text
         workspace = summary.json().get("memory", {}).get("workspace", {})
@@ -130,8 +126,8 @@ def test_the_session_snapshot_carries_the_candidate_cards(tmp_path: Path) -> Non
     workspace_id = "workspace-card-bootstrap"
     with build_client(tmp_path) as client:
         started = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": workspace_id},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id},
         )
         assert started.status_code == 200, started.text
         runtime = runtime_of(client)
@@ -147,8 +143,8 @@ def test_the_session_snapshot_carries_the_candidate_cards(tmp_path: Path) -> Non
         )
 
         reopened = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": workspace_id},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id},
         )
         assert reopened.status_code == 200, reopened.text
         memory = reopened.json().get("memory", {})

@@ -30,14 +30,12 @@ WORKSPACE = "workspace-session-reload"
 
 def _start(client, workspace: str = WORKSPACE, *, force_new: bool = False) -> str:
     response = client.post(
-        "/session/start",
-        json={
-            "workspace_id": workspace,
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace,
             "workspace_name": "trainer-reload",
             # Plain starts resume the workspace's latest thread; force_new is
             # the explicit "start over" the host also sends.
-            **({"force_new": True} if force_new else {}),
-        },
+            **({"force_new": True} if force_new else {}),},
     )
     assert response.status_code == 200
     return response.json()["session_id"]
@@ -47,13 +45,11 @@ def _say(client, session_id: str, text: str, workspace: str = WORKSPACE) -> None
     with patch.object(ProviderService, "coaching_reply", autospec=True) as coaching_reply:
         coaching_reply.return_value = f"教练回复：{text}"
         response = client.post(
-            "/session/message",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": workspace,
                 "message": text,
-                "response_language": "zh-CN",
-            },
+                "response_language": "zh-CN",},
         )
     assert response.status_code == 200
 
@@ -66,8 +62,8 @@ def test_reload_restores_session_and_messages_through_memory_summary(tmp_path: P
     # Simulated reload: fresh app + runtime over the same data directory.
     with build_client(tmp_path) as client:
         response = client.get(
-            "/memory/summary",
-            params={"workspace_id": WORKSPACE, "session_id": session_id},
+            "/v1/learning/memory",
+            params={"view": "summary", "workspace_id": WORKSPACE, "session_id": session_id},
         )
         assert response.status_code == 200
         body = response.json()
@@ -77,8 +73,8 @@ def test_reload_restores_session_and_messages_through_memory_summary(tmp_path: P
 
         # The host verifies the stored id through /session/activate on reload.
         activate = client.post(
-            "/session/activate",
-            json={"session_id": session_id, "workspace_id": WORKSPACE},
+            "/v1/coach/sessions/action",
+            json={"op": "activate", "session_id": session_id, "workspace_id": WORKSPACE},
         )
         assert activate.status_code == 200
         activated = activate.json()
@@ -102,8 +98,8 @@ def test_reload_plain_start_resumes_the_latest_thread_for_the_fallback(tmp_path:
     # back the latest thread and its transcript, not an empty new session.
     with build_client(tmp_path) as client:
         response = client.post(
-            "/session/start",
-            json={"workspace_id": WORKSPACE, "workspace_name": "trainer-reload"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": WORKSPACE, "workspace_name": "trainer-reload"},
         )
         assert response.status_code == 200
         body = response.json()

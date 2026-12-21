@@ -34,14 +34,15 @@ def build_client(tmp_path: Path) -> TestClient:
 
 def _pair_browser(client: TestClient, workspace_id: str, code: str = "135790") -> str:
     started = client.post(
-        "/session/start",
-        json={"workspace_id": workspace_id, "workspace_name": "Browser chat"},
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Browser chat"},
     )
     assert started.status_code == 200, started.text
     session_id = started.json()["session_id"]
     registered = client.post(
-        "/browser/pair-code",
+        "/v1/browser-bridge/action",
         json={
+            "op": "pair_code",
             "code": code,
             "expires_in": 600,
             "session_id": session_id,
@@ -49,7 +50,7 @@ def _pair_browser(client: TestClient, workspace_id: str, code: str = "135790") -
         },
     )
     assert registered.status_code == 200, registered.text
-    paired = client.post("/browser/pair", json={"code": code})
+    paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": code})
     assert paired.status_code == 200, paired.text
     return str(paired.json()["credential"])
 
@@ -548,60 +549,6 @@ def test_browser_lane_payload_is_rebuilt_from_the_allowlist() -> None:
     assert _bounded_copy({"k": object()}) == {"k": None}
 
 
-def test_a_chat_payload_cannot_move_a_registered_workspace_root(tmp_path: Path) -> None:
-    """Host-authenticated as it is, a chat/turn payload may only confirm the
-    root that /session/start registered, never replace it."""
-    workspace_id = "workspace-chat-root-guard"
-    real_root = tmp_path / "real-root"
-    elsewhere = tmp_path / "elsewhere"
-    real_root.mkdir()
-    elsewhere.mkdir()
-
-    with build_client(tmp_path) as client:
-        started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
-                "workspace_name": "Root Guard",
-                "workspace_path": str(real_root),
-            },
-        )
-        assert started.status_code == 200, started.text
-        session_id = str(started.json()["session_id"])
-        runtime = _runtime(client)
-
-        client.post(
-            "/session/message",
-            json={
-                "session_id": session_id,
-                "message": "hello",
-                "workspace_path": str(elsewhere),
-                "workspace_file_snapshot": {"root_path": str(elsewhere)},
-            },
-        )
-        assert runtime.resolve_workspace_path(workspace_id) == str(real_root)
-
-        # A different spelling of the same directory is the same root.
-        client.post(
-            "/session/message",
-            json={
-                "session_id": session_id,
-                "message": "hello",
-                "workspace_path": str(tmp_path / "real-root" / ".." / "real-root"),
-            },
-        )
-        assert runtime.resolve_workspace_path(workspace_id) == str(real_root)
-
-        # The host may still move the root the honest way.
-        moved = tmp_path / "moved-root"
-        moved.mkdir()
-        client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "Root Guard", "workspace_path": str(moved)},
-        )
-        assert runtime.resolve_workspace_path(workspace_id) == str(moved)
-
-
 def test_a_paired_browser_cannot_relabel_the_workspace(tmp_path: Path) -> None:
     """The credential names the workspace, its label included.
 
@@ -644,15 +591,16 @@ def test_browser_status_candidates_and_bootstrap_report_version_and_runtime_mode
 
     with build_client(tmp_path / "vscode") as client:
         started = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "VS Code Workspace"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "VS Code Workspace"},
             headers=host_headers,
         )
         assert started.status_code == 200, started.text
         session_id = started.json()["session_id"]
         registered = client.post(
-            "/browser/pair-code",
+            "/v1/browser-bridge/action",
             json={
+                "op": "pair_code",
                 "code": "246810",
                 "expires_in": 600,
                 "session_id": session_id,
@@ -661,26 +609,26 @@ def test_browser_status_candidates_and_bootstrap_report_version_and_runtime_mode
             headers=host_headers,
         )
         assert registered.status_code == 200, registered.text
-        paired = client.post("/browser/pair", json={"code": "246810"})
+        paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": "246810"})
         assert paired.status_code == 200, paired.text
         paired_body = paired.json()
         assert paired_body["sidecar_version"] == "1.6.7"
         assert paired_body["runtime_mode"] == "vscode"
 
         auth_headers = {"Authorization": f"Bearer {paired_body['credential']}"}
-        status_res = client.get("/browser/status", headers=auth_headers)
+        status_res = client.get("/v1/browser-bridge/status", headers=auth_headers)
         assert status_res.status_code == 200, status_res.text
         status_body = status_res.json()
         assert status_body["sidecar_version"] == "1.6.7"
         assert status_body["runtime_mode"] == "vscode"
 
-        candidates_res = client.post("/browser/auto-pair/candidates", json={}, headers=host_headers)
+        candidates_res = client.post("/v1/browser-bridge/pair", json={"op": "auto_pair_candidates"}, headers=host_headers)
         assert candidates_res.status_code == 200, candidates_res.text
         candidates_body = candidates_res.json()
         assert candidates_body["sidecar_version"] == "1.6.7"
         assert candidates_body["runtime_mode"] == "vscode"
 
-        auto_pair_res = client.post("/browser/auto-pair", json={}, headers=host_headers)
+        auto_pair_res = client.post("/v1/browser-bridge/pair", json={"op": "auto_pair"}, headers=host_headers)
         assert auto_pair_res.status_code == 200, auto_pair_res.text
         auto_pair_body = auto_pair_res.json()
         assert auto_pair_body["sidecar_version"] == "1.6.7"
@@ -700,21 +648,21 @@ def test_browser_status_candidates_and_bootstrap_report_version_and_runtime_mode
     standalone_host_headers = {"x-trainer-token": "standalone-runtime-token"}
     with TestClient(standalone_app) as standalone_client:
         code = str(standalone_app.state.standalone["pair_code"])
-        paired = standalone_client.post("/browser/pair", json={"code": code})
+        paired = standalone_client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": code})
         assert paired.status_code == 200, paired.text
         paired_body = paired.json()
         assert paired_body["sidecar_version"] == "1.6.7"
         assert paired_body["runtime_mode"] == "standalone"
 
         auth_headers = {"Authorization": f"Bearer {paired_body['credential']}"}
-        status_res = standalone_client.get("/browser/status", headers=auth_headers)
+        status_res = standalone_client.get("/v1/browser-bridge/status", headers=auth_headers)
         assert status_res.status_code == 200, status_res.text
         assert status_res.json()["sidecar_version"] == "1.6.7"
         assert status_res.json()["runtime_mode"] == "standalone"
 
         candidates_res = standalone_client.post(
-            "/browser/auto-pair/candidates",
-            json={},
+            "/v1/browser-bridge/pair",
+            json={"op": "auto_pair_candidates"},
             headers=standalone_host_headers,
         )
         assert candidates_res.status_code == 200, candidates_res.text

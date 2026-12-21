@@ -507,37 +507,31 @@ def test_http_two_workspace_roots_keep_plan_resources_cards_and_evidence_isolate
     workspace_b = "workspace-root-b"
     with client:
         started_a = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_a,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_a,
                 "workspace_name": "Alpha",
-                "workspace_path": str(root_a),
-            },
+                "workspace_path": str(root_a),},
         )
         started_b = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_b,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_b,
                 "workspace_name": "Beta",
-                "workspace_path": str(root_b),
-            },
+                "workspace_path": str(root_b),},
         )
         assert started_a.status_code == 200, started_a.text
         assert started_b.status_code == 200, started_b.text
         session_a = started_a.json()["session_id"]
         plan_a = client.post(
-            "/plan/generate",
-            json={
-                "session_id": session_a,
+            "/v1/learning/plan/action",
+            json={"op": "generate", "session_id": session_a,
                 "workspace_id": workspace_a,
-                "objectives": ["Ship alpha"],
-            },
+                "objectives": ["Ship alpha"],},
         )
         assert plan_a.status_code == 200, plan_a.text
         plan_id_a = str((plan_a.json().get("plan") or {}).get("id") or "")
         assert plan_id_a
         uploaded = client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "workspace_id": workspace_a,
                 "kind": "markdown",
@@ -584,17 +578,15 @@ def test_http_two_workspace_roots_keep_plan_resources_cards_and_evidence_isolate
             new=AsyncMock(return_value=mock_practice_card),
         ):
             card_a = client.post(
-                "/training/generate-card",
-                json={
-                    "workspace_id": workspace_a,
+                "/v1/learning/training/cards",
+                json={"op": "generate", "workspace_id": workspace_a,
                     "session_id": session_a,
                     "source": "conversation_gap",
                     "card_type": "practice",
                     "focus_area": "alpha-only-skill",
                     "target_skill": "alpha-only-skill",
                     "context_hint": "Reproduce the alpha-only-skill diagnostic with one breakpoint.",
-                    "response_language": "en-US",
-                },
+                    "response_language": "en-US",},
             )
         assert card_a.status_code == 200, card_a.text
         card_id_a = str((card_a.json().get("card") or {}).get("card_id") or "")
@@ -643,8 +635,8 @@ def test_exclude_workspace_route_does_not_invent_a_plan(tmp_path: Path) -> None:
         )
     )
     excluded = client.post(
-        "/memory/transfer/exclude-workspace",
-        json={"workspaceIds": ["project-a"]},
+        "/v1/learning/memory/action",
+        json={"op": "transfer_exclude", "workspaceIds": ["project-a"]},
     )
     assert excluded.status_code == 200
     excluded_body = excluded.json()
@@ -655,8 +647,8 @@ def test_exclude_workspace_route_does_not_invent_a_plan(tmp_path: Path) -> None:
     assert "current_task" not in excluded_body
 
     included = client.post(
-        "/memory/transfer/include-workspace",
-        json={"workspaceId": "project-a"},
+        "/v1/learning/memory/action",
+        json={"op": "transfer_include", "workspaceId": "project-a"},
     )
     assert included.status_code == 200
     included_body = included.json()
@@ -849,20 +841,18 @@ def test_global_memory_only_records_verified_positive_outcomes(tmp_path: Path) -
 def test_global_memory_api_uses_camel_case_and_refreshes_snapshot(tmp_path: Path) -> None:
     with build_client(tmp_path) as client:
         start = client.post(
-            "/session/start",
-            json={"workspace_id": "project-api", "workspace_name": "Project API"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "project-api", "workspace_name": "Project API"},
         )
         assert start.status_code == 200
         session_id = start.json()["session_id"]
 
         updated = client.post(
-            "/memory/global",
-            json={
-                "sessionId": session_id,
+            "/v1/learning/memory/action",
+            json={"op": "global_create", "sessionId": session_id,
                 "workspaceId": "project-api",
                 "preferences": {"responseStyle": "concise"},
-                "longTermGoals": ["Master dependable API design"],
-            },
+                "longTermGoals": ["Master dependable API design"],},
         )
         assert updated.status_code == 200
         global_memory = updated.json()["memory"]["globalMemory"]
@@ -870,7 +860,7 @@ def test_global_memory_api_uses_camel_case_and_refreshes_snapshot(tmp_path: Path
         assert global_memory["preferences"] == {"responseStyle": "concise"}
         assert global_memory["longTermGoals"] == ["Master dependable API design"]
 
-        fetched = client.get("/memory/global")
+        fetched = client.get("/v1/learning/memory?view=global")
         assert fetched.status_code == 200
         assert fetched.json()["ownerId"] == "local-trainer"
         assert fetched.json()["longTermGoals"] == ["Master dependable API design"]

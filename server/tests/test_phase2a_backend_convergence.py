@@ -306,7 +306,7 @@ def test_lazy_snapshot_blob_gc_no_empty_session_pin_and_telemetry(tmp_path: Path
         client = TestClient(app)
         token = getattr(app.state, "instance_token", None)
         headers = {"X-Trainer-Instance-Token": token} if token else {}
-        resp = client.get("/snapshot?session_id=sess-lazy&workspace_id=ws-lazy&fields=lazy", headers=headers)
+        resp = client.get("/v1/coach/snapshot?session_id=sess-lazy&workspace_id=ws-lazy&fields=lazy&view=snapshot", headers=headers)
         assert resp.status_code == 200
         parts = resp.json()["snapshot"]["messages"][0]["metadata"]["parts"]
         assert parts[0]["text"]["lazy"] is True

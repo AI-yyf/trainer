@@ -73,7 +73,7 @@ def _token(app) -> str:
 
 
 def _pair(client, code: str) -> dict[str, str]:
-    paired = client.post("/browser/pair", json={"code": code})
+    paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": code})
     assert paired.status_code == 200, paired.text
     return {"Authorization": f"Bearer {paired.json()['credential']}"}
 
@@ -91,11 +91,11 @@ def test_the_study_folder_is_the_workspace_and_its_data_lives_in_the_folder(tmp_
     with TestClient(app) as client:
         headers = {"x-trainer-token": _token(app)}
         # Core routes answer only to the per-instance token, as under the editor.
-        assert client.get("/session/list", params={"workspace_id": str(root)}).status_code == 401
-        listed = client.get("/session/list", params={"workspace_id": str(root)}, headers=headers)
+        assert client.get("/v1/coach/sessions", params={"workspace_id": str(root)}).status_code == 401
+        listed = client.get("/v1/coach/sessions", params={"workspace_id": str(root)}, headers=headers)
         assert listed.status_code == 200, listed.text
-        assert [item["workspace_id"] for item in listed.json()] == [str(root.resolve())]
-        assert listed.json()[0]["workspace_name"] == WORKSPACE_NAME
+        assert [item["workspace_id"] for item in listed.json()["sessions"]] == [str(root.resolve())]
+        assert listed.json()["sessions"][0]["workspace_name"] == WORKSPACE_NAME
 
 
 def test_the_browser_pairs_with_the_printed_code_and_reads_the_study(tmp_path: Path) -> None:
@@ -109,15 +109,15 @@ def test_the_browser_pairs_with_the_printed_code_and_reads_the_study(tmp_path: P
     with TestClient(app) as client:
         # The probe the browser extension makes needs no token: any answer
         # says Trainer is here.
-        assert client.get("/health").status_code == 401
+        assert client.get("/v1/coach/health").status_code == 401
         auth = _pair(client, code)
         # One code, one redemption.
-        assert client.post("/browser/pair", json={"code": code}).status_code != 200
+        assert client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": code}).status_code != 200
 
         bootstrapped = client.get("/v1/coach/snapshot?view=bootstrap", headers=auth)
         assert bootstrapped.status_code == 200, bootstrapped.text
         assert bootstrapped.json()["memory"]["workspace"]["workspace_id"] == str(root.resolve())
-        status = client.get("/browser/status", headers=auth)
+        status = client.get("/v1/browser-bridge/status", headers=auth)
         assert status.status_code == 200, status.text
         assert status.json()["workspace_name"] == WORKSPACE_NAME
 
@@ -186,12 +186,12 @@ def test_opening_the_same_folder_later_shows_the_same_study(tmp_path: Path) -> N
     editor_app = create_app(Settings(data_dir=standalone_data_dir(root)))
     with TestClient(editor_app) as editor:
         listed = editor.get(
-            "/session/list",
+            "/v1/coach/sessions",
             params={"workspace_id": str(root)},
             headers={"x-trainer-token": os.environ["TRAINER_SIDECAR_TOKEN"]},
         )
         assert listed.status_code == 200, listed.text
-        assert [item["session_id"] for item in listed.json()] == [app.state.standalone["session_id"]]
+        assert [item["session_id"] for item in listed.json()["sessions"]] == [app.state.standalone["session_id"]]
 
     # And the standalone sidecar itself resumes rather than starting over.
     again = prepare_standalone(_options(root), instance_token="standalone-test-token-2")
@@ -534,8 +534,8 @@ def test_the_browser_lane_downloads_the_source_it_is_handed(tmp_path: Path, monk
     with TestClient(app) as client:
         auth = _pair(client, app.state.standalone["pair_code"])
         captured = client.post(
-            "/resources/capture",
-            json={"url": CAPTURED_URL, "kind": "web", "title": "Rotation notes"},
+            "/v1/library/resources/action",
+            json={"op": "capture", "url": CAPTURED_URL, "kind": "web", "title": "Rotation notes"},
             headers=auth,
         )
 
@@ -562,8 +562,8 @@ def test_an_explicit_opt_out_still_refuses_to_download(tmp_path: Path, monkeypat
     with TestClient(app) as client:
         auth = _pair(client, app.state.standalone["pair_code"])
         refused = client.post(
-            "/resources/capture",
-            json={"url": CAPTURED_URL, "kind": "web"},
+            "/v1/library/resources/action",
+            json={"op": "capture", "url": CAPTURED_URL, "kind": "web"},
             headers=auth,
         )
 

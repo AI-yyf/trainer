@@ -32,21 +32,19 @@ def build_client(tmp_path: Path) -> TestClient:
 
 def pair_browser(client: TestClient, workspace_id: str, code: str = "135792") -> str:
     started = client.post(
-        "/session/start",
-        json={"workspace_id": workspace_id, "workspace_name": workspace_id},
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id},
     )
     assert started.status_code == 200, started.text
     registered = client.post(
-        "/browser/pair-code",
-        json={
-            "code": code,
+        "/v1/browser-bridge/action",
+        json={"op": "pair_code", "code": code,
             "expires_in": 600,
             "session_id": started.json()["session_id"],
-            "workspace_id": workspace_id,
-        },
+            "workspace_id": workspace_id,},
     )
     assert registered.status_code == 200, registered.text
-    paired = client.post("/browser/pair", json={"code": code})
+    paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": code})
     assert paired.status_code == 200, paired.text
     return str(paired.json()["credential"])
 

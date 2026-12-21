@@ -904,9 +904,9 @@ def test_comprehensive_batch1_ssrf_rebinding_pairlock_sandbox_and_evaluator_hard
     monkeypatch.setenv("TRAINER_DATA_DIR", str(tmp_path / "host-check"))
     monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "host-check-token")
     with TestClient(create_app()) as client:
-        rebinding = client.get("/health", headers={"Host": "rebind.attacker.example:8765"})
+        rebinding = client.get("/v1/coach/health", headers={"Host": "rebind.attacker.example:8765"})
         assert rebinding.status_code == 403
-        ok = client.get("/health", headers={"Host": "127.0.0.1:8765", "x-trainer-token": "host-check-token"})
+        ok = client.get("/v1/coach/health", headers={"Host": "127.0.0.1:8765", "x-trainer-token": "host-check-token"})
         assert ok.status_code == 200
 
     # 2. NO_PROXY Fake-IP rejection + single-label hostname rejection

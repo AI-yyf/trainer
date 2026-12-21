@@ -221,7 +221,7 @@ def _card_request() -> dict[str, object]:
 def test_provider_outage_returns_503_with_retry_after(tmp_path) -> None:
     with build_client(tmp_path) as client:
         with patch.object(ProviderService, "chat_completion", side_effect=_provider_wrapped(502)):
-            response = client.post("/training/generate-card", json=_card_request())
+            response = client.post("/v1/learning/training/cards", json={"op": "generate", **(_card_request())})
 
     assert response.status_code == 503, response.text
     assert response.headers.get("retry-after") == "5"
@@ -233,7 +233,7 @@ def test_provider_outage_returns_503_with_retry_after(tmp_path) -> None:
 def test_quota_exhaustion_returns_402(tmp_path) -> None:
     with build_client(tmp_path) as client:
         with patch.object(ProviderService, "chat_completion", side_effect=_provider_wrapped(402)):
-            response = client.post("/training/generate-card", json=_card_request())
+            response = client.post("/v1/learning/training/cards", json={"op": "generate", **(_card_request())})
 
     assert response.status_code == 402, response.text
     assert "quota" in response.json()["detail"]
@@ -269,25 +269,22 @@ def test_explicit_function_guidance_first_turn_stays_out_of_onboarding() -> None
     ):
         client = TestClient(app)
         start_response = client.post(
-            "/session/start",
-            json={
-                "workspace_id": "workspace-first-turn-function-guidance",
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "workspace-first-turn-function-guidance",
                 "workspace_name": "trainer-first-turn-function-guidance",
                 "profile": {
                     "long_term_goal": "Use Trainer as a VS Code function-guidance coach",
                     "weekly_hours": 4,
                     "teaching_style": "guided",
                     "answer_policy": "guided",
-                },
-            },
+                },},
         )
         assert start_response.status_code == 200
         session_id = start_response.json()["session_id"]
 
         message_response = client.post(
-            "/session/message",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages",
+            json={"mode": "message", "session_id": session_id,
                 "message": "In VS Code, coach me through understanding a function contract with hover, signature help, and Go to Definition. Keep it concrete.",
                 "response_language": "en-US", "use_agent_loop": False,
                 "provider": {
@@ -295,8 +292,7 @@ def test_explicit_function_guidance_first_turn_stays_out_of_onboarding() -> None
                     "baseUrl": "https://api.openai.com/v1",
                     "model": "gpt-4o-mini",
                 },
-                "api_key": "sk-preview",
-            },
+                "api_key": "sk-preview",},
         )
 
     assert message_response.status_code == 200, message_response.text

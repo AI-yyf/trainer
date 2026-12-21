@@ -339,7 +339,7 @@ def test_step3_snapshot_default_primary_read_hydrates_baseline_and_tracks_live_m
     )
 
     with TestClient(app) as client:
-        res1 = client.get("/snapshot", params={"workspace_id": ws_cold, "fields": "full"})
+        res1 = client.get("/v1/coach/snapshot", params={"view": "snapshot", "workspace_id": ws_cold, "fields": "full"})
         assert res1.status_code == 200
         body1 = res1.json()
         assert body1["snapshot"]["plan"]["id"] == "plan-cold-1"
@@ -350,7 +350,7 @@ def test_step3_snapshot_default_primary_read_hydrates_baseline_and_tracks_live_m
         seq_after_import = proj1["state_seq"]
 
         # Repeated /snapshot must not duplicate baseline_imported
-        res2 = client.get("/snapshot", params={"workspace_id": ws_cold, "fields": "full"})
+        res2 = client.get("/v1/coach/snapshot", params={"view": "snapshot", "workspace_id": ws_cold, "fields": "full"})
         assert res2.status_code == 200
         assert res2.json()["workspace_projection"]["state_seq"] == seq_after_import
 
@@ -382,7 +382,7 @@ def test_step3_snapshot_default_primary_read_hydrates_baseline_and_tracks_live_m
         )
         assert ev.id == "ev-step3-1"
 
-        res_selected = client.get("/snapshot", params={"workspace_id": ws_cold, "fields": "full"})
+        res_selected = client.get("/v1/coach/snapshot", params={"view": "snapshot", "workspace_id": ws_cold, "fields": "full"})
         body_selected = res_selected.json()
         assert body_selected["workspace_projection"]["selected_card_id"] == "card-step3-1"
         assert "ev-step3-1" in body_selected["workspace_projection"]["pending_evidence_ids"]
@@ -390,14 +390,14 @@ def test_step3_snapshot_default_primary_read_hydrates_baseline_and_tracks_live_m
 
         # Skipping active card clears selected_card_id in both projection and snapshot
         runtime.memory_service.transition_card_status(ws_cold, "card-step3-1", "skipped", reason="skip")
-        res_skipped = client.get("/snapshot", params={"workspace_id": ws_cold, "fields": "full"})
+        res_skipped = client.get("/v1/coach/snapshot", params={"view": "snapshot", "workspace_id": ws_cold, "fields": "full"})
         body_skipped = res_skipped.json()
         assert body_skipped["workspace_projection"]["selected_card_id"] is None
         assert body_skipped["snapshot"]["memory"]["workspace"].get("selected_card_id", "") == ""
 
         # Resetting workspace bumps epoch and structurally clears live plan on default primary read
         runtime.memory_service.reset_workspace_training_state(ws_cold)
-        res_reset = client.get("/snapshot", params={"workspace_id": ws_cold, "fields": "full"})
+        res_reset = client.get("/v1/coach/snapshot", params={"view": "snapshot", "workspace_id": ws_cold, "fields": "full"})
         body_reset = res_reset.json()
         assert body_reset["workspace_projection"]["workspace_epoch"] == 1
         assert body_reset["workspace_projection"]["has_live_plan"] is False
@@ -453,8 +453,8 @@ def test_step4_session_start_activate_and_memory_summary_carry_authoritative_pro
 
     with TestClient(app) as client:
         start_res = client.post(
-            "/session/start",
-            json={"workspace_id": ws, "workspace_name": "Step 4 Demo"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": ws, "workspace_name": "Step 4 Demo"},
         )
         assert start_res.status_code == 200
         start_body = start_res.json()
@@ -500,7 +500,7 @@ def test_step4_session_start_activate_and_memory_summary_carry_authoritative_pro
             ),
         )
 
-        summary_res = client.get("/memory/summary", params={"workspace_id": ws, "session_id": session_id})
+        summary_res = client.get("/v1/learning/memory", params={"view": "summary", "workspace_id": ws, "session_id": session_id})
         assert summary_res.status_code == 200
         summary_proj = summary_res.json()["workspace_projection"]
         assert summary_proj["has_live_plan"] is True
@@ -510,8 +510,8 @@ def test_step4_session_start_activate_and_memory_summary_carry_authoritative_pro
         assert summary_proj["has_card_authority"] is True
 
         activate_res = client.post(
-            "/session/activate",
-            json={"session_id": session_id, "workspace_id": ws},
+            "/v1/coach/sessions/action",
+            json={"op": "activate", "session_id": session_id, "workspace_id": ws},
         )
         assert activate_res.status_code == 200
         activate_body = activate_res.json()

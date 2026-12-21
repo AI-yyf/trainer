@@ -59,13 +59,13 @@ def test_auto_pair_binds_the_context_when_focus_reports_a_legacy_alias(
     with TestClient(create_app(settings)) as client:
         _seed_alias(settings.database_path, LEGACY_PATH, CONTEXT_ID)
         focus = client.post(
-            "/browser/host-focus",
-            json={"workspace_id": LEGACY_PATH},
+            "/v1/browser-bridge/action",
+            json={"op": "host_focus", "workspace_id": LEGACY_PATH},
             headers=host_headers,
         )
         assert focus.status_code == 200, focus.text
 
-        paired = client.post("/browser/auto-pair", json={}, headers=host_headers)
+        paired = client.post("/v1/browser-bridge/pair", json={"op": "auto_pair"}, headers=host_headers)
         assert paired.status_code == 200, paired.text
         assert paired.json()["workspace_id"] == CONTEXT_ID
 
@@ -78,32 +78,32 @@ def test_focus_wins_over_the_latest_session_of_another_workspace(
     with TestClient(create_app(settings)) as client:
         _seed_alias(settings.database_path, LEGACY_PATH, CONTEXT_ID)
         scoped = client.post(
-            "/session/start",
-            json={"workspace_id": CONTEXT_ID, "workspace_name": "Scoped"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": CONTEXT_ID, "workspace_name": "Scoped"},
             headers=host_headers,
         )
         assert scoped.status_code == 200, scoped.text
         other = client.post(
-            "/session/start",
-            json={"workspace_id": OTHER_WORKSPACE_ID, "workspace_name": "Other"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": OTHER_WORKSPACE_ID, "workspace_name": "Other"},
             headers=host_headers,
         )
         assert other.status_code == 200, other.text
         focus = client.post(
-            "/browser/host-focus",
-            json={"workspace_id": LEGACY_PATH},
+            "/v1/browser-bridge/action",
+            json={"op": "host_focus", "workspace_id": LEGACY_PATH},
             headers=host_headers,
         )
         assert focus.status_code == 200, focus.text
 
-        candidate = client.post("/browser/auto-pair/candidates", json={}, headers=host_headers)
+        candidate = client.post("/v1/browser-bridge/pair", json={"op": "auto_pair_candidates"}, headers=host_headers)
         assert candidate.status_code == 200, candidate.text
         body = candidate.json()
         assert body["workspace_id"] == CONTEXT_ID
         assert body["has_session"] is True
         assert body["workspace_name"] == "Scoped"
 
-        paired = client.post("/browser/auto-pair", json={}, headers=host_headers)
+        paired = client.post("/v1/browser-bridge/pair", json={"op": "auto_pair"}, headers=host_headers)
         assert paired.status_code == 200, paired.text
         assert paired.json()["workspace_id"] == CONTEXT_ID
         assert paired.json()["workspace_name"] == "Scoped"
@@ -117,13 +117,13 @@ def test_candidate_reports_no_session_when_only_focus_is_known(
     with TestClient(create_app(settings)) as client:
         _seed_alias(settings.database_path, LEGACY_PATH, CONTEXT_ID)
         focus = client.post(
-            "/browser/host-focus",
-            json={"workspace_id": LEGACY_PATH},
+            "/v1/browser-bridge/action",
+            json={"op": "host_focus", "workspace_id": LEGACY_PATH},
             headers=host_headers,
         )
         assert focus.status_code == 200, focus.text
 
-        candidate = client.post("/browser/auto-pair/candidates", json={}, headers=host_headers)
+        candidate = client.post("/v1/browser-bridge/pair", json={"op": "auto_pair_candidates"}, headers=host_headers)
         assert candidate.status_code == 200, candidate.text
         body = candidate.json()
         assert body["workspace_id"] == CONTEXT_ID
@@ -140,20 +140,20 @@ def test_focus_recorded_before_the_alias_resolves_still_reports_the_context(
         # Adoption registers the alias after the window already reported focus,
         # so the bridge holds the raw path and the read side has to resolve it.
         focus = client.post(
-            "/browser/host-focus",
-            json={"workspace_id": LEGACY_PATH},
+            "/v1/browser-bridge/action",
+            json={"op": "host_focus", "workspace_id": LEGACY_PATH},
             headers=host_headers,
         )
         assert focus.status_code == 200, focus.text
         _seed_alias(settings.database_path, LEGACY_PATH, CONTEXT_ID)
 
-        candidate = client.post("/browser/auto-pair/candidates", json={}, headers=host_headers)
+        candidate = client.post("/v1/browser-bridge/pair", json={"op": "auto_pair_candidates"}, headers=host_headers)
         assert candidate.status_code == 200, candidate.text
         body = candidate.json()
         assert body["workspace_id"] == CONTEXT_ID
         assert body["last_host_focus_at"]
 
-        paired = client.post("/browser/auto-pair", json={}, headers=host_headers)
+        paired = client.post("/v1/browser-bridge/pair", json={"op": "auto_pair"}, headers=host_headers)
         assert paired.status_code == 200, paired.text
         assert paired.json()["workspace_id"] == CONTEXT_ID
 
@@ -166,15 +166,15 @@ def test_requested_context_is_honored_without_a_resident_session(
     with TestClient(create_app(settings)) as client:
         _seed_alias(settings.database_path, LEGACY_PATH, CONTEXT_ID)
         other = client.post(
-            "/session/start",
-            json={"workspace_id": OTHER_WORKSPACE_ID, "workspace_name": "Other"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": OTHER_WORKSPACE_ID, "workspace_name": "Other"},
             headers=host_headers,
         )
         assert other.status_code == 200, other.text
 
         paired = client.post(
-            "/browser/auto-pair",
-            json={"workspace_id": LEGACY_PATH},
+            "/v1/browser-bridge/pair",
+            json={"op": "auto_pair", "workspace_id": LEGACY_PATH},
             headers=host_headers,
         )
         assert paired.status_code == 200, paired.text
@@ -189,8 +189,8 @@ def test_pairing_survives_a_restart_before_focus_is_reported(
     with TestClient(create_app(settings)) as client:
         _seed_alias(settings.database_path, LEGACY_PATH, CONTEXT_ID)
         started = client.post(
-            "/session/start",
-            json={"workspace_id": CONTEXT_ID, "workspace_name": "Scoped"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": CONTEXT_ID, "workspace_name": "Scoped"},
             headers=host_headers,
         )
         assert started.status_code == 200, started.text
@@ -198,13 +198,13 @@ def test_pairing_survives_a_restart_before_focus_is_reported(
     # A restarted sidecar keeps the stored session and forgets every live
     # signal: no resident session, and no window focus reported yet.
     with TestClient(create_app(settings)) as restarted:
-        candidate = restarted.post("/browser/auto-pair/candidates", json={}, headers=host_headers)
+        candidate = restarted.post("/v1/browser-bridge/pair", json={"op": "auto_pair_candidates"}, headers=host_headers)
         assert candidate.status_code == 200, candidate.text
         body = candidate.json()
         assert body["workspace_id"] == CONTEXT_ID
         assert body["has_session"] is False
 
-        paired = restarted.post("/browser/auto-pair", json={}, headers=host_headers)
+        paired = restarted.post("/v1/browser-bridge/pair", json={"op": "auto_pair"}, headers=host_headers)
         assert paired.status_code == 200, paired.text
         assert paired.json()["workspace_id"] == CONTEXT_ID
         # The stored session still names the workspace, so the browser lane
@@ -219,12 +219,12 @@ def test_pairing_without_a_project_context_keeps_the_reported_workspace(
     settings = _settings(tmp_path)
     with TestClient(create_app(settings)) as client:
         focus = client.post(
-            "/browser/host-focus",
-            json={"workspace_id": OTHER_WORKSPACE_ID},
+            "/v1/browser-bridge/action",
+            json={"op": "host_focus", "workspace_id": OTHER_WORKSPACE_ID},
             headers=host_headers,
         )
         assert focus.status_code == 200, focus.text
 
-        paired = client.post("/browser/auto-pair", json={}, headers=host_headers)
+        paired = client.post("/v1/browser-bridge/pair", json={"op": "auto_pair"}, headers=host_headers)
         assert paired.status_code == 200, paired.text
         assert paired.json()["workspace_id"] == OTHER_WORKSPACE_ID

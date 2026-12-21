@@ -162,25 +162,23 @@ def test_wave7_export_render_routes_snapshot_and_page_context_isolation(
             )
 
             s1 = client.post(
-                "/session/start",
+                "/v1/coach/sessions/action",
                 headers=host_headers,
-                json={"workspace_id": "ws-w7", "workspace_name": "Wave 7 WS"},
+                json={"op": "start", "workspace_id": "ws-w7", "workspace_name": "Wave 7 WS"},
             )
             assert s1.status_code == 200
             sess_1_id = str(s1.json()["session_id"])
 
             reg = client.post(
-                "/browser/pair-code",
+                "/v1/browser-bridge/action",
                 headers=host_headers,
-                json={
-                    "code": "665544",
+                json={"op": "pair_code", "code": "665544",
                     "expires_in": 600,
                     "session_id": sess_1_id,
-                    "workspace_id": "ws-w7",
-                },
+                    "workspace_id": "ws-w7",},
             )
             assert reg.status_code == 200
-            cred = client.post("/browser/pair", json={"code": "665544"}).json()["credential"]
+            cred = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": "665544"}).json()["credential"]
             bearer_headers = {"Authorization": f"Bearer {cred}"}
 
             assert (
@@ -423,20 +421,20 @@ def test_wave7_browser_page_context_stays_out_of_persisted_messages_and_enters_t
             seed_verified_capabilities(runtime, provider, "test-key-value", tools=False)
 
             started = client.post(
-                "/session/start",
+                "/v1/coach/sessions/action",
                 headers=host_headers,
-                json={"workspace_id": "ws-ctx-sep", "workspace_name": "Ctx Sep WS"},
+                json={"op": "start", "workspace_id": "ws-ctx-sep", "workspace_name": "Ctx Sep WS"},
             )
             assert started.status_code == 200
             session_id = str(started.json()["session_id"])
 
             reg = client.post(
-                "/browser/pair-code",
+                "/v1/browser-bridge/action",
                 headers=host_headers,
-                json={"code": "778899", "expires_in": 600, "session_id": session_id, "workspace_id": "ws-ctx-sep"},
+                json={"op": "pair_code", "code": "778899", "expires_in": 600, "session_id": session_id, "workspace_id": "ws-ctx-sep"},
             )
             assert reg.status_code == 200
-            cred = client.post("/browser/pair", json={"code": "778899"}).json()["credential"]
+            cred = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": "778899"}).json()["credential"]
             bearer_headers = {"Authorization": f"Bearer {cred}"}
 
             res = client.post(
@@ -618,8 +616,8 @@ def test_wave7_root_fork_edits_first_message_cleanly(tmp_path: Path) -> None:
     try:
         with TestClient(app) as client:
             started = client.post(
-                "/session/start",
-                json={"workspace_id": "ws-root-fork", "workspace_name": "Root Fork WS"},
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": "ws-root-fork", "workspace_name": "Root Fork WS"},
             )
             assert started.status_code == 200
             parent_id = str(started.json()["session_id"])
@@ -688,25 +686,23 @@ def test_wave7_runtime_consolidation_redaction_and_unicode_upload(
     try:
         with TestClient(app) as client:
             started = client.post(
-                "/session/start",
+                "/v1/coach/sessions/action",
                 headers=host_headers,
-                json={"workspace_id": "ws-unicode-up", "workspace_name": "Unicode Upload WS"},
+                json={"op": "start", "workspace_id": "ws-unicode-up", "workspace_name": "Unicode Upload WS"},
             )
             assert started.status_code == 200
             session_id = str(started.json()["session_id"])
 
             reg = client.post(
-                "/browser/pair-code",
+                "/v1/browser-bridge/action",
                 headers=host_headers,
-                json={
-                    "code": "445566",
+                json={"op": "pair_code", "code": "445566",
                     "expires_in": 600,
                     "session_id": session_id,
-                    "workspace_id": "ws-unicode-up",
-                },
+                    "workspace_id": "ws-unicode-up",},
             )
             assert reg.status_code == 200
-            cred = client.post("/browser/pair", json={"code": "445566"}).json()["credential"]
+            cred = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": "445566"}).json()["credential"]
             bearer_headers = {"Authorization": f"Bearer {cred}"}
 
             ja_upload = client.post(

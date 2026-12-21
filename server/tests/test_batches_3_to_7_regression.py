@@ -60,7 +60,7 @@ def test_fsrs_schedule_records_hard_on_hint_and_guided_passes(tmp_path: Path) ->
     with build_client(tmp_path / "fsrs", configure_provider=False) as client:
         runtime = _runtime(client)
         ws = "ws-fsrs-assisted"
-        start = client.post("/session/start", json={"workspace_id": ws, "workspace_name": ws})
+        start = client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws, "workspace_name": ws})
         assert start.status_code == 200, start.text
 
         card = TrainingCardCandidateSnapshot(
@@ -115,7 +115,7 @@ def test_practice_return_route_honors_monotonic_assistance_anti_downgrade(tmp_pa
     with build_client(tmp_path / "return", configure_provider=False) as client:
         runtime = _runtime(client)
         ws = "ws-mono-return"
-        start = client.post("/session/start", json={"workspace_id": ws, "workspace_name": ws})
+        start = client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws, "workspace_name": ws})
         assert start.status_code == 200, start.text
 
         card = TrainingCardCandidateSnapshot(
@@ -140,15 +140,13 @@ def test_practice_return_route_honors_monotonic_assistance_anti_downgrade(tmp_pa
         attempt_id = str(attempt["attempt_id"])
 
         response = client.post(
-            "/training/practice-return",
-            json={
-                "workspace_id": ws,
+            "/v1/learning/training/cards",
+            json={"op": "practice_return", "workspace_id": ws,
                 "card_id": "card-ret-1",
                 "passed": True,
                 "summary": "Returned passing code after earlier hint",
                 "evidence_source": "learner_return",
-                "assistance_level": "independent",
-            },
+                "assistance_level": "independent",},
         )
         assert response.status_code == 200, response.text
         reloaded = store.get_attempt(attempt_id, workspace_id=ws)

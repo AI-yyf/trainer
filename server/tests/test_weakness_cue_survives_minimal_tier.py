@@ -40,7 +40,7 @@ def _client(tmp_path: Path) -> TestClient:
 def _prepare(client: TestClient, workspace_id: str, *, typing_now: bool) -> tuple[Any, str]:
     runtime = _runtime(client)
     started = client.post(
-        "/session/start", json={"workspace_id": workspace_id, "workspace_name": "Proactive Repo"}
+        "/v1/coach/sessions/action", json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Proactive Repo"}
     )
     assert started.status_code == 200, started.text
     session_id = started.json()["session_id"]
@@ -55,15 +55,13 @@ def _prepare(client: TestClient, workspace_id: str, *, typing_now: bool) -> tupl
     assert runtime.memory_service.weaknesses(workspace_id)
     # The proactive nudge endpoint has its own budget; exercise its typing gate once.
     evaluate = client.post(
-        "/proactive/evaluate",
-        json={
-            "session_id": session_id,
+        "/v1/coach/tasks/action",
+        json={"op": "proactive_evaluate", "session_id": session_id,
             "workspace_id": workspace_id,
             "diagnostics": ["AssertionError: idempotency key replay returned 500"],
             "learner_actively_typing": typing_now,
             "record": True,
-            "now": "2026-11-20T10:00:00Z",
-        },
+            "now": "2026-11-20T10:00:00Z",},
     )
     assert evaluate.status_code == 200, evaluate.text
     provider = ProviderConfig(
@@ -129,7 +127,7 @@ def _capture_context(client: TestClient, session_id: str, workspace_id: str, pay
         patch.object(ProviderService, "coaching_reply_stream", fake_stream),
         patch.object(ProviderService, "coaching_reply_agentic_stream", fake_agentic_stream),
     ):
-        response = client.post("/turn/stream", json=body)
+        response = client.post("/v1/coach/messages/stream", json={"mode": "turn", **(body)})
     assert response.status_code == 200, response.text
     assert captured, "the coach stream was not invoked"
     return captured[-1]

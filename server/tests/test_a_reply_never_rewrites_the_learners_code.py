@@ -492,7 +492,7 @@ async def test_the_turn_route_allows_normal_code_and_guards_closed_book_and_exit
             body["assessment_revealed_answer"] = assessment_revealed_answer
         chunks: list[str] = []
         complete: dict[str, Any] = {}
-        with client.stream("POST", "/turn/stream", json=body, headers={"accept": "text/event-stream"}) as response:
+        with client.stream("POST", "/v1/coach/messages/stream", json={"mode": "turn", **(body)}, headers={"accept": "text/event-stream"}) as response:
             assert response.status_code == 200
             for line in response.iter_lines():
                 if not line.startswith("data:"):
@@ -511,8 +511,8 @@ async def test_the_turn_route_allows_normal_code_and_guards_closed_book_and_exit
         assert isinstance(runtime, TrainerRuntime)
         seed_verified_capabilities(runtime, _config(), "test-only-key")
         started = client.post(
-            "/session/start",
-            json={"workspace_id": "ws-learner-code", "workspace_name": "Learner code", "workspace_path": str(project)},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "ws-learner-code", "workspace_name": "Learner code", "workspace_path": str(project)},
         )
         assert started.status_code == 200, started.text
         session_id = started.json()["session_id"]

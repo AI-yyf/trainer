@@ -233,12 +233,12 @@ def test_all_five_missing_events_emit_and_project(tmp_path: Path) -> None:
         # 4. EVENT_RESOURCE_UPLOADED
         import base64
 
-        start_res = client.post("/session/start", json={"workspace_id": ws, "workspace_name": "M3"})
+        start_res = client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws, "workspace_name": "M3"})
         session_id = start_res.json()["session_id"]
         src_file = tmp_path / "notes.md"
         src_file.write_text("# Notes\nAttention scaling factor.\n", encoding="utf-8")
         upload_res = client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "session_id": session_id,
                 "workspace_id": ws,
@@ -259,14 +259,12 @@ def test_all_five_missing_events_emit_and_project(tmp_path: Path) -> None:
 
         with patch.object(ProviderService, "coaching_reply_stream", new=_fake_stream):
             res = client.post(
-                "/session/message/stream",
-                json={
-                    "workspace_id": ws,
+                "/v1/coach/messages/stream",
+                json={"mode": "message", "workspace_id": ws,
                     "session_id": session_id,
                     "message": "Explain scaling factor in Attention.",
                     "request_id": "req-stream-event-1",
-                    "use_agent_loop": False,
-                },
+                    "use_agent_loop": False,},
             )
         assert res.status_code == 200
         assert runtime.event_ledger.count(event_type=EVENT_COACH_TURN_RECORDED, project_id=ws) == 1
@@ -278,7 +276,7 @@ def test_stream_cancellation_before_persistence_leaves_zero_side_effects(tmp_pat
         runtime = _runtime(client)
         assert runtime.event_ledger is not None
         ws = "ws-m3-cancel"
-        start_res = client.post("/session/start", json={"workspace_id": ws, "workspace_name": "Cancel Demo"})
+        start_res = client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws, "workspace_name": "Cancel Demo"})
         session_id = start_res.json()["session_id"]
 
         stream_id = "stream-cancel-test-1"
@@ -286,19 +284,17 @@ def test_stream_cancellation_before_persistence_leaves_zero_side_effects(tmp_pat
         async def _slow_cancelled_stream(*args, **kwargs):
             yield "Partial chunk before cancel..."
             # Cancel mid-stream via the real runtime cancellation endpoint
-            client.post("/stream/cancel", json={"stream_id": stream_id})
+            client.post("/v1/coach/stream/control", json={"op": "cancel", "stream_id": stream_id})
 
         with patch.object(ProviderService, "coaching_reply_stream", new=_slow_cancelled_stream):
             res = client.post(
-                "/session/message/stream",
-                json={
-                    "workspace_id": ws,
+                "/v1/coach/messages/stream",
+                json={"mode": "message", "workspace_id": ws,
                     "session_id": session_id,
                     "message": "Should not persist after cancel.",
                     "request_id": "req-cancel-1",
                     "stream_id": stream_id,
-                    "use_agent_loop": False,
-                },
+                    "use_agent_loop": False,},
             )
         assert res.status_code == 200
         assert "cancelled" in res.text or '"outcome": "failure"' in res.text
@@ -322,17 +318,15 @@ def test_durable_singleflight_survives_sidecar_restart_without_duplicate_turn(tm
 
     client1 = build_client(tmp_path)
     with client1, patch.object(ProviderService, "coaching_reply", new=_counting_reply):
-        start_res = client1.post("/session/start", json={"workspace_id": ws, "workspace_name": "Restart"})
+        start_res = client1.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws, "workspace_name": "Restart"})
         session_id = start_res.json()["session_id"]
         res1 = client1.post(
-            "/session/message",
-            json={
-                "workspace_id": ws,
+            "/v1/coach/messages",
+            json={"mode": "message", "workspace_id": ws,
                 "session_id": session_id,
                 "message": "What is backprop?",
                 "request_id": request_id,
-                "use_agent_loop": False,
-            },
+                "use_agent_loop": False,},
         )
         assert res1.status_code == 200
         body1 = res1.json()
@@ -345,14 +339,12 @@ def test_durable_singleflight_survives_sidecar_restart_without_duplicate_turn(tm
         runtime2 = _runtime(client2)
         assert runtime2.event_ledger is not None
         res2 = client2.post(
-            "/session/message",
-            json={
-                "workspace_id": ws,
+            "/v1/coach/messages",
+            json={"mode": "message", "workspace_id": ws,
                 "session_id": session_id,
                 "message": "What is backprop?",
                 "request_id": request_id,
-                "use_agent_loop": False,
-            },
+                "use_agent_loop": False,},
         )
         assert res2.status_code == 200
         body2 = res2.json()

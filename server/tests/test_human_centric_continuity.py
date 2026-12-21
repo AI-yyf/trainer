@@ -33,16 +33,14 @@ def _register_default_library_root(client: TestClient, library_root: Path) -> No
 def _pair_browser_client(client: TestClient, workspace_id: str, session_id: str) -> dict[str, str]:
     code = "246810"
     reg = client.post(
-        "/browser/pair-code",
-        json={
-            "code": code,
+        "/v1/browser-bridge/action",
+        json={"op": "pair_code", "code": code,
             "expires_in": 600,
             "workspace_id": workspace_id,
-            "session_id": session_id,
-        },
+            "session_id": session_id,},
     )
     assert reg.status_code == 200, reg.text
-    paired = client.post("/browser/pair", json={"code": code})
+    paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": code})
     assert paired.status_code == 200, paired.text
     credential = paired.json()["credential"]
     return {"Authorization": f"Bearer {credential}"}
@@ -80,9 +78,8 @@ def test_relationship_maturity_decouples_from_fresh_topic_and_keeps_prefix_stabl
 
         ws_python = "ws-python-project"
         start_a = client.post(
-            "/session/start",
-            json={
-                "workspace_id": ws_python,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": ws_python,
                 "workspace_name": "python-lab",
                 "profile": {
                     "name": "Mei",
@@ -91,16 +88,14 @@ def test_relationship_maturity_decouples_from_fresh_topic_and_keeps_prefix_stabl
                     "weekly_hours": 6,
                     "teaching_style": "socratic",
                     "answer_policy": "guided",
-                },
-            },
+                },},
         )
         assert start_a.status_code == 200, start_a.text
         sess_a = start_a.json()["session_id"]
 
-        profile_res = client.put(
-            "/user/profile",
-            json={
-                "workspaceId": ws_python,
+        profile_res = client.post(
+            "/v1/learning/user/action",
+            json={"op": "profile_put", "workspaceId": ws_python,
                 "sessionId": sess_a,
                 "name": "Mei",
                 "background": "Backend Python engineer",
@@ -113,8 +108,7 @@ def test_relationship_maturity_decouples_from_fresh_topic_and_keeps_prefix_stabl
                         "title": "Causal Trace",
                         "detail": "Show concrete state transitions before generalizations.",
                     }
-                ],
-            },
+                ],},
         )
         assert profile_res.status_code == 200, profile_res.text
 
@@ -124,28 +118,24 @@ def test_relationship_maturity_decouples_from_fresh_topic_and_keeps_prefix_stabl
             ("No filler closings", "Do not append scripted drills to casual conceptual answers."),
         ):
             mem = client.post(
-                "/user/memory",
-                json={
-                    "kind": "cognitive_habit",
+                "/v1/learning/user/action",
+                json={"op": "memory_create", "kind": "cognitive_habit",
                     "scope": "global",
                     "title": title,
                     "content": content,
                     "provenance": "explicit_user",
                     "confidence": 0.9,
                     "sourceWorkspaceId": ws_python,
-                    "sourceSessionId": sess_a,
-                },
+                    "sourceSessionId": sess_a,},
             )
             assert mem.status_code == 200, mem.text
 
         # Brand-new project B in a completely different domain (Transformer / English).
         ws_transformer = "ws-transformer-lab"
         start_b = client.post(
-            "/session/start",
-            json={
-                "workspace_id": ws_transformer,
-                "workspace_name": "transformer-lab",
-            },
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": ws_transformer,
+                "workspace_name": "transformer-lab",},
         )
         assert start_b.status_code == 200, start_b.text
         snap_b = start_b.json()
@@ -158,12 +148,10 @@ def test_relationship_maturity_decouples_from_fresh_topic_and_keeps_prefix_stabl
 
         with patch.object(ProviderService, "coaching_reply", autospec=True, side_effect=_capture_coaching_reply):
             turn_1 = client.post(
-                "/session/message",
-                json={
-                    "session_id": sess_b,
+                "/v1/coach/messages",
+                json={"mode": "message", "session_id": sess_b,
                     "workspace_id": ws_transformer,
-                    "message": "为什么 Scaled Dot-Product Attention 要除以 sqrt(d_k)？",
-                },
+                    "message": "为什么 Scaled Dot-Product Attention 要除以 sqrt(d_k)？",},
             )
             assert turn_1.status_code == 200, turn_1.text
             assert "Scaled dot-product attention divides by sqrt(d_k)" in turn_1.json()["reply"]["content"]
@@ -172,12 +160,10 @@ def test_relationship_maturity_decouples_from_fresh_topic_and_keeps_prefix_stabl
             assert captured_calls[0]["coach_context"].get("scenario") != "intake"
 
             turn_2 = client.post(
-                "/session/message",
-                json={
-                    "session_id": sess_b,
+                "/v1/coach/messages",
+                json={"mode": "message", "session_id": sess_b,
                     "workspace_id": ws_transformer,
-                    "message": "那 d_k 很大时 softmax 梯度为什么会接近零？",
-                },
+                    "message": "那 d_k 很大时 softmax 梯度为什么会接近零？",},
             )
             assert turn_2.status_code == 200, turn_2.text
 
@@ -204,8 +190,8 @@ def test_cross_domain_mastery_reports_insufficient_evidence_honestly(tmp_path: P
 
         ws_py = "ws-py-mastery"
         ws_rust = "ws-rust-new"
-        assert client.post("/session/start", json={"workspace_id": ws_py, "workspace_name": "py-lab"}).status_code == 200
-        start_rust = client.post("/session/start", json={"workspace_id": ws_rust, "workspace_name": "rust-new"})
+        assert client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws_py, "workspace_name": "py-lab"}).status_code == 200
+        start_rust = client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws_rust, "workspace_name": "rust-new"})
         assert start_rust.status_code == 200, start_rust.text
         sess_rust = start_rust.json()["session_id"]
 
@@ -244,7 +230,7 @@ def test_cross_domain_mastery_reports_insufficient_evidence_honestly(tmp_path: P
         assert truth_rust.evidence.confidence == "insufficient_evidence"
         assert truth_rust.mastery.value.get("dimensions") == {}
 
-        cap = client.get("/user/capability")
+        cap = client.get("/v1/learning/user?section=capability")
         assert cap.status_code == 200, cap.text
         assert "rust" not in str(cap.json().get("capabilityProfile", {})).lower()
 
@@ -268,65 +254,61 @@ def test_host_user_and_browser_chat_parity_across_zero_ws_browse_and_ignored_adm
         _register_default_library_root(client, tmp_path / "TrainerLibrary")
 
         # 1. Zero-workspace: full /user/* CRUD works before any /session/start.
-        prof_put = client.patch(
-            "/user/profile",
-            json={
-                "name": "Sora",
+        prof_put = client.post(
+            "/v1/learning/user/action",
+            json={"op": "profile_patch", "name": "Sora",
                 "background": "Compiler engineer",
                 "longTermGoals": ["Learn ML systems"],
-                "responseLanguage": "zh-CN",
-            },
+                "responseLanguage": "zh-CN",},
         )
         assert prof_put.status_code == 200, prof_put.text
         assert prof_put.json()["profile"]["name"] == "Sora"
 
         skill_add = client.post(
-            "/user/skills",
-            json={"trigger": "$ghost", "title": "Ghost Skill", "detail": "Temporary custom skill"},
+            "/v1/learning/user/action",
+            json={"op": "skills_create", "trigger": "$ghost", "title": "Ghost Skill", "detail": "Temporary custom skill"},
         )
         assert skill_add.status_code == 200, skill_add.text
         ghost_id = skill_add.json()["skill"]["id"]
-        assert client.get("/user/skills").json()["skills"][0]["trigger"] == "$ghost"
+        assert client.get("/v1/learning/user?section=skills").json()["skills"][0]["trigger"] == "$ghost"
 
-        skill_del = client.delete(f"/user/skills/{ghost_id}")
+        skill_del = client.post("/v1/learning/user/action", json={"op": "skills_delete", "skill_id": ghost_id})
         assert skill_del.status_code == 200, skill_del.text
-        assert client.get("/user/skills").json()["skills"] == []
+        assert client.get("/v1/learning/user?section=skills").json()["skills"] == []
 
-        soul_res = client.put("/user/soul", json={"content": "# Sora Coach Soul\n\nStay crisp and grounded.\n"})
+        soul_res = client.post("/v1/learning/user/action", json={"op": "soul_put", "content": "# Sora Coach Soul\n\nStay crisp and grounded.\n"})
         assert soul_res.status_code == 200, soul_res.text
-        id_files = client.get("/user/identity-files")
+        id_files = client.get("/v1/learning/user?section=identity_files")
         assert id_files.status_code == 200, id_files.text
         assert "Stay crisp and grounded." in id_files.json()["soul"]["content"]
 
         # 2. Create workspace & pair Chrome Side Panel bearer client.
         ws_id = "ws-parity"
-        start = client.post("/session/start", json={"workspace_id": ws_id, "workspace_name": "parity-lab"})
+        start = client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws_id, "workspace_name": "parity-lab"})
         assert start.status_code == 200, start.text
         session_id = start.json()["session_id"]
         browser_headers = _pair_browser_client(client, ws_id, session_id)
 
         # Ensure deleted skill does not resurrect after workspace starts.
-        assert client.get("/user/skills").json()["skills"] == []
+        assert client.get("/v1/learning/user?section=skills").json()["skills"] == []
 
         # 3. Admission modes browse & ignored allow /user/* and /browser/chat/user/*, while blocking /plan/generate.
         for mode in ("browse", "ignored"):
             adm_headers = {"x-trainer-admission-mode": mode}
             host_mem = client.post(
-                "/user/memory",
+                "/v1/learning/user/action",
                 headers=adm_headers,
-                json={
-                    "kind": "preference",
+                json={"op": "memory_create", "kind": "preference",
                     "title": f"Mode {mode}",
                     "content": f"Allowed under {mode} admission mode.",
-                    "sourceWorkspaceId": ws_id,
-                },
+                    "sourceWorkspaceId": ws_id,},
             )
             assert host_mem.status_code == 200, host_mem.text
 
             plan_blocked = client.post(
-                "/plan/generate",
+                "/v1/learning/plan/action",
                 headers=adm_headers,
-                json={"workspace_id": ws_id, "goal": "blocked under read-only mode"},
+                json={"op": "generate", "workspace_id": ws_id, "goal": "blocked under read-only mode"},
             )
             assert plan_blocked.status_code == 409, plan_blocked.text
 
@@ -359,7 +341,7 @@ def test_host_user_and_browser_chat_parity_across_zero_ws_browse_and_ignored_adm
         assert confirmed.status_code == 200, confirmed.text
         assert confirmed.json()["item"]["confidence"] >= 0.95
 
-        host_search = client.get("/user/memory", params={"q": "broken baseline first"})
+        host_search = client.get("/v1/learning/user", params={"section": "memory", "q": "broken baseline first"})
         assert host_search.status_code == 200, host_search.text
         assert any(item["id"] == mem_id for item in host_search.json()["items"])
 
@@ -369,7 +351,7 @@ def test_host_user_and_browser_chat_parity_across_zero_ws_browse_and_ignored_adm
             json={"op": "memory_delete", "memory_id": mem_id, "reason": "retired during test"},
         )
         assert deleted.status_code == 200, deleted.text
-        after_delete = client.get("/user/memory", params={"q": "broken baseline first"})
+        after_delete = client.get("/v1/learning/user", params={"section": "memory", "q": "broken baseline first"})
         assert after_delete.json()["items"] == []
 
         browser_files = client.get("/v1/learning/user?section=identity_files", headers=browser_headers)
@@ -384,8 +366,8 @@ def test_learning_tools_remember_recall_and_unified_library_resource_search(tmp_
 
         ws_a = "ws-res-alpha"
         ws_b = "ws-res-beta"
-        assert client.post("/session/start", json={"workspace_id": ws_a, "workspace_name": "alpha"}).status_code == 200
-        assert client.post("/session/start", json={"workspace_id": ws_b, "workspace_name": "beta"}).status_code == 200
+        assert client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws_a, "workspace_name": "alpha"}).status_code == 200
+        assert client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws_b, "workspace_name": "beta"}).status_code == 200
 
         # 1. Agent tools remember + recall personal memory across projects.
         registry = build_default_tool_registry()
@@ -426,7 +408,7 @@ def test_learning_tools_remember_recall_and_unified_library_resource_search(tmp_
 
         # 2. Unified owner-level resource search across projects vs workspace_only=True filter.
         up_a = client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "workspace_id": ws_a,
                 "kind": "markdown",
@@ -438,7 +420,7 @@ def test_learning_tools_remember_recall_and_unified_library_resource_search(tmp_
         )
         assert up_a.status_code == 200, up_a.text
         up_b = client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "workspace_id": ws_b,
                 "kind": "markdown",
@@ -451,7 +433,7 @@ def test_learning_tools_remember_recall_and_unified_library_resource_search(tmp_
         assert up_b.status_code == 200, up_b.text
 
         for ws_id, res_id in ((ws_a, up_a.json()["id"]), (ws_b, up_b.json()["id"])):
-            idx = client.post("/resource/index", json={"workspace_id": ws_id, "resource_id": res_id})
+            idx = client.post("/v1/library/resources/action", json={"op": "index", "workspace_id": ws_id, "resource_id": res_id})
             assert idx.status_code == 200, idx.text
 
         unified = client.post(

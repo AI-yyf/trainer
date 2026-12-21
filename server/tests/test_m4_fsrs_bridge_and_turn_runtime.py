@@ -88,8 +88,8 @@ def test_chat_review_bridge_cross_domain_idempotent_and_no_mastery_inflation(
         runtime = _runtime(client)
         ws_id = "ws-bridge"
         start_res = client.post(
-            "/session/start",
-            json={"workspace_id": ws_id, "workspace_name": "transformer-study"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": ws_id, "workspace_name": "transformer-study"},
         )
         assert start_res.status_code == 200
 
@@ -279,8 +279,8 @@ def test_sync_and_stream_turns_use_single_llm_call_log_cost_and_populate_bridge(
         runtime = _runtime(client)
         ws_id = "ws-turn-runtime"
         start_sync = client.post(
-            "/session/start",
-            json={"workspace_id": ws_id, "workspace_name": "dl-notes"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": ws_id, "workspace_name": "dl-notes"},
         )
         assert start_sync.status_code == 200
         sync_session_id = start_sync.json()["session_id"]
@@ -292,14 +292,12 @@ def test_sync_and_stream_turns_use_single_llm_call_log_cost_and_populate_bridge(
             patch.object(ProviderService, "coaching_reply", _fake_sync_reply),
         ):
             res_sync = client.post(
-                "/session/message",
-                json={
-                    "workspace_id": ws_id,
+                "/v1/coach/messages",
+                json={"mode": "message", "workspace_id": ws_id,
                     "session_id": sync_session_id,
                     "request_id": "req-sync-1",
                     "message": "解释缩放点积注意力为什么除以 sqrt(d_k)",
-                    "response_language": "zh",
-                },
+                    "response_language": "zh",},
             )
         assert res_sync.status_code == 200
         assert len(sync_calls) == 1
@@ -324,8 +322,8 @@ def test_sync_and_stream_turns_use_single_llm_call_log_cost_and_populate_bridge(
         # Stream turn parity check: single LLM call + zero double finalization + cost entry
         ws_stream = "ws-turn-stream"
         start_stream = client.post(
-            "/session/start",
-            json={"workspace_id": ws_stream, "workspace_name": "dl-notes"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": ws_stream, "workspace_name": "dl-notes"},
         )
         assert start_stream.status_code == 200
         stream_session_id = start_stream.json()["session_id"]
@@ -342,15 +340,13 @@ def test_sync_and_stream_turns_use_single_llm_call_log_cost_and_populate_bridge(
         ):
             with client.stream(
                 "POST",
-                "/session/message/stream",
-                json={
-                    "workspace_id": ws_stream,
+                "/v1/coach/messages/stream",
+                json={"mode": "message", "workspace_id": ws_stream,
                     "session_id": stream_session_id,
                     "request_id": "req-stream-1",
                     "stream_id": "str-1",
                     "message": "解释缩放点积注意力为什么除以 sqrt(d_k)",
-                    "response_language": "zh",
-                },
+                    "response_language": "zh",},
             ) as stream_res:
                 assert stream_res.status_code == 200
                 body = "".join(stream_res.iter_text())

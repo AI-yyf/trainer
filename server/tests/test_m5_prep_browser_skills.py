@@ -201,7 +201,7 @@ def test_prepared_brief_feeds_coach_context_and_resource_provenance(
     with build_client(tmp_path) as client:
         runtime = _runtime(client)
         ws_id = "ws-brief-flow"
-        started = client.post("/session/start", json={"workspace_id": ws_id, "workspace_name": "Paper"})
+        started = client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws_id, "workspace_name": "Paper"})
         assert started.status_code == 200
 
         brief_asset = AssetLibraryService(runtime.repository).upsert(
@@ -277,35 +277,35 @@ def test_browser_auto_pair_follows_host_focus_and_chat_events_stream(
         ) as client:
             # Create Workspace A first, then Workspace B (so latest_session is ws-b)
             await client.post(
-                "/session/start",
+                "/v1/coach/sessions/action",
                 headers={"x-trainer-token": host_token},
-                json={"workspace_id": "ws-a", "workspace_name": "Alpha"},
+                json={"op": "start", "workspace_id": "ws-a", "workspace_name": "Alpha"},
             )
             await client.post(
-                "/session/start",
+                "/v1/coach/sessions/action",
                 headers={"x-trainer-token": host_token},
-                json={"workspace_id": "ws-b", "workspace_name": "Beta"},
+                json={"op": "start", "workspace_id": "ws-b", "workspace_name": "Beta"},
             )
 
             # Promote extension origin by pairing once on ws-b
             pair_code = await client.post(
-                "/browser/pair-code",
+                "/v1/browser-bridge/action",
                 headers={"x-trainer-token": host_token},
-                json={"workspace_id": "ws-b", "code": "654321"},
+                json={"op": "pair_code", "workspace_id": "ws-b", "code": "654321"},
             )
             assert pair_code.status_code == 200
-            paired = await client.post("/browser/pair", headers={"Origin": ext_origin}, json={"code": "654321"})
+            paired = await client.post("/v1/browser-bridge/pair", headers={"Origin": ext_origin}, json={"op": "pair", "code": "654321"})
             assert paired.status_code == 200
             ext_auth_headers = {"Origin": ext_origin, "Authorization": f"Bearer {paired.json()['credential']}"}
-            assert (await client.post("/browser/auto-pair", headers={"Origin": ext_origin}, json={})).status_code == 403
+            assert (await client.post("/v1/browser-bridge/pair", headers={"Origin": ext_origin}, json={"op": "auto_pair"})).status_code == 403
             # Host switches window focus to Alpha (ws-a)
-            focus = await client.post("/browser/host-focus", headers={"x-trainer-token": host_token}, json={"workspace_id": "ws-a"})
+            focus = await client.post("/v1/browser-bridge/action", headers={"x-trainer-token": host_token}, json={"op": "host_focus", "workspace_id": "ws-a"})
             assert focus.status_code == 200
-            cand = await client.get("/browser/auto-pair/candidates", headers=ext_auth_headers)
+            cand = await client.post("/v1/browser-bridge/pair", headers=ext_auth_headers, json={"op": "auto_pair_candidates"})
             assert cand.status_code == 200 and cand.json()["workspace_id"] == "ws-a"
-            cand_post = await client.post("/browser/auto-pair/candidates", headers=ext_auth_headers, json={})
+            cand_post = await client.post("/v1/browser-bridge/pair", headers=ext_auth_headers, json={"op": "auto_pair_candidates"})
             assert cand_post.status_code == 200 and cand_post.json()["workspace_id"] == "ws-a"
-            auto = await client.post("/browser/auto-pair", headers=ext_auth_headers, json={})
+            auto = await client.post("/v1/browser-bridge/pair", headers=ext_auth_headers, json={"op": "auto_pair"})
             assert auto.status_code == 200
             assert auto.json()["workspace_id"] == "ws-a"
             token_a = auto.json()["credential"]
@@ -487,7 +487,7 @@ def test_library_write_restore_accepts_original_deleted_path(tmp_path: Path) -> 
     with build_client(tmp_path) as client:
         runtime = _runtime(client)
         ws_id = "ws-restore-orig"
-        started = client.post("/session/start", json={"workspace_id": ws_id, "workspace_name": "Restore"})
+        started = client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws_id, "workspace_name": "Restore"})
         assert started.status_code == 200
         registry = build_default_tool_registry()
         ctx = ToolContext(

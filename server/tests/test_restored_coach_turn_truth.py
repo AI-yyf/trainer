@@ -1830,30 +1830,26 @@ def test_explicit_zh_explanation_skips_preflight_probe_and_answers_directly(
         ) as coaching_reply,
     ):
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "Explicit explanation",
                 "profile": {
                     "long_term_goal": "Learn Python basics",
                     "weekly_hours": 4,
                     "teaching_style": "guided",
                     "answer_policy": "guided",
-                },
-            },
+                },},
         )
         assert started.status_code == 200, started.text
 
         response = client.post(
-            "/session/message",
-            json={
-                "session_id": started.json()["session_id"],
+            "/v1/coach/messages",
+            json={"mode": "message", "session_id": started.json()["session_id"],
                 "workspace_id": workspace_id,
                 "message": user_message,
                 "response_language": "zh-CN",
                 "answer_mode": "guided",
-                "use_agent_loop": False,
-            },
+                "use_agent_loop": False,},
         )
 
     assert response.status_code == 200, response.text

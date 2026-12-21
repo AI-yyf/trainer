@@ -442,6 +442,39 @@ for (const rel of ['extension/src', 'extension/webview/src', 'browser-extension/
   scanForLegacyClientRoutes(path.join(repoRoot, rel));
 }
 
+// 12. Enforce single-track public /v1/ mounting in v1_internal_dispatch.py and admission.py.
+const internalDispatchPath = path.join(repoRoot, 'server/app/api/v1_internal_dispatch.py');
+if (fs.existsSync(internalDispatchPath)) {
+  const codeOnly = stripPythonStringsAndComments(fs.readFileSync(internalDispatchPath, 'utf8'));
+  if (/\bapp\.include_router\s*\(/.test(codeOnly)) {
+    failures.push('server/app/api/v1_internal_dispatch.py must not call app.include_router (mount legacy routers on internal_api_app only).');
+  }
+  if (/\bLEGACY_BROWSER_LANE_PATHS\b/.test(codeOnly)) {
+    failures.push('server/app/api/v1_internal_dispatch.py must not define LEGACY_BROWSER_LANE_PATHS.');
+  }
+}
+
+const admissionPath = path.join(repoRoot, 'server/app/api/admission.py');
+if (fs.existsSync(admissionPath)) {
+  const admissionSrc = fs.readFileSync(admissionPath, 'utf8');
+  const admissionLines = admissionSrc.split(/\r?\n/);
+  const quotedRouteRe = /["'](\/[^"'\s]*)["']/g;
+  for (let i = 0; i < admissionLines.length; i += 1) {
+    const rawLine = admissionLines[i];
+    const hashIdx = rawLine.indexOf('#');
+    const codePart = hashIdx >= 0 ? rawLine.slice(0, hashIdx) : rawLine;
+    quotedRouteRe.lastIndex = 0;
+    let m;
+    while ((m = quotedRouteRe.exec(codePart)) !== null) {
+      const literal = m[1];
+      if (literal === '/') continue;
+      if (!literal.startsWith('/v1/')) {
+        failures.push(`Retired non-/v1/ route literal in server/app/api/admission.py:${i + 1}: ${literal}`);
+      }
+    }
+  }
+}
+
 if (failures.length > 0) {
   console.error('[verify-architecture-guardrails] FAILED:');
   for (const item of failures) {
@@ -450,4 +483,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log('[verify-architecture-guardrails] OK (v1 contract <= 60 routes, zero # type: ignore, deep layer boundaries, zero empty routers, anti-line-packing, zero legacy client routes, legacy removals intact)');
+console.log('[verify-architecture-guardrails] OK (v1 contract <= 60 routes, zero # type: ignore, deep layer boundaries, zero empty routers, anti-line-packing, zero legacy client routes, single-track /v1 public surface, legacy removals intact)');

@@ -49,8 +49,6 @@ BROWSE_ONLY_BLOCK_CODE = "browse_only_persistence_blocked"
 # endpoints cannot accidentally bypass browse-only admission.
 BROWSE_SAFE_POST_PATHS = frozenset(
     {
-        "/provider/test",
-        "/provider/models",
         "/v1/providers/action",
         "/v1/library/search",
         "/v1/library/export/render",
@@ -58,30 +56,11 @@ BROWSE_SAFE_POST_PATHS = frozenset(
         "/v1/learning/user/action",
         "/v1/learning/memory/action",
         "/v1/coach/stream/control",
-        # Owner-global user identity, profile, memory, SOUL, and global custom skills.
-        "/user/profile",
-        "/user/skills",
-        "/user/memory",
-        "/user/soul",
-        "/user/identity-files",
-        "/user/capability",
-        "/memory/global",
-        "/memory/settings",
-        # Ephemeral chat/stream controls that never write project plans, cards, or <ProjectRoot>.
-        "/stream/cancel",
-        "/session/steer",
     }
-)
-
-BROWSE_SAFE_PREFIXES = (
-    "/user/memory/",
-    "/user/skills/",
 )
 
 BROWSE_SESSION_CONTROL_PATHS = frozenset(
     {
-        "/session/start",
-        "/session/activate",
         "/v1/coach/sessions/fork",
         "/v1/coach/sessions/action",
     }
@@ -89,20 +68,12 @@ BROWSE_SESSION_CONTROL_PATHS = frozenset(
 
 BROWSE_CHAT_MESSAGE_PATHS = frozenset(
     {
-        "/session/message",
-        "/session/message/stream",
-        "/turn",
-        "/turn/stream",
         "/v1/coach/messages",
         "/v1/coach/messages/stream",
     }
 )
 
 BROWSE_CHAT_TURN_PATHS = BROWSE_SESSION_CONTROL_PATHS | BROWSE_CHAT_MESSAGE_PATHS
-
-# The active-card selector writes the chosen routing back to structured
-# memory, despite using GET for the transport.
-BROWSE_BLOCKED_READ_PATHS = frozenset({"/training/active-card"})
 _MAX_ADMISSION_INSPECT_BYTES = 2_097_152
 
 
@@ -216,12 +187,7 @@ def _normalize_admission_path(path: str) -> str:
 
 
 def _is_browse_safe_path(normalized_path: str) -> bool:
-    if normalized_path in BROWSE_SAFE_POST_PATHS:
-        return True
-    return any(
-        normalized_path.startswith(prefix) and len(normalized_path) > len(prefix)
-        for prefix in BROWSE_SAFE_PREFIXES
-    )
+    return normalized_path in BROWSE_SAFE_POST_PATHS
 
 
 def _chat_turn_payload_persists_project_state(
@@ -279,8 +245,6 @@ def _authoritative_server_admission_mode(
     normalized_path: str,
     payload: Mapping[str, Any] | None,
 ) -> str | None:
-    if normalized_path.startswith("/workspace/discovery") or normalized_path == "/workspace/classify":
-        return None
     if normalized_path == "/v1/workspace/action" and isinstance(payload, Mapping) and str(payload.get("op") or "").strip() in {"classify", "discovery_decision"}:
         return None
     app_state = getattr(getattr(request, "app", None), "state", None)
@@ -343,11 +307,11 @@ def request_would_persist_browse_state(
     normalized_method = method.upper()
     normalized_path = _normalize_admission_path(path)
     if normalized_method in {"GET", "HEAD", "OPTIONS"}:
-        return normalized_path in BROWSE_BLOCKED_READ_PATHS
+        return False
     if normalized_method in {"POST", "PUT", "PATCH", "DELETE"}:
-        if normalized_path == "/v1/learning/memory/action" and isinstance(payload, Mapping):
-            op = str(payload.get("op") or "").strip()
-            if op and op not in {"settings", "global_create", "global_update"}:
+        if normalized_path == "/v1/learning/memory/action":
+            op = str(payload.get("op") or "").strip() if isinstance(payload, Mapping) else ""
+            if op not in {"settings", "global_create", "global_update"}:
                 return True
         if _is_browse_safe_path(normalized_path):
             return False

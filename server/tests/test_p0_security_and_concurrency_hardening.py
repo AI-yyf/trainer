@@ -378,12 +378,17 @@ def test_wave1_bootstrap_pair_file_auto_deleted_after_trbp_redemption(
         effective_response_language=lambda *_args, **_kwargs: "zh-CN",
     )
     app = FastAPI()
-    app.include_router(build_browser_router(runtime, deps))
+    mount_test_v1_router = __import__("app.features.v1_router", fromlist=["build_v1_router"]).build_v1_router
+    internal_app = FastAPI()
+    internal_app.include_router(build_browser_router(runtime, deps))
+    from app.api.v1_internal_dispatch import ApiV1Dispatch
+    runtime._v1_dispatch = ApiV1Dispatch(internal_app)
+    app.include_router(mount_test_v1_router(runtime))
 
     client = TestClient(app)
     resp = client.post(
-        "/browser/pair",
-        json={"code": bootstrap_code},
+        "/v1/browser-bridge/pair",
+        json={"op": "pair", "code": bootstrap_code},
         headers={"origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop"},
     )
     assert resp.status_code == 200

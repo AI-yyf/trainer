@@ -215,26 +215,22 @@ def test_multistep_reasoning_delta_separation_and_per_step_model_reasoning_statu
     client, workspace_id = _build_client(tmp_path / "data", project_root)
     with client:
         start_res = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "wave5-process-ws",
-                "workspace_path": str(project_root),
-            },
+                "workspace_path": str(project_root),},
         )
         assert start_res.status_code == 200, start_res.text
         session_id = str(start_res.json()["session_id"])
 
         with client.stream(
             "POST",
-            "/session/message/stream",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "message": "Read app.py and explain greet.",
                 "response_language": "en-US",
-                "use_agent_loop": True,
-            },
+                "use_agent_loop": True,},
         ) as response:
             assert response.status_code == 200, response.read().decode("utf-8", errors="replace")[:400]
             raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
@@ -294,8 +290,8 @@ def test_multistep_reasoning_delta_separation_and_per_step_model_reasoning_statu
 
         # 4. Reloaded /snapshot preserves the multi-step separated reasoning part.
         snap = client.get(
-            "/snapshot",
-            params={"workspace_id": workspace_id, "session_id": session_id, "fields": "full"},
+            "/v1/coach/snapshot",
+            params={"view": "snapshot", "workspace_id": workspace_id, "session_id": session_id, "fields": "full"},
         )
         assert snap.status_code == 200, snap.text
         snap_payload = snap.json()
@@ -484,26 +480,22 @@ def test_multistep_turn_emits_process_note_tool_duration_and_reasoning_segments(
     client, workspace_id = _build_client(tmp_path / "data_timeline", project_root)
     with client:
         start_res = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "wave5-timeline-ws",
-                "workspace_path": str(project_root),
-            },
+                "workspace_path": str(project_root),},
         )
         assert start_res.status_code == 200, start_res.text
         session_id = str(start_res.json()["session_id"])
 
         with client.stream(
             "POST",
-            "/session/message/stream",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "message": "Read app.py and explain greet.",
                 "response_language": "en-US",
-                "use_agent_loop": True,
-            },
+                "use_agent_loop": True,},
         ) as response:
             assert response.status_code == 200, response.read().decode("utf-8", errors="replace")[:400]
             raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
@@ -552,9 +544,10 @@ def test_multistep_turn_emits_process_note_tool_duration_and_reasoning_segments(
         result_parts = [p for p in parts if isinstance(p, dict) and p.get("type") == "tool_result"]
         assert result_parts and isinstance(result_parts[0].get("duration_ms"), int), result_parts
 
-        # 3. Reloaded /snapshot?fields=full preserves the chronological parts identically.
+        # 3. Reloaded /v1/coach/snapshot?view=snapshot&fields=full preserves the chronological parts identically.
         snap_res = client.get(
-            f"/snapshot?fields=full&workspace_id={workspace_id}&session_id={session_id}"
+            "/v1/coach/snapshot",
+            params={"view": "snapshot", "fields": "full", "workspace_id": workspace_id, "session_id": session_id},
         )
         assert snap_res.status_code == 200, snap_res.text
         messages = snap_res.json().get("snapshot", {}).get("messages", [])
@@ -592,26 +585,22 @@ def test_plain_stream_emits_live_reasoning_delta_before_chunks(
     client, workspace_id = _build_client(tmp_path / "data_plain_reasoning", project_root)
     with client:
         start_res = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "plain-reasoning-ws",
-                "workspace_path": str(project_root),
-            },
+                "workspace_path": str(project_root),},
         )
         assert start_res.status_code == 200, start_res.text
         session_id = str(start_res.json()["session_id"])
 
         with client.stream(
             "POST",
-            "/session/message/stream",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "message": "Hello",
                 "response_language": "en-US",
-                "use_agent_loop": False,
-            },
+                "use_agent_loop": False,},
         ) as response:
             assert response.status_code == 200, response.read().decode("utf-8", errors="replace")[:400]
             raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
@@ -690,26 +679,22 @@ def test_plain_stream_native_binding_emits_live_reasoning_delta(
     client, workspace_id = _build_client(tmp_path / "data_native_plain", project_root)
     with client:
         start_res = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "native-plain-ws",
-                "workspace_path": str(project_root),
-            },
+                "workspace_path": str(project_root),},
         )
         assert start_res.status_code == 200, start_res.text
         session_id = str(start_res.json()["session_id"])
 
         with client.stream(
             "POST",
-            "/session/message/stream",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "message": "Hello native",
                 "response_language": "en-US",
-                "use_agent_loop": False,
-            },
+                "use_agent_loop": False,},
         ) as response:
             assert response.status_code == 200
             raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
@@ -778,26 +763,22 @@ def test_agent_loop_nudges_unfulfilled_tool_promise_into_real_tool_execution(
     client, workspace_id = _build_client(tmp_path / "data_promise_recovery", project_root)
     with client:
         start_res = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "promise-recovery-ws",
-                "workspace_path": str(project_root),
-            },
+                "workspace_path": str(project_root),},
         )
         assert start_res.status_code == 200, start_res.text
         session_id = str(start_res.json()["session_id"])
 
         with client.stream(
             "POST",
-            "/session/message/stream",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "message": "帮我看看 app.py 的实现",
                 "response_language": "zh-CN",
-                "use_agent_loop": True,
-            },
+                "use_agent_loop": True,},
         ) as response:
             assert response.status_code == 200
             raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")

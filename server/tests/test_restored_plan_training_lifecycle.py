@@ -3473,8 +3473,8 @@ def test_plan_update_with_live_plan_freezes_without_changing_plan_id(tmp_path: P
     app = create_app(_settings(tmp_path / "data"))
     with TestClient(app) as client:
         started = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "Live plan update lab"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Live plan update lab"},
         )
         assert started.status_code == 200, started.text
         seeded = _seed_live_plan(app.state.runtime, workspace_id, plan_id="plan-live-freeze")
@@ -3485,15 +3485,13 @@ def test_plan_update_with_live_plan_freezes_without_changing_plan_id(tmp_path: P
         assert str(live_runtime.get("plan_id") or live_runtime.get("planId") or "").strip() == plan_id
 
         frozen = client.post(
-            "/plan/update",
-            json={
-                "plan_id": plan_id,
+            "/v1/learning/plan/action",
+            json={"op": "update", "plan_id": plan_id,
                 "workspace_id": workspace_id,
                 "frozen": True,
                 "expected_revision": app.state.runtime.repository.get_plan_revision(
                     workspace_id, plan_id
-                ),
-            },
+                ),},
         )
         assert frozen.status_code == 200, frozen.text
         updated = frozen.json().get("plan") or frozen.json()
@@ -3519,8 +3517,8 @@ def test_plan_update_leftover_not_live_does_not_resurrect(tmp_path: Path) -> Non
     app = create_app(_settings(tmp_path / "data"))
     with TestClient(app) as client:
         started = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "Leftover plan update lab"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Leftover plan update lab"},
         )
         assert started.status_code == 200, started.text
         leftover = LearningPlan(
@@ -3557,15 +3555,13 @@ def test_plan_update_leftover_not_live_does_not_resurrect(tmp_path: Path) -> Non
         )
 
         response = client.post(
-            "/plan/update",
-            json={
-                "plan_id": leftover.id,
+            "/v1/learning/plan/action",
+            json={"op": "update", "plan_id": leftover.id,
                 "workspace_id": workspace_id,
                 "frozen": True,
                 "expected_revision": runtime.repository.get_plan_revision(
                     workspace_id, leftover.id
-                ),
-            },
+                ),},
         )
         assert response.status_code == 409, response.text
         detail = str(response.json().get("detail") or "")
@@ -3588,8 +3584,8 @@ def test_plan_update_empty_recovered_plan_id_stays_fail_closed(tmp_path: Path) -
     app = create_app(_settings(tmp_path / "data"))
     with TestClient(app) as client:
         started = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "Empty plan_id lab"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Empty plan_id lab"},
         )
         assert started.status_code == 200, started.text
         leftover = LearningPlan(
@@ -3620,15 +3616,13 @@ def test_plan_update_empty_recovered_plan_id_stays_fail_closed(tmp_path: Path) -
         )
 
         response = client.post(
-            "/plan/update",
-            json={
-                "plan_id": leftover.id,
+            "/v1/learning/plan/action",
+            json={"op": "update", "plan_id": leftover.id,
                 "workspace_id": workspace_id,
                 "instructions": "Rewrite leftover as if it were live.",
                 "expected_revision": runtime.repository.get_plan_revision(
                     workspace_id, leftover.id
-                ),
-            },
+                ),},
         )
         assert response.status_code == 409, response.text
         stored = runtime.repository.get_latest_plan(workspace_id)
@@ -3736,18 +3730,16 @@ def test_http_task_specify_after_plan_generate_still_works(tmp_path: Path) -> No
     workspace_id = "workspace-http-specify-still"
     with build_client(tmp_path) as client:
         started = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "HTTP still works"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "HTTP still works"},
         )
         assert started.status_code == 200, started.text
         session_id = started.json()["session_id"]
         generated = client.post(
-            "/plan/generate",
-            json={
-                "session_id": session_id,
+            "/v1/learning/plan/action",
+            json={"op": "generate", "session_id": session_id,
                 "workspace_id": workspace_id,
-                "objectives": ["Ship one HTTP specify slice"],
-            },
+                "objectives": ["Ship one HTTP specify slice"],},
         )
         assert generated.status_code == 200, generated.text
         plan_id = str(
@@ -3757,12 +3749,10 @@ def test_http_task_specify_after_plan_generate_still_works(tmp_path: Path) -> No
         ).strip()
         assert plan_id
         specified = client.post(
-            "/task/specify",
-            json={
-                "session_id": session_id,
+            "/v1/coach/tasks/action",
+            json={"op": "specify", "session_id": session_id,
                 "workspace_id": workspace_id,
-                "natural_language_goal": "Add one expiry check",
-            },
+                "natural_language_goal": "Add one expiry check",},
         )
         assert specified.status_code == 200, specified.text
         task = specified.json()

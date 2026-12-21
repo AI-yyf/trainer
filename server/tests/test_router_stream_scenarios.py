@@ -243,18 +243,16 @@ def test_stream_route_completes_honestly_when_provider_was_never_tested(tmp_path
         runtime = client_runtime(client)
         runtime.provider_capability_cache.clear()
         start = client.post(
-            "/session/start",
-            json={"workspace_id": "workspace-unverified-stream", "workspace_name": "Unverified stream"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "workspace-unverified-stream", "workspace_name": "Unverified stream"},
         )
         response = client.post(
-            "/session/message/stream",
-            json={
-                "session_id": start.json()["session_id"],
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "session_id": start.json()["session_id"],
                 "workspace_id": "workspace-unverified-stream",
                 "message": "Give me the next small debugging step.",
                 "response_language": "en-US",
-                "use_agent_loop": False,
-            },
+                "use_agent_loop": False,},
         )
 
     assert response.status_code == 200, response.text
@@ -309,21 +307,17 @@ def test_stream_route_attempts_when_chat_verified_but_streaming_unverified(tmp_p
             ),
         )
         start = client.post(
-            "/session/start",
-            json={
-                "workspace_id": "workspace-chat-without-stream",
-                "workspace_name": "Chat without stream",
-            },
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "workspace-chat-without-stream",
+                "workspace_name": "Chat without stream",},
         )
         response = client.post(
-            "/session/message/stream",
-            json={
-                "session_id": start.json()["session_id"],
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "session_id": start.json()["session_id"],
                 "workspace_id": "workspace-chat-without-stream",
                 "message": "Give me the next small debugging step.",
                 "response_language": "en-US",
-                "use_agent_loop": False,
-            },
+                "use_agent_loop": False,},
         )
 
     # The first real send is the live confirmation; an unverified stream must
@@ -366,21 +360,17 @@ def test_stream_route_rejects_explicitly_unsupported_streaming(tmp_path: Path) -
             ),
         )
         start = client.post(
-            "/session/start",
-            json={
-                "workspace_id": "workspace-unsupported-stream",
-                "workspace_name": "Unsupported stream",
-            },
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "workspace-unsupported-stream",
+                "workspace_name": "Unsupported stream",},
         )
         response = client.post(
-            "/session/message/stream",
-            json={
-                "session_id": start.json()["session_id"],
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "session_id": start.json()["session_id"],
                 "workspace_id": "workspace-unsupported-stream",
                 "message": "Give me the next small debugging step.",
                 "response_language": "en-US",
-                "use_agent_loop": False,
-            },
+                "use_agent_loop": False,},
         )
 
     assert response.status_code == 409
@@ -410,31 +400,27 @@ def test_provider_test_caches_verified_streaming_for_the_matching_service(tmp_pa
         )
         with patch.object(ProviderService, "test", return_value=test_result):
             tested = client.post(
-                "/provider/test",
-                json={
-                    "provider": provider.model_dump(mode="json", by_alias=True),
+                "/v1/providers/action",
+                json={"op": "test", "provider": provider.model_dump(mode="json", by_alias=True),
                     "api_key": "sk-test",
-                    "response_language": "en-US",
-                },
+                    "response_language": "en-US",},
             )
         assert tested.status_code == 200
         assert runtime.provider_connection_verified(runtime.provider_service)
         assert runtime.provider_capability_state_for(runtime.provider_service, "streaming") == "verified"
 
         start = client.post(
-            "/session/start",
-            json={"workspace_id": "workspace-verified-stream", "workspace_name": "Verified stream"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "workspace-verified-stream", "workspace_name": "Verified stream"},
         )
         with patch.object(ProviderService, "coaching_reply_stream", new=fake_stream):
             response = client.post(
-                "/session/message/stream",
-                json={
-                    "session_id": start.json()["session_id"],
+                "/v1/coach/messages/stream",
+                json={"mode": "message", "session_id": start.json()["session_id"],
                     "workspace_id": "workspace-verified-stream",
                     "message": "Give me the next small debugging step.",
                     "response_language": "en-US",
-                    "use_agent_loop": False,
-                },
+                    "use_agent_loop": False,},
             )
 
     assert response.status_code == 200, response.text
@@ -455,12 +441,10 @@ def test_coach_routes_keep_resolved_scenario_available_to_streaming_paths(tmp_pa
         build_client(tmp_path) as client,
     ):
         start = client.post(
-            "/session/start",
-            json={
-                "workspace_id": "workspace-stream-scenarios",
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "workspace-stream-scenarios",
                 "workspace_name": "Stream scenarios",
-                "remote_name": "ssh-remote+lab",
-            },
+                "remote_name": "ssh-remote+lab",},
         )
         assert start.status_code == 200
         session_id = start.json()["session_id"]
@@ -472,16 +456,16 @@ def test_coach_routes_keep_resolved_scenario_available_to_streaming_paths(tmp_pa
             "use_agent_loop": False,
         }
 
-        message = client.post("/session/message", json=request)
+        message = client.post("/v1/coach/messages", json={"mode": "message", **(request)})
         assert message.status_code == 200
         assert message.json()["coach_turn"]["scenario"] == "remote_workspace"
 
-        message_stream = client.post("/session/message/stream", json=request)
+        message_stream = client.post("/v1/coach/messages/stream", json={"mode": "message", **(request)})
         assert message_stream.status_code == 200
         assert "NameError" not in message_stream.text
         assert completed_stream_response(message_stream.text)["coach_turn"]["scenario"] == "remote_workspace"
 
-        turn_stream = client.post("/turn/stream", json={**request, "intent": "coach"})
+        turn_stream = client.post("/v1/coach/messages/stream", json={"mode": "turn", **request, "intent": "coach"})
         assert turn_stream.status_code == 200
         assert "NameError" not in turn_stream.text
         assert completed_stream_response(turn_stream.text)["coach_turn"]["scenario"] == "remote_workspace"
@@ -504,9 +488,7 @@ def test_explanation_feedback_from_chat_survives_restart_without_mastery(tmp_pat
         patch.object(ProviderService, "coaching_reply_stream", new=simpler_reply),
         build_client(tmp_path) as client,
     ):
-        start = client.post("/session/start", json={
-            "workspace_id": "explanation-feedback", "workspace_name": "Explanation feedback",
-        })
+        start = client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": "explanation-feedback", "workspace_name": "Explanation feedback",})
         assert start.status_code == 200
         request = {
             "workspace_id": "explanation-feedback",
@@ -514,9 +496,7 @@ def test_explanation_feedback_from_chat_survives_restart_without_mastery(tmp_pat
             "response_language": "en-US",
             "use_agent_loop": False,
         }
-        first = client.post("/session/message", json={
-            **request, "active_view": "coach", "message": "Explain latent space.",
-        })
+        first = client.post("/v1/coach/messages", json={"mode": "message", **request, "active_view": "coach", "message": "Explain latent space.",})
         assert first.status_code == 200
         prior_assistant = first.json()["snapshot"]["messages"][-1]
         assert prior_assistant["role"] == "assistant"
@@ -528,7 +508,7 @@ def test_explanation_feedback_from_chat_survives_restart_without_mastery(tmp_pat
             "message": "Your explanation was too complicated. Use an analogy.",
         }
         for _ in range(2):
-            stream = client.post("/turn/stream", json=feedback)
+            stream = client.post("/v1/coach/messages/stream", json={"mode": "turn", **(feedback)})
             assert stream.status_code == 200
             response = completed_stream_response(stream.text)
             assert "reply" in response, stream.text
@@ -538,15 +518,11 @@ def test_explanation_feedback_from_chat_survives_restart_without_mastery(tmp_pat
 
         # A new conversation destination cannot refer back to the Coach
         # explanation just because it shares the same workspace and session.
-        other = client.post("/turn/stream", json={
-            **feedback, "active_view": "resources", "request_id": "different-destination",
-        })
+        other = client.post("/v1/coach/messages/stream", json={"mode": "turn", **feedback, "active_view": "resources", "request_id": "different-destination",})
         assert other.status_code == 200
 
     with build_client(tmp_path) as client:
-        restored = client.get("/snapshot", params={
-            "workspace_id": request["workspace_id"], "session_id": request["session_id"],
-        })
+        restored = client.get("/v1/coach/snapshot", params={"view": "snapshot", "workspace_id": request["workspace_id"], "session_id": request["session_id"],})
         assert restored.status_code == 200
         body = restored.json()
         memory = body.get("snapshot", body)["memory"]
@@ -564,7 +540,7 @@ def test_explanation_feedback_from_chat_survives_restart_without_mastery(tmp_pat
         assert strategy["total_count"] == 0
 
 
-@pytest.mark.parametrize("path", ["/session/message/stream", "/turn/stream"])
+@pytest.mark.parametrize("path", ["/v1/coach/messages/stream?mode=message", "/v1/coach/messages/stream?mode=turn"])
 def test_coach_stream_emits_checked_text_before_the_completion_event(
     tmp_path: Path,
     path: str,
@@ -579,8 +555,8 @@ def test_coach_stream_emits_checked_text_before_the_completion_event(
         build_client(tmp_path) as client,
     ):
         start = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "Live stream"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Live stream"},
         )
         assert start.status_code == 200
         payload: dict[str, object] = {
@@ -590,9 +566,10 @@ def test_coach_stream_emits_checked_text_before_the_completion_event(
             "response_language": "en-US",
             "use_agent_loop": False,
         }
-        if path == "/turn/stream":
+        if path.endswith("mode=turn"):
+            payload["mode"] = "turn"
             payload["intent"] = "coach"
-        response = client.post(path, json=payload)
+        response = client.post("/v1/coach/messages/stream", json=payload)
 
     assert response.status_code == 200, response.text
     first_chunk = 'data: {"chunk": "Start with one observable fact. "}'
@@ -603,7 +580,7 @@ def test_coach_stream_emits_checked_text_before_the_completion_event(
     assert response.text.index(second_chunk) < response.text.index("event: complete")
 
 
-@pytest.mark.parametrize("path", ["/session/message/stream", "/turn/stream"])
+@pytest.mark.parametrize("path", ["/v1/coach/messages/stream?mode=message", "/v1/coach/messages/stream?mode=turn"])
 def test_coach_stream_reports_real_preparation_phases_outside_reply_text(
     tmp_path: Path,
     path: str,
@@ -619,8 +596,8 @@ def test_coach_stream_reports_real_preparation_phases_outside_reply_text(
         build_client(tmp_path) as client,
     ):
         start = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "Stream status"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Stream status"},
         )
         assert start.status_code == 200
         payload: dict[str, object] = {
@@ -630,9 +607,10 @@ def test_coach_stream_reports_real_preparation_phases_outside_reply_text(
             "response_language": "en-US",
             "use_agent_loop": False,
         }
-        if path == "/turn/stream":
+        if path.endswith("mode=turn"):
+            payload["mode"] = "turn"
             payload["intent"] = "coach"
-        response = client.post(path, json=payload)
+        response = client.post("/v1/coach/messages/stream", json=payload)
 
     assert response.status_code == 200, response.text
     assert streamed_status_phases(response.text) == ["preparing_context", "requesting_model"]
@@ -642,7 +620,7 @@ def test_coach_stream_reports_real_preparation_phases_outside_reply_text(
     assert all("phase" not in chunk for chunk in streamed_chunks(response.text))
 
 
-@pytest.mark.parametrize("path", ["/session/message/stream", "/turn/stream"])
+@pytest.mark.parametrize("path", ["/v1/coach/messages/stream?mode=message", "/v1/coach/messages/stream?mode=turn"])
 def test_coach_stream_does_not_repeat_the_final_reply(
     tmp_path: Path,
     path: str,
@@ -660,8 +638,8 @@ def test_coach_stream_does_not_repeat_the_final_reply(
         build_client(tmp_path) as client,
     ):
         start = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "No repeat"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "No repeat"},
         )
         assert start.status_code == 200
         payload: dict[str, object] = {
@@ -671,9 +649,10 @@ def test_coach_stream_does_not_repeat_the_final_reply(
             "response_language": "en-US",
             "use_agent_loop": False,
         }
-        if path == "/turn/stream":
+        if path.endswith("mode=turn"):
+            payload["mode"] = "turn"
             payload["intent"] = "coach"
-        response = client.post(path, json=payload)
+        response = client.post("/v1/coach/messages/stream", json=payload)
 
     assert response.status_code == 200, response.text
     assert streamed_chunks(response.text) == [first, second]
@@ -700,18 +679,16 @@ def test_turn_stream_non_coach_uses_provider_stream_and_keeps_structured_snapsho
         build_client(tmp_path) as client,
     ):
         start = client.post(
-            "/session/start",
-            json={"workspace_id": "workspace-turn-stream-non-coach", "workspace_name": "Non coach"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "workspace-turn-stream-non-coach", "workspace_name": "Non coach"},
         )
         assert start.status_code == 200
         session_id = start.json()["session_id"]
         plan = client.post(
-            "/plan/generate",
-            json={
-                "session_id": session_id,
+            "/v1/learning/plan/action",
+            json={"op": "generate", "session_id": session_id,
                 "workspace_id": "workspace-turn-stream-non-coach",
-                "objectives": ["Break this into a task"],
-            },
+                "objectives": ["Break this into a task"],},
         )
         assert plan.status_code == 200, plan.text
         payload: dict[str, object] = {
@@ -722,7 +699,7 @@ def test_turn_stream_non_coach_uses_provider_stream_and_keeps_structured_snapsho
             "response_language": "en-US",
             "use_agent_loop": False,
         }
-        response = client.post("/turn/stream", json=payload)
+        response = client.post("/v1/coach/messages/stream", json={"mode": "turn", **(payload)})
 
     assert response.status_code == 200, response.text
     assert calls == ["stream"]
@@ -744,7 +721,7 @@ def test_turn_stream_non_coach_uses_provider_stream_and_keeps_structured_snapsho
     assert complete["artifacts"]
 
 
-@pytest.mark.parametrize("path", ["/session/message/stream", "/turn/stream"])
+@pytest.mark.parametrize("path", ["/v1/coach/messages/stream?mode=message", "/v1/coach/messages/stream?mode=turn"])
 def test_agent_stream_rejects_an_unsafe_text_event_even_when_marked_checked(
     tmp_path: Path,
     path: str,
@@ -780,8 +757,8 @@ def test_agent_stream_rejects_an_unsafe_text_event_even_when_marked_checked(
         with patch.object(ProviderService, "coaching_reply_agentic_stream", new=fake_agent_stream):
             workspace_id = f"workspace-agent-stream-{path.rsplit('/', 1)[-1]}"
             start = client.post(
-                "/session/start",
-                json={"workspace_id": workspace_id, "workspace_name": "Agent stream"},
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Agent stream"},
             )
             assert start.status_code == 200
             payload: dict[str, object] = {
@@ -792,9 +769,10 @@ def test_agent_stream_rejects_an_unsafe_text_event_even_when_marked_checked(
                 "answer_mode": "direct",
                 "use_agent_loop": True,
             }
-            if path == "/turn/stream":
+            if path.endswith("mode=turn"):
+                payload["mode"] = "turn"
                 payload["intent"] = "coach"
-            response = client.post(path, json=payload)
+            response = client.post("/v1/coach/messages/stream", json=payload)
 
     assert response.status_code == 200, response.text
     assert "\\ue000" not in response.text.lower()
@@ -805,7 +783,7 @@ def test_agent_stream_rejects_an_unsafe_text_event_even_when_marked_checked(
     assert len(chunks) == 1
 
 
-@pytest.mark.parametrize("path", ["/session/message/stream", "/turn/stream"])
+@pytest.mark.parametrize("path", ["/v1/coach/messages/stream?mode=message", "/v1/coach/messages/stream?mode=turn"])
 @pytest.mark.parametrize("use_agent_loop", [False, True])
 def test_stream_never_emits_gbk_mojibake_split_across_chunks(
     tmp_path: Path,
@@ -854,8 +832,8 @@ def test_stream_never_emits_gbk_mojibake_split_across_chunks(
                 f"{path.rsplit('/', 1)[-1]}"
             )
             start = client.post(
-                "/session/start",
-                json={"workspace_id": workspace_id, "workspace_name": "Split mojibake"},
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Split mojibake"},
             )
             assert start.status_code == 200
             payload: dict[str, object] = {
@@ -866,9 +844,10 @@ def test_stream_never_emits_gbk_mojibake_split_across_chunks(
                 "answer_mode": "direct",
                 "use_agent_loop": use_agent_loop,
             }
-            if path == "/turn/stream":
+            if path.endswith("mode=turn"):
+                payload["mode"] = "turn"
                 payload["intent"] = "coach"
-            response = client.post(path, json=payload)
+            response = client.post("/v1/coach/messages/stream", json=payload)
 
     assert response.status_code == 200, response.text
     assert corrupted not in "".join(streamed_chunks(response.text))
@@ -876,7 +855,7 @@ def test_stream_never_emits_gbk_mojibake_split_across_chunks(
     assert corrupted not in complete["reply"]["content"]
 
 
-@pytest.mark.parametrize("path", ["/session/message/stream", "/turn/stream"])
+@pytest.mark.parametrize("path", ["/v1/coach/messages/stream?mode=message", "/v1/coach/messages/stream?mode=turn"])
 def test_agent_stream_forwards_checked_prefix_and_only_the_final_suffix(
     tmp_path: Path,
     path: str,
@@ -911,8 +890,8 @@ def test_agent_stream_forwards_checked_prefix_and_only_the_final_suffix(
         with patch.object(ProviderService, "coaching_reply_agentic_stream", new=fake_agent_stream):
             workspace_id = f"workspace-agent-prefix-{path.rsplit('/', 1)[-1]}"
             start = client.post(
-                "/session/start",
-                json={"workspace_id": workspace_id, "workspace_name": "Agent prefix"},
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Agent prefix"},
             )
             assert start.status_code == 200
             payload: dict[str, object] = {
@@ -923,9 +902,10 @@ def test_agent_stream_forwards_checked_prefix_and_only_the_final_suffix(
                 "answer_mode": "direct",
                 "use_agent_loop": True,
             }
-            if path == "/turn/stream":
+            if path.endswith("mode=turn"):
+                payload["mode"] = "turn"
                 payload["intent"] = "coach"
-            response = client.post(path, json=payload)
+            response = client.post("/v1/coach/messages/stream", json=payload)
 
     assert response.status_code == 200, response.text
     assert streamed_chunks(response.text) == [prefix, final_content[len(prefix) :]]
@@ -933,7 +913,7 @@ def test_agent_stream_forwards_checked_prefix_and_only_the_final_suffix(
     assert "".join(streamed_chunks(response.text)) == complete["reply"]["content"]
 
 
-@pytest.mark.parametrize("path", ["/session/message/stream", "/turn/stream"])
+@pytest.mark.parametrize("path", ["/v1/coach/messages/stream?mode=message", "/v1/coach/messages/stream?mode=turn"])
 def test_agent_stream_uses_local_recovery_without_a_second_model_call(
     tmp_path: Path,
     path: str,
@@ -968,8 +948,8 @@ def test_agent_stream_uses_local_recovery_without_a_second_model_call(
         ):
             workspace_id = f"workspace-agent-local-recovery-{path.rsplit('/', 1)[-1]}"
             start = client.post(
-                "/session/start",
-                json={"workspace_id": workspace_id, "workspace_name": "Agent local recovery"},
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Agent local recovery"},
             )
             assert start.status_code == 200
             payload: dict[str, object] = {
@@ -980,9 +960,10 @@ def test_agent_stream_uses_local_recovery_without_a_second_model_call(
                 "answer_mode": "direct",
                 "use_agent_loop": True,
             }
-            if path == "/turn/stream":
+            if path.endswith("mode=turn"):
+                payload["mode"] = "turn"
                 payload["intent"] = "coach"
-            response = client.post(path, json=payload)
+            response = client.post("/v1/coach/messages/stream", json=payload)
 
     assert response.status_code == 200, response.text
     plain_reply.assert_not_awaited()
@@ -1017,7 +998,7 @@ def test_training_card_stream_emits_fragments_before_complete_and_persists_card(
         with build_client(tmp_path) as client:
             workspace_id = "workspace-training-card-stream"
             response = client.post(
-                "/training/generate-card/stream",
+                "/v1/learning/training/cards/stream",
                 json={
                     "workspace_id": workspace_id,
                     "source": "conversation_gap",
@@ -1083,7 +1064,7 @@ def test_training_card_stream_uses_request_provider_without_mutating_runtime_ser
                 tools=False,
             )
             response = client.post(
-                "/training/generate-card/stream",
+                "/v1/learning/training/cards/stream",
                 json={
                     "workspace_id": "workspace-training-card-provider-override",
                     "source": "conversation_gap",
@@ -1120,7 +1101,7 @@ def test_training_card_stream_redacts_provider_error(tmp_path: Path) -> None:
     with patch.object(ProviderService, "chat_completion_stream", new=fake_stream):
         with build_client(tmp_path) as client:
             response = client.post(
-                "/training/generate-card/stream",
+                "/v1/learning/training/cards/stream",
                 json={
                     "workspace_id": "workspace-training-card-error",
                     "source": "conversation_gap",
@@ -1151,7 +1132,7 @@ def test_training_card_stream_falls_back_without_a_second_provider_call(tmp_path
     with patch.object(ProviderService, "chat_completion_stream", new=fake_stream):
         with build_client(tmp_path) as client:
             response = client.post(
-                "/training/generate-card/stream",
+                "/v1/learning/training/cards/stream",
                 json={
                     "workspace_id": "workspace-training-card-fallback",
                     "source": "conversation_gap",
@@ -1218,35 +1199,29 @@ def test_turn_stream_second_pass_regrounds_the_delivered_next_step(tmp_path: Pat
             new=fake_agent_stream,
         ):
             start = client.post(
-                "/session/start",
-                json={
-                    "workspace_id": "workspace-turn-stream-second-pass",
-                    "workspace_name": "Second pass grounding",
-                },
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": "workspace-turn-stream-second-pass",
+                    "workspace_name": "Second pass grounding",},
             )
             assert start.status_code == 200, start.text
             session_id = start.json()["session_id"]
             # A live plan keeps the task intent from being remapped to coach, so
             # the request actually takes the non-coach preparation branch.
             plan = client.post(
-                "/plan/generate",
-                json={
-                    "session_id": session_id,
+                "/v1/learning/plan/action",
+                json={"op": "generate", "session_id": session_id,
                     "workspace_id": "workspace-turn-stream-second-pass",
-                    "objectives": ["Break this into a task"],
-                },
+                    "objectives": ["Break this into a task"],},
             )
             assert plan.status_code == 200, plan.text
             response = client.post(
-                "/turn/stream",
-                json={
-                    "session_id": session_id,
+                "/v1/coach/messages/stream",
+                json={"mode": "turn", "session_id": session_id,
                     "workspace_id": "workspace-turn-stream-second-pass",
                     "intent": "task",
                     "message": "Break this into a task.",
                     "response_language": "zh-CN",
-                    "use_agent_loop": True,
-                },
+                    "use_agent_loop": True,},
             )
 
     assert response.status_code == 200, response.text

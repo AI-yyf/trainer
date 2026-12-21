@@ -46,8 +46,8 @@ def test_browser_lane_security_and_server_side_browse_admission(
         )
         assert pair_code.code == "776655"
         pair_res = client.post(
-            "/browser/pair",
-            json={"code": "776655"},
+            "/v1/browser-bridge/pair",
+            json={"op": "pair", "code": "776655"},
             headers={"Origin": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
         )
         assert pair_res.status_code == 200
@@ -55,14 +55,14 @@ def test_browser_lane_security_and_server_side_browse_admission(
 
         # 1. Cross-workspace auto-pair targeting another workspace must return 403 for extension origin.
         client.post(
-            "/session/start",
-            json={"workspace_id": "ws-b", "workspace_name": "Workspace B"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "ws-b", "workspace_name": "Workspace B"},
             headers=host_headers,
         )
         # 1a. Bare Origin without active Bearer credential must be refused (P0-3).
         spoof_pair = client.post(
-            "/browser/auto-pair",
-            json={"workspace_id": "ws-b"},
+            "/v1/browser-bridge/pair",
+            json={"op": "auto_pair", "workspace_id": "ws-b"},
             headers={"Origin": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
         )
         assert spoof_pair.status_code == 403
@@ -70,8 +70,8 @@ def test_browser_lane_security_and_server_side_browse_admission(
 
         # 1b. Cross-workspace auto-pair targeting another workspace must still return 403 even with Bearer.
         bad_pair = client.post(
-            "/browser/auto-pair",
-            json={"workspace_id": "ws-b"},
+            "/v1/browser-bridge/pair",
+            json={"op": "auto_pair", "workspace_id": "ws-b"},
             headers={
                 "Origin": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "Authorization": f"Bearer {bearer_a}",
@@ -88,10 +88,10 @@ def test_browser_lane_security_and_server_side_browse_admission(
         )
         assert login_res.status_code == 404
 
-        # 3. /browser/chat/resource/search forces workspace_only=True.
+        # 3. /v1/library/search forces workspace_only=True on Bearer lane.
         client.post(
-            "/session/start",
-            json={"workspace_id": "ws-a", "workspace_name": "Workspace A"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "ws-a", "workspace_name": "Workspace A"},
             headers=host_headers,
         )
         res_search = client.post(
@@ -105,8 +105,9 @@ def test_browser_lane_security_and_server_side_browse_admission(
         trainer_root_dir = tmp_path / "trainer-root"
         trainer_root_dir.mkdir(parents=True, exist_ok=True)
         classified = client.post(
-            "/workspace/classify",
+            "/v1/workspace/action",
             json={
+                "op": "classify",
                 "workspace_id": "ws-a",
                 "folder_path": str(project_dir),
                 "root_path": str(trainer_root_dir),
@@ -116,8 +117,9 @@ def test_browser_lane_security_and_server_side_browse_admission(
         assert classified.status_code == 200
         discovery_id = classified.json()["project_discovery"]["discovery_id"]
         decided = client.post(
-            "/workspace/discovery/decision",
+            "/v1/workspace/action",
             json={
+                "op": "discovery_decision",
                 "workspace_id": "ws-a",
                 "discovery_id": discovery_id,
                 "decision": "browse",
@@ -135,10 +137,11 @@ def test_browser_lane_security_and_server_side_browse_admission(
         assert blocked.status_code == 409
         assert blocked.json()["code"] == "browse_only_persistence_blocked"
 
-        # 5. Malformed rubric_items must not raise HTTP 500 on /evaluate/current-file.
+        # 5. Malformed rubric_items must not raise HTTP 500 on /v1/verify/evaluate.
         eval_res = client.post(
-            "/evaluate/current-file",
+            "/v1/verify/evaluate",
             json={
+                "target": "current_file",
                 "workspace_id": "ws-b",
                 "file_path": "main.py",
                 "language_id": "python",

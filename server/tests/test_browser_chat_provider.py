@@ -76,8 +76,9 @@ def test_browser_message_uses_the_provider_the_host_last_used_for_the_workspace(
 
         # The UI host names the provider for this workspace on its own lane.
         host = client.post(
-            "/session/message",
+            "/v1/coach/messages",
             json={
+                "mode": "message",
                 "workspace_id": workspace_id,
                 "message": "你好",
                 "provider": _host_provider(),
@@ -109,8 +110,9 @@ def test_browser_message_keeps_workspaces_apart(
         used_credential = _pair_browser(client, used)
         unused_credential = _pair_browser(client, unused)
         host = client.post(
-            "/session/message",
+            "/v1/coach/messages",
             json={
+                "mode": "message",
                 "workspace_id": used,
                 "message": "你好",
                 "provider": _host_provider(),
@@ -183,8 +185,9 @@ def test_browser_bootstrap_exposes_redacted_workspace_provider_without_secrets(
         assert "api_key" not in initial_body["workspace_provider"]
 
         host = client.post(
-            "/session/message",
+            "/v1/coach/messages",
             json={
+                "mode": "message",
                 "workspace_id": workspace_id,
                 "message": "你好",
                 "provider": _host_provider(),

@@ -30,7 +30,7 @@ def start_session(client: TestClient, workspace_id: str, **extra: object) -> str
         "workspace_name": workspace_id,
         **extra,
     }
-    response = client.post("/session/start", json=payload)
+    response = client.post("/v1/coach/sessions/action", json={"op": "start", **(payload)})
     assert response.status_code == 200, response.text
     return str(response.json()["session_id"])
 
@@ -50,12 +50,10 @@ def test_a_named_session_is_restored_instead_of_the_latest_one(tmp_path: Path) -
         assert second != first
 
         restored = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": workspace_id,
-                "session_id": first,
-            },
+                "session_id": first,},
         )
         assert restored.status_code == 200, restored.text
         assert restored.json()["session_id"] == first
@@ -63,8 +61,8 @@ def test_a_named_session_is_restored_instead_of_the_latest_one(tmp_path: Path) -
         # An unnamed start resumes the workspace's latest session — which is
         # the one just restored, because restoring it made it the latest.
         latest = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": workspace_id},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id},
         )
         assert latest.status_code == 200, latest.text
         assert latest.json()["session_id"] == first
@@ -77,12 +75,10 @@ def test_a_session_of_another_workspace_is_not_restored(tmp_path: Path) -> None:
         mine = start_session(client, "workspace-mine")
 
         response = client.post(
-            "/session/start",
-            json={
-                "workspace_id": "workspace-mine",
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "workspace-mine",
                 "workspace_name": "workspace-mine",
-                "session_id": other,
-            },
+                "session_id": other,},
         )
         assert response.status_code == 200, response.text
         # The foreign session is refused, so the workspace's own session is

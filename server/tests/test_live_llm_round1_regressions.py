@@ -283,16 +283,14 @@ def test_provider_test_zh_localizes_english_template_even_with_cjk_model_preview
     monkeypatch.setattr(ProviderService, "test", _fake_test)
     with TestClient(app) as client:
         resp = client.post(
-            "/provider/test",
-            json={
-                "provider": {
+            "/v1/providers/action",
+            json={"op": "test", "provider": {
                     "name": "openai-compatible",
                     "base_url": "https://example.invalid/v1",
                     "model": "MiniMax-M2.7-highspeed",
                 },
                 "api_key": "sk-test-key",
-                "response_language": "zh-CN",
-            },
+                "response_language": "zh-CN",},
         ).json()
     assert resp["ok"] is True
     assert "Provider reachable." not in resp["detail"]
@@ -394,17 +392,15 @@ def test_provider_test_zh_localizes_native_protocol_probe_detail(
     monkeypatch.setattr(ProviderService, "test", _fake_test)
     with TestClient(app) as client:
         resp = client.post(
-            "/provider/test",
-            json={
-                "provider": {
+            "/v1/providers/action",
+            json={"op": "test", "provider": {
                     "name": "Anthropic Relay",
                     "base_url": "https://example.invalid",
                     "model": "MiniMax-M2.7-highspeed",
                     "protocol": "anthropic_messages",
                 },
                 "api_key": "sk-test-key",
-                "response_language": "zh-CN",
-            },
+                "response_language": "zh-CN",},
         ).json()
     assert resp["ok"] is True
     assert "Provider reachable." not in resp["detail"]
@@ -887,7 +883,7 @@ def test_library_read_file_resolves_canonical_pdf_markdown_path(tmp_path: Any) -
 
     with TestClient(app) as client:
         up = client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "workspace_id": ws,
                 "kind": "pdf",
@@ -898,7 +894,7 @@ def test_library_read_file_resolves_canonical_pdf_markdown_path(tmp_path: Any) -
             },
         ).json()
         res_id = up["id"]
-        client.post("/resource/index", json={"workspace_id": ws, "resource_id": res_id})
+        client.post("/v1/library/resources/action", json={"op": "index", "workspace_id": ws, "resource_id": res_id})
 
         ctx = ToolContext(runtime=runtime, workspace_id=ws, session_id="s-1")
         search_out = asyncio.run(_handle_search_resources(ctx, {"query": "RAFT_TERM_SAFETY_991", "limit": 5}))

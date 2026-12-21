@@ -73,12 +73,10 @@ def build_client(tmp_path: Path, *, bound: bool = False) -> TestClient:
 def start_session(client: TestClient, workspace_root: Path, workspace_id: str) -> str:
     workspace_root.mkdir(parents=True, exist_ok=True)
     response = client.post(
-        "/session/start",
-        json={
-            "workspace_id": workspace_id,
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id,
             "workspace_name": workspace_id,
-            "workspace_path": str(workspace_root),
-        },
+            "workspace_path": str(workspace_root),},
     )
     assert response.status_code == 200, response.text
     return response.json()["session_id"]
@@ -93,7 +91,7 @@ def upload_and_index(
     source: Path,
 ) -> dict:
     upload = client.post(
-        "/resource/upload",
+        "/v1/library/resources/upload",
         json={
             "workspace_id": workspace_id,
             "kind": kind,
@@ -104,12 +102,10 @@ def upload_and_index(
     assert upload.status_code == 200, upload.text
     resource_id = upload.json()["id"]
     indexed = client.post(
-        "/resource/index",
-        json={
-            "workspace_id": workspace_id,
+        "/v1/library/resources/action",
+        json={"op": "index", "workspace_id": workspace_id,
             "resource_id": resource_id,
-            "enable_network": False,
-        },
+            "enable_network": False,},
     )
     assert indexed.status_code == 200, indexed.text
     return indexed.json()
@@ -316,8 +312,8 @@ def test_reindex_after_source_change_regenerates_markdown_and_keeps_history(
                 target_archive.writestr(item, data)
 
         refreshed = client.post(
-            "/resource/index",
-            json={"workspace_id": workspace_id, "resource_id": first["id"]},
+            "/v1/library/resources/action",
+            json={"op": "index", "workspace_id": workspace_id, "resource_id": first["id"]},
         ).json()
         assert refreshed["index_status"] == "indexed"
         second_front = read_front_matter(
@@ -348,7 +344,7 @@ def test_import_stages_analyze_materialize_index_do_real_work(
     with build_client(tmp_path, bound=bound) as client:
         start_session(client, workspace_root, workspace_id)
         upload = client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "workspace_id": workspace_id,
                 "kind": "docx",
@@ -385,8 +381,8 @@ def test_import_stages_analyze_materialize_index_do_real_work(
         first_write = markdown_path.stat().st_mtime_ns
 
         indexed = client.post(
-            "/resource/index",
-            json={"workspace_id": workspace_id, "resource_id": resource_id},
+            "/v1/library/resources/action",
+            json={"op": "index", "workspace_id": workspace_id, "resource_id": resource_id},
         )
         assert indexed.status_code == 200, indexed.text
         assert indexed.json()["index_status"] == "indexed"
@@ -480,13 +476,11 @@ def test_library_folder_groups_and_trash_run_on_the_converged_routes(
 
     with build_client(tmp_path, bound=bound) as client:
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": workspace_id,
                 "workspace_path": str(workspace_root),
-                "workspace_trusted": True,
-            },
+                "workspace_trusted": True,},
         )
         assert started.status_code == 200, started.text
 

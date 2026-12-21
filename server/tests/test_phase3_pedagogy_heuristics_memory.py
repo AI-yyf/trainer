@@ -106,15 +106,13 @@ def test_non_code_evaluate_snippet_runs_hooks_and_enforces_honest_combine_rule(t
 
     # 1. Failing deterministic hook (word_count too short) -> passed=False
     fail_resp = client.post(
-        "/evaluate/snippet",
-        json={
-            "workspace_id": "ws-rubric",
+        "/v1/verify/evaluate",
+        json={"target": "snippet", "workspace_id": "ws-rubric",
             "language_id": "markdown",
             "content": "too short",
             "card_config": {"subject_family": "math_theory", "word_count": {"min": 20, "max": 200}},
             "rubric_items": [{"statement": "Include equation", "anchor": "E = mc^2"}],
-            "human_adopted": False,
-        },
+            "human_adopted": False,},
         headers=headers,
     )
     assert fail_resp.status_code == 200
@@ -122,9 +120,8 @@ def test_non_code_evaluate_snippet_runs_hooks_and_enforces_honest_combine_rule(t
 
     # 2. Passing rubric + passing deterministic hook -> passed=True
     pass_resp = client.post(
-        "/evaluate/snippet",
-        json={
-            "workspace_id": "ws-rubric",
+        "/v1/verify/evaluate",
+        json={"target": "snippet", "workspace_id": "ws-rubric",
             "language_id": "markdown",
             "content": (
                 "By the definition of Bayes rule we derive the full posterior expression "
@@ -137,8 +134,7 @@ def test_non_code_evaluate_snippet_runs_hooks_and_enforces_honest_combine_rule(t
                 "word_count": {"min": 10, "max": 200},
             },
             "rubric_items": [{"statement": "State Bayes rule", "anchor": "P(A|B) = P(B|A)"}],
-            "human_adopted": False,
-        },
+            "human_adopted": False,},
         headers=headers,
     )
     assert pass_resp.status_code == 200
@@ -150,14 +146,12 @@ def test_non_code_evaluate_snippet_runs_hooks_and_enforces_honest_combine_rule(t
 
     # 3. Passing rubric with zero deterministic hooks and human_adopted=False -> honest pending (passed=False)
     pending_resp = client.post(
-        "/evaluate/snippet",
-        json={
-            "workspace_id": "ws-rubric",
+        "/v1/verify/evaluate",
+        json={"target": "snippet", "workspace_id": "ws-rubric",
             "language_id": "markdown",
             "content": "The key formula is P(A|B) = P(B|A).",
             "rubric_items": [{"statement": "State Bayes rule", "anchor": "P(A|B) = P(B|A)"}],
-            "human_adopted": False,
-        },
+            "human_adopted": False,},
         headers=headers,
     )
     assert pending_resp.status_code == 200

@@ -66,14 +66,12 @@ def test_turn_completion_emits_non_intrusive_memory_updates(
         session_id = _start_session(client, workspace_id)
         with client.stream(
             "POST",
-            "/session/message/stream",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "message": "Remember that I always want tensor shapes traced before equations.",
                 "response_language": "en-US",
-                "use_agent_loop": True,
-            },
+                "use_agent_loop": True,},
         ) as response:
             assert response.status_code == 200, response.read().decode("utf-8", errors="replace")[:400]
             raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
@@ -101,7 +99,7 @@ def test_turn_completion_emits_non_intrusive_memory_updates(
         assert complete_response["reply"]["content"].strip() == clean_reply
 
         # 3. Persisted in PersonalMemoryService
-        mem_res = client.get("/user/memory")
+        mem_res = client.get("/v1/learning/user?section=memory")
         assert mem_res.status_code == 200, mem_res.text
         items = mem_res.json().get("items") if isinstance(mem_res.json(), dict) else mem_res.json()
         assert isinstance(items, list)

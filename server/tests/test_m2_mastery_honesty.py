@@ -165,7 +165,7 @@ def test_assisted_pass_severs_mastery_fsrs_weakness_and_global_transfer(tmp_path
             workspace_id=ws, card_id="card-cut-1", assistance_level="demonstrated"
         )
         attest = client.post(
-            "/training/verification/attest",
+            "/v1/verify/attest",
             json={
                 "workspace_id": ws,
                 "card_id": "card-cut-1",

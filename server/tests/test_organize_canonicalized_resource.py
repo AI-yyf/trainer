@@ -49,16 +49,14 @@ async def _import_note(
     client: httpx.AsyncClient, workspace_id: str, project_root: Path, *, index: bool
 ) -> dict[str, Any]:
     started = await client.post(
-        "/session/start",
-        json={
-            "workspace_id": workspace_id,
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id,
             "workspace_name": "Organizer",
-            "workspace_path": str(project_root),
-        },
+            "workspace_path": str(project_root),},
     )
     assert started.status_code == 200, started.text
     uploaded = await client.post(
-        "/resource/upload",
+        "/v1/library/resources/upload",
         json={
             "session_id": started.json()["session_id"],
             "workspace_id": workspace_id,
@@ -74,8 +72,8 @@ async def _import_note(
     if not index:
         return dict(uploaded.json())
     indexed = await client.post(
-        "/resource/index",
-        json={"workspace_id": workspace_id, "resource_id": resource_id, "enable_network": False},
+        "/v1/library/resources/action",
+        json={"op": "index", "workspace_id": workspace_id, "resource_id": resource_id, "enable_network": False},
     )
     assert indexed.status_code == 200, indexed.text
     return dict(indexed.json())

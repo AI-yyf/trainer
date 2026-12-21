@@ -33,7 +33,7 @@ def build_client(tmp_path: Path) -> TestClient:
 
 def _indexed_resource(client: TestClient, workspace_id: str) -> str:
     upload = client.post(
-        "/resource/upload",
+        "/v1/library/resources/upload",
         json={
             "workspace_id": workspace_id,
             "kind": "text",
@@ -46,12 +46,10 @@ def _indexed_resource(client: TestClient, workspace_id: str) -> str:
     assert upload.status_code == 200, upload.text
     resource_id = str(upload.json()["id"])
     indexed = client.post(
-        "/resource/index",
-        json={
-            "workspace_id": workspace_id,
+        "/v1/library/resources/action",
+        json={"op": "index", "workspace_id": workspace_id,
             "resource_id": resource_id,
-            "enable_network": False,
-        },
+            "enable_network": False,},
     )
     assert indexed.status_code == 200, indexed.text
     return resource_id
@@ -82,7 +80,7 @@ def test_a_card_mint_finds_the_resource_behind_a_workspace_alias(tmp_path: Path)
     """
     workspace_id = "workspace-card-mint-storage"
     with build_client(tmp_path) as client:
-        client.post("/session/start", json={"workspace_id": workspace_id, "workspace_name": workspace_id})
+        client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id})
         _admit_project(client, tmp_path, workspace_id)
         resource_id = _indexed_resource(client, workspace_id)
         runtime = runtime_of(client)
@@ -93,17 +91,15 @@ def test_a_card_mint_finds_the_resource_behind_a_workspace_alias(tmp_path: Path)
         content_hash = str(resource.content_hash or "")
 
         minted = client.post(
-            "/training/generate-card",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/learning/training/cards",
+            json={"op": "generate", "workspace_id": workspace_id,
                 "source": "resource_knowledge",
                 "card_type": "practice",
                 "resource_id": resource_id,
                 "expected_resource_version": {
                     "versionId": version_id,
                     "contentHash": content_hash,
-                },
-            },
+                },},
         )
         detail = str(minted.json().get("detail") or "")
         assert "no longer available" not in detail, detail
@@ -123,7 +119,7 @@ def test_every_resource_lookup_resolves_the_workspace_alias(tmp_path: Path) -> N
     """
     workspace_id = "workspace-card-mint-alias-lookups"
     with build_client(tmp_path) as client:
-        client.post("/session/start", json={"workspace_id": workspace_id, "workspace_name": workspace_id})
+        client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id})
         _admit_project(client, tmp_path, workspace_id)
         resource_id = _indexed_resource(client, workspace_id)
         runtime = runtime_of(client)
@@ -169,7 +165,7 @@ def test_a_mint_refused_by_a_changed_source_leaves_no_ledger_claim(tmp_path: Pat
     """
     workspace_id = "workspace-card-mint-refused"
     with build_client(tmp_path) as client:
-        client.post("/session/start", json={"workspace_id": workspace_id, "workspace_name": workspace_id})
+        client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id})
         resource_id = _indexed_resource(client, workspace_id)
         runtime = runtime_of(client)
         version_store = runtime.resource_version_store
@@ -177,21 +173,19 @@ def test_a_mint_refused_by_a_changed_source_leaves_no_ledger_claim(tmp_path: Pat
         version = version_store.current_version(workspace_id, resource_id) or {}
 
         refused = client.post(
-            "/training/generate-card",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/learning/training/cards",
+            json={"op": "generate", "workspace_id": workspace_id,
                 "source": "resource_knowledge",
                 "card_type": "practice",
                 "resource_id": resource_id,
                 "expected_resource_version": {
                     "versionId": str(version.get("version_id") or ""),
                     "contentHash": "sha256:not-the-current-content",
-                },
-            },
+                },},
         )
         assert refused.status_code == 409, refused.text
 
-        summary = client.get("/memory/summary", params={"workspace_id": workspace_id})
+        summary = client.get("/v1/learning/memory", params={"view": "summary", "workspace_id": workspace_id})
         candidates = summary.json().get("memory", {}).get("training_card_candidates") or []
         assert not candidates, f"a refused mint must not store a card: {candidates}"
 
@@ -211,7 +205,7 @@ def test_a_refused_mint_leaves_a_trace_in_the_ledger(tmp_path: Path) -> None:
     """
     workspace_id = "workspace-card-mint-refused-late"
     with build_client(tmp_path) as client:
-        client.post("/session/start", json={"workspace_id": workspace_id, "workspace_name": workspace_id})
+        client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id})
         runtime = runtime_of(client)
         ledger = runtime.event_ledger
         assert ledger is not None

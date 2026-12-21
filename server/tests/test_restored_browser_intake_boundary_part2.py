@@ -43,8 +43,8 @@ def build_client(tmp_path: Path, *, enable_network_fetch: bool = True) -> TestCl
 
 def _start_session(client: TestClient, workspace_id: str) -> str:
     started = client.post(
-        "/session/start",
-        json={"workspace_id": workspace_id, "workspace_name": "Browser capture"},
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Browser capture"},
     )
     assert started.status_code == 200, started.text
     return started.json()["session_id"]
@@ -70,13 +70,11 @@ def test_pdf_capture_rejects_non_pdf_payloads(tmp_path, monkeypatch) -> None:
     with build_client(tmp_path) as client:
         session_id = _start_session(client, workspace_id)
         response = client.post(
-            "/resources/capture",
-            json={
-                "session_id": session_id,
+            "/v1/library/resources/action",
+            json={"op": "capture", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "url": "https://files.example.com/papers/not-a-pdf",
-                "kind": "pdf",
-            },
+                "kind": "pdf",},
         )
 
     assert response.status_code == 422, response.text
@@ -114,13 +112,11 @@ def test_github_repo_capture_records_repo_url_and_reads_readme(tmp_path, monkeyp
     with build_client(tmp_path) as client:
         session_id = _start_session(client, workspace_id)
         response = client.post(
-            "/resources/capture",
-            json={
-                "session_id": session_id,
+            "/v1/library/resources/action",
+            json={"op": "capture", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "url": f"{repo_url}/tree/main",
-                "kind": "github_repo",
-            },
+                "kind": "github_repo",},
         )
 
         assert response.status_code == 200, response.text
@@ -154,13 +150,11 @@ def test_github_capture_requires_a_repository_url_but_allows_any_github_url(tmp_
     with build_client(tmp_path) as client:
         session_id = _start_session(client, workspace_id)
         profile = client.post(
-            "/resources/capture",
-            json={
-                "session_id": session_id,
+            "/v1/library/resources/action",
+            json={"op": "capture", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "url": "https://github.com/example-org",
-                "kind": "github_repo",
-            },
+                "kind": "github_repo",},
         )
 
     assert profile.status_code == 422, profile.text
@@ -178,13 +172,11 @@ def test_github_rate_limits_are_not_reported_as_missing_readmes(tmp_path, monkey
     with build_client(tmp_path) as client:
         session_id = _start_session(client, workspace_id)
         response = client.post(
-            "/resources/capture",
-            json={
-                "session_id": session_id,
+            "/v1/library/resources/action",
+            json={"op": "capture", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "url": "https://github.com/example-org/session-tools",
-                "kind": "github_repo",
-            },
+                "kind": "github_repo",},
         )
 
     assert response.status_code == 502, response.text

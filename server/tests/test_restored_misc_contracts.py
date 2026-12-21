@@ -626,8 +626,8 @@ def test_identity_routes_expose_reconcile_state(tmp_path: Path) -> None:
             project_name="project",
         )
         root_response = client.post(
-            f"/workspace/roots/{provisioning.root_id}/reconcile",
-            json={"rootId": provisioning.root_id, "rootPath": str(moved_root)},
+            "/v1/workspace/action",
+            json={"op": "root_reconcile", "root_id": provisioning.root_id, "rootId": provisioning.root_id, "rootPath": str(moved_root)},
         )
         assert root_response.status_code == 200
         root_identity = root_response.json()["root_identity"]
@@ -636,8 +636,8 @@ def test_identity_routes_expose_reconcile_state(tmp_path: Path) -> None:
         assert root_identity["reconcile"]["pendingProjectIds"] == [provisioning.project_id]
 
         project_response = client.post(
-            f"/workspace/projects/{provisioning.project_id}/reconcile",
-            json={"rootId": provisioning.root_id, "projectPath": str(moved_project)},
+            "/v1/workspace/action",
+            json={"op": "project_reconcile", "project_id": provisioning.project_id, "rootId": provisioning.root_id, "projectPath": str(moved_project)},
         )
         assert project_response.status_code == 200
         identity = project_response.json()["project_identity"]
@@ -646,7 +646,7 @@ def test_identity_routes_expose_reconcile_state(tmp_path: Path) -> None:
         assert identity["pending"] is False
         assert identity["reconcile"]["project"]["state"] == "reconciled"
 
-        identity_response = client.get("/workspace/identity", params={"workspace_id": "legacy-route"})
+        identity_response = client.get("/v1/workspace/state", params={"kind": "identity", "workspace_id": "legacy-route"})
         assert identity_response.status_code == 200
         assert identity_response.json()["contextId"] == provisioning.context_id
 

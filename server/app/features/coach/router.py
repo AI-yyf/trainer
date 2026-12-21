@@ -55,12 +55,15 @@ def _list_session_summaries(
 ) -> list[CoachSessionSummary]:
     payloads = runtime.repository.list_sessions_for_workspace(canonical_ws)
     sessions: list[CoachSessionSummary] = []
-    for payload in payloads:
+    for index, payload in enumerate(payloads):
         summarized = summarize_session_list_payload(payload)
         if summarized is None:
             continue
         sid = _as_str(summarized.get("session_id"))
         updated_at = summarized.get("updated_at")
+        parent_id = summarized.get("parent_session_id")
+        anchor_id = summarized.get("branch_anchor_message_id")
+        is_active = bool(sid == active_session_id) if active_session_id else index == 0
         sessions.append(
             CoachSessionSummary(
                 session_id=sid,
@@ -70,7 +73,9 @@ def _list_session_summaries(
                 summary=_as_str(summarized.get("summary")),
                 message_count=_as_int(summarized.get("message_count")),
                 updated_at=updated_at if isinstance(updated_at, str) else None,
-                is_active=bool(active_session_id and sid == active_session_id),
+                is_active=is_active,
+                parent_session_id=parent_id if isinstance(parent_id, str) else None,
+                branch_anchor_message_id=anchor_id if isinstance(anchor_id, str) else None,
             )
         )
     return sessions
@@ -87,12 +92,17 @@ def build_coach_v1_router(runtime: TrainerRuntime) -> APIRouter:
             canonical_tool_count=len(ORTHOGONAL_PRIMITIVE_NAMES),
         )
 
-    @router.get("/sessions", response_model=CoachSessionsResponse)
-    def list_coach_sessions(workspace_id: str) -> CoachSessionsResponse:
+    @router.get("/sessions", response_model=CoachSessionsResponse, response_model_exclude_none=True)
+    def list_coach_sessions(
+        workspace_id: str,
+        session_id: str | None = None,
+    ) -> CoachSessionsResponse:
         canonical_ws = runtime.repository.resolve_context_id(workspace_id) or workspace_id
         return CoachSessionsResponse(
             workspace_id=canonical_ws,
-            sessions=_list_session_summaries(runtime, canonical_ws),
+            sessions=_list_session_summaries(
+                runtime, canonical_ws, active_session_id=session_id
+            ),
         )
 
     @router.post("/sessions/fork", response_model=CoachSessionForkResponse)

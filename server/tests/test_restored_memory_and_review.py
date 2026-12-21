@@ -1016,15 +1016,15 @@ def _settings(data_dir: Path):
 
 def _start_session(client: TestClient, workspace_id: str = "w-goal") -> str:
     response = client.post(
-        "/session/start",
-        json={"workspace_id": workspace_id, "workspace_name": "Goal Workspace"},
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Goal Workspace"},
     )
     assert response.status_code == 200
     return str(response.json()["session_id"])
 
 
 def _current(client: TestClient, workspace_id: str = "w-goal") -> dict | None:
-    response = client.get("/goal/current", params={"workspace_id": workspace_id})
+    response = client.get("/v1/learning/state", params={"kind": "goal_current", "workspace_id": workspace_id})
     assert response.status_code == 200
     return response.json()["goal"]
 
@@ -1065,7 +1065,7 @@ def test_detection_only_matches_explicit_capability_intent(
 def test_explicit_goal_command_can_update_existing_active_goal(tmp_path: Path) -> None:
     app = create_app(_settings(tmp_path / "data"))
     with TestClient(app) as client:
-        client.get("/snapshot", params={"workspace_id": "w-explicit-override"})
+        client.get("/v1/coach/snapshot", params={"view": "snapshot", "workspace_id": "w-explicit-override"})
         service = app.state.runtime.goals()
         first = service.observe_turn(
             workspace_id="w-explicit-override",
@@ -1091,8 +1091,8 @@ def test_auto_detection_never_replaces_an_existing_goal(tmp_path: Path) -> None:
     app = create_app(_settings(tmp_path / "data"))
     with TestClient(app) as client:
         first_question_state = client.get(
-            "/snapshot",
-            params={"workspace_id": "w-auto"},
+            "/v1/coach/snapshot",
+            params={"view": "snapshot", "workspace_id": "w-auto"},
         )
         assert first_question_state.status_code == 200
         service = app.state.runtime.goals()
@@ -1150,7 +1150,7 @@ def test_goal_records_its_place_in_the_long_term_plan(tmp_path: Path) -> None:
         current_step="写出一个单步预测的状态转移",
     )
     with TestClient(app) as client:
-        client.get("/snapshot", params={"workspace_id": "w-plan"})
+        client.get("/v1/coach/snapshot", params={"view": "snapshot", "workspace_id": "w-plan"})
         goal = app.state.runtime.goals().start(
             workspace_id="w-plan",
             title="实现单步预测",
@@ -1172,7 +1172,7 @@ def test_explicit_goal_survives_restart_and_is_in_the_snapshot(tmp_path: Path) -
     with TestClient(app) as client:
         session_id = _start_session(client)
         started = client.post(
-            "/goal/action",
+            "/v1/learning/goal/action",
             json={
                 "session_id": session_id,
                 "workspace_id": "w-goal",
@@ -1184,15 +1184,15 @@ def test_explicit_goal_survives_restart_and_is_in_the_snapshot(tmp_path: Path) -
         goal_id = started.json()["goal"]["goalId"]
         assert started.json()["goal"]["source"] == "user_explicit"
 
-        snapshot = client.get("/snapshot", params={"workspace_id": "w-goal"}).json()
+        snapshot = client.get("/v1/coach/snapshot", params={"view": "snapshot", "workspace_id": "w-goal"}).json()
         assert snapshot["snapshot"]["goal"]["goal_id"] == goal_id
 
     # A fresh sidecar must restore the same server-owned goal.
     restarted = create_app(_settings(data_dir))
     with TestClient(restarted) as client:
         session = client.post(
-            "/session/start",
-            json={"workspace_id": "w-goal", "workspace_name": "Goal Workspace"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "w-goal", "workspace_name": "Goal Workspace"},
         ).json()
         assert session["goal"]["goalId"] == goal_id
         assert session["goal"]["title"] == "实现 PPO"
@@ -1203,17 +1203,17 @@ def test_new_explicit_goal_pauses_but_preserves_the_previous_focus(tmp_path: Pat
     with TestClient(app) as client:
         session_id = _start_session(client)
         first = client.post(
-            "/goal/action",
+            "/v1/learning/goal/action",
             json={"session_id": session_id, "workspace_id": "w-goal", "action": "start", "title": "实现 PPO"},
         ).json()["goal"]
         second = client.post(
-            "/goal/action",
+            "/v1/learning/goal/action",
             json={"session_id": session_id, "workspace_id": "w-goal", "action": "start", "title": "掌握 RAG 检索"},
         ).json()["goal"]
 
         assert second["goalId"] != first["goalId"]
         assert second["status"] == "active"
-        goals = client.get("/goal/list", params={"workspace_id": "w-goal"}).json()["goals"]
+        goals = client.get("/v1/learning/state", params={"kind": "goal_list", "workspace_id": "w-goal"}).json()["goals"]
         by_id = {goal["goalId"]: goal for goal in goals}
         assert by_id[first["goalId"]]["status"] == "paused"
         assert by_id[first["goalId"]]["title"] == "实现 PPO"
@@ -1224,23 +1224,23 @@ def test_restarting_a_paused_goal_reuses_it_instead_of_duplicating(tmp_path: Pat
     with TestClient(app) as client:
         session_id = _start_session(client)
         first = client.post(
-            "/goal/action",
+            "/v1/learning/goal/action",
             json={"session_id": session_id, "workspace_id": "w-goal", "action": "start", "title": "实现 PPO"},
         ).json()["goal"]
         second = client.post(
-            "/goal/action",
+            "/v1/learning/goal/action",
             json={"session_id": session_id, "workspace_id": "w-goal", "action": "start", "title": "掌握 RAG 检索"},
         ).json()["goal"]
         assert second["status"] == "active"
 
         restarted = client.post(
-            "/goal/action",
+            "/v1/learning/goal/action",
             json={"session_id": session_id, "workspace_id": "w-goal", "action": "start", "title": "实现 PPO"},
         ).json()["goal"]
 
         assert restarted["goalId"] == first["goalId"]
         assert restarted["status"] == "active"
-        goals = client.get("/goal/list", params={"workspace_id": "w-goal"}).json()["goals"]
+        goals = client.get("/v1/learning/state", params={"kind": "goal_list", "workspace_id": "w-goal"}).json()["goals"]
         assert len(goals) == 2
         by_id = {goal["goalId"]: goal for goal in goals}
         assert by_id[first["goalId"]]["status"] == "active"
@@ -1252,12 +1252,12 @@ def test_goals_are_workspace_isolated(tmp_path: Path) -> None:
     with TestClient(app) as client:
         session_id = _start_session(client, "w-goal")
         client.post(
-            "/goal/action",
+            "/v1/learning/goal/action",
             json={"session_id": session_id, "workspace_id": "w-goal", "action": "start", "title": "实现 PPO"},
         )
         assert _current(client, "w-goal") is not None
         assert _current(client, "w-other") is None
-        assert client.get("/goal/list", params={"workspace_id": "w-other"}).json()["goals"] == []
+        assert client.get("/v1/learning/state", params={"kind": "goal_list", "workspace_id": "w-other"}).json()["goals"] == []
 
 
 def test_goal_service_rejects_empty_title(tmp_path: Path) -> None:

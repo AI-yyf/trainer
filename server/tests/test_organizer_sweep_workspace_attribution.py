@@ -34,7 +34,7 @@ def _settings(data_dir: Path) -> Any:
 
 def _upload(client: TestClient, workspace_id: str, name: str) -> dict[str, Any]:
     response = client.post(
-        "/resource/upload",
+        "/v1/library/resources/upload",
         json={
             "workspace_id": workspace_id,
             "kind": "markdown",
@@ -73,8 +73,8 @@ def test_upload_sweep_indexes_the_uploading_workspace(
         # The latest session belongs to another workspace, so a sweep that
         # resolves "the current workspace" would never see the upload below.
         client.post(
-            "/session/start",
-            json={"workspace_id": LATEST_WORKSPACE_ID, "workspace_name": "Latest"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": LATEST_WORKSPACE_ID, "workspace_name": "Latest"},
         )
         record = _upload(client, UPLOAD_WORKSPACE_ID, "Rotation guard notes")
         assert record["index_status"] == "pending"
@@ -91,8 +91,8 @@ def test_one_flight_sweeps_every_requested_workspace(
     runtime = app.state.runtime
     client = TestClient(app)
     client.post(
-        "/session/start",
-        json={"workspace_id": LATEST_WORKSPACE_ID, "workspace_name": "Latest"},
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": LATEST_WORKSPACE_ID, "workspace_name": "Latest"},
     )
     first = _upload(client, "ws-first", "First notes")
     second = _upload(client, "ws-second", "Second notes")

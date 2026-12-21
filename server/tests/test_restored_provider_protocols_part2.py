@@ -71,22 +71,18 @@ def test_session_message_without_api_key_does_not_invent_a_coach_turn(tmp_path: 
     workspace_id = "workspace-unconfigured-gate"
     with build_client(tmp_path) as client:
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
-                "workspace_name": "Unconfigured",
-            },
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
+                "workspace_name": "Unconfigured",},
         )
         assert started.status_code == 200, started.text
         session_id = started.json()["session_id"]
         response = client.post(
-            "/session/message",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "message": "帮我出一张训练卡片",
-                "response_language": "zh-CN",
-            },
+                "response_language": "zh-CN",},
         )
 
     assert response.status_code == 400
@@ -99,21 +95,17 @@ def test_plan_generate_without_live_provider_does_not_invent_a_plan(tmp_path: Pa
     workspace_id = "workspace-unconfigured-plan"
     with build_client(tmp_path) as client:
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
-                "workspace_name": "Unconfigured plan",
-            },
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
+                "workspace_name": "Unconfigured plan",},
         )
         assert started.status_code == 200, started.text
         response = client.post(
-            "/plan/generate",
-            json={
-                "session_id": started.json()["session_id"],
+            "/v1/learning/plan/action",
+            json={"op": "generate", "session_id": started.json()["session_id"],
                 "workspace_id": workspace_id,
                 "goals": ["学会写一个登录接口"],
-                "response_language": "zh-CN",
-            },
+                "response_language": "zh-CN",},
         )
 
     assert response.status_code == 400, response.text
@@ -128,22 +120,18 @@ def test_turn_rejects_unknown_resource_composer_mode_as_unprocessable(tmp_path: 
     workspace_id = "workspace-invalid-resource-mode"
     with build_client(tmp_path) as client:
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
-                "workspace_name": "Invalid mode",
-            },
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
+                "workspace_name": "Invalid mode",},
         )
         assert started.status_code == 200, started.text
         response = client.post(
-            "/turn",
-            json={
-                "session_id": started.json()["session_id"],
+            "/v1/coach/messages",
+            json={"mode": "turn", "session_id": started.json()["session_id"],
                 "workspace_id": workspace_id,
                 "intent": "resources",
                 "message": "查找资料",
-                "resourceComposerIntent": {"mode": "search"},
-            },
+                "resourceComposerIntent": {"mode": "search"},},
         )
 
     assert response.status_code == 422, response.text

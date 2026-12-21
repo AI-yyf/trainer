@@ -47,8 +47,8 @@ def _provider() -> ProviderConfig:
 
 def _start(client: TestClient, project: Path) -> dict[str, object]:
     started = client.post(
-        "/session/start",
-        json={"workspace_id": "ws-closed", "workspace_name": "Closed port", "workspace_path": str(project)},
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": "ws-closed", "workspace_name": "Closed port", "workspace_path": str(project)},
     )
     assert started.status_code == 200, started.text
     return {
@@ -81,13 +81,13 @@ async def test_an_unreachable_provider_is_reported_once(tmp_path: Path, route: s
         seed_verified_capabilities(_runtime(client), _provider(), "test-only-key")
         body = _start(client, project)
         if route == "turn":
-            response = client.post("/turn", json=body)
+            response = client.post("/v1/coach/messages", json={"mode": "turn", **(body)})
             assert response.status_code == 200, response.text
             _assert_said_once(response.json()["reply"]["content"])
             return
 
         chunks: list[str] = []
-        with client.stream("POST", "/turn/stream", json=body, headers={"accept": "text/event-stream"}) as response:
+        with client.stream("POST", "/v1/coach/messages/stream", json={"mode": "turn", **(body)}, headers={"accept": "text/event-stream"}) as response:
             assert response.status_code == 200
             for line in response.iter_lines():
                 if not line.startswith("data:"):
@@ -124,7 +124,7 @@ def _plain_turn(client: TestClient, project: Path, session_id: str) -> str:
         "current_file": {"path": str(project / "app.py"), "language_id": "python", "content": "print(1)\n"},
     }
     chunks: list[str] = []
-    with client.stream("POST", "/turn/stream", json=body, headers={"accept": "text/event-stream"}) as response:
+    with client.stream("POST", "/v1/coach/messages/stream", json={"mode": "turn", **(body)}, headers={"accept": "text/event-stream"}) as response:
         assert response.status_code == 200
         for line in response.iter_lines():
             if line.startswith("data:"):

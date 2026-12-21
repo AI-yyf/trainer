@@ -47,13 +47,11 @@ def _recall_attempts(runtime: Any, card_id: str) -> list[dict[str, Any]]:
 
 def _answer(client: Any, card_id: str, learner_answer: str) -> dict[str, Any]:
     response = client.post(
-        "/training/flashcard/answer",
-        json={
-            "workspace_id": _WORKSPACE_ID,
+        "/v1/learning/training/cards",
+        json={"op": "flashcard_answer", "workspace_id": _WORKSPACE_ID,
             "card_id": card_id,
             "learner_answer": learner_answer,
-            "selected_option_index": None,
-        },
+            "selected_option_index": None,},
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -63,8 +61,8 @@ def test_dependency_keyword_pass_writes_no_recall_evidence(tmp_path: Path) -> No
     with build_client(tmp_path) as client:
         runtime = runtime_of(client)
         assert client.post(
-            "/session/start",
-            json={"workspace_id": _WORKSPACE_ID, "workspace_name": "Keyword"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": _WORKSPACE_ID, "workspace_name": "Keyword"},
         ).status_code == 200
         keyword_card = _card(
             runtime, "flash-keyword", expected_answer=_RUBRIC_KEY, dependency_key="fastapi"
@@ -90,8 +88,8 @@ def test_real_answer_still_records_recall_evidence(tmp_path: Path) -> None:
     with build_client(tmp_path) as client:
         runtime = runtime_of(client)
         assert client.post(
-            "/session/start",
-            json={"workspace_id": _WORKSPACE_ID, "workspace_name": "Keyword"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": _WORKSPACE_ID, "workspace_name": "Keyword"},
         ).status_code == 200
         real_card = _card(
             runtime, "flash-real", expected_answer="invalidate the cache", dependency_key=""

@@ -755,17 +755,15 @@ def test_wave6_pdf_preserves_original_binary_while_docx_stays_markdown_only(
     try:
         with TestClient(app) as client:
             started = client.post(
-                "/session/start",
-                json={
-                    "workspace_id": workspace_id,
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": workspace_id,
                     "workspace_name": "Wave 6 PDF WS",
-                    "workspace_path": str(workspace_root),
-                },
+                    "workspace_path": str(workspace_root),},
             )
             assert started.status_code == 200, started.text
 
             pdf_up = client.post(
-                "/resource/upload",
+                "/v1/library/resources/upload",
                 json={
                     "workspace_id": workspace_id,
                     "kind": "pdf",
@@ -776,18 +774,16 @@ def test_wave6_pdf_preserves_original_binary_while_docx_stays_markdown_only(
             assert pdf_up.status_code == 200, pdf_up.text
             pdf_id = str(pdf_up.json()["id"])
             pdf_idx = client.post(
-                "/resource/index",
-                json={
-                    "workspace_id": workspace_id,
+                "/v1/library/resources/action",
+                json={"op": "index", "workspace_id": workspace_id,
                     "resource_id": pdf_id,
-                    "enable_network": False,
-                },
+                    "enable_network": False,},
             )
             assert pdf_idx.status_code == 200, pdf_idx.text
             pdf_rec = pdf_idx.json()
 
             docx_up = client.post(
-                "/resource/upload",
+                "/v1/library/resources/upload",
                 json={
                     "workspace_id": workspace_id,
                     "kind": "docx",
@@ -798,12 +794,10 @@ def test_wave6_pdf_preserves_original_binary_while_docx_stays_markdown_only(
             assert docx_up.status_code == 200, docx_up.text
             docx_id = str(docx_up.json()["id"])
             docx_idx = client.post(
-                "/resource/index",
-                json={
-                    "workspace_id": workspace_id,
+                "/v1/library/resources/action",
+                json={"op": "index", "workspace_id": workspace_id,
                     "resource_id": docx_id,
-                    "enable_network": False,
-                },
+                    "enable_network": False,},
             )
             assert docx_idx.status_code == 200, docx_idx.text
             docx_rec = docx_idx.json()

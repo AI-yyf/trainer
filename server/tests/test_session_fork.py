@@ -27,17 +27,15 @@ WORKSPACE = "workspace-session-fork"
 
 def _start(client, workspace: str = WORKSPACE) -> str:
     response = client.post(
-        "/session/start",
-        json={
-            "workspace_id": workspace,
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace,
             "workspace_name": "trainer-session-fork",
             "profile": {
                 "long_term_goal": "Branch coverage",
                 "weekly_hours": 3,
                 "teaching_style": "guided",
                 "answer_policy": "guided",
-            },
-        },
+            },},
     )
     assert response.status_code == 200, response.text
     return response.json()["session_id"]
@@ -47,21 +45,19 @@ def _say(client, session_id: str, text: str) -> None:
     with patch.object(ProviderService, "coaching_reply", autospec=True) as coaching_reply:
         coaching_reply.return_value = f"教练回复：{text}"
         response = client.post(
-            "/session/message",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": WORKSPACE,
                 "message": text,
-                "response_language": "zh-CN",
-            },
+                "response_language": "zh-CN",},
         )
     assert response.status_code == 200, response.text
 
 
 def _message_ids(client, session_id: str) -> list[str]:
     response = client.post(
-        "/session/activate",
-        json={"session_id": session_id, "workspace_id": WORKSPACE},
+        "/v1/coach/sessions/action",
+        json={"op": "activate", "session_id": session_id, "workspace_id": WORKSPACE},
     )
     assert response.status_code == 200, response.text
     return [message["id"] for message in response.json()["snapshot"]["messages"]]
@@ -111,8 +107,8 @@ def test_a_branch_continues_like_any_conversation_without_touching_the_main_line
         _say(client, branch, "支线追问")
 
         activated = client.post(
-            "/session/activate",
-            json={"session_id": branch, "workspace_id": WORKSPACE},
+            "/v1/coach/sessions/action",
+            json={"op": "activate", "session_id": branch, "workspace_id": WORKSPACE},
         )
         assert activated.status_code == 200, activated.text
         contents = [message["content"] for message in activated.json()["snapshot"]["messages"]]
@@ -152,7 +148,7 @@ def test_a_branch_names_a_real_message_of_the_named_conversation(tmp_path: Path)
         missing_id = client.post("/v1/coach/sessions/fork", json={"workspace_id": WORKSPACE})
         assert missing_id.status_code == 422
         # Nothing above created a branch.
-        listed = client.get("/session/list", params={"workspace_id": WORKSPACE}).json()
+        listed = client.get("/v1/coach/sessions", params={"workspace_id": WORKSPACE}).json()["sessions"]
         assert [item["session_id"] for item in listed] == [other, main]
 
 
@@ -165,7 +161,7 @@ def test_the_conversation_list_says_which_conversation_a_branch_came_from(
         anchor = _message_ids(client, main)[1]
         branch = _fork(client, main, anchor).json()["session_id"]
 
-        listed = client.get("/session/list", params={"workspace_id": WORKSPACE}).json()
+        listed = client.get("/v1/coach/sessions", params={"workspace_id": WORKSPACE}).json()["sessions"]
         by_id = {item["session_id"]: item for item in listed}
         assert by_id[branch]["parent_session_id"] == main
         assert by_id[branch]["branch_anchor_message_id"] == anchor
@@ -188,8 +184,9 @@ def test_a_branch_is_not_taken_while_a_reply_is_in_flight(tmp_path: Path) -> Non
             with ThreadPoolExecutor(max_workers=1) as pool:
                 turn = pool.submit(
                     client.post,
-                    "/session/message",
+                    "/v1/coach/messages",
                     json={
+                        "mode": "message",
                         "session_id": main,
                         "workspace_id": WORKSPACE,
                         "message": "慢一点",
@@ -205,7 +202,7 @@ def test_a_branch_is_not_taken_while_a_reply_is_in_flight(tmp_path: Path) -> Non
 
         assert blocked.status_code == 409
         # The reply landed on the main line and no branch was created.
-        listed = client.get("/session/list", params={"workspace_id": WORKSPACE}).json()
+        listed = client.get("/v1/coach/sessions", params={"workspace_id": WORKSPACE}).json()["sessions"]
         assert [item["session_id"] for item in listed] == [main]
 
 
@@ -219,11 +216,11 @@ def test_the_side_panel_lane_branches_the_paired_workspaces_conversation(
 
         code = "135790"
         registered = client.post(
-            "/browser/pair-code",
-            json={"code": code, "expires_in": 600, "session_id": main, "workspace_id": WORKSPACE},
+            "/v1/browser-bridge/action",
+            json={"op": "pair_code", "code": code, "expires_in": 600, "session_id": main, "workspace_id": WORKSPACE},
         )
         assert registered.status_code == 200, registered.text
-        paired = client.post("/browser/pair", json={"code": code})
+        paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": code})
         assert paired.status_code == 200, paired.text
         headers = {"Authorization": f"Bearer {paired.json()['credential']}"}
 
@@ -304,11 +301,11 @@ def test_the_side_panel_branch_carries_the_model_readiness_like_a_new_conversati
 
         code = "135790"
         registered = client.post(
-            "/browser/pair-code",
-            json={"code": code, "expires_in": 600, "session_id": main, "workspace_id": WORKSPACE},
+            "/v1/browser-bridge/action",
+            json={"op": "pair_code", "code": code, "expires_in": 600, "session_id": main, "workspace_id": WORKSPACE},
         )
         assert registered.status_code == 200, registered.text
-        paired = client.post("/browser/pair", json={"code": code})
+        paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": code})
         headers = {"Authorization": f"Bearer {paired.json()['credential']}"}
 
         branched = client.post(

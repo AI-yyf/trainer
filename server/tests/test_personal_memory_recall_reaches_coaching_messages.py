@@ -23,8 +23,8 @@ MESSAGE = "How should I approach derivations in this project?"
 
 def _start_workspace(client: TestClient, workspace_id: str) -> None:
     response = client.post(
-        "/session/start",
-        json={"workspace_id": workspace_id, "workspace_name": "Memory"},
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Memory"},
     )
     assert response.status_code == 200
 

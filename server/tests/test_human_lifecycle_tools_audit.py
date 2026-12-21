@@ -48,9 +48,9 @@ def _rt(client: TestClient) -> Any:
 
 
 def _pair_browser(client: TestClient, workspace_id: str) -> str:
-    reg = client.post("/browser/pair-code", json={"code": "135790", "expires_in": 600, "workspace_id": workspace_id})
+    reg = client.post("/v1/browser-bridge/action", json={"op": "pair_code", "code": "135790", "expires_in": 600, "workspace_id": workspace_id})
     assert reg.status_code == 200, reg.text
-    paired = client.post("/browser/pair", json={"code": "135790"})
+    paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": "135790"})
     assert paired.status_code == 200, paired.text
     return str(paired.json()["credential"])
 
@@ -162,14 +162,14 @@ def test_screenshot_bug_end_to_end_vscode_and_browser_stream_wipe_state_cleanly(
                     assert res.status_code == 200
                     raw = b"".join(res.iter_bytes()).decode("utf-8", errors="replace")
             else:
-                started = client.post("/session/start", json={"workspace_id": ws_id, "workspace_name": "VS Code"})
+                started = client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws_id, "workspace_name": "VS Code"})
                 assert started.status_code == 200, started.text
                 session_id = str(started.json()["session_id"])
-                with client.stream("POST", "/session/message/stream", json={"session_id": session_id, "workspace_id": ws_id, "message": prompt, "response_language": "zh-CN", "current_file": {"path": "app.py", "language_id": "python", "content": "x = 1\n", "diagnostics": ["err"]}}) as res:
+                with client.stream("POST", "/v1/coach/messages/stream", json={"mode": "message", "session_id": session_id, "workspace_id": ws_id, "message": prompt, "response_language": "zh-CN", "current_file": {"path": "app.py", "language_id": "python", "content": "x = 1\n", "diagnostics": ["err"]}}) as res:
                     assert res.status_code == 200
                     raw = b"".join(res.iter_bytes()).decode("utf-8", errors="replace")
             assert "清理计划与训练内容" in raw and "学习管理写入接口" not in raw and "已清理当前学习计划" in raw
-            snap = client.get("/snapshot", params={"workspace_id": ws_id, "session_id": session_id, "fields": "full"})
+            snap = client.get("/v1/coach/snapshot", params={"view": "snapshot", "workspace_id": ws_id, "session_id": session_id, "fields": "full"})
             assert snap.status_code == 200, snap.text
             s = snap.json()["snapshot"]
             assert s["plan"] is None and s["current_task"] is None
@@ -287,17 +287,17 @@ def test_stage_removal_and_same_turn_clear_plus_remake_preserve_snapshot_plan(
         ws = "ws-stage-and-remake"
         active_ws[0] = ws
         _seed_full_learning_state(runtime, ws, tmp_path / "proj-remake")
-        sid = str(client.post("/session/start", json={"workspace_id": ws, "workspace_name": "Remake"}).json()["session_id"])
+        sid = str(client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": ws, "workspace_name": "Remake"}).json()["session_id"])
 
-        with client.stream("POST", "/session/message/stream", json={"session_id": sid, "workspace_id": ws, "message": "删掉阶段二", "response_language": "zh-CN"}) as res:
+        with client.stream("POST", "/v1/coach/messages/stream", json={"mode": "message", "session_id": sid, "workspace_id": ws, "message": "删掉阶段二", "response_language": "zh-CN"}) as res:
             assert res.status_code == 200 and b"".join(res.iter_bytes())
-        snap1 = client.get("/snapshot", params={"workspace_id": ws, "session_id": sid, "fields": "full"}).json()["snapshot"]
+        snap1 = client.get("/v1/coach/snapshot", params={"view": "snapshot", "workspace_id": ws, "session_id": sid, "fields": "full"}).json()["snapshot"]
         assert snap1["plan"] is not None and [st["id"] for st in snap1["plan"]["stages"]] == ["stage-1"]
 
         mode[0] = "clear_and_remake"
-        with client.stream("POST", "/session/message/stream", json={"session_id": sid, "workspace_id": ws, "message": "清理掉旧计划，帮我重新制定一个新学习计划", "response_language": "zh-CN"}) as res:
+        with client.stream("POST", "/v1/coach/messages/stream", json={"mode": "message", "session_id": sid, "workspace_id": ws, "message": "清理掉旧计划，帮我重新制定一个新学习计划", "response_language": "zh-CN"}) as res:
             assert res.status_code == 200 and b"".join(res.iter_bytes())
-        snap2 = client.get("/snapshot", params={"workspace_id": ws, "session_id": sid, "fields": "full"}).json()["snapshot"]
+        snap2 = client.get("/v1/coach/snapshot", params={"view": "snapshot", "workspace_id": ws, "session_id": sid, "fields": "full"}).json()["snapshot"]
         assert snap2["plan"] is not None and snap2["plan"]["title"] == "全新学习计划"
 
 
@@ -331,8 +331,12 @@ def test_host_and_browser_chat_parity_routes_and_edge_cases(tmp_path: Path) -> N
         assert client.get("/v1/learning/user?section=skills", headers=headers).status_code == 200
         runtime.set_workspace_admission_mode(ws, "browse")
         assert client.post("/v1/coach/stream/control", headers=headers, json={"op": "cancel", "session_id": "s-browse", "stream_id": "st-1"}).status_code == 200
-        for route in ("/plan/clear", "/training/reset", "/training/reviews/clear"):
-            r = client.post(route, json={"workspace_id": "ws-empty-host-clear", "response_language": "zh-CN"})
+        for route_path, op in (
+            ("/v1/learning/plan/action", "clear"),
+            ("/v1/learning/training/cards", "reset"),
+            ("/v1/learning/training/cards", "clear_reviews"),
+        ):
+            r = client.post(route_path, json={"op": op, "workspace_id": "ws-empty-host-clear", "response_language": "zh-CN"})
             assert r.status_code == 200 and r.json()["ok"] is True and isinstance(r.json()["snapshot"], dict)
         from app.features.browser_bridge.v1_bearer_sanitize import apply_browser_message_fields
         plan_payload: dict[str, Any] = {"workspace_id": ws, "message": "重新制定学习计划"}

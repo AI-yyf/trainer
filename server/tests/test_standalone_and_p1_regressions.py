@@ -274,8 +274,8 @@ def test_continue_in_vs_code_clears_stale_answer_on_needs_primer_card(tmp_path: 
     )
     client = TestClient(app)
     resp = client.post(
-        "/training/card-status",
-        json={"workspace_id": ws, "card_id": card_id, "new_status": "active", "reason": "continue_in_vs_code"},
+        "/v1/learning/training/cards",
+        json={"op": "card_status", "workspace_id": ws, "card_id": card_id, "new_status": "active", "reason": "continue_in_vs_code"},
     )
     assert resp.status_code == 200, resp.text
     reopened = runtime.memory_service.get_card(ws, card_id)

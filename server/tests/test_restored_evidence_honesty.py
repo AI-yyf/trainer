@@ -1678,8 +1678,8 @@ def test_flashcard_recall_advances_only_after_a_real_delay(
         runtime = _runtime(client)
         workspace = "ws-delayed-recall"
         started = client.post(
-            "/session/start",
-            json={"workspace_id": workspace, "workspace_name": "Recall lab"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace, "workspace_name": "Recall lab"},
         )
         assert started.status_code == 200, started.text
         from app.core.models import TrainingCardCandidateSnapshot
@@ -1697,12 +1697,10 @@ def test_flashcard_recall_advances_only_after_a_real_delay(
         runtime.memory_service.upsert_card(workspace, card)
 
         first = client.post(
-            "/training/flashcard/answer",
-            json={
-                "workspace_id": workspace,
+            "/v1/learning/training/cards",
+            json={"op": "flashcard_answer", "workspace_id": workspace,
                 "card_id": card.card_id,
-                "selected_option_index": 1,
-            },
+                "selected_option_index": 1,},
         )
         assert first.status_code == 200, first.text
         first_evidence = first.json()["recall_evidence"]
@@ -1718,12 +1716,10 @@ def test_flashcard_recall_advances_only_after_a_real_delay(
 
         monkeypatch.setenv("TRAINER_TEST_NOW", "2026-11-03T09:00:00Z")
         second = client.post(
-            "/training/flashcard/answer",
-            json={
-                "workspace_id": workspace,
+            "/v1/learning/training/cards",
+            json={"op": "flashcard_answer", "workspace_id": workspace,
                 "card_id": card.card_id,
-                "selected_option_index": 1,
-            },
+                "selected_option_index": 1,},
         )
         assert second.status_code == 200, second.text
         second_evidence = second.json()["recall_evidence"]
@@ -1766,7 +1762,7 @@ def test_review_queue_done_without_an_answer_does_not_grade_fsrs(tmp_path) -> No
         runtime.memory_service._persist_structured(workspace)
 
         response = client.post(
-            "/training/review-queue/action",
+            "/v1/learning/reviews/action",
             json={"workspace_id": workspace, "concept": "tuple slot", "action": "done"},
         )
         assert response.status_code == 200, response.text
@@ -1796,8 +1792,8 @@ def test_return_card_controlled_pass_counts_as_transfer(
         runtime = _runtime(client)
         workspace = "ws-return-transfer"
         session = client.post(
-            "/session/start",
-            json={"workspace_id": workspace, "workspace_name": "Transfer lab"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace, "workspace_name": "Transfer lab"},
         ).json()["session_id"]
         path = str(tmp_path / "transfer.py")
         card = TrainingCardCandidateSnapshot(
@@ -1836,17 +1832,15 @@ def test_return_card_controlled_pass_counts_as_transfer(
             )
         )
         response = client.post(
-            "/evaluate/current-file",
-            json={
-                "workspace_id": workspace,
+            "/v1/verify/evaluate",
+            json={"target": "current_file", "workspace_id": workspace,
                 "session_id": session,
                 "evaluation_source": "training",
                 "training_card_id": card.card_id,
                 "training_phase": "verify",
                 "file_path": path,
                 "content": "def test_boundary():\n    assert True\n",
-                "language_id": "python",
-            },
+                "language_id": "python",},
         )
         assert response.status_code == 200, response.text
         evidence = attempt_store.list_evidence(attempt["attempt_id"])
@@ -1962,7 +1956,7 @@ def test_same_idempotency_key_replays_and_keeps_the_first_evidence(tmp_path: Pat
     client = _client(tmp_path)
 
     first = client.post(
-        "/training/verification/attest", json=_attest_payload("first run summary", "run-7:card")
+        "/v1/verify/attest", json=_attest_payload("first run summary", "run-7:card")
     )
     assert first.status_code == 200, first.text
     first_workspace = first.json()["workspace"]
@@ -1975,7 +1969,7 @@ def test_same_idempotency_key_replays_and_keeps_the_first_evidence(tmp_path: Pat
     # Same run, delivery retried: the ledger replays instead of recording a
     # second host-trusted evidence entry with the retry's payload.
     second = client.post(
-        "/training/verification/attest",
+        "/v1/verify/attest",
         json=_attest_payload("retry with lost response", "run-7:card"),
     )
     assert second.status_code == 200, second.text
@@ -1988,13 +1982,13 @@ def test_a_new_run_key_executes_and_advances_the_ledger(tmp_path: Path) -> None:
     client = _client(tmp_path)
 
     first = client.post(
-        "/training/verification/attest", json=_attest_payload("first run summary", "run-7:card")
+        "/v1/verify/attest", json=_attest_payload("first run summary", "run-7:card")
     )
     assert first.status_code == 200, first.text
     first_revision = first.json()["workspace"]["training_snapshot_revision"]
 
     second = client.post(
-        "/training/verification/attest", json=_attest_payload("second genuine run", "run-8:card")
+        "/v1/verify/attest", json=_attest_payload("second genuine run", "run-8:card")
     )
     assert second.status_code == 200, second.text
     second_workspace = second.json()["workspace"]
@@ -2199,17 +2193,15 @@ def _client__evidence_controls(tmp_path: Path) -> TestClient:
 
 def _start(client: TestClient, workspace_id: str) -> str:
     response = client.post(
-        "/session/start",
-        json={
-            "workspace_id": workspace_id,
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id,
             "workspace_name": workspace_id,
             "profile": {
                 "long_term_goal": "Let evidence change difficulty",
                 "weekly_hours": 4,
                 "teaching_style": "guided",
                 "answer_policy": "guided",
-            },
-        },
+            },},
     )
     assert response.status_code == 200
     return str(response.json()["session_id"])
@@ -2219,9 +2211,8 @@ def _signal(
     client: TestClient, session_id: str, workspace_id: str, outcome: str, summary: str
 ) -> dict:
     response = client.post(
-        "/learning/signal",
-        json={
-            "session_id": session_id,
+        "/v1/learning/goal/action",
+        json={"op": "signal", "session_id": session_id,
             "workspace_id": workspace_id,
             "concepts": ["config validation"],
             "outcome": outcome,
@@ -2229,8 +2220,7 @@ def _signal(
             "action_type": "evaluate_current_file",
             "focus_area": "config validation",
             "scenario": "review_reflection",
-            "repetition_count": 2 if outcome in {"repeated_error", "evaluation"} else 1,
-        },
+            "repetition_count": 2 if outcome in {"repeated_error", "evaluation"} else 1,},
     )
     assert response.status_code == 200
     return response.json()
@@ -2296,15 +2286,13 @@ def test_generate_card_follows_failure_and_success_streaks(tmp_path: Path) -> No
             new=AsyncMock(return_value=_model_practice_card_json()),
         ):
             generated = client.post(
-                "/training/generate-card",
-                json={
-                    "workspace_id": fail_workspace,
+                "/v1/learning/training/cards",
+                json={"op": "generate", "workspace_id": fail_workspace,
                     "source": "conversation_gap",
                     "card_type": "practice",
                     "focus_area": "config validation",
                     "context_hint": "The learner is stuck on one failing config branch.",
-                    "response_language": "en-US",
-                },
+                    "response_language": "en-US",},
             )
         assert generated.status_code == 200
         fail_card = generated.json()["card"]
@@ -2337,15 +2325,13 @@ def test_generate_card_follows_failure_and_success_streaks(tmp_path: Path) -> No
             new=AsyncMock(return_value=_model_practice_card_json()),
         ):
             win_card = client.post(
-                "/training/generate-card",
-                json={
-                    "workspace_id": win_workspace,
+                "/v1/learning/training/cards",
+                json={"op": "generate", "workspace_id": win_workspace,
                     "source": "conversation_gap",
                     "card_type": "practice",
                     "focus_area": "config validation",
                     "context_hint": "The learner just verified one local slice.",
-                    "response_language": "en-US",
-                },
+                    "response_language": "en-US",},
             )
         assert win_card.status_code == 200
         steady_card = win_card.json()["card"]
@@ -2572,11 +2558,11 @@ def test_identical_failure_signals_still_raise_consecutive_streak(
             "focus_area": "config validation",
             "scenario": "review_reflection",
         }
-        first = client.post("/learning/signal", json=body)
+        first = client.post("/v1/learning/goal/action", json={"op": "signal", **(body)})
         assert first.status_code == 200
         second = client.post(
-            "/learning/signal",
-            json={**body, "summary": "Same failing check again."},
+            "/v1/learning/goal/action",
+            json={"op": "signal", **body, "summary": "Same failing check again."},
         )
         assert second.status_code == 200
         payload = second.json()
@@ -2604,9 +2590,8 @@ def test_client_repetition_count_99_is_not_mastery_theater(tmp_path: Path) -> No
     with _client__evidence_controls(tmp_path) as client:
         session_id = _start(client, workspace_id)
         response = client.post(
-            "/learning/signal",
-            json={
-                "session_id": session_id,
+            "/v1/learning/goal/action",
+            json={"op": "signal", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "concepts": ["config validation"],
                 "outcome": "evaluation",
@@ -2614,8 +2599,7 @@ def test_client_repetition_count_99_is_not_mastery_theater(tmp_path: Path) -> No
                 "action_type": "evaluate_current_file",
                 "focus_area": "config validation",
                 "scenario": "review_reflection",
-                "repetition_count": 99,
-            },
+                "repetition_count": 99,},
         )
         assert response.status_code == 200
         payload = response.json()

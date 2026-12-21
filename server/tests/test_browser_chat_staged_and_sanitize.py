@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
-from test_browser_chat import _pair_browser, build_client
+from test_browser_chat import _pair_browser, _runtime, build_client
 
 from app.features.browser_bridge.v1_bearer_sanitize import apply_browser_message_fields
 from app.features.browser_bridge.v1_bearer_tables import USER_ACTION_FIELDS
@@ -69,7 +69,7 @@ def test_browser_status_reports_staged_extension_version_and_hash(
         credential = _pair_browser(client, "ws-staged-auto-reload")
         headers = {"Authorization": f"Bearer {credential}"}
 
-        status_res = client.get("/browser/status", headers=headers)
+        status_res = client.get("/v1/browser-bridge/status", headers=headers)
         assert status_res.status_code == 200, status_res.text
         status_body = status_res.json()
         assert status_body["staged_extension_version"] == "1.6.8"
@@ -80,3 +80,57 @@ def test_browser_status_reports_staged_extension_version_and_hash(
         bootstrap_body = bootstrap_res.json()
         assert bootstrap_body["staged_extension_version"] == "1.6.8"
         assert bootstrap_body["staged_extension_hash"] == "deadbeef1234567890abcdef"
+
+
+def test_a_chat_payload_cannot_move_a_registered_workspace_root(tmp_path: Path) -> None:
+    """A chat payload may only confirm the root registered at session start, never replace it."""
+    workspace_id = "workspace-chat-root-guard"
+    real_root = tmp_path / "real-root"
+    elsewhere = tmp_path / "elsewhere"
+    real_root.mkdir()
+    elsewhere.mkdir()
+
+    with build_client(tmp_path) as client:
+        started = client.post(
+            "/v1/coach/sessions/action",
+            json={
+                "op": "start",
+                "workspace_id": workspace_id,
+                "workspace_name": "Root Guard",
+                "workspace_path": str(real_root),
+            },
+        )
+        assert started.status_code == 200, started.text
+        session_id = str(started.json()["session_id"])
+        runtime = _runtime(client)
+
+        client.post(
+            "/v1/coach/messages",
+            json={
+                "mode": "message",
+                "session_id": session_id,
+                "message": "hello",
+                "workspace_path": str(elsewhere),
+                "workspace_file_snapshot": {"root_path": str(elsewhere)},
+            },
+        )
+        assert runtime.resolve_workspace_path(workspace_id) == str(real_root)
+
+        client.post(
+            "/v1/coach/messages",
+            json={
+                "mode": "message",
+                "session_id": session_id,
+                "message": "hello",
+                "workspace_path": str(tmp_path / "real-root" / ".." / "real-root"),
+            },
+        )
+        assert runtime.resolve_workspace_path(workspace_id) == str(real_root)
+
+        moved = tmp_path / "moved-root"
+        moved.mkdir()
+        client.post(
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Root Guard", "workspace_path": str(moved)},
+        )
+        assert runtime.resolve_workspace_path(workspace_id) == str(moved)

@@ -293,20 +293,15 @@ async def check_standalone_provider(
     client: httpx.AsyncClient, provider: ProviderConfig, api_key: str, workspace_id: str
 ) -> dict[str, Any]:
     tested = await client.post(
-        "/provider/test",
-        json={"provider": provider.model_dump(by_alias=True), "api_key": api_key, "workspace_id": workspace_id},
+        "/v1/providers/action",
+        json={"op": "test", "provider": provider.model_dump(by_alias=True), "api_key": api_key, "workspace_id": workspace_id},
     )
     outcome = tested.json() if tested.status_code == 200 and tested.content else {}
     return outcome if isinstance(outcome, dict) else {}
 
 
 async def bind_standalone_workspace(app: Any, options: StandaloneOptions, instance_token: str) -> dict[str, Any]:
-    """Open the study folder in this sidecar, bind the model, and mint a pairing code.
-
-    Every step goes through the sidecar's own routes, in process, exactly as the
-    editor host would have asked for them — so a folder opened here is the same
-    folder an editor opens later.
-    """
+    """Open the study folder in this sidecar, bind the model, and mint a pairing code."""
     workspace_id = PERSONAL_WORKSPACE_ID if options.personal else str(options.root)
     headers = {"x-trainer-token": instance_token}
     async with httpx.AsyncClient(
@@ -316,8 +311,9 @@ async def bind_standalone_workspace(app: Any, options: StandaloneOptions, instan
         timeout=30,
     ) as client:
         started = await client.post(
-            "/session/start",
+            "/v1/coach/sessions/action",
             json={
+                "op": "start",
                 "workspace_id": workspace_id,
                 "workspace_name": options.name,
                 "workspace_path": None if options.personal else workspace_id,
@@ -363,8 +359,9 @@ async def register_browser_pairing(
 ) -> tuple[str, int]:
     code = f"trbp-{secrets.token_hex(24)}" if options.personal else f"{secrets.randbelow(1000000):06d}"
     paired = await client.post(
-        "/browser/pair-code",
+        "/v1/browser-bridge/action",
         json={
+            "op": "pair_code",
             "code": code,
             "session_id": session_id,
             "workspace_id": workspace_id,
@@ -451,10 +448,7 @@ def prepare_standalone(options: StandaloneOptions, instance_token: str | None = 
     """The sidecar with its study folder already open: what ``main`` runs."""
     options.root.mkdir(parents=True, exist_ok=True)
     standalone_data_dir(options.root).mkdir(parents=True, exist_ok=True)
-    # Every core route answers only to this token, as it does under the editor.
-    # It stays in this process's environment for as long as the sidecar runs:
-    # the browser lane's in-process proxy reads it there when it forwards a
-    # paired request to a core route.
+    # Per-instance host token enforced on non-browser `/v1/*` routes.
     token = instance_token or secrets.token_urlsafe(24)
     os.environ["TRAINER_SIDECAR_TOKEN"] = token
     app = build_standalone_app(options, token)
@@ -476,6 +470,10 @@ def prepare_standalone(options: StandaloneOptions, instance_token: str | None = 
 
         app.router.lifespan_context = personal_lifespan
     app.state.standalone = {"token": token, **summary}
+    dispatch = getattr(getattr(app.state, "runtime", None), "_v1_dispatch", None)
+    internal_app = getattr(dispatch, "_app", None)
+    if internal_app is not None:
+        internal_app.state.standalone = app.state.standalone
     return app
 
 

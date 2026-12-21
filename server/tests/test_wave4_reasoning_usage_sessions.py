@@ -95,17 +95,15 @@ def _build_client(tmp_path: Path, *, tools: bool = True) -> TestClient:
 
 def _start_session(client: TestClient, workspace_id: str) -> str:
     res = client.post(
-        "/session/start",
-        json={
-            "workspace_id": workspace_id,
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id,
             "workspace_name": "wave4-workspace",
             "profile": {
                 "long_term_goal": "Master ownership and attention shapes",
                 "weekly_hours": 4,
                 "teaching_style": "guided",
                 "answer_policy": "guided",
-            },
-        },
+            },},
     )
     assert res.status_code == 200, res.text
     return str(res.json()["session_id"])
@@ -113,16 +111,14 @@ def _start_session(client: TestClient, workspace_id: str) -> str:
 
 def _pair_browser(client: TestClient, workspace_id: str, session_id: str, code: str = "246810") -> str:
     reg = client.post(
-        "/browser/pair-code",
-        json={
-            "code": code,
+        "/v1/browser-bridge/action",
+        json={"op": "pair_code", "code": code,
             "expires_in": 600,
             "session_id": session_id,
-            "workspace_id": workspace_id,
-        },
+            "workspace_id": workspace_id,},
     )
     assert reg.status_code == 200, reg.text
-    paired = client.post("/browser/pair", json={"code": code})
+    paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": code})
     assert paired.status_code == 200, paired.text
     return str(paired.json()["credential"])
 
@@ -160,14 +156,12 @@ def test_streaming_reasoning_delta_and_persisted_reasoning_part_never_leak_into_
         session_id = _start_session(client, workspace_id)
         with client.stream(
             "POST",
-            "/session/message/stream",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "message": "How does Rust prevent data races?",
                 "response_language": "en-US",
-                "use_agent_loop": True,
-            },
+                "use_agent_loop": True,},
         ) as response:
             assert response.status_code == 200, response.read().decode("utf-8", errors="replace")[:400]
             raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
@@ -230,8 +224,8 @@ def test_streaming_reasoning_delta_and_persisted_reasoning_part_never_leak_into_
 
         # 5. Reloaded /snapshot persists the reasoning part without leaking into content.
         snap_res = client.get(
-            "/snapshot",
-            params={"workspace_id": workspace_id, "session_id": session_id, "fields": "full"},
+            "/v1/coach/snapshot",
+            params={"view": "snapshot", "workspace_id": workspace_id, "session_id": session_id, "fields": "full"},
         )
         assert snap_res.status_code == 200, snap_res.text
         snap_payload = snap_res.json()
@@ -300,14 +294,12 @@ def test_latest_token_usage_exposed_on_sse_complete_sync_turn_and_snapshots(
         # 1. Streaming turn populates latest_token_usage on SSE complete
         with client.stream(
             "POST",
-            "/session/message/stream",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "message": "Why does KV caching matter?",
                 "response_language": "en-US",
-                "use_agent_loop": True,
-            },
+                "use_agent_loop": True,},
         ) as response:
             assert response.status_code == 200
             raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
@@ -327,8 +319,8 @@ def test_latest_token_usage_exposed_on_sse_complete_sync_turn_and_snapshots(
 
         # 2. /snapshot exposes latest_token_usage
         snap = client.get(
-            "/snapshot",
-            params={"workspace_id": workspace_id, "session_id": session_id, "fields": "full"},
+            "/v1/coach/snapshot",
+            params={"view": "snapshot", "workspace_id": workspace_id, "session_id": session_id, "fields": "full"},
         )
         assert snap.status_code == 200, snap.text
         snap_payload = snap.json()
@@ -350,14 +342,12 @@ def test_latest_token_usage_exposed_on_sse_complete_sync_turn_and_snapshots(
 
         # 4. Synchronous /session/message updates latest_token_usage as well
         sync_res = client.post(
-            "/session/message",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "message": "And on a sync turn?",
                 "response_language": "en-US",
-                "use_agent_loop": True,
-            },
+                "use_agent_loop": True,},
         )
         assert sync_res.status_code == 200, sync_res.text
         sync_usage = sync_res.json().get("latest_token_usage")
@@ -376,14 +366,12 @@ def test_session_rename_and_delete_endpoints_and_browser_chat_parity(tmp_path: P
         with patch.object(ProviderService, "coaching_reply", autospec=True) as mock_reply:
             mock_reply.return_value = f"Reply: {text}"
             res = client.post(
-                "/session/message",
-                json={
-                    "session_id": session_id,
+                "/v1/coach/messages",
+                json={"mode": "message", "session_id": session_id,
                     "workspace_id": workspace_id,
                     "message": text,
                     "response_language": "en-US",
-                    "use_agent_loop": False,
-                },
+                    "use_agent_loop": False,},
             )
         assert res.status_code == 200, res.text
 
@@ -409,12 +397,12 @@ def test_session_rename_and_delete_endpoints_and_browser_chat_parity(tmp_path: P
         assert isinstance(rename_body.get("session"), dict)
         assert isinstance(rename_body.get("sessions"), list)
 
-        listed = client.get("/session/list", params={"workspace_id": workspace_id})
+        listed = client.get("/v1/coach/sessions", params={"workspace_id": workspace_id})
         assert listed.status_code == 200
-        by_id = {item["session_id"]: item for item in listed.json()}
+        by_id = {item["session_id"]: item for item in listed.json()["sessions"]}
         assert by_id[first]["summary"] == "Custom Ownership Notes"
 
-        history = client.get("/session/history", params={"workspace_id": workspace_id, "session_id": first})
+        history = client.get("/v1/coach/snapshot", params={"view": "history", "workspace_id": workspace_id, "session_id": first})
         assert history.status_code == 200
         hist_by_id = {item["session_id"]: item for item in history.json()}
         assert hist_by_id[first]["summary"] == "Custom Ownership Notes"
@@ -463,7 +451,7 @@ def test_session_rename_and_delete_endpoints_and_browser_chat_parity(tmp_path: P
 
         # Deleted session can no longer be activated or deleted again
         assert (
-            client.post("/session/activate", json={"session_id": first, "workspace_id": workspace_id}).status_code
+            client.post("/v1/coach/sessions/action", json={"op": "activate", "session_id": first, "workspace_id": workspace_id}).status_code
             == 404
         )
         assert client.delete(f"/v1/coach/sessions/{first}", params={"workspace_id": workspace_id}).status_code == 404

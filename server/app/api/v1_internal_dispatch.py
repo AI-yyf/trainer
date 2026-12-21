@@ -1,4 +1,4 @@
-"""In-process ASGI dispatcher and browser-lane wiring for Stage 4A/4B transition."""
+"""In-process ASGI dispatcher and browser-lane wiring for the single-track `/v1/` API."""
 
 from __future__ import annotations
 
@@ -16,33 +16,11 @@ from app.features.v1_dispatch import (
     run_asgi_stream,
 )
 
-LEGACY_BROWSER_LANE_PATHS = frozenset(
-    {
-        "/browser/status",
-        "/browser/auto-pair",
-        "/browser/auto-pair/candidates",
-        "/browser/coach-draft",
-    }
-)
-
 
 def is_browser_lane_request(request: Request) -> bool:
     """Allow paired Bearer browser requests and public pairing routes past X-Trainer-Token."""
     path = request.url.path.rstrip("/") or "/"
-    if path.startswith("/v1/"):
-        return is_v1_browser_lane_request(request)
-    if path == "/browser/pair":
-        method = request.method.upper()
-        if method == "POST":
-            return True
-        if method == "DELETE":
-            return str(request.headers.get("authorization") or "").strip().lower().startswith("bearer ")
-        return False
-    if path in LEGACY_BROWSER_LANE_PATHS:
-        return True
-    if path == "/resources/capture":
-        return str(request.headers.get("authorization") or "").strip().lower().startswith("bearer ")
-    return False
+    return is_v1_browser_lane_request(request) if path.startswith("/v1/") else False
 
 
 def mount_transitional_routers(
@@ -54,14 +32,13 @@ def mount_transitional_routers(
     version: str,
     legacy_routers: tuple[Any, ...],
 ) -> None:
-    """Mount legacy routers on both the outer app and an internal middleware-free dispatcher."""
+    """Mount internal handler routers solely on the private middleware-free ASGI dispatcher."""
     internal_api_app = FastAPI(title="Trainer Sidecar Internal", version=version)
     internal_api_app.state.runtime = runtime
     internal_api_app.state.settings = settings
     internal_api_app.state.instance_token = instance_token
     for router in legacy_routers:
         internal_api_app.include_router(router)
-        app.include_router(router)
     runtime._v1_dispatch = ApiV1Dispatch(internal_api_app, instance_token=instance_token)
 
 

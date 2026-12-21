@@ -38,14 +38,12 @@ def test_folderless_study_projects_and_code_project_run_in_parallel_with_isolati
     (code_repo / "main.py").write_text("def solve(x: int) -> int:\n    return x + 1\n", encoding="utf-8")
 
     classify_study = client.post(
-        "/workspace/classify",
-        json={
-            "project_kind": "study",
+        "/v1/workspace/action",
+        json={"op": "classify", "project_kind": "study",
             "study_topic": "English Close Reading",
             "subject_family": "language_study",
             "root_path": str(trainer_root),
-            "response_language": "en-US",
-        },
+            "response_language": "en-US",},
     )
     assert classify_study.status_code == 200
     classify_payload = classify_study.json()
@@ -54,13 +52,11 @@ def test_folderless_study_projects_and_code_project_run_in_parallel_with_isolati
     assert classify_payload["project_discovery"]["trusted_boundary"] is False
 
     adopt_english = client.post(
-        "/workspace/study/adopt",
-        json={
-            "project_path": "study://english-reading",
+        "/v1/workspace/action",
+        json={"op": "study_adopt", "project_path": "study://english-reading",
             "project_name": "English Reading",
             "subject_family": "language_study",
-            "root_path": str(trainer_root),
-        },
+            "root_path": str(trainer_root),},
     )
     assert adopt_english.status_code == 200
     english_data = adopt_english.json()
@@ -69,13 +65,11 @@ def test_folderless_study_projects_and_code_project_run_in_parallel_with_isolati
     english_id = english_data["project_identity"]["contextId"]
 
     adopt_math = client.post(
-        "/workspace/study/adopt",
-        json={
-            "study_slug": "transformer-math",
+        "/v1/workspace/action",
+        json={"op": "study_adopt", "study_slug": "transformer-math",
             "project_name": "Transformer Math",
             "subject_family": "math_theory",
-            "root_path": str(trainer_root),
-        },
+            "root_path": str(trainer_root),},
     )
     assert adopt_math.status_code == 200
     math_data = adopt_math.json()
@@ -94,7 +88,7 @@ def test_folderless_study_projects_and_code_project_run_in_parallel_with_isolati
     assert code_prov.context_id not in {english_id, math_id}
 
     # Folderless study projects return a graceful overview without 422 missing directory
-    overview = client.post("/project/overview", json={"workspace_id": english_id})
+    overview = client.post("/v1/workspace/action", json={"op": "project_overview", "workspace_id": english_id})
     assert overview.status_code == 200
     assert overview.json()["folderless_study_project"] is True
     assert overview.json()["file_count"] == 0

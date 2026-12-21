@@ -282,12 +282,10 @@ def build_client(tmp_path: Path) -> TestClient:
 
 def seed_session(client: TestClient, *, workspace_id: str) -> str:
     response = client.post(
-        "/session/start",
-        json={
-            "workspace_id": workspace_id,
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id,
             "workspace_name": "Trainer Test",
-            "profile": {"long_term_goal": "Ship a focused test", "weekly_hours": 4},
-        },
+            "profile": {"long_term_goal": "Ship a focused test", "weekly_hours": 4},},
     )
     assert response.status_code == 200, response.text
     return str(response.json()["session_id"])
@@ -303,7 +301,7 @@ def stream_error_payload(raw: str) -> dict[str, object]:
     raise AssertionError(f"missing SSE error event: {raw}")
 
 
-@pytest.mark.parametrize("endpoint", ["/session/message/stream", "/turn/stream"])
+@pytest.mark.parametrize("endpoint", ["message", "turn"])
 @pytest.mark.parametrize("failure_kind", ["event", "exception"])
 def test_stream_routes_redact_provider_error_details(
     tmp_path: Path,
@@ -340,10 +338,9 @@ def test_stream_routes_redact_provider_error_details(
             "workspace_id": f"ws-{failure_kind}-{endpoint.count('/')}",
             "message": "Give me one small next step.",
             "use_agent_loop": True,
+            **({"mode": "turn", "intent": "coach"} if endpoint == "turn" else {}),
         }
-        if endpoint == "/turn/stream":
-            payload["intent"] = "coach"
-        with client.stream("POST", endpoint, json=payload) as response:
+        with client.stream("POST", "/v1/coach/messages/stream", json=payload) as response:
             assert response.status_code == 200
             raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
 
@@ -360,7 +357,7 @@ def test_stream_routes_redact_provider_error_details(
         assert "[REDACTED]" in detail
 
 
-@pytest.mark.parametrize("endpoint", ["/session/message/stream", "/turn/stream"])
+@pytest.mark.parametrize("endpoint", ["message", "turn"])
 def test_stream_provider_failure_persists_user_turn_once_for_retry(
     tmp_path: Path,
     endpoint: str,
@@ -387,14 +384,15 @@ def test_stream_provider_failure_persists_user_turn_once_for_retry(
             "use_agent_loop": True,
             "stream_id": stream_id,
         }
-        if endpoint == "/turn/stream":
+        if endpoint == "turn":
+            payload["mode"] = "turn"
             payload["intent"] = "coach"
 
-        first = client.post(endpoint, json=payload)
-        second = client.post(endpoint, json=payload)
+        first = client.post("/v1/coach/messages/stream", json=payload)
+        second = client.post("/v1/coach/messages/stream", json=payload)
         restored = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "Trainer Test"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Trainer Test"},
         )
 
     assert first.status_code == 200
@@ -415,7 +413,7 @@ def test_stream_provider_failure_persists_user_turn_once_for_retry(
     )
 
 
-@pytest.mark.parametrize("endpoint", ["/session/message/stream", "/turn/stream"])
+@pytest.mark.parametrize("endpoint", ["message", "turn"])
 def test_stream_abort_persists_interrupted_user_turn_without_fake_assistant(
     tmp_path: Path,
     endpoint: str,
@@ -446,13 +444,12 @@ def test_stream_abort_persists_interrupted_user_turn_without_fake_assistant(
             "response_language": "en-US",
             "use_agent_loop": False,
             "stream_id": stream_id,
+            **({"mode": "turn", "intent": "coach"} if endpoint == "turn" else {}),
         }
-        if endpoint == "/turn/stream":
-            payload["intent"] = "coach"
-        response = client.post(endpoint, json=payload)
+        response = client.post("/v1/coach/messages/stream", json=payload)
         restored = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "Trainer Test"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Trainer Test"},
         )
 
     assert response.status_code == 200

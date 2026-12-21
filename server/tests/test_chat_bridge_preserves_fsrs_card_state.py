@@ -44,8 +44,8 @@ def test_chat_bridge_keeps_an_existing_fsrs_card_state(tmp_path: Path) -> None:
         workspace_id = "ws-fsrs-preserve"
         assert (
             client.post(
-                "/session/start",
-                json={"workspace_id": workspace_id, "workspace_name": "fsrs-preserve"},
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": workspace_id, "workspace_name": "fsrs-preserve"},
             ).status_code
             == 200
         )
@@ -111,8 +111,8 @@ def test_chat_bridge_still_initializes_a_brand_new_concept(tmp_path: Path) -> No
         workspace_id = "ws-fsrs-fresh"
         assert (
             client.post(
-                "/session/start",
-                json={"workspace_id": workspace_id, "workspace_name": "fsrs-fresh"},
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": workspace_id, "workspace_name": "fsrs-fresh"},
             ).status_code
             == 200
         )

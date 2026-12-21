@@ -51,8 +51,8 @@ def test_paired_v1_bootstrap_works_across_env_change_and_evaluate_stays_non_code
         os.environ["TRAINER_SIDECAR_TOKEN"] = "some-other-token"
         try:
             started = client_a.post(
-                "/session/start",
-                json={"workspace_id": "ws-scope", "workspace_name": "Scope", "force_new_session": True},
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": "ws-scope", "workspace_name": "Scope", "force_new_session": True},
                 headers=host,
             )
             assert started.status_code == 200, started.text

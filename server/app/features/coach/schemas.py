@@ -24,6 +24,8 @@ class CoachSessionSummary(BaseModel):
     message_count: int = 0
     updated_at: str | None = None
     is_active: bool = False
+    parent_session_id: str | None = None
+    branch_anchor_message_id: str | None = None
 
 
 class CoachSessionsResponse(BaseModel):

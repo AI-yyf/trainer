@@ -12,17 +12,15 @@ WORKSPACE = "workspace-session-list-activate"
 
 def _start(client, workspace: str = WORKSPACE) -> str:
     response = client.post(
-        "/session/start",
-        json={
-            "workspace_id": workspace,
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace,
             "workspace_name": "trainer-session-list",
             "profile": {
                 "long_term_goal": "Session list coverage",
                 "weekly_hours": 3,
                 "teaching_style": "guided",
                 "answer_policy": "guided",
-            },
-        },
+            },},
     )
     assert response.status_code == 200
     return response.json()["session_id"]
@@ -32,13 +30,11 @@ def _say(client, session_id: str, text: str, workspace: str = WORKSPACE) -> None
     with patch.object(ProviderService, "coaching_reply", autospec=True) as coaching_reply:
         coaching_reply.return_value = f"教练回复：{text}"
         response = client.post(
-            "/session/message",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages",
+            json={"mode": "message", "session_id": session_id,
                 "workspace_id": workspace,
                 "message": text,
-                "response_language": "zh-CN",
-            },
+                "response_language": "zh-CN",},
         )
     assert response.status_code == 200
 
@@ -50,9 +46,9 @@ def test_session_list_returns_workspace_sessions_newest_first(tmp_path: Path) ->
         second = _start(client)
         _say(client, second, "SECOND-MARKER 第二条会话。")
 
-        response = client.get("/session/list", params={"workspace_id": WORKSPACE})
+        response = client.get("/v1/coach/sessions", params={"workspace_id": WORKSPACE})
         assert response.status_code == 200
-        items = response.json()
+        items = response.json()["sessions"]
         ids = [item["session_id"] for item in items]
         assert ids[:2] == [second, first]
         by_id = {item["session_id"]: item for item in items}
@@ -71,8 +67,8 @@ def test_session_activate_restores_requested_session(tmp_path: Path) -> None:
         _say(client, second, "OTHER-MARKER 别的会话。")
 
         response = client.post(
-            "/session/activate",
-            json={"session_id": first, "workspace_id": WORKSPACE},
+            "/v1/coach/sessions/action",
+            json={"op": "activate", "session_id": first, "workspace_id": WORKSPACE},
         )
         assert response.status_code == 200
         body = response.json()
@@ -85,8 +81,8 @@ def test_session_activate_restores_requested_session(tmp_path: Path) -> None:
         # message continues it instead of the previously-latest session.
         _say(client, first, "RESTORE-MARKER 继续说。", workspace=WORKSPACE)
         history = client.get(
-            "/session/history",
-            params={"workspace_id": WORKSPACE, "session_id": first},
+            "/v1/coach/snapshot",
+            params={"view": "history", "workspace_id": WORKSPACE, "session_id": first},
         )
         assert history.status_code == 200
 
@@ -96,8 +92,8 @@ def test_session_activate_rejects_foreign_workspace(tmp_path: Path) -> None:
         first = _start(client)
         _say(client, first, "MARKER。")
         response = client.post(
-            "/session/activate",
-            json={"session_id": first, "workspace_id": "workspace-foreign-other"},
+            "/v1/coach/sessions/action",
+            json={"op": "activate", "session_id": first, "workspace_id": "workspace-foreign-other"},
         )
         assert response.status_code == 404
 
@@ -109,13 +105,13 @@ def test_session_activate_rejects_unknown_session_instead_of_latest_fallback(
         first = _start(client)
         _say(client, first, "MARKER。")
         response = client.post(
-            "/session/activate",
-            json={"session_id": "session-does-not-exist", "workspace_id": WORKSPACE},
+            "/v1/coach/sessions/action",
+            json={"op": "activate", "session_id": "session-does-not-exist", "workspace_id": WORKSPACE},
         )
         assert response.status_code == 404
         history = client.get(
-            "/session/history",
-            params={"workspace_id": WORKSPACE, "session_id": first},
+            "/v1/coach/snapshot",
+            params={"view": "history", "workspace_id": WORKSPACE, "session_id": first},
         )
         assert history.status_code == 200
 
@@ -128,8 +124,8 @@ def test_session_list_marks_the_callers_selected_session_instead_of_recency(tmp_
         _say(client, newer, "NEWER-MARKER")
         for selected in (older, newer, older):
             response = client.get(
-                "/session/list", params={"workspace_id": WORKSPACE, "session_id": selected}
+                "/v1/coach/sessions", params={"workspace_id": WORKSPACE, "session_id": selected}
             )
             assert response.status_code == 200
-            active = [item["session_id"] for item in response.json() if item["is_active"]]
+            active = [item["session_id"] for item in response.json()["sessions"] if item["is_active"]]
             assert active == [selected]

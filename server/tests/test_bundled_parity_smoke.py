@@ -63,11 +63,8 @@ def _run_bundled_script(script: str, *args: str) -> subprocess.CompletedProcess[
 
 
 def _bundled_stream_error_payload(endpoint: str, failure_kind: str) -> dict[str, object]:
-    # Some library imports print to stdout on POSIX (e.g. PyMuPDF >= 1.28 emits
-    # "warning: The `fitz` API is deprecated..." when `app.features.library.resources.ingest` imports
-    # `fitz`). The child therefore prints a unique sentinel line before the
-    # JSON payload and the parent slices on it, so startup noise can never
-    # corrupt the parity payload.
+    # Slice after a sentinel line so POSIX import warnings on stdout (e.g. fitz)
+    # cannot corrupt the JSON parity payload.
     payload_marker = "BUNDLED_STREAM_ERROR_PAYLOAD_JSON"
     result = _run_bundled_script(
         """
@@ -150,8 +147,9 @@ def _bundled_stream_error_payload(endpoint: str, failure_kind: str) -> dict[str,
             ):
                 workspace_id = f"bundled-stream-{failure_kind}-{endpoint.count('/')}"
                 session_response = client.post(
-                    "/session/start",
+                    "/v1/coach/sessions/action",
                     json={
+                        "op": "start",
                         "workspace_id": workspace_id,
                         "workspace_name": "Bundled Stream Redaction",
                         "profile": {"long_term_goal": "Ship a focused test", "weekly_hours": 4},
@@ -163,10 +161,9 @@ def _bundled_stream_error_payload(endpoint: str, failure_kind: str) -> dict[str,
                     "workspace_id": workspace_id,
                     "message": "Give me one small next step.",
                     "use_agent_loop": True,
+                    **({"mode": "turn", "intent": "coach"} if endpoint == "/turn/stream" else {"mode": "message"}),
                 }
-                if endpoint == "/turn/stream":
-                    payload["intent"] = "coach"
-                with client.stream("POST", endpoint, json=payload) as response:
+                with client.stream("POST", "/v1/coach/messages/stream", json=payload) as response:
                     assert response.status_code == 200
                     raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
 
@@ -486,8 +483,9 @@ def test_bundled_session_message_accepts_simple_provider_override_without_api_ke
         ):
             with TestClient(app) as client:
                 start_response = client.post(
-                    "/session/start",
+                    "/v1/coach/sessions/action",
                     json={
+                        "op": "start",
                         "workspace_id": "workspace-simple-provider-override",
                         "workspace_name": "trainer-simple-provider-override",
                         "profile": {
@@ -502,8 +500,9 @@ def test_bundled_session_message_accepts_simple_provider_override_without_api_ke
                 session_id = start_response.json()["session_id"]
 
                 message_response = client.post(
-                    "/session/message",
+                    "/v1/coach/messages",
                     json={
+                        "mode": "message",
                         "session_id": session_id,
                         "message": "Help me land the first thin slice.",
                         "response_language": "en-US", "use_agent_loop": False,
@@ -679,8 +678,9 @@ def test_bundled_conversation_gap_generation_switches_active_training_lane(tmp_p
 
             def generate(focus_area: str, target_skill: str, context_hint: str) -> dict:
                 response = client.post(
-                    "/training/generate-card",
+                    "/v1/learning/training/cards",
                     json={
+                        "op": "generate",
                         "workspace_id": workspace_id,
                         "source": "conversation_gap",
                         "card_type": "practice",
@@ -698,9 +698,9 @@ def test_bundled_conversation_gap_generation_switches_active_training_lane(tmp_p
                 assert payload["card"]["review_state"] == "pending"
                 identity = {"workspace_id": workspace_id, "card_id": payload["card"]["card_id"]}
                 for action in ("save", "start"):
-                    transition = client.post("/training/card/library", json={**identity, "action": action})
+                    transition = client.post("/v1/learning/training/cards", json={"op": "library", **identity, "action": action})
                     assert transition.status_code == 200, transition.text
-                payload["active_routing"] = client.get("/training/active-card", params={"workspace_id": workspace_id}).json()
+                payload["active_routing"] = client.get("/v1/learning/state", params={"kind": "active_card", "workspace_id": workspace_id}).json()
                 return payload
 
             remote = generate(

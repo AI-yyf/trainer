@@ -311,14 +311,12 @@ async def test_item2_singleflight_setup_failure_and_reused_stream_id_isolation(t
     ):
         client = TestClient(app, raise_server_exceptions=False)
         res = client.post(
-            "/session/message/stream",
-            json={
-                "workspace_id": "ws-sf-stream",
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "workspace_id": "ws-sf-stream",
                 "session_id": state.session_id,
                 "message": "Hello",
                 "request_id": "req-setup-fail-1",
-                "stream_id": "stream-setup-fail-1",
-            },
+                "stream_id": "stream-setup-fail-1",},
         )
         assert res.status_code == 500
 
@@ -332,14 +330,12 @@ async def test_item2_singleflight_setup_failure_and_reused_stream_id_isolation(t
         ),
     ):
         res2 = client.post(
-            "/session/message/stream",
-            json={
-                "workspace_id": "ws-sf-stream",
+            "/v1/coach/messages/stream",
+            json={"mode": "message", "workspace_id": "ws-sf-stream",
                 "session_id": state.session_id,
                 "message": "Hello",
                 "request_id": "req-setup-fail-1",
-                "stream_id": "stream-setup-fail-2",
-            },
+                "stream_id": "stream-setup-fail-2",},
         )
         assert res2.status_code == 500
 
@@ -405,25 +401,25 @@ async def test_item3_middleware_order_content_type_bypass_cors_and_loopback(tmp_
 
     # 3C: Authenticated request with Content-Type: text/plain & JSON browse-only body MUST return 409!
     browse_text_plain = client.post(
-        "/training/generate-card",
+        "/v1/learning/training/cards",
         headers={
             "x-trainer-token": "secret-instance-tok",
             "content-type": "text/plain",
         },
         content='{"admission_mode": "browse", "workspace_id": "ws-browse-plain"}',
-    )
+     json={"op": "generate"})
     assert browse_text_plain.status_code == 409
     assert browse_text_plain.json()["code"] == BROWSE_ONLY_BLOCK_CODE
 
     # Also test a browse-chat path with formal_plan_mutation=True under Content-Type: text/plain
     browse_formal_text_plain = client.post(
-        "/session/message",
+        "/v1/coach/messages",
         headers={
             "x-trainer-token": "secret-instance-tok",
             "content-type": "text/plain",
         },
         content='{"admission_mode": "browse", "workspace_id": "ws-browse-plain", "formal_plan_mutation": true}',
-    )
+     json={"mode": "message"})
     assert browse_formal_text_plain.status_code == 409
     assert browse_formal_text_plain.json()["code"] == BROWSE_ONLY_BLOCK_CODE
 

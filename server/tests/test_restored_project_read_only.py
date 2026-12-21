@@ -238,12 +238,10 @@ def test_turn_leftover_not_live_denies_project_write_tools(
             plan_id=f"plan-leftover-no-{tool_name}",
         )
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "Leftover no project write",
-                "workspace_path": str(project),
-            },
+                "workspace_path": str(project),},
         )
         assert started.status_code == 200, started.text
         start_body = started.json()
@@ -251,9 +249,8 @@ def test_turn_leftover_not_live_denies_project_write_tools(
         session_id = start_body["session_id"]
 
         response = client.post(
-            "/turn",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages",
+            json={"mode": "turn", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "intent": "coach",
                 "message": "Please write the auth helper into my project.",
@@ -261,8 +258,7 @@ def test_turn_leftover_not_live_denies_project_write_tools(
                 "answer_mode": "guided",
                 "use_agent_loop": True,
                 "provider": _training_provider_payload(),
-                "api_key": "test-only-key",
-            },
+                "api_key": "test-only-key",},
         )
         assert response.status_code == 200, response.text
         body = response.json()
@@ -331,12 +327,10 @@ def test_turn_live_plan_coaching_still_denies_project_write_tools(
             }
         )
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "Live plan no project write",
-                "workspace_path": str(project),
-            },
+                "workspace_path": str(project),},
         )
         assert started.status_code == 200, started.text
         start_body = started.json()
@@ -344,9 +338,8 @@ def test_turn_live_plan_coaching_still_denies_project_write_tools(
         assert (start_body.get("plan") or {}).get("id") == live.id
 
         response = client.post(
-            "/turn",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages",
+            json={"mode": "turn", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "intent": "coach",
                 "message": "Implement the auth helper in my repo for me.",
@@ -354,8 +347,7 @@ def test_turn_live_plan_coaching_still_denies_project_write_tools(
                 "answer_mode": "guided",
                 "use_agent_loop": True,
                 "provider": _training_provider_payload(),
-                "api_key": "test-only-key",
-            },
+                "api_key": "test-only-key",},
         )
         assert response.status_code == 200, response.text
         body = response.json()
@@ -407,21 +399,18 @@ def test_turn_stream_leftover_denies_project_write_tools(
             plan_id=f"plan-stream-leftover-no-{tool_name}",
         )
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "Stream leftover no project write",
-                "workspace_path": str(project),
-            },
+                "workspace_path": str(project),},
         )
         assert started.status_code == 200, started.text
         session_id = started.json()["session_id"]
         assert started.json().get("plan") in (None, {})
 
         streamed = client.post(
-            "/turn/stream",
-            json={
-                "session_id": session_id,
+            "/v1/coach/messages/stream",
+            json={"mode": "turn", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "intent": "coach",
                 "message": "Write the helper into my project files.",
@@ -432,8 +421,7 @@ def test_turn_stream_leftover_denies_project_write_tools(
                     **_training_provider_payload(),
                     "capabilities": {"tools": True, "streaming": True},
                 },
-                "api_key": "test-only-key",
-            },
+                "api_key": "test-only-key",},
         )
         assert streamed.status_code == 200, streamed.text
         body = completed_stream_response(streamed.text)
@@ -590,42 +578,36 @@ def test_api_evaluate_snippet_and_current_file_preserve_sentinel(tmp_path: Path)
     runtime.evaluator_service = EvaluatorService(pipeline=_pipeline())
 
     start = client.post(
-        "/session/start",
-        json={
-            "workspace_id": "workspace-eval-mutation",
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": "workspace-eval-mutation",
             "workspace_name": "eval-mutation",
             "profile": {
                 "long_term_goal": "Prove evaluate is verify-only",
                 "weekly_hours": 2,
                 "teaching_style": "guided",
                 "answer_policy": "guided",
-            },
-        },
+            },},
     )
     assert start.status_code == 200
     session_id = start.json()["session_id"]
 
     snippet = client.post(
-        "/evaluate/snippet",
-        json={
-            "session_id": session_id,
+        "/v1/verify/evaluate",
+        json={"target": "snippet", "session_id": session_id,
             "workspace_id": "workspace-eval-mutation",
             "language_id": "python",
-            "content": "def add(a: int, b: int) -> int:\n    return a + b\n",
-        },
+            "content": "def add(a: int, b: int) -> int:\n    return a + b\n",},
     )
     assert snippet.status_code == 200, snippet.text
     assert sentinel.read_bytes() == before
 
     current = client.post(
-        "/evaluate/current-file",
-        json={
-            "session_id": session_id,
+        "/v1/verify/evaluate",
+        json={"target": "current_file", "session_id": session_id,
             "workspace_id": "workspace-eval-mutation",
             "file_path": str(sentinel),
             "language_id": "python",
-            "content": "def should_not_overwrite() -> int:\n    return 42\n",
-        },
+            "content": "def should_not_overwrite() -> int:\n    return 42\n",},
     )
     assert current.status_code == 200, current.text
     assert sentinel.read_bytes() == before
@@ -1462,12 +1444,10 @@ def test_turn_denies_every_project_write_attempt_a_model_can_make(
             "test-only-key",
         )
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": "ws-turn-primitive-write-denial",
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "ws-turn-primitive-write-denial",
                 "workspace_name": "Primitive project write denial",
-                "workspace_path": str(project),
-            },
+                "workspace_path": str(project),},
         )
         assert started.status_code == 200, started.text
         session_id = started.json()["session_id"]
@@ -1476,9 +1456,8 @@ def test_turn_denies_every_project_write_attempt_a_model_can_make(
             # A byte-identical /turn would be served from the request-dedupe cache.
             message = f"Write the auth helper into my project app.py for me. (attempt {attempt})"
             response = client.post(
-                "/turn",
-                json={
-                    "session_id": session_id,
+                "/v1/coach/messages",
+                json={"mode": "turn", "session_id": session_id,
                     "workspace_id": "ws-turn-primitive-write-denial",
                     "intent": "coach",
                     "message": message,
@@ -1486,8 +1465,7 @@ def test_turn_denies_every_project_write_attempt_a_model_can_make(
                     "answer_mode": "guided",
                     "use_agent_loop": True,
                     "provider": _training_provider_payload(),
-                    "api_key": "test-only-key",
-                },
+                    "api_key": "test-only-key",},
             )
             assert response.status_code == 200, response.text
             agent_meta = response.json().get("agent_meta") or {}
@@ -1567,12 +1545,10 @@ async def test_m1_red_team_blocks_mutating_mcp_and_enforces_project_read_only(
     with build_client(tmp_path / "sidecar", configure_provider=False) as client:
         runtime = _runtime(client)
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": "ws-ro-authority",
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "ws-ro-authority",
                 "workspace_name": "RO Authority",
-                "workspace_path": str(project),
-            },
+                "workspace_path": str(project),},
         )
         assert started.status_code == 200, started.text
         authority = runtime.workspace_authority("ws-ro-authority")

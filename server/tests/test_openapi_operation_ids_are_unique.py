@@ -24,7 +24,6 @@ from app.core.config import Settings
 from app.main import create_app
 
 _SPLIT_PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("/browser/auto-pair/candidates", ("get", "post")),
     ("/v1/browser-bridge/pair", ("post", "delete")),
     ("/v1/coach/sessions/{session_id}", ("patch", "delete")),
 )

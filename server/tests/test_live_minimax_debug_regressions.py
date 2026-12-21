@@ -84,21 +84,21 @@ def test_binding_secret_allows_stale_credential_repair_and_blocks_origin_spoof(
             base_url="http://127.0.0.1:8765",
         ) as client:
             start = await client.post(
-                "/session/start",
+                "/v1/coach/sessions/action",
                 headers={"X-Trainer-Token": "host-secret-token"},
-                json={"workspace_id": "ws-bind", "workspace_name": "Bind Study"},
+                json={"op": "start", "workspace_id": "ws-bind", "workspace_name": "Bind Study"},
             )
             assert start.status_code == 200
             reg = await client.post(
-                "/browser/pair-code",
+                "/v1/browser-bridge/action",
                 headers={"X-Trainer-Token": "host-secret-token"},
-                json={"code": "654321", "workspace_id": "ws-bind", "workspace_name": "Bind Study"},
+                json={"op": "pair_code", "code": "654321", "workspace_id": "ws-bind", "workspace_name": "Bind Study"},
             )
             assert reg.status_code == 200
             pair = await client.post(
-                "/browser/pair",
+                "/v1/browser-bridge/pair",
                 headers={"Origin": origin},
-                json={"code": "654321"},
+                json={"op": "pair", "code": "654321"},
             )
             assert pair.status_code == 200
             body = pair.json()
@@ -106,33 +106,33 @@ def test_binding_secret_allows_stale_credential_repair_and_blocks_origin_spoof(
             assert binding_secret.startswith("trbs_")
 
             # Spoofed Origin WITHOUT binding secret or valid Bearer stays 403!
-            spoof = await client.post("/browser/auto-pair", headers={"Origin": origin}, json={})
+            spoof = await client.post("/v1/browser-bridge/pair", headers={"Origin": origin}, json={"op": "auto_pair"})
             assert spoof.status_code == 403
 
             # Legitimate paired extension with stale Bearer + valid X-Trainer-Binding-Secret recovers!
             stale_cred = "trcb_" + "stale_invalid"
             recover = await client.post(
-                "/browser/auto-pair",
+                "/v1/browser-bridge/pair",
                 headers={
                     "Origin": origin,
                     "Authorization": f"Bearer {stale_cred}",
                     "X-Trainer-Binding-Secret": binding_secret,
                 },
-                json={},
+                json={"op": "auto_pair"},
             )
             assert recover.status_code == 200
             assert str(recover.json().get("credential") or "").startswith("trcb_")
 
             # Revoking pairing invalidates binding secret too!
             revoke = await client.delete(
-                "/browser/pair",
+                "/v1/browser-bridge/pair",
                 headers={"X-Trainer-Token": "host-secret-token"},
             )
             assert revoke.status_code == 200
             after_revoke = await client.post(
-                "/browser/auto-pair",
+                "/v1/browser-bridge/pair",
                 headers={"Origin": origin, "X-Trainer-Binding-Secret": binding_secret},
-                json={},
+                json={"op": "auto_pair"},
             )
             assert after_revoke.status_code == 403
 
@@ -152,12 +152,12 @@ def test_turn_stream_invalid_answer_mode_returns_422_not_500(tmp_path: Path, mon
             transport=httpx.ASGITransport(app=app),
             base_url="http://localhost",
         ) as client:
-            start = await client.post("/session/start", json={"workspace_id": "ws1", "workspace_name": "W"})
+            start = await client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": "ws1", "workspace_name": "W"})
             sid = start.json()["session_id"]
             resp = await client.post(
-                "/turn/stream",
+                "/v1/coach/messages/stream",
                 headers={"accept": "text/event-stream"},
-                json={"session_id": sid, "workspace_id": "ws1", "message": "hi", "answer_mode": "closed_book"},
+                json={"mode": "turn", "session_id": sid, "workspace_id": "ws1", "message": "hi", "answer_mode": "closed_book"},
             )
             assert resp.status_code == 422
 

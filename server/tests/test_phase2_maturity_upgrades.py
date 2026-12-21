@@ -152,8 +152,8 @@ def test_converged_v1_session_rename_delete_and_review_action(tmp_path: Path) ->
     app = create_app(_settings(tmp_path))
     with TestClient(app) as client:
         started = client.post(
-            "/session/start",
-            json={"workspace_id": "ws-p2", "workspace_name": "P2", "force_new_session": True},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "ws-p2", "workspace_name": "P2", "force_new_session": True},
         )
         assert started.status_code == 200
         sid = str(started.json()["session_id"])

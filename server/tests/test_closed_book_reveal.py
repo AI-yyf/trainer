@@ -102,7 +102,7 @@ def _turn(
         payload["closed_book_assessment"] = closed_book_assessment
     if assessment_revealed_answer is not None:
         payload["assessment_revealed_answer"] = assessment_revealed_answer
-    response = client.post("/session/message", json=payload)
+    response = client.post("/v1/coach/messages", json={"mode": "message", **(payload)})
     assert response.status_code == 200, response.text
     return dict(response.json())
 
@@ -121,17 +121,15 @@ def test_the_snapshot_carries_closed_book_state_and_a_reveal_records_demonstrate
     ):
         runtime = _runtime(client)
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "Closed book",
                 "profile": {
                     "long_term_goal": "Build a FastAPI trainer",
                     "weekly_hours": 4,
                     "teaching_style": "guided",
                     "answer_policy": "guided",
-                },
-            },
+                },},
         )
         assert started.status_code == 200, started.text
         session_id = str(started.json()["session_id"])

@@ -977,8 +977,8 @@ def test_provenance_verifiability(tmp_path: Path) -> None:
 
     with TestClient(create_app(settings)) as client:
         client.post(
-            "/session/start",
-            json={"workspace_id": "ws-prov", "workspace_name": "prov", "workspace_path": str(workspace)},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "ws-prov", "workspace_name": "prov", "workspace_path": str(workspace)},
         ).json()
         workspace_id = "ws-prov"
         for doc in _DOCS:
@@ -986,13 +986,13 @@ def test_provenance_verifiability(tmp_path: Path) -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(doc["content"], encoding="utf-8")
             upload = client.post(
-                "/resource/upload",
+                "/v1/library/resources/upload",
                 json={"workspace_id": workspace_id, "kind": "markdown", "name": doc["name"], "source": str(path)},
             )
             assert upload.status_code == 200, upload.text
             indexed = client.post(
-                "/resource/index",
-                json={"workspace_id": workspace_id, "resource_id": upload.json()["id"]},
+                "/v1/library/resources/action",
+                json={"op": "index", "workspace_id": workspace_id, "resource_id": upload.json()["id"]},
             ).json()
             assert indexed["index_status"] == "indexed"
 

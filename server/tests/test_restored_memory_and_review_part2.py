@@ -161,8 +161,8 @@ def test_unified_evidence_normalizes_all_three_stores(tmp_path: Path) -> None:
         )
 
         response = client.get(
-            "/evidence/records",
-            params={"workspace_id": workspace, "limit": 20},
+            "/v1/learning/state",
+            params={"kind": "evidence_records", "workspace_id": workspace, "limit": 20},
         )
         assert response.status_code == 200
         payload = response.json()
@@ -217,8 +217,8 @@ def test_unified_evidence_is_workspace_scoped_and_bounded(tmp_path: Path) -> Non
         )
 
         only_a = client.get(
-            "/evidence/records",
-            params={"workspace_id": "workspace-a", "limit": 1},
+            "/v1/learning/state",
+            params={"kind": "evidence_records", "workspace_id": "workspace-a", "limit": 1},
         ).json()
         assert only_a["total"] == 1
         assert len(only_a["evidence"]) == 1
@@ -228,16 +228,16 @@ def test_unified_evidence_is_workspace_scoped_and_bounded(tmp_path: Path) -> Non
         )
 
         other = client.get(
-            "/evidence/records",
-            params={"workspace_id": "workspace-b"},
+            "/v1/learning/state",
+            params={"kind": "evidence_records", "workspace_id": "workspace-b"},
         ).json()
         assert other["evidence"] == []
         assert other["total"] == 0
 
         # A non-positive/oversized limit is clamped, never unbounded.
         clamped = client.get(
-            "/evidence/records",
-            params={"workspace_id": "workspace-a", "limit": 0},
+            "/v1/learning/state",
+            params={"kind": "evidence_records", "workspace_id": "workspace-a", "limit": 0},
         ).json()
         assert len(clamped["evidence"]) == 1
 
@@ -261,8 +261,8 @@ def test_handoff_evidence_survives_persistence_with_unified_fields(tmp_path: Pat
 
     with TestClient(create_app(_settings(tmp_path / "data"))) as client:
         records = client.get(
-            "/evidence/records",
-            params={"workspace_id": workspace},
+            "/v1/learning/state",
+            params={"kind": "evidence_records", "workspace_id": workspace},
         ).json()["evidence"]
         handoff = next(item for item in records if item["source_store"] == "handoff")
         assert handoff["trust_level"] == "controlled_check"
@@ -297,8 +297,8 @@ def test_unified_evidence_prefers_newest_first_and_keeps_unknown_honest(tmp_path
             store._write_evidence_row(payload["evidence_id"], payload)
 
         records = client.get(
-            "/evidence/records",
-            params={"workspace_id": workspace, "limit": 10},
+            "/v1/learning/state",
+            params={"kind": "evidence_records", "workspace_id": workspace, "limit": 10},
         ).json()["evidence"]
         assert [item["evidence_id"] for item in records] == [
             newer["evidence_id"],

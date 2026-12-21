@@ -36,27 +36,25 @@ def test_preseeded_bootstrap_token_pairs_once_and_promotes_extension_origin_for_
 
     with TestClient(create_app(_make_settings(tmp_path))) as client:
         started = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "Zero Code Demo"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Zero Code Demo"},
         )
         assert started.status_code == 200, started.text
         session_id = started.json()["session_id"]
 
         registered = client.post(
-            "/browser/pair-code",
-            json={
-                "code": bootstrap_secret,
+            "/v1/browser-bridge/action",
+            json={"op": "pair_code", "code": bootstrap_secret,
                 "expires_in": 600,
                 "session_id": session_id,
-                "workspace_id": workspace_id,
-            },
+                "workspace_id": workspace_id,},
         )
         assert registered.status_code == 200, registered.text
 
         paired = client.post(
-            "/browser/pair",
+            "/v1/browser-bridge/pair",
             headers={"Origin": extension_origin},
-            json={"code": bootstrap_secret},
+            json={"op": "pair", "code": bootstrap_secret},
         )
         assert paired.status_code == 200, paired.text
         body = paired.json()
@@ -66,29 +64,29 @@ def test_preseeded_bootstrap_token_pairs_once_and_promotes_extension_origin_for_
 
         # Single-use guarantee: replaying the same bootstrap secret fails with 404.
         replay = client.post(
-            "/browser/pair",
+            "/v1/browser-bridge/pair",
             headers={"Origin": extension_origin},
-            json={"code": bootstrap_secret},
+            json={"op": "pair", "code": bootstrap_secret},
         )
         assert replay.status_code == 404, replay.text
 
         # Bare Origin without an active paired credential is refused (prevents Origin-spoofing takeover).
         unauth_auto = client.post(
-            "/browser/auto-pair",
+            "/v1/browser-bridge/pair",
             headers={"Origin": extension_origin},
-            json={"workspace_id": workspace_id},
+            json={"op": "auto_pair", "workspace_id": workspace_id},
         )
         assert unauth_auto.status_code == 403, unauth_auto.text
         assert unauth_auto.json()["detail"]["code"] == "extension_credential_required"
 
         # Trusted origin + active Bearer credential succeeds with zero code.
         auto_paired = client.post(
-            "/browser/auto-pair",
+            "/v1/browser-bridge/pair",
             headers={
                 "Origin": extension_origin,
                 "Authorization": f"Bearer {body['credential']}",
             },
-            json={"workspace_id": workspace_id},
+            json={"op": "auto_pair", "workspace_id": workspace_id},
         )
         assert auto_paired.status_code == 200, auto_paired.text
         assert auto_paired.json()["credential"]
@@ -123,42 +121,40 @@ def test_browser_events_stream_enforces_instance_token_and_pushes_realtime_draft
             timeout=None,
         ) as client:
             unauth = await client.get(
-                "/browser/events/stream",
-                params={"workspace_id": workspace_id, "once": "true"},
+                "/v1/browser-bridge/events/stream",
+                params={"channel": "host", "workspace_id": workspace_id, "once": "true"},
             )
             assert unauth.status_code == 401, unauth.text
 
             started = await client.post(
-                "/session/start",
+                "/v1/coach/sessions/action",
                 headers=host_headers,
-                json={"workspace_id": workspace_id, "workspace_name": "SSE Push Demo"},
+                json={"op": "start", "workspace_id": workspace_id, "workspace_name": "SSE Push Demo"},
             )
             assert started.status_code == 200, started.text
             session_id = started.json()["session_id"]
 
             reg = await client.post(
-                "/browser/pair-code",
+                "/v1/browser-bridge/action",
                 headers=host_headers,
-                json={
-                    "code": "trbp-fedcba9876543210fedcba9876543210",
+                json={"op": "pair_code", "code": "trbp-fedcba9876543210fedcba9876543210",
                     "expires_in": 600,
                     "session_id": session_id,
-                    "workspace_id": workspace_id,
-                },
+                    "workspace_id": workspace_id,},
             )
             assert reg.status_code == 200, reg.text
             paired = await client.post(
-                "/browser/pair",
-                json={"code": "trbp-fedcba9876543210fedcba9876543210"},
+                "/v1/browser-bridge/pair",
+                json={"op": "pair", "code": "trbp-fedcba9876543210fedcba9876543210"},
             )
             assert paired.status_code == 200, paired.text
             browser_cred = paired.json()["credential"]
             browser_headers = {"Authorization": f"Bearer {browser_cred}"}
 
             once_resp = await client.get(
-                "/browser/events/stream",
+                "/v1/browser-bridge/events/stream",
                 headers=host_headers,
-                params={"workspace_id": workspace_id, "once": "true"},
+                params={"channel": "host", "workspace_id": workspace_id, "once": "true"},
             )
             assert once_resp.status_code == 200, once_resp.text
             assert "event: snapshot" in once_resp.text
@@ -177,14 +173,12 @@ def test_browser_events_stream_enforces_instance_token_and_pushes_realtime_draft
                 # Foreign workspace mutation must NOT leak into workspace_id's SSE stream
                 app.state.runtime.browser_bridge.notify_library_changed("ws-other")
                 draft_resp = await client.post(
-                    "/browser/coach-draft",
+                    "/v1/browser-bridge/action",
                     headers=browser_headers,
-                    json={
-                        "url": "https://example.com/guide",
+                    json={"op": "coach_draft", "url": "https://example.com/guide",
                         "title": "Guide",
                         "selection": "invariant check",
-                        "question": "Help me test this invariant",
-                    },
+                        "question": "Help me test this invariant",},
                 )
                 assert draft_resp.status_code == 200, draft_resp.text
                 app.state.runtime.browser_bridge.notify_library_changed(workspace_id)
@@ -192,7 +186,7 @@ def test_browser_events_stream_enforces_instance_token_and_pushes_realtime_draft
             producer = asyncio.create_task(_emit_mutations())
             async with client.stream(
                 "GET",
-                "/browser/events/stream",
+                "/v1/browser-bridge/events/stream?channel=host",
                 headers=host_headers,
                 params={"workspace_id": workspace_id, "max_events": 2, "heartbeat_seconds": 5.0},
             ) as stream_resp:

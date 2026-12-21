@@ -288,16 +288,14 @@ def test_provider_test_route_resolves_schemeless_local_base_url(tmp_path: Path) 
     with patch.object(ProviderService, "test", fake_test):
         with TestClient(app) as client:
             response = client.post(
-                "/provider/test",
-                json={
-                    "apiKey": "sk-test",
+                "/v1/providers/action",
+                json={"op": "test", "apiKey": "sk-test",
                     "provider": {
                         "name": "Relay",
                         "baseUrl": "127.0.0.1:8099/v1",
                         "model": "test-model",
                         "protocol": "openai_chat_completions_compatible",
-                    },
-                },
+                    },},
             )
 
     assert response.status_code == 200
@@ -322,8 +320,8 @@ def test_turn_stream_rejects_blank_coach_message(tmp_path: Path) -> None:
     app = create_app(settings)
     with TestClient(app) as client:
         response = client.post(
-            "/turn/stream",
-            json={"message": "   ", "workspace_id": "ws-blank", "session_id": "s-blank"},
+            "/v1/coach/messages/stream",
+            json={"mode": "turn", "message": "   ", "workspace_id": "ws-blank", "session_id": "s-blank"},
         )
 
     assert response.status_code == 422
@@ -536,16 +534,14 @@ def test_provider_test_route_forwards_response_language_and_drops_probe_message(
         ) as test_mock,
     ):
         response = client.post(
-            "/provider/test",
-            json={
-                "provider": provider_payload,
+            "/v1/providers/action",
+            json={"op": "test", "provider": provider_payload,
                 "api_key": "sk-test",
                 "probe_message": (
                     "\u8bf7\u5148\u89e3\u91ca remote workspace boundary\uff0c"
                     "\u518d\u7ed9\u6211\u4e00\u4e2a tiny verification step ABC123\u3002"
                 ),
-                "response_language": "zh-CN",
-            },
+                "response_language": "zh-CN",},
         )
 
     assert response.status_code == 200
@@ -588,8 +584,8 @@ def test_provider_test_route_returns_observed_tool_capability_truth(tmp_path: Pa
         ),
     ):
         response = client.post(
-            "/provider/test",
-            json={"provider": provider_payload, "api_key": "sk-test"},
+            "/v1/providers/action",
+            json={"op": "test", "provider": provider_payload, "api_key": "sk-test"},
         )
 
     assert response.status_code == 200
@@ -649,8 +645,8 @@ def test_provider_test_route_returns_observed_streaming_capability_truth(tmp_pat
         ),
     ):
         response = client.post(
-            "/provider/test",
-            json={"provider": provider_payload, "api_key": "sk-test"},
+            "/v1/providers/action",
+            json={"op": "test", "provider": provider_payload, "api_key": "sk-test"},
         )
 
     assert response.status_code == 200
@@ -705,12 +701,10 @@ def test_provider_test_route_hides_mojibake_from_all_chinese_failure_details(
                 ),
             ):
                 response = client.post(
-                    "/provider/test",
-                    json={
-                        "provider": provider_payload,
+                    "/v1/providers/action",
+                    json={"op": "test", "provider": provider_payload,
                         "api_key": "sk-test",
-                        "response_language": "zh-CN",
-                    },
+                        "response_language": "zh-CN",},
                 )
 
             assert response.status_code == 200
@@ -757,12 +751,10 @@ def test_provider_models_route_localizes_success_detail_and_diagnostics_for_chin
         ),
     ):
         response = client.post(
-            "/provider/models",
-            json={
-                "provider": provider_payload,
+            "/v1/providers/action",
+            json={"op": "models", "provider": provider_payload,
                 "api_key": "sk-test",
-                "response_language": "zh-CN",
-            },
+                "response_language": "zh-CN",},
         )
 
     assert response.status_code == 200
@@ -792,17 +784,15 @@ def test_provider_test_route_rejects_newapi_connection_type_as_protocol(tmp_path
         patch.object(ProviderService, "test", autospec=True) as test_mock,
     ):
         response = client.post(
-            "/provider/test",
-            json={
-                "provider": {
+            "/v1/providers/action",
+            json={"op": "test", "provider": {
                     "name": "NewAPI MiniMax",
                     "baseUrl": "http://example.invalid/v1",
                     "apiKeyRef": "trainer.newapi",
                     "model": "MiniMax-M2.7",
                     "protocol": "newapi_channel_conn",
                 },
-                "api_key": "sk-test",
-            },
+                "api_key": "sk-test",},
         )
 
     assert response.status_code == 200
@@ -843,25 +833,21 @@ def test_provider_test_unknown_protocol_overwrites_prior_success(tmp_path: Path)
     with build_client(tmp_path, configure_provider=False) as client:
         with patch.object(ProviderService, "test", autospec=True, return_value=success):
             first = client.post(
-                "/provider/test",
-                json={
-                    "workspace_id": workspace_id,
+                "/v1/providers/action",
+                json={"op": "test", "workspace_id": workspace_id,
                     "provider": known_payload,
-                    "api_key": "sk-test",
-                },
+                    "api_key": "sk-test",},
             )
         assert first.status_code == 200
         assert first.json()["ok"] is True
         unknown = client.post(
-            "/provider/test",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/providers/action",
+            json={"op": "test", "workspace_id": workspace_id,
                 "provider": {
                     **known_payload,
                     "protocol": "newapi_channel_conn",
                 },
-                "api_key": "sk-test",
-            },
+                "api_key": "sk-test",},
         )
         assert unknown.status_code == 200
         payload = unknown.json()

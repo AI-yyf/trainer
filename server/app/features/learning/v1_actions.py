@@ -133,6 +133,9 @@ def register_learning_action_routes(router: APIRouter, runtime: TrainerRuntime) 
         session_id: str | None = None,
         limit: int | None = None,
         window_days: int | None = None,
+        include_body: bool | None = None,
+        active_only: bool | None = None,
+        skill_kind: str | None = None,
     ) -> JSONResponse:
         dispatch = get_v1_dispatch(runtime)
         target = _STATE_KIND_PATHS.get(kind)
@@ -148,8 +151,16 @@ def register_learning_action_routes(router: APIRouter, runtime: TrainerRuntime) 
                 params["limit"] = limit
         elif kind in {"insights_local_usage", "telemetry_export"} and window_days is not None:
             params["window_days"] = window_days
-        elif kind in {"skill_list", "skill_status"} and workspace_id:
-            params["workspace_id"] = workspace_id
+        elif kind in {"skill_list", "skill_status"}:
+            if workspace_id:
+                params["workspace_id"] = workspace_id
+            if kind == "skill_list":
+                if include_body is not None:
+                    params["include_body"] = include_body
+                if active_only is not None:
+                    params["active_only"] = active_only
+                if skill_kind:
+                    params["kind"] = skill_kind
         return await dispatch.call_json(request, method="GET", path=target, params=params or None)
 
     @router.post("/goal/action", response_model=LearningActionResponse)

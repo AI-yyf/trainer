@@ -53,13 +53,11 @@ def _provider() -> ProviderConfig:
 
 def _start(client: TestClient, project: Path, workspace_id: str = "ws-steer") -> str:
     started = client.post(
-        "/session/start",
-        json={
-            "workspace_id": workspace_id,
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id,
             "workspace_name": "Steer",
             "workspace_path": str(project),
-            "profile": _PROFILE,
-        },
+            "profile": _PROFILE,},
     )
     assert started.status_code == 200, started.text
     return str(started.json()["session_id"])
@@ -124,7 +122,7 @@ def _steerable_provider(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Even
 
 def _stream_turn(client: TestClient, body: dict[str, object]) -> list[str]:
     chunks: list[str] = []
-    with client.stream("POST", "/session/message/stream", json=body, headers={"accept": "text/event-stream"}) as response:
+    with client.stream("POST", "/v1/coach/messages/stream", json={"mode": "message", **(body)}, headers={"accept": "text/event-stream"}) as response:
         assert response.status_code == 200, response.read().decode("utf-8", errors="replace")[:400]
         for line in response.iter_lines():
             if not line.startswith("data:"):
@@ -140,7 +138,7 @@ def test_a_steer_is_not_queued_when_no_turn_is_running(tmp_path: Path) -> None:
         runtime = _runtime(client)
         session_id = _start(client, tmp_path)
 
-        response = client.post("/session/steer", json={"session_id": session_id, "message": STEER_TEXT})
+        response = client.post("/v1/coach/stream/control", json={"op": "steer", "session_id": session_id, "message": STEER_TEXT})
 
         assert response.status_code == 200, response.text
         assert response.json() == {"ok": False, "session_id": session_id, "queued": False, "reason": "no_turn_in_flight"}
@@ -153,8 +151,8 @@ def test_a_steer_is_not_queued_when_no_turn_is_running(tmp_path: Path) -> None:
 def test_a_steer_needs_both_a_session_and_a_message(tmp_path: Path) -> None:
     with build_client(tmp_path) as client:
         session_id = _start(client, tmp_path)
-        assert client.post("/session/steer", json={"message": STEER_TEXT}).status_code == 400
-        assert client.post("/session/steer", json={"session_id": session_id, "message": "   "}).status_code == 400
+        assert client.post("/v1/coach/stream/control", json={"op": "steer", "message": STEER_TEXT}).status_code == 400
+        assert client.post("/v1/coach/stream/control", json={"op": "steer", "session_id": session_id, "message": "   "}).status_code == 400
 
 
 @pytest.mark.asyncio
@@ -180,14 +178,14 @@ def _pair_bearer_headers(client: TestClient, workspace_id: str, session_id: str 
     body: dict[str, object] = {"code": "135790", "expires_in": 600, "workspace_id": workspace_id}
     if session_id is not None:
         body["session_id"] = session_id
-    registered = client.post("/browser/pair-code", json=body)
+    registered = client.post("/v1/browser-bridge/action", json={"op": "pair_code", **(body)})
     assert registered.status_code == 200, registered.text
-    paired = client.post("/browser/pair", json={"code": "135790"})
+    paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": "135790"})
     assert paired.status_code == 200, paired.text
     return {"Authorization": f"Bearer {paired.json()['credential']}"}
 
 
-@pytest.mark.parametrize("lane", ["/session/steer", "/v1/coach/stream/control"])
+@pytest.mark.parametrize("lane", ["/v1/coach/stream/control"])
 def test_an_interjection_turns_the_reply_that_is_running(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lane: str) -> None:
     project = tmp_path / "repo"
     project.mkdir()
@@ -302,7 +300,7 @@ def test_an_interjection_is_recorded_when_it_is_read_not_when_it_is_queued(
             client, _turn_body(session_id, project), blocked, release
         )
 
-        steered = client.post("/session/steer", json={"session_id": session_id, "message": STEER_TEXT})
+        steered = client.post("/v1/coach/stream/control", json={"op": "steer", "session_id": session_id, "message": STEER_TEXT})
 
         # Accepted, but not written: the model call that has not seen it is still running.
         assert steered.status_code == 200, steered.text
@@ -322,7 +320,7 @@ def test_an_interjection_is_recorded_when_it_is_read_not_when_it_is_queued(
         assert state.snapshot.messages[-1].role == "assistant"
 
 
-@pytest.mark.parametrize("lane", ["/session/steer", "/v1/coach/stream/control"])
+@pytest.mark.parametrize("lane", ["/v1/coach/stream/control"])
 def test_a_plain_turn_takes_no_interjection_and_records_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lane: str
 ) -> None:
@@ -371,7 +369,7 @@ def test_a_plain_turn_takes_no_interjection_and_records_none(
         assert runtime.drain_steer_messages(session_id) == []
 
 
-@pytest.mark.parametrize("lane", ["/session/steer", "/v1/coach/stream/control"])
+@pytest.mark.parametrize("lane", ["/v1/coach/stream/control"])
 def test_a_session_of_another_project_is_not_reachable_through_a_steer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lane: str
 ) -> None:
@@ -464,7 +462,7 @@ def test_an_interjection_typed_during_the_final_answer_gets_one_more_exchange(
             client, _turn_body(session_id, project), blocked, release
         )
 
-        steered = client.post("/session/steer", json={"session_id": session_id, "message": STEER_TEXT})
+        steered = client.post("/v1/coach/stream/control", json={"op": "steer", "session_id": session_id, "message": STEER_TEXT})
         assert steered.json()["queued"] is True
 
         release.set()
@@ -554,7 +552,7 @@ def test_a_failed_exchange_after_an_interjection_keeps_the_answer_that_was_compl
             client, _turn_body(session_id, project), blocked, release
         )
 
-        assert client.post("/session/steer", json={"session_id": session_id, "message": STEER_TEXT}).json()["queued"] is True
+        assert client.post("/v1/coach/stream/control", json={"op": "steer", "session_id": session_id, "message": STEER_TEXT}).json()["queued"] is True
 
         release.set()
         worker.join(30)

@@ -260,7 +260,7 @@ def test_url_index_persists_governance_without_bypassing_controlled_provenance(t
     with patch("app.features.library.resources.ingest_network.fetch_url", return_value=fetched):
         with TestClient(app) as client:
             uploaded = client.post(
-                "/resource/upload",
+                "/v1/library/resources/upload",
                 json={
                     "workspace_id": "workspace-source-governance",
                     "kind": "url",
@@ -270,12 +270,10 @@ def test_url_index_persists_governance_without_bypassing_controlled_provenance(t
             )
             assert uploaded.status_code == 200, uploaded.text
             indexed = client.post(
-                "/resource/index",
-                json={
-                    "workspace_id": "workspace-source-governance",
+                "/v1/library/resources/action",
+                json={"op": "index", "workspace_id": "workspace-source-governance",
                     "resource_id": uploaded.json()["id"],
-                    "enable_network": True,
-                },
+                    "enable_network": True,},
             )
 
     assert indexed.status_code == 200, indexed.text
@@ -420,17 +418,15 @@ def _capture_page(client: TestClient, monkeypatch, workspace_id: str, url: str) 
 
     monkeypatch.setattr("app.features.library.resources.capture_network.extract_from_url", fake_extract)
     session_id = client.post(
-        "/session/start",
-        json={"workspace_id": workspace_id, "workspace_name": "Organize"},
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Organize"},
     ).json()["session_id"]
     response = client.post(
-        "/resources/capture",
-        json={
-            "session_id": session_id,
+        "/v1/library/resources/action",
+        json={"op": "capture", "session_id": session_id,
             "workspace_id": workspace_id,
             "url": url,
-            "kind": "web",
-        },
+            "kind": "web",},
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -586,8 +582,8 @@ def test_group_move_refuses_unsafe_and_reserved_names(tmp_path, monkeypatch) -> 
 def test_organize_refuses_unknown_resources(tmp_path) -> None:
     with build_client(tmp_path) as client:
         client.post(
-            "/session/start",
-            json={"workspace_id": "workspace-organize-404", "workspace_name": "Organize"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "workspace-organize-404", "workspace_name": "Organize"},
         )
         response = client.post(
             "/v1/library/resources/organize",
@@ -605,11 +601,11 @@ def test_export_reports_missing_snapshots_honestly(tmp_path) -> None:
     workspace_id = "workspace-organize-export-missing"
     with build_client(tmp_path) as client:
         session_id = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "Organize"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Organize"},
         ).json()["session_id"]
         uploaded = client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "session_id": session_id,
                 "workspace_id": workspace_id,
@@ -803,11 +799,11 @@ def _settings(data_dir: Path):
 
 def _upload_inline_markdown(client: TestClient) -> dict:
     session_id = client.post(
-        "/session/start",
-        json={"workspace_id": WORKSPACE_ID, "workspace_name": "Organizer"},
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": WORKSPACE_ID, "workspace_name": "Organizer"},
     ).json()["session_id"]
     response = client.post(
-        "/resource/upload",
+        "/v1/library/resources/upload",
         json={
             "session_id": session_id,
             "workspace_id": WORKSPACE_ID,
@@ -1156,15 +1152,13 @@ def test_remote_rap_session_start_without_snapshot_is_not_empty_new_project(tmp_
     remote_root = tmp_path / "absent-remote-project"
     with _client(tmp_path) as client:
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": "workspace-141s-rap-no-snapshot",
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "workspace-141s-rap-no-snapshot",
                 "workspace_name": "RAP remote",
                 "workspace_path": str(remote_root),
                 "remote_name": "ssh-remote",
                 "workspace_trusted": True,
-                "force_new": True,
-            },
+                "force_new": True,},
         )
     assert started.status_code == 200, started.text
     first_look = _first_look_from_session(started.json())

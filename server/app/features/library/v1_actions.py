@@ -109,9 +109,25 @@ def register_library_action_routes(router: APIRouter, runtime: TrainerRuntime) -
         request: Request,
         workspace_id: str | None = None,
         session_id: str | None = None,
+        selected_path: str | None = None,
+        preview_path: str | None = None,
+        workspace_trusted: bool | None = None,
+        remote_name: str | None = None,
+        trusted: bool | None = None,
+        remoteName: str | None = None,
     ) -> JSONResponse:
         dispatch = get_v1_dispatch(runtime)
-        params = {k: v for k, v in (("workspace_id", workspace_id), ("session_id", session_id)) if v is not None}
+        raw_params: dict[str, Any] = {
+            "workspace_id": workspace_id,
+            "session_id": session_id,
+            "selected_path": selected_path,
+            "preview_path": preview_path,
+            "workspace_trusted": workspace_trusted,
+            "remote_name": remote_name,
+            "trusted": trusted,
+            "remoteName": remoteName,
+        }
+        params = {k: v for k, v in raw_params.items() if v is not None}
         return await dispatch.call_json(request, method="GET", path="/sandbox/state", params=params or None)
 
     @router.post("/sandbox/action", response_model=LibraryActionResponse)

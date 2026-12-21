@@ -175,29 +175,29 @@ def build_app(tmp_path: Path, db_name: str = "trainer-telemetry.db") -> TestClie
 
 def test_consent_defaults_to_off_and_status_is_fact_only(tmp_path: Path) -> None:
     client = build_app(tmp_path)
-    status = client.get("/telemetry/status").json()
+    status = client.get("/v1/learning/state?kind=telemetry_status").json()
     assert status == {"opt_in": False, "consent_updated_at": None, "consent_changes": 0}
 
 
 def test_consent_is_durable_across_restores_on_same_data_dir(tmp_path: Path) -> None:
     first = build_app(tmp_path)
-    first.post("/telemetry/consent", json={"opt_in": True, "source": "settings"})
+    first.post("/v1/learning/memory/action", json={"op": "telemetry_consent", "opt_in": True, "source": "settings"})
     assert (tmp_path / CONSENT_FILE_NAME).exists()
 
     second = build_app(tmp_path)
-    assert second.get("/telemetry/status").json()["opt_in"] is True
+    assert second.get("/v1/learning/state?kind=telemetry_status").json()["opt_in"] is True
     # The new app's service binds the SAME ledger built inside create_app, so a
     # fresh consent entry lands in the fresh ledger.
-    second.post("/telemetry/consent", json={"opt_in": False})
-    assert second.get("/telemetry/status").json()["opt_in"] is False
+    second.post("/v1/learning/memory/action", json={"op": "telemetry_consent", "opt_in": False})
+    assert second.get("/v1/learning/state?kind=telemetry_status").json()["opt_in"] is False
 
 
 def test_export_window_is_clamped(tmp_path: Path) -> None:
     client = build_app(tmp_path)
-    client.post("/telemetry/consent", json={"opt_in": True})
-    wide = client.get("/telemetry/export", params={"window_days": 4242})
+    client.post("/v1/learning/memory/action", json={"op": "telemetry_consent", "opt_in": True})
+    wide = client.get("/v1/learning/state", params={"kind": "telemetry_export", "window_days": 4242})
     assert wide.status_code == 422  # ge=1/le=90 query validation
-    payload = client.get("/telemetry/export", params={"window_days": 90}).json()
+    payload = client.get("/v1/learning/state", params={"kind": "telemetry_export", "window_days": 90}).json()
     assert payload["window_days"] == 90
 
 

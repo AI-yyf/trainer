@@ -29,8 +29,8 @@ def _client(tmp_path: Path) -> TestClient:
 
 def _start(client: TestClient) -> str:
     started = client.post(
-        "/training/attempt/start",
-        json={"workspace_id": WORKSPACE_ID, "card_id": CARD_ID},
+        "/v1/learning/training/attempts",
+        json={"op": "start", "workspace_id": WORKSPACE_ID, "card_id": CARD_ID},
     )
     assert started.status_code == 200, started.text
     return str(started.json()["attempt"]["attempt_id"])
@@ -41,8 +41,8 @@ def test_recover_resumes_the_in_flight_attempt(tmp_path: Path) -> None:
     attempt_id = _start(client)
 
     recovered = client.post(
-        "/training/attempt/recover",
-        json={"workspace_id": WORKSPACE_ID, "card_id": CARD_ID},
+        "/v1/learning/training/attempts",
+        json={"op": "recover", "workspace_id": WORKSPACE_ID, "card_id": CARD_ID},
     )
     assert recovered.status_code == 200, recovered.text
     assert recovered.json()["attempt"]["attempt_id"] == attempt_id
@@ -53,14 +53,14 @@ def test_close_retires_the_attempt_so_recover_finds_nothing(tmp_path: Path) -> N
     attempt_id = _start(client)
 
     closed = client.post(
-        "/training/attempt/close",
-        json={"attempt_id": attempt_id, "workspace_id": WORKSPACE_ID},
+        "/v1/learning/training/attempts",
+        json={"op": "close", "attempt_id": attempt_id, "workspace_id": WORKSPACE_ID},
     )
     assert closed.status_code == 200, closed.text
 
     recovered = client.post(
-        "/training/attempt/recover",
-        json={"workspace_id": WORKSPACE_ID, "card_id": CARD_ID},
+        "/v1/learning/training/attempts",
+        json={"op": "recover", "workspace_id": WORKSPACE_ID, "card_id": CARD_ID},
     )
     assert recovered.status_code == 200, recovered.text
     assert recovered.json()["attempt"] is None
@@ -68,11 +68,11 @@ def test_close_retires_the_attempt_so_recover_finds_nothing(tmp_path: Path) -> N
 
 def test_missing_fields_are_reported_as_body_errors_not_query_errors(tmp_path: Path) -> None:
     client = _client(tmp_path)
-    for path, payload in (
-        ("/training/attempt/recover", {"card_id": CARD_ID}),
-        ("/training/attempt/close", {"workspace_id": WORKSPACE_ID}),
+    for op, payload in (
+        ("recover", {"card_id": CARD_ID}),
+        ("close", {"workspace_id": WORKSPACE_ID}),
     ):
-        response = client.post(path, json=payload)
+        response = client.post("/v1/learning/training/attempts", json={"op": op, **payload})
         assert response.status_code == 422, response.text
         locations = {tuple(item["loc"]) for item in response.json()["detail"]}
         # The regression signature: FastAPI asking for a query parameter named
@@ -86,8 +86,7 @@ def test_openapi_declares_a_request_body_for_both_endpoints(tmp_path: Path) -> N
     spec = client.get("/openapi.json")
     assert spec.status_code == 200, spec.text
     paths = spec.json()["paths"]
-    for path in ("/training/attempt/recover", "/training/attempt/close"):
-        assert "requestBody" in paths[path]["post"], path
+    assert "requestBody" in paths["/v1/learning/training/attempts"]["post"]
 
 
 def test_openapi_schema_builds_for_every_route(tmp_path: Path) -> None:

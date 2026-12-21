@@ -88,13 +88,11 @@ class TrainingEndpointIntegrationTests(unittest.TestCase):
     def test_unknown_flashcard_answer_returns_not_found(self) -> None:
         """E1: A missing flashcard cannot be graded from answer length."""
         response = self.client.post(
-            "/training/flashcard/answer",
-            json={
-                "workspace_id": self.workspace_id,
+            "/v1/learning/training/cards",
+            json={"op": "flashcard_answer", "workspace_id": self.workspace_id,
                 "card_id": "flash-integration-001",
                 "learner_answer": "This long answer must not turn a missing card into a success.",
-                "selected_option_index": None,
-            },
+                "selected_option_index": None,},
         )
         self.assertEqual(response.status_code, 404)
         data = response.json()
@@ -114,13 +112,11 @@ class TrainingEndpointIntegrationTests(unittest.TestCase):
             ),
         )
         response = self.client.post(
-            "/training/flashcard/answer",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/learning/training/cards",
+            json={"op": "flashcard_answer", "workspace_id": workspace_id,
                 "card_id": "flash-integration-002",
                 "learner_answer": "This is deliberately long, but it discusses an unrelated CSS animation topic.",
-                "selected_option_index": None,
-            },
+                "selected_option_index": None,},
         )
         self.assertEqual(response.status_code, 200)
         data = response.json()
@@ -142,12 +138,10 @@ class TrainingEndpointIntegrationTests(unittest.TestCase):
             ),
         )
         response = self.client.post(
-            "/training/flashcard/answer",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/learning/training/cards",
+            json={"op": "flashcard_answer", "workspace_id": workspace_id,
                 "card_id": "flash-structured-001",
-                "sort_order": [0, 2, 1],
-            },
+                "sort_order": [0, 2, 1],},
         )
         self.assertEqual(response.status_code, 200)
         data = response.json()
@@ -168,7 +162,7 @@ class TrainingEndpointIntegrationTests(unittest.TestCase):
     def test_review_queue_action_endpoint_returns_200(self) -> None:
         """E5: POST /training/review-queue/action returns 200."""
         response = self.client.post(
-            "/training/review-queue/action",
+            "/v1/learning/reviews/action",
             json={
                 "workspace_id": self.workspace_id,
                 "concept": "python decorators",
@@ -183,7 +177,7 @@ class TrainingEndpointIntegrationTests(unittest.TestCase):
     def test_review_queue_minimum_actions_are_accepted(self) -> None:
         for action in ("accept", "snooze", "reset", "skip", "done"):
             response = self.client.post(
-                "/training/review-queue/action",
+                "/v1/learning/reviews/action",
                 json={
                     "workspace_id": f"{self.workspace_id}-{action}",
                     "concept": "python decorators",
@@ -284,9 +278,9 @@ def test_bogus_smalltalk_step_detection_preserves_technical_steps() -> None:
 def test_nested_finder_group_organization_and_index(tmp_path: Path) -> None:
     with TestClient(_offline_app(tmp_path)) as client:
         workspace_id = "ws-finder-nested"
-        client.post("/session/start", json={"workspace_id": workspace_id, "workspace_name": "Finder Repo"})
+        client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Finder Repo"})
         upload = client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "workspace_id": workspace_id,
                 "kind": "markdown",
@@ -314,8 +308,8 @@ def test_nested_finder_group_organization_and_index(tmp_path: Path) -> None:
         assert str(body["collection_root"]).replace("\\", "/").endswith("/groups/API/Auth")
 
         idx = client.post(
-            "/resource/index",
-            json={"workspace_id": workspace_id, "resource_id": resource_id, "enable_network": False},
+            "/v1/library/resources/action",
+            json={"op": "index", "workspace_id": workspace_id, "resource_id": resource_id, "enable_network": False},
         )
         assert idx.status_code == 200, idx.text
         indexed_body = idx.json()
@@ -551,8 +545,8 @@ def test_reflect_then_return_persists_truthful_completion_across_restart(tmp_pat
 
     with TestClient(app) as client:
         session = client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "Reflect Return"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Reflect Return"},
         )
         assert session.status_code == 200
         card, handoff_id = _seed_verified_handoff(app, workspace_id)
@@ -571,8 +565,8 @@ def test_reflect_then_return_persists_truthful_completion_across_restart(tmp_pat
         )
 
         premature_return = client.post(
-            "/training/return",
-            json={"workspace_id": workspace_id, "card_id": card.card_id, "handoff_id": handoff_id},
+            "/v1/learning/training/cards",
+            json={"op": "return", "workspace_id": workspace_id, "card_id": card.card_id, "handoff_id": handoff_id},
         )
         assert premature_return.status_code == 422
         assert (
@@ -583,13 +577,11 @@ def test_reflect_then_return_persists_truthful_completion_across_restart(tmp_pat
         assert premature_workspace.get("latest_plan_runtime") is None
 
         reflected = client.post(
-            "/training/reflect",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/learning/training/cards",
+            json={"op": "reflect", "workspace_id": workspace_id,
                 "card_id": card.card_id,
                 "handoff_id": handoff_id,
-                "reflection": "The focused test proved the guard must run before token parsing.",
-            },
+                "reflection": "The focused test proved the guard must run before token parsing.",},
         )
         assert reflected.status_code == 200
         assert app.state.runtime.attempt_store.find_active_attempt(workspace_id, card.card_id) is not None
@@ -607,15 +599,15 @@ def test_reflect_then_return_persists_truthful_completion_across_restart(tmp_pat
 
     rebuilt_app = create_app(settings)
     with TestClient(rebuilt_app) as rebuilt_client:
-        restored = rebuilt_client.get(f"/memory/summary?workspace_id={workspace_id}")
+        restored = rebuilt_client.get(f"/v1/learning/memory?view=summary&workspace_id={workspace_id}")
         assert restored.status_code == 200
         restored_workspace = restored.json()["memory"]["workspace"]
         assert restored_workspace["latest_training_handoff"]["learning_phase"] == "reflect"
         assert restored_workspace["latest_training_next_hop"]["status"] == "return_required"
 
         returned = rebuilt_client.post(
-            "/training/return",
-            json={"workspace_id": workspace_id, "card_id": card.card_id, "handoff_id": handoff_id},
+            "/v1/learning/training/cards",
+            json={"op": "return", "workspace_id": workspace_id, "card_id": card.card_id, "handoff_id": handoff_id},
         )
         assert returned.status_code == 200
         assert rebuilt_app.state.runtime.attempt_store.find_active_attempt(workspace_id, card.card_id) is None
@@ -629,7 +621,7 @@ def test_reflect_then_return_persists_truthful_completion_across_restart(tmp_pat
         assert "1 passed" in returned_workspace["latest_learning_verified_result"]
         assert returned_workspace["latest_learning_verified_result"].count("1 passed") == 1
 
-        summary = rebuilt_client.get(f"/memory/summary?workspace_id={workspace_id}")
+        summary = rebuilt_client.get(f"/v1/learning/memory?view=summary&workspace_id={workspace_id}")
         evidence = summary.json()["memory"]["evidence_queue"]["pending"]
         assert len(evidence) == 1
         assert evidence[0]["verified"] is True
@@ -637,11 +629,11 @@ def test_reflect_then_return_persists_truthful_completion_across_restart(tmp_pat
         assert evidence[0]["source_card_id"] == card.card_id
 
         repeated_return = rebuilt_client.post(
-            "/training/return",
-            json={"workspace_id": workspace_id, "card_id": card.card_id, "handoff_id": handoff_id},
+            "/v1/learning/training/cards",
+            json={"op": "return", "workspace_id": workspace_id, "card_id": card.card_id, "handoff_id": handoff_id},
         )
         assert repeated_return.status_code == 200
-        repeated_summary = rebuilt_client.get(f"/memory/summary?workspace_id={workspace_id}")
+        repeated_summary = rebuilt_client.get(f"/v1/learning/memory?view=summary&workspace_id={workspace_id}")
         assert len(repeated_summary.json()["memory"]["evidence_queue"]["pending"]) == 1
 
 
@@ -672,24 +664,20 @@ def test_reflect_rejects_stale_handoff_and_untrusted_phase(tmp_path: Path) -> No
         handoff_id = workspace["latest_training_handoff"]["handoff_id"]
 
         untrusted = client.post(
-            "/training/reflect",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/learning/training/cards",
+            json={"op": "reflect", "workspace_id": workspace_id,
                 "card_id": card.card_id,
                 "handoff_id": handoff_id,
-                "reflection": "This cannot count until a trusted verifier checks it.",
-            },
+                "reflection": "This cannot count until a trusted verifier checks it.",},
         )
         assert untrusted.status_code == 422
 
         stale = client.post(
-            "/training/reflect",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/learning/training/cards",
+            json={"op": "reflect", "workspace_id": workspace_id,
                 "card_id": card.card_id,
                 "handoff_id": "handoff-stale",
-                "reflection": "This request must not mutate another handoff.",
-            },
+                "reflection": "This request must not mutate another handoff.",},
         )
         assert stale.status_code == 422
 
@@ -724,21 +712,19 @@ def test_return_adopt_advances_training_next_and_does_not_paint_workspace_b(tmp_
         )
         handoff_id = seeded["latest_training_handoff"]["handoff_id"]
         reflect = client.post(
-            "/training/reflect",
-            json={
-                "workspace_id": workspace_a,
+            "/v1/learning/training/cards",
+            json={"op": "reflect", "workspace_id": workspace_a,
                 "card_id": card.card_id,
                 "handoff_id": handoff_id,
-                "reflection": "The focused check proved expired tokens must fail closed.",
-            },
+                "reflection": "The focused check proved expired tokens must fail closed.",},
         )
         assert reflect.status_code == 200
         returned = client.post(
-            "/training/return",
-            json={"workspace_id": workspace_a, "card_id": card.card_id, "handoff_id": handoff_id},
+            "/v1/learning/training/cards",
+            json={"op": "return", "workspace_id": workspace_a, "card_id": card.card_id, "handoff_id": handoff_id},
         )
         assert returned.status_code == 200
-        summary_a = client.get(f"/memory/summary?workspace_id={workspace_a}")
+        summary_a = client.get(f"/v1/learning/memory?view=summary&workspace_id={workspace_a}")
         assert summary_a.status_code == 200
         body_a = summary_a.json()["memory"]
         pending = body_a["evidence_queue"]["pending"]
@@ -763,12 +749,12 @@ def test_return_adopt_advances_training_next_and_does_not_paint_workspace_b(tmp_
         assert not body_a.get("global_memory", {}).get("capability_profile")
 
         adopt = client.post(
-            "/evidence/adopt",
-            json={"workspace_id": workspace_a, "evidence_id": pending[0]["id"]},
+            "/v1/learning/training/attempts",
+            json={"op": "evidence_adopt", "workspace_id": workspace_a, "evidence_id": pending[0]["id"]},
         )
         assert adopt.status_code == 200
         assert adopt.json()["plan_updated"] is False
-        after_a = client.get(f"/memory/summary?workspace_id={workspace_a}").json()["memory"]
+        after_a = client.get(f"/v1/learning/memory?view=summary&workspace_id={workspace_a}").json()["memory"]
         advanced_persisted = app.state.runtime.memory_service.recover_workspace_facts(workspace_a)[
             "latest_plan_runtime"
         ]
@@ -792,7 +778,7 @@ def test_return_adopt_advances_training_next_and_does_not_paint_workspace_b(tmp_
         assert not after_a.get("global_memory", {}).get("capability_profile")
         assert app.state.runtime.memory_service.global_memory().capability_profile == {}
 
-        summary_b = client.get(f"/memory/summary?workspace_id={workspace_b}")
+        summary_b = client.get(f"/v1/learning/memory?view=summary&workspace_id={workspace_b}")
         assert summary_b.status_code == 200
         body_b = summary_b.json()["memory"]
         assert body_b["evidence_queue"]["pending"] == []
@@ -816,8 +802,8 @@ def test_late_attestation_for_old_card_keeps_current_selection(tmp_path: Path) -
 
     with TestClient(app) as client:
         client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": "Late Attest"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Late Attest"},
         )
 
         def make_card(card_id: str, title: str) -> TrainingCardCandidateSnapshot:
@@ -974,14 +960,12 @@ def test_skill_ecosystem_end_to_end(tmp_path: Path) -> None:
     with build_client(tmp_path) as client:
         # 1. Inline registration (project knowledge → Skill).
         registered = client.post(
-            "/skill/register",
-            json={
-                "skill_id": "arch-mentor",
+            "/v1/learning/memory/action",
+            json={"op": "skill_register", "skill_id": "arch-mentor",
                 "kind": "knowledge",
                 "name": "Arch Mentor",
                 "description": "Teaches this project's architecture from its symbol index.",
-                "permissions": ["read:workspace", "search:resources"],
-            },
+                "permissions": ["read:workspace", "search:resources"],},
         )
         assert registered.status_code == 200, registered.text
         assert registered.json()["skill"]["active"] is False
@@ -991,8 +975,8 @@ def test_skill_ecosystem_end_to_end(tmp_path: Path) -> None:
         safe_md.parent.mkdir(parents=True, exist_ok=True)
         safe_md.write_text(SAFE_SKILL_MD, encoding="utf-8")
         imported = client.post(
-            "/skill/import",
-            json={"path": str(safe_md), "kind": "knowledge"},
+            "/v1/learning/memory/action",
+            json={"op": "skill_import", "path": str(safe_md), "kind": "knowledge"},
         )
         assert imported.status_code == 200, imported.text
         imported_payload = imported.json()
@@ -1006,8 +990,8 @@ def test_skill_ecosystem_end_to_end(tmp_path: Path) -> None:
         dangerous_md.parent.mkdir(parents=True, exist_ok=True)
         dangerous_md.write_text(DANGEROUS_SKILL_MD, encoding="utf-8")
         flagged = client.post(
-            "/skill/import",
-            json={"path": str(dangerous_md), "kind": "action", "reviewed": True},
+            "/v1/learning/memory/action",
+            json={"op": "skill_import", "path": str(dangerous_md), "kind": "action", "reviewed": True},
         )
         assert flagged.status_code == 200, flagged.text
         flagged_payload = flagged.json()
@@ -1017,23 +1001,23 @@ def test_skill_ecosystem_end_to_end(tmp_path: Path) -> None:
 
         # 4. Review gate: unreviewed action skill cannot activate (403).
         blocked = client.post(
-            "/skill/activate",
-            json={"skill_id": "sketchy-optimizer"},
+            "/v1/learning/memory/action",
+            json={"op": "skill_activate", "skill_id": "sketchy-optimizer"},
         )
         assert blocked.status_code == 403, blocked.text
         assert blocked.json()["detail"]["code"] == "skill_not_reviewed"
 
         # 5. 审核: human approves → activation succeeds with body loaded.
         reviewed = client.post(
-            "/skill/review",
-            json={"skill_id": "sketchy-optimizer", "approved": True, "note": "accepted risk"},
+            "/v1/learning/memory/action",
+            json={"op": "skill_review", "skill_id": "sketchy-optimizer", "approved": True, "note": "accepted risk"},
         )
         assert reviewed.status_code == 200, reviewed.text
         assert reviewed.json()["skill"]["reviewed"] is True
 
         activated = client.post(
-            "/skill/activate",
-            json={"skill_id": "sketchy-optimizer"},
+            "/v1/learning/memory/action",
+            json={"op": "skill_activate", "skill_id": "sketchy-optimizer"},
         )
         assert activated.status_code == 200, activated.text
         assert activated.json()["skill"]["active"] is True
@@ -1041,26 +1025,26 @@ def test_skill_ecosystem_end_to_end(tmp_path: Path) -> None:
 
         # 6. Knowledge skills activate without review (read-only kinds).
         safe_activation = client.post(
-            "/skill/activate",
-            json={"skill_id": "project-explorer"},
+            "/v1/learning/memory/action",
+            json={"op": "skill_activate", "skill_id": "project-explorer"},
         )
         assert safe_activation.status_code == 200, safe_activation.text
         assert "Project Explorer" in safe_activation.json()["skill"]["body"]
 
         # 7. Cross-task reuse: deactivate → re-activate, status reflects it.
-        deactivated = client.post("/skill/deactivate", json={"skill_id": "project-explorer"})
+        deactivated = client.post("/v1/learning/memory/action", json={"op": "skill_deactivate", "skill_id": "project-explorer"})
         assert deactivated.status_code == 200, deactivated.text
         assert deactivated.json()["skill"]["active"] is False
-        reactivated = client.post("/skill/activate", json={"skill_id": "project-explorer"})
+        reactivated = client.post("/v1/learning/memory/action", json={"op": "skill_activate", "skill_id": "project-explorer"})
         assert reactivated.status_code == 200, reactivated.text
 
-        status = client.get("/skill/status").json()
+        status = client.get("/v1/learning/state?kind=skill_status").json()
         assert status["ok"] is True
         assert status["active"] >= 2
         assert status["by_kind"]["knowledge"] >= 2
         assert status["by_kind"]["action"] >= 1
 
-        listing = client.get("/skill/list", params={"include_body": False}).json()
+        listing = client.get("/v1/learning/state", params={"kind": "skill_list", "include_body": False}).json()
         assert listing["total"] >= 3
         assert all("body" not in skill for skill in listing["skills"])
 
@@ -1080,37 +1064,37 @@ def test_skill_registry_persists_across_app_instances(tmp_path: Path) -> None:
     )
     with TestClient(create_app(settings)) as client:
         registered = client.post(
-            "/skill/register",
-            json={"skill_id": "persist-e2e", "kind": "tutor", "name": "Persisted Tutor"},
+            "/v1/learning/memory/action",
+            json={"op": "skill_register", "skill_id": "persist-e2e", "kind": "tutor", "name": "Persisted Tutor"},
         )
         assert registered.status_code == 200, registered.text
-        activated = client.post("/skill/activate", json={"skill_id": "persist-e2e"})
+        activated = client.post("/v1/learning/memory/action", json={"op": "skill_activate", "skill_id": "persist-e2e"})
         assert activated.status_code == 200, activated.text
 
     # New app instance on the same data dir — skill survives the restart.
     with TestClient(create_app(settings)) as client2:
-        status = client2.get("/skill/status").json()
+        status = client2.get("/v1/learning/state?kind=skill_status").json()
         assert status["ok"] is True
         assert status["total"] >= 1
-        listing = client2.get("/skill/list", params={"active_only": True}).json()
+        listing = client2.get("/v1/learning/state", params={"kind": "skill_list", "active_only": True}).json()
         assert any(skill["skill_id"] == "persist-e2e" for skill in listing["skills"])
 
 
 def test_skill_register_rejects_invalid_kind(tmp_path: Path) -> None:
     with build_client(tmp_path) as client:
         bad = client.post(
-            "/skill/register",
-            json={"skill_id": "x", "kind": "invalid", "name": "X"},
+            "/v1/learning/memory/action",
+            json={"op": "skill_register", "skill_id": "x", "kind": "invalid", "name": "X"},
         )
         assert bad.status_code == 422
         assert "Invalid skill kind" in bad.json()["detail"]
 
-        missing = client.post("/skill/import", json={})
+        missing = client.post("/v1/learning/memory/action", json={"op": "skill_import"})
         assert missing.status_code == 400
-        not_found = client.post("/skill/import", json={"path": str(tmp_path / "nope" / "SKILL.md")})
+        not_found = client.post("/v1/learning/memory/action", json={"op": "skill_import", "path": str(tmp_path / "nope" / "SKILL.md")})
         assert not_found.status_code == 422
 
-        unknown = client.post("/skill/activate", json={"skill_id": "ghost"})
+        unknown = client.post("/v1/learning/memory/action", json={"op": "skill_activate", "skill_id": "ghost"})
         assert unknown.status_code == 404
 
 

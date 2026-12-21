@@ -100,31 +100,29 @@ def test_extension_staged_host_signal_enforces_token_and_pushes_realtime_sse(
             timeout=None,
         ) as client:
             # Host boundary: unauthenticated signal must be refused with 401.
-            unauth = await client.post("/browser/extension-staged", json={"version": "1.6.8"})
+            unauth = await client.post("/v1/browser-bridge/action", json={"op": "extension_staged", "version": "1.6.8"})
             assert unauth.status_code == 401, unauth.text
 
             started = await client.post(
-                "/session/start",
+                "/v1/coach/sessions/action",
                 headers=host_headers,
-                json={"workspace_id": workspace_id, "workspace_name": "Sync Demo"},
+                json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Sync Demo"},
             )
             assert started.status_code == 200, started.text
             session_id = started.json()["session_id"]
 
             reg = await client.post(
-                "/browser/pair-code",
+                "/v1/browser-bridge/action",
                 headers=host_headers,
-                json={
-                    "code": "trbp-1234567890abcdef1234567890abcdef",
+                json={"op": "pair_code", "code": "trbp-1234567890abcdef1234567890abcdef",
                     "expires_in": 600,
                     "session_id": session_id,
-                    "workspace_id": workspace_id,
-                },
+                    "workspace_id": workspace_id,},
             )
             assert reg.status_code == 200, reg.text
             paired = await client.post(
-                "/browser/pair",
-                json={"code": "trbp-1234567890abcdef1234567890abcdef"},
+                "/v1/browser-bridge/pair",
+                json={"op": "pair", "code": "trbp-1234567890abcdef1234567890abcdef"},
             )
             assert paired.status_code == 200, paired.text
             browser_headers = {"Authorization": f"Bearer {paired.json()['credential']}"}
@@ -146,9 +144,9 @@ def test_extension_staged_host_signal_enforces_token_and_pushes_realtime_sse(
                 await asyncio.sleep(0.05)
                 _write_staged_marker(capture_dir, version="1.6.8", content_hash="hash-v168")
                 signaled = await client.post(
-                    "/browser/extension-staged",
+                    "/v1/browser-bridge/action",
                     headers=host_headers,
-                    json={"version": "1.6.8", "content_hash": "hash-v168"},
+                    json={"op": "extension_staged", "version": "1.6.8", "content_hash": "hash-v168"},
                 )
                 assert signaled.status_code == 200, signaled.text
                 assert signaled.json()["staged_extension_version"] == "1.6.8"
@@ -199,22 +197,20 @@ def test_chat_events_stream_detects_disk_change_without_host_push(
             timeout=None,
         ) as client:
             started = await client.post(
-                "/session/start",
-                json={"workspace_id": workspace_id, "workspace_name": "Disk Watch"},
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": workspace_id, "workspace_name": "Disk Watch"},
             )
             assert started.status_code == 200, started.text
             reg = await client.post(
-                "/browser/pair-code",
-                json={
-                    "code": "trbp-abcdef1234567890abcdef1234567890",
+                "/v1/browser-bridge/action",
+                json={"op": "pair_code", "code": "trbp-abcdef1234567890abcdef1234567890",
                     "expires_in": 600,
-                    "workspace_id": workspace_id,
-                },
+                    "workspace_id": workspace_id,},
             )
             assert reg.status_code == 200, reg.text
             paired = await client.post(
-                "/browser/pair",
-                json={"code": "trbp-abcdef1234567890abcdef1234567890"},
+                "/v1/browser-bridge/pair",
+                json={"op": "pair", "code": "trbp-abcdef1234567890abcdef1234567890"},
             )
             assert paired.status_code == 200, paired.text
             browser_headers = {"Authorization": f"Bearer {paired.json()['credential']}"}

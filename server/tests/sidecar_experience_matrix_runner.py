@@ -84,11 +84,9 @@ async def _run_matrix() -> dict[str, Any]:
             total_to_create = MAX_RESIDENT_SESSIONS + 6
             for idx in range(total_to_create):
                 resp = await client.post(
-                    "/session/start",
-                    json={
-                        "workspace_id": f"ws-lru-{idx}",
-                        "workspace_name": f"Workspace {idx}",
-                    },
+                    "/v1/coach/sessions/action",
+                    json={"op": "start", "workspace_id": f"ws-lru-{idx}",
+                        "workspace_name": f"Workspace {idx}",},
                 )
                 assert resp.status_code == 200, resp.text
                 created_sessions.append(resp.json()["session_id"])
@@ -96,12 +94,10 @@ async def _run_matrix() -> dict[str, Any]:
             resident_after_burst = len(runtime.sessions)
             evicted_first = created_sessions[0] not in dict.keys(runtime.sessions)
             rehydrated = await client.post(
-                "/session/start",
-                json={
-                    "session_id": created_sessions[0],
+                "/v1/coach/sessions/action",
+                json={"op": "start", "session_id": created_sessions[0],
                     "workspace_id": "ws-lru-0",
-                    "workspace_name": "Workspace 0",
-                },
+                    "workspace_name": "Workspace 0",},
             )
             record(
                 "01_session_lru_bound_and_rehydration",
@@ -119,9 +115,8 @@ async def _run_matrix() -> dict[str, Any]:
 
             # 2. Live unbuffered SSE streaming in default `auto` policy
             start_main = await client.post(
-                "/session/start",
-                json={
-                    "workspace_id": "ws-matrix-main",
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": "ws-matrix-main",
                     "workspace_name": "Matrix Main",
                     "workspace_path": str(project_dir),
                     "profile": {
@@ -129,8 +124,7 @@ async def _run_matrix() -> dict[str, Any]:
                         "weekly_hours": 5,
                         "teaching_style": "guided",
                         "answer_policy": "auto",
-                    },
-                },
+                    },},
             )
             session_main = start_main.json()["session_id"]
 
@@ -167,10 +161,9 @@ async def _run_matrix() -> dict[str, Any]:
                 side_effect=_fake_live_chunks,
             ):
                 sse_resp = await client.post(
-                    "/turn/stream",
+                    "/v1/coach/messages/stream",
                     headers={"accept": "text/event-stream"},
-                    json={
-                        "session_id": session_main,
+                    json={"mode": "turn", "session_id": session_main,
                         "workspace_id": "ws-matrix-main",
                         "intent": "coach",
                         "message": "帮我看看入口该怎么理解",
@@ -179,8 +172,7 @@ async def _run_matrix() -> dict[str, Any]:
                         "use_agent_loop": False,
                         "provider": stub_provider,
                         "api_key": "sk-matrix-stub",
-                        "last_test_result": verified_test_stamp,
-                    },
+                        "last_test_result": verified_test_stamp,},
                 )
                 sse_body = sse_resp.text
                 chunk_events = [
@@ -453,7 +445,7 @@ async def _run_matrix() -> dict[str, Any]:
 
             # 6 & 7. Resource upload -> index -> search -> trash -> restore + cross-workspace isolation
             upload = await client.post(
-                "/resource/upload",
+                "/v1/library/resources/upload",
                 json={
                     "session_id": session_main,
                     "workspace_id": "ws-matrix-main",
@@ -465,8 +457,8 @@ async def _run_matrix() -> dict[str, Any]:
             )
             res_id = upload.json().get("id") or upload.json().get("resource_id")
             idx_resp = await client.post(
-                "/resource/index",
-                json={"workspace_id": "ws-matrix-main", "resource_id": res_id, "enable_network": False},
+                "/v1/library/resources/action",
+                json={"op": "index", "workspace_id": "ws-matrix-main", "resource_id": res_id, "enable_network": False},
             )
             search_a = await client.post(
                 "/v1/library/search",
@@ -476,8 +468,8 @@ async def _run_matrix() -> dict[str, Any]:
 
             # Workspace B isolation check
             start_b = await client.post(
-                "/session/start",
-                json={"workspace_id": "ws-matrix-isolated", "workspace_name": "Isolated B"},
+                "/v1/coach/sessions/action",
+                json={"op": "start", "workspace_id": "ws-matrix-isolated", "workspace_name": "Isolated B"},
             )
             search_b = await client.post(
                 "/v1/library/search",
@@ -538,7 +530,7 @@ async def _run_matrix() -> dict[str, Any]:
             ])
             runtime.save_session_state(session_main)
             # Verify via prompt builder + router history helper through snapshot round-trip
-            snap_resp = await client.get("/snapshot", params={"session_id": session_main, "workspace_id": "ws-matrix-main"})
+            snap_resp = await client.get("/v1/coach/snapshot", params={"view": "snapshot", "session_id": session_main, "workspace_id": "ws-matrix-main"})
             snap_messages = (snap_resp.json().get("snapshot") or {}).get("messages") or []
             persisted_parts = (
                 snap_messages[-1].get("metadata", {}).get("parts", [])
@@ -562,10 +554,9 @@ async def _run_matrix() -> dict[str, Any]:
                 side_effect=_capture_turn_messages,
             ):
                 await client.post(
-                    "/turn/stream",
+                    "/v1/coach/messages/stream",
                     headers={"accept": "text/event-stream"},
-                    json={
-                        "session_id": session_main,
+                    json={"mode": "turn", "session_id": session_main,
                         "workspace_id": "ws-matrix-main",
                         "intent": "coach",
                         "active_view": "coach",
@@ -575,8 +566,7 @@ async def _run_matrix() -> dict[str, Any]:
                         "use_agent_loop": False,
                         "provider": stub_provider,
                         "api_key": "sk-matrix-stub",
-                        "last_test_result": verified_test_stamp,
-                    },
+                        "last_test_result": verified_test_stamp,},
                 )
             trace_preserved = any(
                 "[Prior turn tool trace: project_read(read):README.md[ok]]" in str(m.get("content") or "")
@@ -605,10 +595,9 @@ async def _run_matrix() -> dict[str, Any]:
                 side_effect=_capture_idle_tier,
             ):
                 await client.post(
-                    "/turn/stream",
+                    "/v1/coach/messages/stream",
                     headers={"accept": "text/event-stream"},
-                    json={
-                        "session_id": session_main,
+                    json={"mode": "turn", "session_id": session_main,
                         "workspace_id": "ws-matrix-main",
                         "intent": "coach",
                         "active_view": "coach",
@@ -623,8 +612,7 @@ async def _run_matrix() -> dict[str, Any]:
                             "path": "README.md",
                             "language_id": "markdown",
                             "content": "# Idle open tab\n",
-                        },
-                    },
+                        },},
                 )
             sys_len = len(str(captured_idle_tier_messages[0].get("content") or "")) if captured_idle_tier_messages else 99999
             record(
@@ -635,33 +623,29 @@ async def _run_matrix() -> dict[str, Any]:
 
             # 10. Training attempt + evaluator + SQLite event_ledger closure
             attempt_start = await client.post(
-                "/training/attempt/start",
-                json={"workspace_id": "ws-matrix-main", "card_id": "matrix-card-1", "assistance_level": "independent"},
+                "/v1/learning/training/attempts",
+                json={"op": "start", "workspace_id": "ws-matrix-main", "card_id": "matrix-card-1", "assistance_level": "independent"},
             )
             attempt_id = (attempt_start.json().get("attempt") or {}).get("attempt_id")
             await client.post(
-                "/training/attempt/update",
-                json={"attempt_id": attempt_id, "workspace_id": "ws-matrix-main", "answer_draft": "x = 1", "status": "submitted"},
+                "/v1/learning/training/attempts",
+                json={"op": "update", "attempt_id": attempt_id, "workspace_id": "ws-matrix-main", "answer_draft": "x = 1", "status": "submitted"},
             )
             ev_resp = await client.post(
-                "/training/attempt/evidence",
-                json={
-                    "attempt_id": attempt_id,
+                "/v1/learning/training/attempts",
+                json={"op": "evidence", "attempt_id": attempt_id,
                     "workspace_id": "ws-matrix-main",
                     "artifact_hash": "sha256:matrix-1",
                     "result": "pass",
                     "runner_version": "matrix-1.0",
-                    "execution_location": "workspace",
-                },
+                    "execution_location": "workspace",},
             )
             eval_resp = await client.post(
-                "/evaluate/snippet",
-                json={
-                    "session_id": session_main,
+                "/v1/verify/evaluate",
+                json={"target": "snippet", "session_id": session_main,
                     "workspace_id": "ws-matrix-main",
                     "language_id": "python",
-                    "content": "def add(a, b):\n    return a + b\nassert add(2, 3) == 5\n",
-                },
+                    "content": "def add(a, b):\n    return a + b\nassert add(2, 3) == 5\n",},
             )
             record(
                 "10_training_attempt_and_snippet_evaluator",
@@ -676,32 +660,30 @@ async def _run_matrix() -> dict[str, Any]:
             ext_origin = "chrome-extension://" + ("a" * 32)
             pair_code = "482916"
             pair_code_resp = await client.post(
-                "/browser/pair-code",
-                json={"code": pair_code, "workspace_id": "ws-matrix-main"},
+                "/v1/browser-bridge/action",
+                json={"op": "pair_code", "code": pair_code, "workspace_id": "ws-matrix-main"},
             )
             pair = await client.post(
-                "/browser/pair",
-                json={"code": pair_code},
+                "/v1/browser-bridge/pair",
+                json={"op": "pair", "code": pair_code},
                 headers={"Origin": ext_origin},
             )
             cred = pair.json().get("credential") or pair.json().get("token") or ""
             paired_ws = pair.json().get("workspace_id") or "ws-matrix-main"
             draft = await client.post(
-                "/browser/coach-draft",
-                json={
-                    "selection": "Raft uses randomized election timeouts.",
+                "/v1/browser-bridge/action",
+                json={"op": "coach_draft", "selection": "Raft uses randomized election timeouts.",
                     "url": "https://raft.github.io/",
                     "title": "Raft Paper",
-                    "client_id": "matrix-draft-1",
-                },
+                    "client_id": "matrix-draft-1",},
                 headers={"Authorization": f"Bearer {cred}", "Origin": ext_origin},
             )
             draft_id = draft.json().get("draft_id") or draft.json().get("id") or ""
-            pending = await client.get("/browser/pending-drafts", params={"workspace_id": paired_ws})
+            pending = await client.get("/v1/browser-bridge/state", params={"kind": "pending_drafts", "workspace_id": paired_ws})
             pending_ids = [d.get("id") or d.get("draft_id") for d in (pending.json().get("drafts") or [])]
             ack = await client.post(
-                "/browser/pending-drafts/ack",
-                json={"workspace_id": paired_ws, "ids": [draft_id]},
+                "/v1/browser-bridge/action",
+                json={"op": "pending_drafts_ack", "workspace_id": paired_ws, "ids": [draft_id]},
             )
             record(
                 "11_browser_bridge_pair_draft_and_ack",

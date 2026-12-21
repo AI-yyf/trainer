@@ -321,13 +321,11 @@ def test_session_turn_allows_image_review_without_current_file_and_resolves_trai
 
     # Plain code review without current_file and without images still rejects with 400.
     empty_resp = client.post(
-        "/turn",
-        json={
-            "sessionId": session.session_id,
+        "/v1/coach/messages",
+        json={"mode": "turn", "sessionId": session.session_id,
             "workspaceId": session.workspace_id,
             "intent": "review",
-            "message": "请评审我的代码",
-        },
+            "message": "请评审我的代码",},
     )
     assert empty_resp.status_code == 400
 
@@ -366,9 +364,8 @@ def test_session_turn_allows_image_review_without_current_file_and_resolves_trai
 
     png_b64 = base64.b64encode(_make_png_bytes(16, 16)).decode("ascii")
     img_resp = client.post(
-        "/turn",
-        json={
-            "sessionId": session.session_id,
+        "/v1/coach/messages",
+        json={"mode": "turn", "sessionId": session.session_id,
             "workspaceId": session.workspace_id,
             "intent": "review",
             "activeView": "training",
@@ -381,8 +378,7 @@ def test_session_turn_allows_image_review_without_current_file_and_resolves_trai
                     "dataBase64": png_b64,
                     "name": "scratch.png",
                 }
-            ],
-        },
+            ],},
     )
     assert img_resp.status_code == 200, img_resp.text
     body = img_resp.json()

@@ -47,16 +47,14 @@ async def test_reindex_inline_upload_after_organizer_sweep_succeeds(
     workspace_id = f"trainer-vsix-reopen-new-{int(bound_library)}"
     async with _client(app) as client:
         started = await client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
-                "workspace_name": workspace_id,
-            },
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
+                "workspace_name": workspace_id,},
         )
         assert started.status_code == 200, started.text
 
         uploaded = await client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "workspace_id": workspace_id,
                 "kind": "markdown",
@@ -81,8 +79,8 @@ async def test_reindex_inline_upload_after_organizer_sweep_succeeds(
 
         # Explicit POST /resource/index immediately afterwards must still succeed (200 OK).
         indexed = await client.post(
-            "/resource/index",
-            json={"workspace_id": workspace_id, "resource_id": resource_id},
+            "/v1/library/resources/action",
+            json={"op": "index", "workspace_id": workspace_id, "resource_id": resource_id},
         )
         assert indexed.status_code == 200, indexed.text
         payload = indexed.json()
@@ -99,13 +97,13 @@ async def test_explicit_reindex_preserves_extracted_canonical_assets(tmp_path: P
     workspace_id = "ws-reindex-assets"
     async with _client(app) as client:
         started = await client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": workspace_id},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id},
         )
         assert started.status_code == 200, started.text
 
         uploaded = await client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "workspace_id": workspace_id,
                 "kind": "markdown",
@@ -119,8 +117,8 @@ async def test_explicit_reindex_preserves_extracted_canonical_assets(tmp_path: P
         resource_id = str(uploaded.json()["id"])
 
         first_index = await client.post(
-            "/resource/index",
-            json={"workspace_id": workspace_id, "resource_id": resource_id},
+            "/v1/library/resources/action",
+            json={"op": "index", "workspace_id": workspace_id, "resource_id": resource_id},
         )
         assert first_index.status_code == 200, first_index.text
 
@@ -131,8 +129,8 @@ async def test_explicit_reindex_preserves_extracted_canonical_assets(tmp_path: P
         asset_file.write_bytes(b"fake-png-bytes")
 
         second_index = await client.post(
-            "/resource/index",
-            json={"workspace_id": workspace_id, "resource_id": resource_id},
+            "/v1/library/resources/action",
+            json={"op": "index", "workspace_id": workspace_id, "resource_id": resource_id},
         )
         assert second_index.status_code == 200, second_index.text
         assert asset_file.is_file()
@@ -146,13 +144,13 @@ async def test_concurrent_organizer_and_explicit_index_never_return_400(tmp_path
     workspace_id = "ws-concurrent-index"
     async with _client(app) as client:
         started = await client.post(
-            "/session/start",
-            json={"workspace_id": workspace_id, "workspace_name": workspace_id},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id},
         )
         assert started.status_code == 200, started.text
 
         uploaded = await client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "workspace_id": workspace_id,
                 "kind": "markdown",
@@ -168,8 +166,8 @@ async def test_concurrent_organizer_and_explicit_index_never_return_400(tmp_path
         sweep_result, index_response = await asyncio.gather(
             runtime.organize_pending_resources_once(workspace_id),
             client.post(
-                "/resource/index",
-                json={"workspace_id": workspace_id, "resource_id": resource_id},
+                "/v1/library/resources/action",
+                json={"op": "index", "workspace_id": workspace_id, "resource_id": resource_id},
             ),
         )
         assert sweep_result in (0, 1)

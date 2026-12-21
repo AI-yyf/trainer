@@ -33,8 +33,8 @@ def _attempt_store(runtime: TrainerRuntime) -> AttemptStore:
 
 def _start_workspace(client, workspace_id: str) -> None:
     response = client.post(
-        "/session/start",
-        json={"workspace_id": workspace_id, "workspace_name": "recall-assistance"},
+        "/v1/coach/sessions/action",
+        json={"op": "start", "workspace_id": workspace_id, "workspace_name": "recall-assistance"},
     )
     assert response.status_code == 200, response.text
 
@@ -63,7 +63,7 @@ def _answer_like_the_webview(client, workspace_id: str, card_id: str, **extra) -
         "selected_option_index": None,
         **extra,
     }
-    response = client.post("/training/flashcard/answer", json=body)
+    response = client.post("/v1/learning/training/cards", json={"op": "flashcard_answer", **(body)})
     assert response.status_code == 200, response.text
     payload = response.json()
     assert payload["correct"] is True
@@ -91,17 +91,15 @@ def test_hint_on_the_active_attempt_downgrades_the_flashcard_recall(tmp_path: Pa
         _flash_card(runtime, workspace_id, "card-hint")
 
         started = client.post(
-            "/training/attempt/start",
-            json={"workspace_id": workspace_id, "card_id": "card-hint"},
+            "/v1/learning/training/attempts",
+            json={"op": "start", "workspace_id": workspace_id, "card_id": "card-hint"},
         )
         assert started.status_code == 200, started.text
         hinted = client.post(
-            "/training/attempt/update",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/learning/training/attempts",
+            json={"op": "update", "workspace_id": workspace_id,
                 "card_id": "card-hint",
-                "assistance_level": "hint_level_2",
-            },
+                "assistance_level": "hint_level_2",},
         )
         assert hinted.status_code == 200, hinted.text
         assert hinted.json()["attempt"]["assistance_level"] == "hint"
@@ -124,8 +122,8 @@ def test_chat_demonstrated_attempt_cannot_claim_an_independent_recall(tmp_path: 
         _flash_card(runtime, workspace_id, "card-demo")
 
         started = client.post(
-            "/training/attempt/start",
-            json={"workspace_id": workspace_id, "card_id": "card-demo"},
+            "/v1/learning/training/attempts",
+            json={"op": "start", "workspace_id": workspace_id, "card_id": "card-demo"},
         )
         assert started.status_code == 200, started.text
         attempt_id = started.json()["attempt"]["attempt_id"]
@@ -150,8 +148,8 @@ def test_unassisted_attempt_keeps_the_independent_recall(tmp_path: Path) -> None
         _flash_card(runtime, workspace_id, "card-clean")
 
         started = client.post(
-            "/training/attempt/start",
-            json={"workspace_id": workspace_id, "card_id": "card-clean"},
+            "/v1/learning/training/attempts",
+            json={"op": "start", "workspace_id": workspace_id, "card_id": "card-clean"},
         )
         assert started.status_code == 200, started.text
 
@@ -170,8 +168,8 @@ def test_declared_level_still_raises_the_claim(tmp_path: Path) -> None:
         _flash_card(runtime, workspace_id, "card-declared")
 
         started = client.post(
-            "/training/attempt/start",
-            json={"workspace_id": workspace_id, "card_id": "card-declared"},
+            "/v1/learning/training/attempts",
+            json={"op": "start", "workspace_id": workspace_id, "card_id": "card-declared"},
         )
         assert started.status_code == 200, started.text
 

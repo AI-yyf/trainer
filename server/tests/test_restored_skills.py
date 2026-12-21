@@ -332,39 +332,33 @@ def test_skill_api_filters_list_and_rejects_cross_workspace_review(tmp_path: Pat
     app = create_app(settings)
     with TestClient(app) as client:
         registered = client.post(
-            "/skill/register",
-            json={
-                "skill_id": "api-scoped",
+            "/v1/learning/memory/action",
+            json={"op": "skill_register", "skill_id": "api-scoped",
                 "kind": "knowledge",
                 "name": "API scoped",
                 "description": "Workspace A only.",
-                "workspace_id": "workspace-a",
-            },
+                "workspace_id": "workspace-a",},
         )
         assert registered.status_code == 200
         assert registered.json()["skill"]["workspace_id"] == "workspace-a"
 
-        listing_a = client.get("/skill/list", params={"workspace_id": "workspace-a"}).json()
-        listing_b = client.get("/skill/list", params={"workspace_id": "workspace-b"}).json()
+        listing_a = client.get("/v1/learning/state", params={"kind": "skill_list", "workspace_id": "workspace-a"}).json()
+        listing_b = client.get("/v1/learning/state", params={"kind": "skill_list", "workspace_id": "workspace-b"}).json()
         assert "api-scoped" in {skill["skill_id"] for skill in listing_a["skills"]}
         assert "api-scoped" not in {skill["skill_id"] for skill in listing_b["skills"]}
 
         denied = client.post(
-            "/skill/review",
-            json={
-                "skill_id": "api-scoped",
+            "/v1/learning/memory/action",
+            json={"op": "skill_review", "skill_id": "api-scoped",
                 "workspace_id": "workspace-b",
-                "approved": True,
-            },
+                "approved": True,},
         )
         assert denied.status_code == 404
         allowed = client.post(
-            "/skill/review",
-            json={
-                "skill_id": "api-scoped",
+            "/v1/learning/memory/action",
+            json={"op": "skill_review", "skill_id": "api-scoped",
                 "workspace_id": "workspace-a",
-                "approved": True,
-            },
+                "approved": True,},
         )
         assert allowed.status_code == 200
 
@@ -383,7 +377,7 @@ def test_router_is_mounted_in_the_application(tmp_path: Path) -> None:
         )
     )
     with TestClient(app) as client:
-        assert client.get("/skill/status").status_code == 200
+        assert client.get("/v1/learning/state?kind=skill_status").status_code == 200
 
 
 # --- Restored from test_skill_lifecycle.py (commit df0a3e2a^) ---
@@ -546,29 +540,25 @@ def client_for(tmp_path: Path) -> TestClient:
 
 def test_skill_draft_errors_do_not_return_upstream_secret_text(tmp_path: Path) -> None:
     with client_for(tmp_path) as client, patch.object(ProviderService, "chat_completion", new=AsyncMock(side_effect=RuntimeError("secret-fixture-123"))):
-        response = client.post("/provider/skill-draft", json={"description": "Check Python"})
+        response = client.post("/v1/providers/action", json={"op": "skill_draft", "description": "Check Python"})
         assert response.status_code == 502
         assert "secret-fixture-123" not in response.text
 
 
 def test_saved_skills_survive_summary_and_session_restore_without_formal_plan(tmp_path: Path) -> None:
     with client_for(tmp_path) as client:
-        start = client.post("/session/start", json={
-            "workspace_id": "workspace-skills", "workspace_name": "Skills",
-        })
+        start = client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": "workspace-skills", "workspace_name": "Skills",})
         assert start.status_code == 200, start.text
         session_id = start.json()["session_id"]
         skill = {"id": "custom-py-check", "trigger": "$py-check", "title": "Python check",
                  "detail": "Check one issue", "prompt": "Check the submitted code", "keywords": []}
-        saved = client.post("/memory/settings", json={
-            "workspace_id": "workspace-skills", "session_id": session_id,
-            "coach_defaults": {"workingSetMode": "focused", "customSkills": [skill]},
-        })
+        saved = client.post("/v1/learning/memory/action", json={"op": "settings", "workspace_id": "workspace-skills", "session_id": session_id,
+            "coach_defaults": {"workingSetMode": "focused", "customSkills": [skill]},})
         assert saved.status_code == 200, saved.text
         for response in (
             saved,
-            client.get("/memory/summary", params={"workspace_id": "workspace-skills"}),
-            client.post("/session/start", json={"workspace_id": "workspace-skills", "workspace_name": "Skills"}),
+            client.get("/v1/learning/memory", params={"view": "summary", "workspace_id": "workspace-skills"}),
+            client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": "workspace-skills", "workspace_name": "Skills"}),
         ):
             assert response.status_code == 200, response.text
             defaults = response.json()["memory"]["workspace"]["coach_defaults"]

@@ -678,7 +678,7 @@ def test_url_indexing_keeps_network_disabled_sources_unfetched_and_unready(tmp_p
     with patch.object(resource_service.semantic_memory, "upsert_text") as upsert_text:
         with TestClient(app) as client:
             uploaded = client.post(
-                "/resource/upload",
+                "/v1/library/resources/upload",
                 json={
                     "workspace_id": "workspace-network-disabled",
                     "kind": "url",
@@ -688,12 +688,10 @@ def test_url_indexing_keeps_network_disabled_sources_unfetched_and_unready(tmp_p
             )
             assert uploaded.status_code == 200
             indexed = client.post(
-                "/resource/index",
-                json={
-                    "workspace_id": "workspace-network-disabled",
+                "/v1/library/resources/action",
+                json={"op": "index", "workspace_id": "workspace-network-disabled",
                     "resource_id": uploaded.json()["id"],
-                    "enable_network": True,
-                },
+                    "enable_network": True,},
             )
 
     assert indexed.status_code == 200
@@ -733,7 +731,7 @@ def test_url_indexing_keeps_original_source_and_records_verified_final_url(tmp_p
     with patch("app.features.library.resources.ingest_network.fetch_url", return_value=fetched):
         with TestClient(app) as client:
             uploaded = client.post(
-                "/resource/upload",
+                "/v1/library/resources/upload",
                 json={
                     "workspace_id": "workspace-network-success",
                     "kind": "url",
@@ -743,12 +741,10 @@ def test_url_indexing_keeps_original_source_and_records_verified_final_url(tmp_p
             )
             assert uploaded.status_code == 200
             indexed = client.post(
-                "/resource/index",
-                json={
-                    "workspace_id": "workspace-network-success",
+                "/v1/library/resources/action",
+                json={"op": "index", "workspace_id": "workspace-network-success",
                     "resource_id": uploaded.json()["id"],
-                    "enable_network": True,
-                },
+                    "enable_network": True,},
             )
 
     assert indexed.status_code == 200
@@ -1039,9 +1035,9 @@ def _start_session(
     headers: dict[str, str] | None = None,
 ) -> str:
     started = client.post(
-        "/session/start",
+        "/v1/coach/sessions/action",
         headers=headers,
-        json={"workspace_id": workspace_id, "workspace_name": workspace_name},
+        json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_name},
     )
     assert started.status_code == 200, started.text
     return started.json()["session_id"]
@@ -1050,16 +1046,14 @@ def _start_session(
 def _pair(client: TestClient, workspace_id: str, code: str = "135790") -> str:
     session_id = _start_session(client, workspace_id)
     registered = client.post(
-        "/browser/pair-code",
-        json={
-            "code": code,
+        "/v1/browser-bridge/action",
+        json={"op": "pair_code", "code": code,
             "expires_in": 600,
             "session_id": session_id,
-            "workspace_id": workspace_id,
-        },
+            "workspace_id": workspace_id,},
     )
     assert registered.status_code == 200, registered.text
-    paired = client.post("/browser/pair", json={"code": code})
+    paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": code})
     assert paired.status_code == 200, paired.text
     return str(paired.json()["credential"])
 
@@ -1069,19 +1063,24 @@ def test_pair_code_registration_rejects_non_six_digit_codes(tmp_path) -> None:
         session_id = _start_session(client, "workspace-bridge-shape")
         for code in ("12345", "1234567", "abcdef", ""):
             response = client.post(
-                "/browser/pair-code",
-                json={"code": code, "expires_in": 300, "session_id": session_id},
+                "/v1/browser-bridge/action",
+                json={"op": "pair_code", "code": code, "expires_in": 300, "session_id": session_id},
             )
             assert response.status_code == 422, (code, response.text)
             assert response.json()["detail"]["code"] == "invalid_pair_code"
 
 
-def test_invalid_credentials_are_refused_without_falling_back(tmp_path) -> None:
+def test_invalid_credentials_are_refused_without_falling_back(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "boundary-host-token")
     with build_client(tmp_path) as client:
-        _start_session(client, "workspace-bridge-auth")
+        client.post(
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "workspace-bridge-auth", "workspace_name": "Auth"},
+            headers={"x-trainer-token": "boundary-host-token"},
+        )
         for header in ("", "Bearer ", "Basic abc", "Bearer not-a-credential"):
             response = client.get(
-                "/browser/status",
+                "/v1/coach/snapshot?view=bootstrap",
                 headers={"Authorization": header} if header else {},
             )
             assert response.status_code == 401, (header, response.text)
@@ -1092,13 +1091,11 @@ def test_coach_drafts_queue_dedupe_and_ack(tmp_path) -> None:
         token = _pair(client, "workspace-bridge-drafts", code="778899")
         headers = {"Authorization": f"Bearer {token}"}
         first = client.post(
-            "/browser/coach-draft",
-            json={
-                "selection": "The rotation guard runs before the retry queue drains.",
+            "/v1/browser-bridge/action",
+            json={"op": "coach_draft", "selection": "The rotation guard runs before the retry queue drains.",
                 "url": "https://docs.example.com/rotation",
                 "title": "Rotation notes",
-                "client_id": "draft-client-1",
-            },
+                "client_id": "draft-client-1",},
             headers=headers,
         )
         assert first.status_code == 200, first.text
@@ -1108,13 +1105,11 @@ def test_coach_drafts_queue_dedupe_and_ack(tmp_path) -> None:
         draft_id = first.json()["draft_id"]
 
         repeated = client.post(
-            "/browser/coach-draft",
-            json={
-                "selection": "The rotation guard runs before the retry queue drains.",
+            "/v1/browser-bridge/action",
+            json={"op": "coach_draft", "selection": "The rotation guard runs before the retry queue drains.",
                 "url": "https://docs.example.com/rotation",
                 "title": "Rotation notes",
-                "client_id": "draft-client-1",
-            },
+                "client_id": "draft-client-1",},
             headers=headers,
         )
         assert repeated.status_code == 200, repeated.text
@@ -1124,8 +1119,8 @@ def test_coach_drafts_queue_dedupe_and_ack(tmp_path) -> None:
         # The host polls and acks on the trusted loopback boundary (no Bearer):
         # it cannot read the browser credential.
         pending = client.get(
-            "/browser/pending-drafts",
-            params={"workspace_id": "workspace-bridge-drafts"},
+            "/v1/browser-bridge/state",
+            params={"kind": "pending_drafts", "workspace_id": "workspace-bridge-drafts"},
         )
         assert pending.status_code == 200, pending.text
         assert pending.json()["workspace_id"] == "workspace-bridge-drafts"
@@ -1139,23 +1134,23 @@ def test_coach_drafts_queue_dedupe_and_ack(tmp_path) -> None:
         assert "https://docs.example.com/rotation" in text
 
         acked = client.post(
-            "/browser/pending-drafts/ack",
-            json={"ids": [draft_id], "workspace_id": "workspace-bridge-drafts"},
+            "/v1/browser-bridge/action",
+            json={"op": "pending_drafts_ack", "ids": [draft_id], "workspace_id": "workspace-bridge-drafts"},
         )
         assert acked.status_code == 200, acked.text
         assert acked.json()["removed"] == 1
         assert (
             client.get(
-                "/browser/pending-drafts",
-                params={"workspace_id": "workspace-bridge-drafts"},
+                "/v1/browser-bridge/state",
+                params={"kind": "pending_drafts", "workspace_id": "workspace-bridge-drafts"},
             ).json()["drafts"]
             == []
         )
 
         # An acked client id does not come back as a fresh duplicate.
         replayed = client.post(
-            "/browser/coach-draft",
-            json={"selection": "something else", "client_id": "draft-client-1"},
+            "/v1/browser-bridge/action",
+            json={"op": "coach_draft", "selection": "something else", "client_id": "draft-client-1"},
             headers=headers,
         )
         assert replayed.status_code == 200, replayed.text
@@ -1168,11 +1163,11 @@ def test_pending_drafts_refuse_an_unscoped_host_call(tmp_path) -> None:
     with build_client(tmp_path) as client:
         _pair(client, "workspace-bridge-scope", code="333333")
 
-        unscoped = client.get("/browser/pending-drafts")
+        unscoped = client.get("/v1/browser-bridge/state?kind=pending_drafts")
         assert unscoped.status_code == 422, unscoped.text
         assert unscoped.json()["detail"]["code"] == "workspace_required"
 
-        unscoped_ack = client.post("/browser/pending-drafts/ack", json={"ids": ["draft-unknown"]})
+        unscoped_ack = client.post("/v1/browser-bridge/action", json={"op": "pending_drafts_ack", "ids": ["draft-unknown"]})
         assert unscoped_ack.status_code == 422, unscoped_ack.text
         assert unscoped_ack.json()["detail"]["code"] == "workspace_required"
 
@@ -1181,11 +1176,11 @@ def test_coach_drafts_require_a_selection_and_a_credential(tmp_path) -> None:
     with build_client(tmp_path) as client:
         token = _pair(client, "workspace-bridge-draft-guard", code="101010")
         headers = {"Authorization": f"Bearer {token}"}
-        empty = client.post("/browser/coach-draft", json={"selection": "  "}, headers=headers)
+        empty = client.post("/v1/browser-bridge/action", json={"op": "coach_draft", "selection": "  "}, headers=headers)
         assert empty.status_code == 422, empty.text
         assert empty.json()["detail"]["code"] == "empty_selection"
 
-        anonymous = client.post("/browser/coach-draft", json={"selection": "hi"})
+        anonymous = client.post("/v1/browser-bridge/action", json={"op": "coach_draft", "selection": "hi"})
         assert anonymous.status_code == 401
 
 
@@ -1245,45 +1240,45 @@ def test_browser_lane_paths_are_not_blocked_by_the_instance_token(tmp_path, monk
     monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", "instance-secret")
     with build_client(tmp_path) as client:
         blocked = client.post(
-            "/session/start",
-            json={"workspace_id": "ws", "workspace_name": "Blocked"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "ws", "workspace_name": "Blocked"},
         )
         assert blocked.status_code == 401
 
         session_id = client.post(
-            "/session/start",
-            json={"workspace_id": "workspace-bridge-token", "workspace_name": "Token lane"},
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": "workspace-bridge-token", "workspace_name": "Token lane"},
             headers={"x-trainer-token": "instance-secret"},
         ).json()["session_id"]
         registered = client.post(
-            "/browser/pair-code",
-            json={"code": "654123", "expires_in": 600, "session_id": session_id},
+            "/v1/browser-bridge/action",
+            json={"op": "pair_code", "code": "654123", "expires_in": 600, "session_id": session_id},
             headers={"x-trainer-token": "instance-secret"},
         )
         assert registered.status_code == 200, registered.text
         # pair-code itself stays inside the instance-token boundary...
         assert (
-            client.post("/browser/pair-code", json={"code": "654123", "expires_in": 600})
+            client.post("/v1/browser-bridge/action", json={"op": "pair_code", "code": "654123", "expires_in": 600})
             .status_code
             == 401
         )
 
-        paired = client.post("/browser/pair", json={"code": "654123"})
+        paired = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": "654123"})
         assert paired.status_code == 200, paired.text
         token = paired.json()["credential"]
         assert (
-            client.get("/browser/status", headers={"Authorization": f"Bearer {token}"}).status_code
+            client.get("/v1/browser-bridge/status", headers={"Authorization": f"Bearer {token}"}).status_code
             == 200
         )
 
         # ...while the host-facing pending-draft queue stays inside the boundary:
         # the host can present the instance token, the browser lane cannot.
-        queue_path = "/browser/pending-drafts"
-        blocked_queue = client.get(queue_path, params={"workspace_id": "workspace-bridge-token"})
+        queue_path = "/v1/browser-bridge/state"
+        blocked_queue = client.get(queue_path, params={"kind": "pending_drafts", "workspace_id": "workspace-bridge-token"})
         assert blocked_queue.status_code == 401, blocked_queue.text
         allowed_queue = client.get(
             queue_path,
-            params={"workspace_id": "workspace-bridge-token"},
+            params={"kind": "pending_drafts", "workspace_id": "workspace-bridge-token"},
             headers={"x-trainer-token": "instance-secret"},
         )
         assert allowed_queue.status_code == 200, allowed_queue.text
@@ -1332,38 +1327,34 @@ def test_repeated_wrong_pair_guesses_kill_the_live_pairing_window(tmp_path) -> N
     with build_client(tmp_path) as client:
         session_id = _start_session(client, "workspace-bridge-brute")
         response = client.post(
-            "/browser/pair-code",
-            json={
-                "code": "012345",
+            "/v1/browser-bridge/action",
+            json={"op": "pair_code", "code": "012345",
                 "expires_in": 600,
                 "session_id": session_id,
-                "workspace_id": "workspace-bridge-brute",
-            },
+                "workspace_id": "workspace-bridge-brute",},
         )
         assert response.status_code == 200, response.text
 
         statuses = []
         for guess in ("111111", "222222", "333333", "444444", "555555"):
-            guess_response = client.post("/browser/pair", json={"code": guess, "session_id": session_id})
+            guess_response = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": guess, "session_id": session_id})
             statuses.append(guess_response.status_code)
         assert statuses == [404, 404, 404, 404, 429], statuses
 
         # The correct code is consumed by the lockout: no replay of guesses.
-        correct = client.post("/browser/pair", json={"code": "012345", "session_id": session_id})
+        correct = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": "012345", "session_id": session_id})
         assert correct.status_code == 429, correct.text
 
         # A freshly generated code pairs normally again.
         re_register = client.post(
-            "/browser/pair-code",
-            json={
-                "code": "654321",
+            "/v1/browser-bridge/action",
+            json={"op": "pair_code", "code": "654321",
                 "expires_in": 600,
                 "session_id": session_id,
-                "workspace_id": "workspace-bridge-brute",
-            },
+                "workspace_id": "workspace-bridge-brute",},
         )
         assert re_register.status_code == 200, re_register.text
-        ok = client.post("/browser/pair", json={"code": "654321", "session_id": session_id})
+        ok = client.post("/v1/browser-bridge/pair", json={"op": "pair", "code": "654321", "session_id": session_id})
         assert ok.status_code == 200, ok.text
         payload = ok.json()
         assert payload.get("token") or payload.get("credential"), payload.keys()
@@ -1382,7 +1373,7 @@ def test_auto_pair_credentials_are_capped_per_workspace(tmp_path) -> None:
 
 def test_host_focus_requires_a_workspace(tmp_path) -> None:
     with build_client(tmp_path) as client:
-        response = client.post("/browser/host-focus", json={"workspace_id": ""})
+        response = client.post("/v1/browser-bridge/action", json={"op": "host_focus", "workspace_id": ""})
         assert response.status_code == 422
         assert response.json()["detail"]["code"] == "invalid_workspace"
 

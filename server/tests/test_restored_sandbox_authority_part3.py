@@ -53,18 +53,16 @@ def test_inline_folder_and_url_channels_register_in_the_library(tmp_path: Path) 
 
     with build_client(tmp_path) as client:
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "Resource channels",
-                "workspace_path": str(project),
-            },
+                "workspace_path": str(project),},
         )
         assert started.status_code == 200, started.text
         session_id = started.json()["session_id"]
 
         inline = client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "session_id": session_id,
                 "workspace_id": workspace_id,
@@ -76,14 +74,14 @@ def test_inline_folder_and_url_channels_register_in_the_library(tmp_path: Path) 
         )
         assert inline.status_code == 200, inline.text
         inline_indexed = client.post(
-            "/resource/index",
-            json={"session_id": session_id, "workspace_id": workspace_id, "resource_id": inline.json()["id"]},
+            "/v1/library/resources/action",
+            json={"op": "index", "session_id": session_id, "workspace_id": workspace_id, "resource_id": inline.json()["id"]},
         )
         assert inline_indexed.status_code == 200, inline_indexed.text
         assert inline_indexed.json()["index_status"] == "indexed"
 
         folder_upload = client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "session_id": session_id,
                 "workspace_id": workspace_id,
@@ -96,17 +94,15 @@ def test_inline_folder_and_url_channels_register_in_the_library(tmp_path: Path) 
         )
         assert folder_upload.status_code == 200, folder_upload.text
         folder_indexed = client.post(
-            "/resource/index",
-            json={
-                "session_id": session_id,
+            "/v1/library/resources/action",
+            json={"op": "index", "session_id": session_id,
                 "workspace_id": workspace_id,
-                "resource_id": folder_upload.json()["id"],
-            },
+                "resource_id": folder_upload.json()["id"],},
         )
         assert folder_indexed.status_code == 200, folder_indexed.text
 
         url_upload = client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "session_id": session_id,
                 "workspace_id": workspace_id,
@@ -118,20 +114,18 @@ def test_inline_folder_and_url_channels_register_in_the_library(tmp_path: Path) 
         )
         assert url_upload.status_code == 200, url_upload.text
         url_indexed = client.post(
-            "/resource/index",
-            json={
-                "session_id": session_id,
+            "/v1/library/resources/action",
+            json={"op": "index", "session_id": session_id,
                 "workspace_id": workspace_id,
                 "resource_id": url_upload.json()["id"],
-                "enable_network": True,
-            },
+                "enable_network": True,},
         )
         assert url_indexed.status_code == 200, url_indexed.text
         assert "network_disabled" in url_indexed.json().get("quality_flags") or url_indexed.json()[
             "index_status"
         ] in {"indexed", "failed"}
 
-        summary = client.get("/memory/summary", params={"workspace_id": workspace_id})
+        summary = client.get("/v1/learning/memory", params={"view": "summary", "workspace_id": workspace_id})
         assert summary.status_code == 200, summary.text
         resource_ids = {item["id"] for item in summary.json()["memory"]["resources"]}
         assert inline.json()["id"] in resource_ids

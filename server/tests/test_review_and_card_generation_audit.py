@@ -37,7 +37,7 @@ def _build_client(tmp_path: Path) -> TestClient:
 
 
 def _start_session(client: TestClient, workspace_id: str) -> None:
-    resp = client.post("/session/start", json={"workspace_id": workspace_id, "workspace_name": workspace_id})
+    resp = client.post("/v1/coach/sessions/action", json={"op": "start", "workspace_id": workspace_id, "workspace_name": workspace_id})
     assert resp.status_code == 200, resp.text
 
 
@@ -319,8 +319,8 @@ def test_flashcard_answer_grading_retry_rating_clamping_and_card_status_activati
         mcq_id = mcq["card_id"]
 
         wrong = client.post(
-            "/training/flashcard/answer",
-            json={"workspace_id": workspace_id, "card_id": mcq_id, "selected_option_index": 0, "learner_answer": "POST", "rating": "easy"},
+            "/v1/learning/training/cards",
+            json={"op": "flashcard_answer", "workspace_id": workspace_id, "card_id": mcq_id, "selected_option_index": 0, "learner_answer": "POST", "rating": "easy"},
         )
         assert wrong.status_code == 200 and wrong.json()["correct"] is False
         ws_wrong = _ws_dict(runtime, workspace_id)
@@ -329,8 +329,8 @@ def test_flashcard_answer_grading_retry_rating_clamping_and_card_status_activati
 
         # Retry directly via letter "B" without hitting 409
         retry = client.post(
-            "/training/flashcard/answer",
-            json={"workspace_id": workspace_id, "card_id": mcq_id, "learner_answer": "B", "rating": "good"},
+            "/v1/learning/training/cards",
+            json={"op": "flashcard_answer", "workspace_id": workspace_id, "card_id": mcq_id, "learner_answer": "B", "rating": "good"},
         )
         assert retry.status_code == 200 and retry.json()["correct"] is True
         assert _ws_dict(runtime, workspace_id)["selected_card_status"] == "answered"
@@ -340,9 +340,9 @@ def test_flashcard_answer_grading_retry_rating_clamping_and_card_status_activati
             workspace_id, title="Git 暂存区", question="列出当前工作区变更状态的命令是什么？",
             focus_area="Git 基础", answer_mode="text", expected_answer="git status",
         )
-        cheat = client.post("/training/flashcard/answer", json={"workspace_id": workspace_id, "card_id": text_card["card_id"], "learner_answer": "g"})
+        cheat = client.post("/v1/learning/training/cards", json={"op": "flashcard_answer", "workspace_id": workspace_id, "card_id": text_card["card_id"], "learner_answer": "g"})
         assert cheat.status_code == 200 and cheat.json()["correct"] is False
-        backtick = client.post("/training/flashcard/answer", json={"workspace_id": workspace_id, "card_id": text_card["card_id"], "learner_answer": "`git status`"})
+        backtick = client.post("/v1/learning/training/cards", json={"op": "flashcard_answer", "workspace_id": workspace_id, "card_id": text_card["card_id"], "learner_answer": "`git status`"})
         assert backtick.status_code == 200 and backtick.json()["correct"] is True
 
         # Fill-blank partial grading, passing answer, then post-answer FSRS rating-only adjustment
@@ -351,20 +351,20 @@ def test_flashcard_answer_grading_retry_rating_clamping_and_card_status_activati
             focus_area="SQL", answer_mode="fill_blank", fill_blank_answers={0: "WHERE", 1: "GROUP BY"},
         )
         partial = client.post(
-            "/training/flashcard/answer",
-            json={"workspace_id": workspace_id, "card_id": blank_card["card_id"], "fill_blank_answers": {0: "where", 1: "HAVING"}},
+            "/v1/learning/training/cards",
+            json={"op": "flashcard_answer", "workspace_id": workspace_id, "card_id": blank_card["card_id"], "fill_blank_answers": {0: "where", 1: "HAVING"}},
         )
         assert partial.status_code == 200 and partial.json()["correct"] is False and 0.4 <= partial.json()["score"] <= 0.6
         passed_blank = client.post(
-            "/training/flashcard/answer",
-            json={"workspace_id": workspace_id, "card_id": blank_card["card_id"], "fill_blank_answers": {0: "WHERE", 1: "GROUP BY"}, "learner_answer": "WHERE | GROUP BY"},
+            "/v1/learning/training/cards",
+            json={"op": "flashcard_answer", "workspace_id": workspace_id, "card_id": blank_card["card_id"], "fill_blank_answers": {0: "WHERE", 1: "GROUP BY"}, "learner_answer": "WHERE | GROUP BY"},
         )
         assert passed_blank.status_code == 200 and passed_blank.json()["correct"] is True
         attempts_before = len(runtime.memory_service.structured_for_workspace(workspace_id)._recent_flash_attempts)
         reps_before = _ws_dict(runtime, workspace_id)["latest_training_fsrs_states"][blank_card["card_id"]]["reps"]
         rated = client.post(
-            "/training/flashcard/answer",
-            json={"workspace_id": workspace_id, "card_id": blank_card["card_id"], "learner_answer": "WHERE | GROUP BY", "rating": "hard"},
+            "/v1/learning/training/cards",
+            json={"op": "flashcard_answer", "workspace_id": workspace_id, "card_id": blank_card["card_id"], "learner_answer": "WHERE | GROUP BY", "rating": "hard"},
         )
         assert rated.status_code == 200 and rated.json()["correct"] is True and rated.json()["recall_evidence"]["adjusted"] is True
         assert rated.json()["recall_evidence"]["rating"] == "hard"
@@ -373,8 +373,8 @@ def test_flashcard_answer_grading_retry_rating_clamping_and_card_status_activati
 
         # Coach-feed handoff reopens answered saved card cleanly and clears stale learner_answer
         reopen = client.post(
-            "/training/card-status",
-            json={"workspace_id": workspace_id, "card_id": mcq_id, "new_status": "active", "reason": "continue_in_vs_code"},
+            "/v1/learning/training/cards",
+            json={"op": "card_status", "workspace_id": workspace_id, "card_id": mcq_id, "new_status": "active", "reason": "continue_in_vs_code"},
         )
         assert reopen.status_code == 200, reopen.text
         ws_reopened = _ws_dict(runtime, workspace_id)
@@ -388,6 +388,6 @@ def test_flashcard_answer_grading_retry_rating_clamping_and_card_status_activati
             TrainingCardCandidateSnapshot(card_id="pending-leftover-1", card_type="practice", title="Unsaved leftover", status="candidate", review_state="pending"),
         )
         assert client.post(
-            "/training/card-status",
-            json={"workspace_id": workspace_id, "card_id": "pending-leftover-1", "new_status": "skipped", "reason": "skip_check"},
+            "/v1/learning/training/cards",
+            json={"op": "card_status", "workspace_id": workspace_id, "card_id": "pending-leftover-1", "new_status": "skipped", "reason": "skip_check"},
         ).status_code == 409

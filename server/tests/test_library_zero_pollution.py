@@ -149,12 +149,12 @@ async def test_cold_start_resource_import_stays_searchable_and_out_of_the_code_p
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
     ) as client:
         started = await client.post(
-            "/session/start", json={"workspace_id": ctx.workspace_id, "workspace_name": "P"}
+            "/v1/coach/sessions/action", json={"op": "start", "workspace_id": ctx.workspace_id, "workspace_name": "P"}
         )
         assert started.status_code == 200, started.text
         session_id = started.json()["session_id"]
         uploaded = await client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "workspace_id": ctx.workspace_id,
                 "session_id": session_id,
@@ -167,8 +167,8 @@ async def test_cold_start_resource_import_stays_searchable_and_out_of_the_code_p
         assert uploaded.status_code == 200, uploaded.text
         resource_id = uploaded.json().get("id") or uploaded.json().get("resource_id")
         indexed = await client.post(
-            "/resource/index",
-            json={"workspace_id": ctx.workspace_id, "resource_id": resource_id, "enable_network": False},
+            "/v1/library/resources/action",
+            json={"op": "index", "workspace_id": ctx.workspace_id, "resource_id": resource_id, "enable_network": False},
         )
         assert indexed.status_code == 200, indexed.text
         searched = await client.post(

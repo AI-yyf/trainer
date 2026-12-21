@@ -1283,6 +1283,10 @@ export interface components {
              * @default false
              */
             is_active: boolean;
+            /** Parent Session Id */
+            parent_session_id?: string | null;
+            /** Branch Anchor Message Id */
+            branch_anchor_message_id?: string | null;
         };
         /** CoachSessionTreeNode */
         CoachSessionTreeNode: {
@@ -2878,6 +2882,7 @@ export interface operations {
         parameters: {
             query: {
                 workspace_id: string;
+                session_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -3444,6 +3449,9 @@ export interface operations {
                 session_id?: string | null;
                 limit?: number | null;
                 window_days?: number | null;
+                include_body?: boolean | null;
+                active_only?: boolean | null;
+                skill_kind?: string | null;
             };
             header?: never;
             path?: never;
@@ -4306,6 +4314,12 @@ export interface operations {
             query?: {
                 workspace_id?: string | null;
                 session_id?: string | null;
+                selected_path?: string | null;
+                preview_path?: string | null;
+                workspace_trusted?: boolean | null;
+                remote_name?: string | null;
+                trusted?: boolean | null;
+                remoteName?: string | null;
             };
             header?: never;
             path?: never;

@@ -43,17 +43,19 @@ def _seed_live_usable_provider(client: TestClient) -> None:
 
 def test_health_endpoint() -> None:
     client = TestClient(create_app())
-    response = client.get("/health")
+    response = client.get("/v1/coach/health")
     assert response.status_code == 200
     payload = response.json()
     assert payload["status"] == "ok"
-    assert "database_path" in payload
+    assert isinstance(payload.get("version"), str) and payload["version"]
+    assert isinstance(payload.get("canonical_tool_count"), int) and payload["canonical_tool_count"] > 0
+    assert "database_path" not in payload
 
 
 def test_browser_preview_origin_is_allowed() -> None:
     client = TestClient(create_app())
     origin = "http://127.0.0.1:4189"
-    response = client.get("/health", headers={"Origin": origin})
+    response = client.get("/v1/coach/health", headers={"Origin": origin})
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == origin
 
@@ -62,9 +64,8 @@ def test_plan_generation() -> None:
     client = TestClient(create_app())
     _seed_live_usable_provider(client)
     response = client.post(
-        "/plan/generate",
-        json={
-            "profile": {
+        "/v1/learning/plan/action",
+        json={"op": "generate", "profile": {
                 "long_term_goal": "Build FastAPI training tools",
                 "background": "Intermediate Python",
                 "weekly_hours": 6,
@@ -73,8 +74,7 @@ def test_plan_generation() -> None:
                 "preferred_libraries": ["fastapi", "pytest"],
             },
             "goals": ["Build FastAPI training tools"],
-            "constraints": ["6 hours/week"],
-        },
+            "constraints": ["6 hours/week"],},
     )
     assert response.status_code == 200
     payload = response.json()
@@ -88,17 +88,15 @@ def test_task_and_evaluate_routes_allow_missing_session_id(tmp_path) -> None:
     workspace_id = "workspace-isolated"
 
     plan_response = client.post(
-        "/plan/generate",
-        json={
-            "workspace_id": workspace_id,
+        "/v1/learning/plan/action",
+        json={"op": "generate", "workspace_id": workspace_id,
             "profile": {
                 "long_term_goal": "Build FastAPI training tools",
                 "weekly_hours": 4,
                 "teaching_style": "guided",
                 "answer_policy": "guided",
             },
-            "goals": ["Build FastAPI training tools"],
-        },
+            "goals": ["Build FastAPI training tools"],},
     )
     assert plan_response.status_code == 200, plan_response.text
     plan_id = str(
@@ -109,17 +107,15 @@ def test_task_and_evaluate_routes_allow_missing_session_id(tmp_path) -> None:
     assert plan_id
 
     specify_response = client.post(
-        "/task/specify",
-        json={
-            "session_id": None,
+        "/v1/coach/tasks/action",
+        json={"op": "specify", "session_id": None,
             "workspace_id": workspace_id,
             "natural_language_goal": (
                 "Input: accept a list of integers.\n"
                 "Output: return the sorted list.\n"
                 "Must preserve duplicates.\n"
                 "Raise an error for null input."
-            ),
-        },
+            ),},
     )
     assert specify_response.status_code == 200
     specify_payload = specify_response.json()
@@ -127,7 +123,7 @@ def test_task_and_evaluate_routes_allow_missing_session_id(tmp_path) -> None:
     assert specify_payload["constraints"]
     assert str((specify_payload.get("metadata") or {}).get("plan_id") or "").strip() == plan_id
 
-    task_response = client.post("/task/next", json={"workspace_id": workspace_id})
+    task_response = client.post("/v1/coach/tasks/action", json={"op": "next", "workspace_id": workspace_id})
     assert task_response.status_code == 200
     task_payload = task_response.json()
     assert task_payload["id"]
@@ -135,13 +131,11 @@ def test_task_and_evaluate_routes_allow_missing_session_id(tmp_path) -> None:
     file_path = tmp_path / "snippet.py"
     file_path.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
     evaluation_response = client.post(
-        "/evaluate/current-file",
-        json={
-            "workspace_id": workspace_id,
+        "/v1/verify/evaluate",
+        json={"target": "current_file", "workspace_id": workspace_id,
             "file_path": str(file_path),
             "language_id": "python",
-            "content": file_path.read_text(encoding="utf-8"),
-        },
+            "content": file_path.read_text(encoding="utf-8"),},
     )
     assert evaluation_response.status_code == 200
     evaluation_payload = evaluation_response.json()
@@ -172,7 +166,7 @@ def test_app_shutdown_closes_semantic_memory_handles(tmp_path: Path) -> None:
     semantic_memory.close = fake_close
 
     with client:
-        response = client.get("/health")
+        response = client.get("/v1/coach/health")
         assert response.status_code == 200
 
     assert close_calls == [True]

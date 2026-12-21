@@ -114,28 +114,24 @@ def test_session_message_route_delivers_mixed_script_reply(tmp_path: Path) -> No
         ),
     ):
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "Mixed script",
                 "profile": {
                     "long_term_goal": "Learn VS Code remote",
                     "weekly_hours": 4,
                     "teaching_style": "guided",
                     "answer_policy": "guided",
-                },
-            },
+                },},
         )
         assert started.status_code == 200, started.text
         response = client.post(
-            "/session/message",
-            json={
-                "session_id": started.json()["session_id"],
+            "/v1/coach/messages",
+            json={"mode": "message", "session_id": started.json()["session_id"],
                 "workspace_id": workspace_id,
                 "message": "请解释 VS Code remote workspace 的边界在哪里。",
                 "response_language": "zh-CN",
-                "use_agent_loop": False,
-            },
+                "use_agent_loop": False,},
         )
 
     assert response.status_code == 200, response.text

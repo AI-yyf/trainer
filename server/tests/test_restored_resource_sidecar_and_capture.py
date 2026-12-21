@@ -56,17 +56,15 @@ def test_workspace_path_keeps_managed_artifacts_under_sidecar_data_root(tmp_path
 
     with build_sidecar_client(data_root) as client:
         started = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "Carrier Root Proof",
-                "workspace_path": str(workspace_root),
-            },
+                "workspace_path": str(workspace_root),},
         )
         assert started.status_code == 200
 
         uploaded = client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "workspace_id": workspace_id,
                 "kind": "text",
@@ -85,12 +83,10 @@ def test_workspace_path_keeps_managed_artifacts_under_sidecar_data_root(tmp_path
         assert not (workspace_root / ".trainer" / "search" / "index.sqlite3").exists()
 
         indexed = client.post(
-            "/resource/index",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/library/resources/action",
+            json={"op": "index", "workspace_id": workspace_id,
                 "resource_id": uploaded_payload["id"],
-                "enable_network": False,
-            },
+                "enable_network": False,},
         )
         assert indexed.status_code == 200
         indexed_payload = indexed.json()
@@ -105,7 +101,7 @@ def test_workspace_path_keeps_managed_artifacts_under_sidecar_data_root(tmp_path
         csv_preview_path.write_text("name,value\ncoach,1\n", encoding="utf-8")
 
         state = client.get(
-            "/sandbox/state",
+            "/v1/library/sandbox",
             params={
                 "workspace_id": workspace_id,
                 "selected_path": str(csv_preview_path),
@@ -211,22 +207,18 @@ def test_pdf_capture_downloads_bounded_bytes_and_uses_existing_pdf_ingest(
 
     with build_capture_client(tmp_path) as client:
         session = client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "Browser capture",
-                "workspace_path": str(workspace_root),
-            },
+                "workspace_path": str(workspace_root),},
         )
         assert session.status_code == 200, session.text
         response = client.post(
-            "/resources/capture",
-            json={
-                "session_id": session.json()["session_id"],
+            "/v1/library/resources/action",
+            json={"op": "capture", "session_id": session.json()["session_id"],
                 "workspace_id": workspace_id,
                 "url": pdf_url,
-                "kind": "pdf",
-            },
+                "kind": "pdf",},
         )
 
         assert response.status_code == 200, response.text

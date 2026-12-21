@@ -224,7 +224,7 @@ def test_idle_open_editor_tab_keeps_minimal_context_tier_for_pure_conceptual_qa(
 
     app = create_app(Settings(data_dir=tmp_path / "data"))
     with TestClient(app) as client:
-        health = client.get("/health")
+        health = client.get("/v1/coach/health")
         assert health.status_code == 200
 
     idle_req = SessionMessageRequest(

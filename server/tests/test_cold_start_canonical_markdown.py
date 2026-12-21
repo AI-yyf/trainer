@@ -53,12 +53,10 @@ async def _import(
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
     ) as client:
         started = await client.post(
-            "/session/start",
-            json={
-                "workspace_id": workspace_id,
+            "/v1/coach/sessions/action",
+            json={"op": "start", "workspace_id": workspace_id,
                 "workspace_name": "Cold start",
-                "workspace_path": str(project_root),
-            },
+                "workspace_path": str(project_root),},
         )
         assert started.status_code == 200, started.text
         # Exactly what the extension host posts for a file picked anywhere on disk:
@@ -66,7 +64,7 @@ async def _import(
         import base64
 
         uploaded = await client.post(
-            "/resource/upload",
+            "/v1/library/resources/upload",
             json={
                 "session_id": started.json()["session_id"],
                 "workspace_id": workspace_id,
@@ -81,8 +79,8 @@ async def _import(
         assert uploaded.status_code == 200, uploaded.text
         resource_id = uploaded.json()["id"]
         indexed = await client.post(
-            "/resource/index",
-            json={"workspace_id": workspace_id, "resource_id": resource_id, "enable_network": False},
+            "/v1/library/resources/action",
+            json={"op": "index", "workspace_id": workspace_id, "resource_id": resource_id, "enable_network": False},
         )
         assert indexed.status_code == 200, indexed.text
         return dict(indexed.json(), _session_id=started.json()["session_id"])
