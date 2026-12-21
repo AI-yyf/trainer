@@ -147,7 +147,7 @@ test('the resources retry-index button handles its own rejection', () => {
 
 test('the host message handler wires the durable failure to a localized operation message', () => {
   const handler = readSource('extension/webview/src/app/useWorkbenchHostMessageHandler.ts');
-  const helpers = readSource('extension/webview/src/app/appHelpers.tsx');
+  const helpers = readSource('extension/webview/src/app/helpers/operationMessages.ts');
   const copy = readSource('extension/webview/src/lib/i18n/appUiCopy.ts');
 
   assert.match(

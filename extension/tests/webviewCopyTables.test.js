@@ -36,7 +36,7 @@ const richContentSource = fs.readFileSync(
   'utf8',
 );
 const appHelpersSource = fs.readFileSync(
-  path.join(repoRoot, 'extension', 'webview', 'src', 'app', 'appHelpers.tsx'),
+  path.join(repoRoot, 'extension', 'webview', 'src', 'app', 'helpers', 'operationMessages.ts'),
   'utf8',
 );
 const i18nGateSource = fs.readFileSync(

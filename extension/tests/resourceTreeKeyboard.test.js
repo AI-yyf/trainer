@@ -452,15 +452,26 @@ test('a menu takes focus when it opens, walks its items, and hands focus back', 
  * the tree ask the tested question, that the tree's single tab stop can land on
  * a folder, and that both menus are wired to the tested keyboard contract.
  */
+function readResourcesWorkbenchCombinedSource() {
+  const dir = path.resolve(__dirname, '..', 'webview', 'src', 'components', 'resources');
+  const workbenchDir = path.join(dir, 'workbench');
+  const parts = [fs.readFileSync(path.join(dir, 'ResourcesWorkbenchView.tsx'), 'utf8')];
+  if (fs.existsSync(workbenchDir)) {
+    for (const name of fs.readdirSync(workbenchDir).sort()) {
+      if (/\.(?:ts|tsx)$/.test(name)) {
+        parts.push(fs.readFileSync(path.join(workbenchDir, name), 'utf8'));
+      }
+    }
+  }
+  return parts.join('\n');
+}
+
 test('the workbench moves tree focus to the toggle, and wires both menus to the keyboard', () => {
-  const source = fs.readFileSync(
-    path.resolve(__dirname, '..', 'webview', 'src', 'components', 'resources', 'ResourcesWorkbenchView.tsx'),
-    'utf8',
-  );
+  const source = readResourcesWorkbenchCombinedSource();
 
   assert.match(
     source,
-    /import \{ resolveTreeFocusTarget \} from "\.\.\/\.\.\/lib\/resourceTreeFocus";/,
+    /import \{ resolveTreeFocusTarget \} from "(?:\.\.\/)+lib\/resourceTreeFocus";/,
     'the view uses the tested focus rule',
   );
   assert.match(
@@ -489,7 +500,7 @@ test('the workbench moves tree focus to the toggle, and wires both menus to the 
 
   assert.match(
     source,
-    /import \{ focusFirstMenuItem, moveMenuItemFocus, resolveMenuTrigger, restoreMenuTriggerFocus \} from "\.\.\/\.\.\/lib\/menuKeyboard";/,
+    /import \{\s*focusFirstMenuItem,\s*moveMenuItemFocus,\s*resolveMenuTrigger,\s*restoreMenuTriggerFocus,?\s*\} from "(?:\.\.\/)+lib\/menuKeyboard";/,
     'the menus use the tested keyboard contract',
   );
   assert.match(
@@ -660,18 +671,7 @@ test('an inline rename hands focus back to the node it renamed', (t) => {
   );
   assert.equal(directoryCollectionNodeId('Notes'), 'collection:directory:Notes');
 
-  const source = fs.readFileSync(
-    path.resolve(
-      __dirname,
-      '..',
-      'webview',
-      'src',
-      'components',
-      'resources',
-      'ResourcesWorkbenchView.tsx',
-    ),
-    'utf8',
-  );
+  const source = readResourcesWorkbenchCombinedSource();
   assert.match(
     source,
     /onInlineRenameCancel=\{\(\) => \{\n\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*setPendingTreeFocusId\(activeTreeItemId\);/,

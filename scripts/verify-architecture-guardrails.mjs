@@ -259,12 +259,7 @@ if (fs.existsSync(featuresDir)) {
   }
 }
 
-// 10. Anti-line-packing guardrail (strict downward-only ratchet; only ResourcesWorkbenchView remains for Phase 5C-2)
-const legacyPackedImportCeiling = new Map([
-  ['extension/webview/src/components/resources/ResourcesWorkbenchView.tsx', 3],
-]);
-const packedImportCounts = new Map();
-
+// 10. Anti-line-packing guardrail (zero grandfathered exemptions)
 function stripPythonStringsAndComments(source) {
   const out = [];
   let i = 0;
@@ -342,14 +337,10 @@ function scanAntiLinePacking(dir, { checkPythonSemicolons }) {
         /^\s*(?:import\s+\{[^}]+\}|export\s+\{[^}]+\}|from\s+\S+\s+import\s+.+)/.test(line)
       ) {
         packedCount += 1;
-        if (!legacyPackedImportCeiling.has(relPath)) {
-          failures.push(`Packed single-line import/export (>240 chars): ${relPath}:${i + 1}`);
-        }
+        failures.push(`Packed single-line import/export (>240 chars): ${relPath}:${i + 1}`);
       }
     }
-    if (packedCount > 0) {
-      packedImportCounts.set(relPath, packedCount);
-    }
+    void packedCount;
     if (checkPythonSemicolons && entry.name.endsWith('.py')) {
       const codeOnlyLines = stripPythonStringsAndComments(text).split(/\r?\n/);
       for (let i = 0; i < codeOnlyLines.length; i += 1) {
@@ -366,15 +357,6 @@ for (const rel of ['server/app', 'extension/src', 'extension/webview/src', 'shar
   scanAntiLinePacking(path.join(repoRoot, rel), { checkPythonSemicolons: rel === 'server/app' });
 }
 scanAntiLinePacking(path.join(repoRoot, 'server/tests'), { checkPythonSemicolons: true });
-
-for (const [relPath, ceiling] of legacyPackedImportCeiling.entries()) {
-  const actual = packedImportCounts.get(relPath) || 0;
-  if (actual > ceiling) {
-    failures.push(`Legacy packed import/export grew (${actual} > ${ceiling}): ${relPath}`);
-  } else if (actual < ceiling) {
-    failures.push(`Stale legacyPackedImportCeiling (${actual} < ${ceiling}); tighten or remove ${relPath}`);
-  }
-}
 
 if (failures.length > 0) {
   console.error('[verify-architecture-guardrails] FAILED:');

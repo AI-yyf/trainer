@@ -141,7 +141,7 @@ test('the repository still passes the gate with the new rule', () => {
 });
 
 test('restored training cards resolve their fallback titles from the learner language', () => {
-  const source = readSource('extension/webview/src/app/appHelpers.tsx');
+  const source = readSource('extension/webview/src/app/helpers/trainingCardsAndText.ts');
 
   for (const english of ['Scenario practice', 'Theory drill', 'Review recovery', 'Next training step']) {
     assert.doesNotMatch(
@@ -185,7 +185,7 @@ test('the local-usage failure lines are localized and rendered safely', () => {
   assert.match(source, /appUiCopy\(language, "本地用量数据暂时不可用。"\)/);
   assert.match(source, /appUiCopy\(language, "本地用量统计超时，请重试。"\)/);
 
-  const controller = readSource('extension/webview/src/components/settings/useCoachSettingsSheetController.tsx');
+  const controller = readSource('extension/webview/src/components/settings/sheetController/useSettingsNavigationAndInsights.ts');
   assert.match(
     controller,
     /requestLocalUsageInsights\(windowDays, language\)/,
