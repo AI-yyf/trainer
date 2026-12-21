@@ -18,6 +18,7 @@ from .card_generator_card_fields import (
     _acceptance_criteria_for_payload,
     _indexed_file_practice_material,
 )
+from .card_rubric_builder import enrich_non_code_practice_card
 from .card_templates import _PROJECT_CARD_CORE_PROSE as _PROJECT_CARD_CORE_PROSE
 from .card_templates import _ZH_CARD_PROSE_FIELDS as _ZH_CARD_PROSE_FIELDS
 from .card_templates import (
@@ -27,8 +28,6 @@ from .card_templates import (
 from .subject_taxonomy import classify_learning_subject
 
 logger = logging.getLogger(__name__)
-
-
 def _indexed_file_practice_target(context: CardGenerationContext, source: str, card_type: str) -> str:
     path = context.current_file_path.strip().replace("\\", "/").removeprefix("./")
     if not path or (path.startswith("<") and path.endswith(">")):
@@ -256,7 +255,8 @@ def _model_card_from_fields(
     else:
         fields["acceptance_criteria"] = _acceptance_criteria_for_payload(fields, context, card_type=card_type)
     try:
-        return TrainingCardCandidateSnapshot(**fields)
+        card = TrainingCardCandidateSnapshot(**fields)
+        return enrich_non_code_practice_card(card, context=context, raw_data=normalized_data)
     except ValidationError as error:
         logger.warning("Provider card rejected by field validation for source=%s: %s", source, [
             (item["loc"], item["type"]) for item in error.errors(include_input=False)[:6]

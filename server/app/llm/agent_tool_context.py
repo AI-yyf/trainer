@@ -299,6 +299,8 @@ def _build_agent_tool_context_extra(
         # model can never assert it.
         "rubric_review_allowed",
         "text_submission",
+        "card_config",
+        "rubric_items",
         "completed_training_return_feedback",
         # Host-declared subject family (P1 #9). Practice verification routes on
         # it; it is a fact about the workspace, so it only ever arrives from the
@@ -316,6 +318,8 @@ def _build_agent_tool_context_extra(
     runtime_ref = coach_context.get("__runtime__") or coach_context.get("_runtime")
     if runtime_ref is not None:
         extra["_runtime"] = runtime_ref
+        if coach_context.get("enable_async_memory_extraction") is not False:
+            extra.setdefault("enable_async_memory_extraction", True)
 
     if coach_context.get("formal_plan_mutation") is True:
         extra["formal_plan_mutation"] = True

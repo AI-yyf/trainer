@@ -68,6 +68,13 @@ _EXTRACTION_STATS: dict[str, Any] = {
 }
 
 
+def _record_extraction_stat(stat_key: str, *, delta: int = 1, last_error: str | None = None) -> None:
+    with _STATE_LOCK:
+        _EXTRACTION_STATS[stat_key] = int(_EXTRACTION_STATS.get(stat_key, 0)) + delta
+        if last_error is not None:
+            _EXTRACTION_STATS["last_error"] = last_error
+
+
 def get_memory_extraction_stats() -> dict[str, Any]:
     """Return a snapshot of in-process background memory-extraction telemetry."""
     with _STATE_LOCK:
@@ -78,17 +85,7 @@ def reset_memory_extraction_stats() -> None:
     """Reset in-process extraction counters and digest cache (for tests/diagnostics)."""
     with _STATE_LOCK:
         _RECENT_EXTRACTED_TURN_DIGESTS.clear()
-        _EXTRACTION_STATS.update(
-            {
-                "attempts": 0,
-                "succeeded": 0,
-                "saved_items": 0,
-                "parse_failures": 0,
-                "provider_failures": 0,
-                "persist_failures": 0,
-                "last_error": "",
-            }
-        )
+        _EXTRACTION_STATS.update({"attempts": 0, "succeeded": 0, "saved_items": 0, "parse_failures": 0, "provider_failures": 0, "persist_failures": 0, "last_error": ""})
 
 
 def _head_tail_trim(text: str, max_chars: int) -> str:
@@ -143,23 +140,37 @@ def _decode_json_array_resilient(raw_text: str) -> tuple[list[Any] | None, bool]
     fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL | re.IGNORECASE)
     if fence:
         text = fence.group(1).strip()
-    match = re.search(r"\[.*\]", text, re.DOTALL)
-    candidate_json = match.group(0) if match else text
     try:
-        parsed = json.loads(candidate_json)
-        if isinstance(parsed, list):
-            return parsed, True
+        direct = json.loads(text)
+        if isinstance(direct, list):
+            return direct, True
         return None, False
-    except (json.JSONDecodeError, ValueError) as exc:
-        logger.debug("Direct JSON decode of memory extraction failed; attempting salvage: %s", exc)
-    # Recovery path: if the array was clipped mid-object by a token cap, salvage complete top-level objects.
-    start = text.find("[")
+    except (json.JSONDecodeError, ValueError):
+        pass
+    decoder = json.JSONDecoder()
+    empty_list: list[Any] | None = None
+    search_from = 0
+    while (pos := text.find("[", search_from)) != -1:
+        try:
+            decoded, end_idx = decoder.raw_decode(text, pos)
+        except (json.JSONDecodeError, ValueError):
+            search_from = pos + 1
+            continue
+        if isinstance(decoded, list):
+            if any(isinstance(el, dict) for el in decoded):
+                return decoded, True
+            if empty_list is None and not decoded:
+                empty_list = decoded
+        search_from = max(pos + 1, end_idx)
+    if empty_list is not None:
+        return empty_list, True
+    # Clipped-array recovery starting from the last '[' that precedes an object.
+    obj_idx = text.find("{")
+    start = text.rfind("[", 0, obj_idx) if obj_idx != -1 else text.find("[")
     if start == -1:
         return None, False
-    decoder = json.JSONDecoder()
     salvaged: list[Any] = []
-    idx = start + 1
-    n = len(text)
+    idx, n = start + 1, len(text)
     while idx < n:
         while idx < n and text[idx] in " \t\r\n,":
             idx += 1
@@ -172,16 +183,13 @@ def _decode_json_array_resilient(raw_text: str) -> tuple[list[Any] | None, bool]
         if isinstance(obj, dict):
             salvaged.append(obj)
         idx = end_idx
-    if salvaged:
-        return salvaged, True
-    return None, False
+    return (salvaged, True) if salvaged else (None, False)
 
 
 def _parse_extracted_memory_candidates(raw_text: str) -> list[dict[str, Any]]:
     parsed, ok = _decode_json_array_resilient(raw_text)
     if not ok or not isinstance(parsed, list):
-        _EXTRACTION_STATS["parse_failures"] += 1
-        _EXTRACTION_STATS["last_error"] = "invalid_extraction_json"
+        _record_extraction_stat("parse_failures", last_error="invalid_extraction_json")
         logger.warning("Failed parsing extracted memory candidates JSON (len=%d)", len(raw_text))
         return []
     cleaned: list[dict[str, Any]] = []
@@ -285,8 +293,7 @@ async def _default_llm_memory_extraction(
         logger.debug("Provider credential probe failed in memory extraction hook: %s", exc)
         return None
 
-    with _STATE_LOCK:
-        _EXTRACTION_STATS["attempts"] += 1
+    _record_extraction_stat("attempts")
     try:
         raw_reply = chat_fn(
             [
@@ -299,24 +306,18 @@ async def _default_llm_memory_extraction(
         if inspect.isawaitable(raw_reply):
             raw_reply = await raw_reply
     except Exception as exc:
-        with _STATE_LOCK:
-            _EXTRACTION_STATS["provider_failures"] += 1
-            _EXTRACTION_STATS["last_error"] = f"provider_error:{type(exc).__name__}"
+        _record_extraction_stat("provider_failures", last_error=f"provider_error:{type(exc).__name__}")
         logger.warning("Default async memory extraction failed (%s): %s", reason, exc)
         return None
     if not isinstance(raw_reply, str):
-        with _STATE_LOCK:
-            _EXTRACTION_STATS["provider_failures"] += 1
-            _EXTRACTION_STATS["last_error"] = "non_string_reply"
+        _record_extraction_stat("provider_failures", last_error="non_string_reply")
         return None
 
     # Validate JSON before recording the dedup digest so transient provider or
     # malformed responses never poison future retries of the same excerpt.
     parsed_raw, parse_ok = _decode_json_array_resilient(raw_reply)
     if not parse_ok or parsed_raw is None:
-        with _STATE_LOCK:
-            _EXTRACTION_STATS["parse_failures"] += 1
-            _EXTRACTION_STATS["last_error"] = "invalid_extraction_json"
+        _record_extraction_stat("parse_failures", last_error="invalid_extraction_json")
         logger.warning(
             "Memory extraction returned unparseable JSON (%s, len=%d); leaving excerpt retryable.",
             reason,
@@ -387,10 +388,9 @@ async def _default_llm_memory_extraction(
             if saved is not None:
                 saved_items.append(saved)
         except Exception as exc:
-            _EXTRACTION_STATS["persist_failures"] += 1
-            _EXTRACTION_STATS["last_error"] = f"persist_error:{type(exc).__name__}"
+            _record_extraction_stat("persist_failures", last_error=f"persist_error:{type(exc).__name__}")
             logger.warning("Persisting inferred memory item failed (%s): %s", reason, exc)
-    _EXTRACTION_STATS["saved_items"] += len(saved_items)
+    _record_extraction_stat("saved_items", delta=len(saved_items))
     return saved_items
 
 

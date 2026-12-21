@@ -6,6 +6,14 @@ from collections.abc import Iterable
 from urllib.parse import unquote, urlsplit
 
 
+def _normalize_rel_path(value: str) -> str:
+    """Normalize a relative path without stripping leading dots from dotfiles."""
+    normalized = value.replace("\\", "/").rstrip("/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized.lstrip("/").lower()
+
+
 def artifact_matches_card_targets(artifact_path: str, card_targets: Iterable[object]) -> bool:
     """Return True when ``artifact_path`` matches at least one declared target path.
 
@@ -14,13 +22,13 @@ def artifact_matches_card_targets(artifact_path: str, card_targets: Iterable[obj
     bare filenames still match by basename.
     """
     cleaned_targets = [
-        str(item).replace("\\", "/").rstrip("/").lstrip("./").lower()
+        _normalize_rel_path(str(item))
         for item in card_targets
         if str(item).strip()
     ]
     if not cleaned_targets:
         return True
-    artifact_norm = unquote(urlsplit(artifact_path).path).replace("\\", "/").lstrip("./").lower()
+    artifact_norm = _normalize_rel_path(unquote(urlsplit(artifact_path).path))
     artifact_name = artifact_norm.rsplit("/", 1)[-1]
     for target_norm in cleaned_targets:
         if "/" in target_norm:

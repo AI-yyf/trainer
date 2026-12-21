@@ -1,4 +1,5 @@
 import { trainerCommands } from "../../../../shared/src/commands";
+import { extractCardRubricPayload } from "../../../../shared/src/rubricContract";
 import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalog";
 import type { BootstrapData, ComposerLanguage } from "./types";
 import {
@@ -178,6 +179,7 @@ export function buildExtendedTrainingLaneRequest(
     });
   }
   if (commandId === trainerCommands.trainingPracticeReturn || commandId === trainerCommands.trainingReturn) {
+    const rubric = extractCardRubricPayload(rawPayload);
     return cardLane("practice_return", {
       card_id: cardId,
       passed: rawPayload.passed === true,
@@ -186,6 +188,10 @@ export function buildExtendedTrainingLaneRequest(
       focus_area: String(rawPayload.focusArea ?? ""),
       evidence_source: "learner_return",
       assistance_level: nonEmptyString(rawPayload.assistanceLevel ?? rawPayload.assistance_level),
+      rubric_items: rubric.rubricItems,
+      card_config: rubric.cardConfig,
+      anchor_text: rubric.anchorText,
+      subject_family: rubric.subjectFamily,
     });
   }
   if (commandId === trainerCommands.trainingCardLibrary) {

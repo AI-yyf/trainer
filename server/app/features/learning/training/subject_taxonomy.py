@@ -50,7 +50,6 @@ _REMOTE_MARKERS = (
     "ssh",
     "port forwarding",
     "port forward",
-    "tunnel",
     "credential mode",
     "host label",
     "workspace boundary",
@@ -323,10 +322,20 @@ def verifier_subject_family(family: LearningFamily | str | None) -> str:
     return "code"
 
 
+def _has_marker(blob: str, marker: str) -> bool:
+    if marker.isascii():
+        return re.search(rf"(?<![a-z0-9_]){re.escape(marker)}(?![a-z0-9_])", blob) is not None
+    return marker in blob
+
+
+def _any_marker(blob: str, markers: tuple[str, ...]) -> bool:
+    return any(_has_marker(blob, marker) for marker in markers)
+
+
 _NON_CODE_MATH_TERM_RE = re.compile(
-    r"(?:二次|一次|线性|损失|激活|目标|三角|指数|对数|概率|密度|分布|凸|凹|周期|单调|连续|反|复合|聚合|窗口)函数"
+    r"(?:二次|一次|三次|多项式|线性|非线性|损失|激活|目标|三角|双曲|指数|对数|概率|密度|分布|累积|凸|凹|周期|单调|连续|反|复合|聚合|窗口|波|隐|核|特征|势|格林|解析|全纯|调和|广义|阶跃|脉冲|母|生成|配分|拉格朗日|哈密顿|价值|奖励|效用|似然|代价|径向基|基|正交|分段|隐式|显式|多值|复变|实变|可测|光滑|可微|可积|奇|偶)函数"
     r"|(?:随机|自|因|控制|连续|离散|分类|潜)变量"
-    r"|\b(?:loss|linear|quadratic|activation|objective|density|distribution|probability|aggregate|window|trig(?:onometric)?|exponential|logarithmic)\s+function\b",
+    r"|\b(?:loss|linear|quadratic|cubic|polynomial|nonlinear|activation|objective|density|distribution|probability|cumulative|aggregate|window|trig(?:onometric)?|hyperbolic|exponential|logarithmic|wave|implicit|explicit|kernel|eigen|potential|green'?s|analytic|harmonic|step|partition|generating|likelihood|value|reward|utility|cost|basis|piecewise)\s+function\b",
     re.IGNORECASE,
 )
 
@@ -339,27 +348,23 @@ def classify_learning_subject(*parts: object) -> LearningSubject:
 
     if _has_exact_token(sanitized, "sse"):
         return LearningSubject("code", "implementation")
-    if any(marker in sanitized for marker in _REMOTE_MARKERS):
+    if _any_marker(sanitized, _REMOTE_MARKERS):
         return LearningSubject("code", "remote")
-    if any(marker in sanitized for marker in _DEBUG_MARKERS):
+    if _any_marker(sanitized, _DEBUG_MARKERS):
         return LearningSubject("code", "debug")
-    if any(marker in sanitized for marker in _FUNCTION_MARKERS):
+    if _any_marker(sanitized, _FUNCTION_MARKERS):
         return LearningSubject("code", "function")
-    if any(marker in sanitized for marker in _CODE_MARKERS):
+    if _any_marker(sanitized, _CODE_MARKERS):
         return LearningSubject("code", "implementation")
-    if any(marker in blob for marker in _DERIVATION_MARKERS):
+    if _any_marker(blob, _DERIVATION_MARKERS):
         return LearningSubject("theory", "derivation")
-    if any(marker in blob for marker in _LITERATURE_MARKERS):
-        subtype = (
-            "writing"
-            if any(marker in blob for marker in _LITERATURE_WRITING_MARKERS)
-            else "reading"
-        )
+    if _any_marker(blob, _LITERATURE_MARKERS):
+        subtype = "writing" if _any_marker(blob, _LITERATURE_WRITING_MARKERS) else "reading"
         return LearningSubject("literature", subtype)
-    if any(marker in blob for marker in _WRITING_MARKERS):
+    if _any_marker(blob, _WRITING_MARKERS):
         return LearningSubject("theory", "writing")
-    if any(marker in blob for marker in _MEMORIZATION_MARKERS):
+    if _any_marker(blob, _MEMORIZATION_MARKERS):
         return LearningSubject("theory", "memorization")
-    if any(marker in blob for marker in _READING_MARKERS):
+    if _any_marker(blob, _READING_MARKERS):
         return LearningSubject("theory", "reading")
     return LearningSubject("theory", "concept")

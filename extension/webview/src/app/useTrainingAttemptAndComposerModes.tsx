@@ -10,6 +10,7 @@ import { CommandDeck } from "../components/composer/CommandDeck";
 import { CommandPalette } from "../components/composer/CommandPalette";
 
 import { trainerCommands } from "../../../../shared/src/commands";
+import { extractCardRubricPayload } from "../../../../shared/src/rubricContract";
 import {
   resolveTrainerSkillText,
   trainerSkillTriggerToken
@@ -233,6 +234,7 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
           learnerDeliverables: readTrainingCardList(boundTrainingCardFacts, "learnerDeliverables", () => trainingDeliverables),
           expectedSymbols: trainingCardType === "practice" ? readTrainingCardList(boundTrainingCardFacts, "expectedSymbols", () => practiceExpectedSymbols) : [],
           filesToTouch: readTrainingCardList(boundTrainingCardFacts, "filesToTouch", () => trainingFilesToTouch),
+          ...extractCardRubricPayload(selectedTrainingCardCandidate ?? selectedTrainingRouteCard),
         },
       },
     });

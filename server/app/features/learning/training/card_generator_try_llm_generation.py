@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 from typing import Any, cast
@@ -19,6 +20,7 @@ from .card_generator_card_fields import (
 )
 from .card_generator_core import CardGenerationServiceCore
 from .card_generator_parse_llm_json import _parse_llm_json
+from .card_rubric_builder import enrich_non_code_practice_card
 from .card_templates import (
     _CARD_GENERATION_ATTEMPT_TIMEOUT_SECONDS as _CARD_GENERATION_ATTEMPT_TIMEOUT_SECONDS,
 )
@@ -36,6 +38,9 @@ from .guided_packs import (
 )
 
 logger = logging.getLogger(__name__)
+_SYNC_CARD_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="trainer-card-llm"
+)
 
 
 class CardGenerationServiceTryLlmGeneration(CardGenerationServiceCore):
@@ -105,8 +110,6 @@ class CardGenerationServiceTryLlmGeneration(CardGenerationServiceCore):
             return None
 
         def _invoke_provider(temperature: float) -> str:
-            import concurrent.futures
-
             try:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
@@ -119,8 +122,7 @@ class CardGenerationServiceTryLlmGeneration(CardGenerationServiceCore):
                 return await asyncio.wait_for(request, timeout=_CARD_GENERATION_ATTEMPT_TIMEOUT_SECONDS)
 
             if loop and loop.is_running():
-                with concurrent.futures.ThreadPoolExecutor() as pool:
-                    return pool.submit(asyncio.run, _bounded_request()).result()
+                return _SYNC_CARD_EXECUTOR.submit(asyncio.run, _bounded_request()).result()
             return asyncio.run(_bounded_request())
 
         try:
@@ -153,6 +155,55 @@ class CardGenerationServiceTryLlmGeneration(CardGenerationServiceCore):
             return None
         except Exception:
             logger.debug("LLM card generation failed for source=%s", source, exc_info=True)
+            self._record_llm_generation_failure(context, source, card_type, "exception")
+            return None
+
+    async def _try_llm_generation_async(
+        self,
+        context: CardGenerationContext,
+        source: str,
+        card_type: str,
+    ) -> TrainingCardCandidateSnapshot | None:
+        """Async LLM card generation awaiting the provider directly on the active loop."""
+        provider = self._provider
+        if provider is None:
+            return None
+        try:
+            messages = self._llm_messages(context, source, card_type)
+            failure_reason = "exception"
+            for attempt, temperature in enumerate((0.7, 0.9), start=1):
+                try:
+                    raw = await asyncio.wait_for(
+                        provider.chat_completion(
+                            messages,
+                            temperature=temperature,
+                            max_tokens=_generation_max_tokens(provider),
+                        ),
+                        timeout=_CARD_GENERATION_ATTEMPT_TIMEOUT_SECONDS,
+                    )
+                except Exception as exc:
+                    failure_reason = _provider_failure_reason(exc) or "exception"
+                    logger.warning(
+                        "Async LLM card generation failure for source=%s (attempt %d): %s",
+                        source, attempt, failure_reason,
+                    )
+                    continue
+                card, failure_reason_opt = self._validate_llm_data(
+                    _parse_llm_json(raw), context, source, card_type,
+                )
+                if card is not None:
+                    return card.model_copy(
+                        update={
+                            "generation_source": "model",
+                            "generation_status": "complete",
+                            "generation_recoverable": False,
+                        }
+                    )
+                failure_reason = failure_reason_opt or "invalid_card"
+            self._record_llm_generation_failure(context, source, card_type, failure_reason)
+            return None
+        except Exception:
+            logger.debug("Async LLM card generation failed for source=%s", source, exc_info=True)
             self._record_llm_generation_failure(context, source, card_type, "exception")
             return None
 
@@ -219,7 +270,7 @@ class CardGenerationServiceTryLlmGeneration(CardGenerationServiceCore):
         difficulty: str = "medium",
     ) -> TrainingCardCandidateSnapshot:
         practice_defaults = _practice_defaults(context, language)
-        return TrainingCardCandidateSnapshot(
+        card = TrainingCardCandidateSnapshot(
             card_type="practice",
             title=title,
             focus_area=context.focus_area or context.target_skill,
@@ -251,3 +302,4 @@ class CardGenerationServiceTryLlmGeneration(CardGenerationServiceCore):
             next_after_completion=practice_defaults["next_after_completion"],
             difficulty=cast(Any, difficulty),
         )
+        return enrich_non_code_practice_card(card, context=context)

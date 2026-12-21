@@ -904,32 +904,6 @@ def register_core_evaluation_routes(
         runtime.save_session_state(state.session_id)
         return task
 
-    def _safe_rubric_items(raw_items: object) -> tuple[Any, ...]:
-        from ...features.verify.verifiers import RubricItem
-
-        if not isinstance(raw_items, (list, tuple)):
-            return ()
-        parsed: list[RubricItem] = []
-        for item in raw_items:
-            if not isinstance(item, dict):
-                continue
-            statement = str(item.get("statement") or item.get("text") or "").strip()
-            anchor = str(item.get("anchor") or "").strip()
-            if not statement or not anchor:
-                continue
-            raw_criteria = item.get("criteria")
-            if isinstance(raw_criteria, str):
-                criteria = tuple(c.strip() for c in (raw_criteria,) if c.strip())[:3]
-            elif isinstance(raw_criteria, (list, tuple)):
-                criteria = tuple(str(c).strip() for c in raw_criteria if str(c).strip())[:3]
-            else:
-                criteria = ()
-            try:
-                parsed.append(RubricItem(statement=statement, anchor=anchor, criteria=criteria))
-            except ValueError:
-                continue
-        return tuple(parsed)
-
     async def _apply_rubric_review_to_report(
         runtime_obj: TrainerRuntime,
         *,
@@ -937,35 +911,11 @@ def register_core_evaluation_routes(
         request: EvaluateCurrentFileRequest | EvaluateSnippetRequest,
         report: EvaluationReport,
     ) -> EvaluationReport:
-        parsed_items = _safe_rubric_items(getattr(request, "rubric_items", None))
-        if not parsed_items:
-            return report
-        from ...features.verify.llm_judge import StructuredLLMRubricReviewer
-        from ...features.verify.models import CheckStatus
-        from ...features.verify.verifiers import RubricSpec
+        from ...features.verify.rubric_eval_bridge import apply_non_code_rubric_and_hooks
 
-        judge_svc = runtime_obj.workspace_provider_service(workspace_id)
-        judge_cfg = getattr(judge_svc, "_config", None) if judge_svc is not None else None
-        judge_model = str(getattr(judge_cfg, "judge_model", "") or "").strip() or None
-        rubric_review = await StructuredLLMRubricReviewer(
-            judge_svc, model=judge_model
-        ).review_async(
-            RubricSpec(
-                items=parsed_items,
-                anchor_text=str(getattr(request, "anchor_text", "") or ""),
-            ),
-            str(getattr(request, "content", "") or ""),
+        return await apply_non_code_rubric_and_hooks(
+            runtime_obj, workspace_id=workspace_id, request=request, report=report
         )
-        failed = rubric_review.status == CheckStatus.FAILED
-        note = f"Rubric ({rubric_review.source}): {rubric_review.summary}"
-        updates: dict[str, Any] = {"recommendations": [*list(getattr(report, "recommendations", []) or []), note]}
-        if failed:
-            from ...core.models import EvaluationCheck
-            detail = "\n".join(str(x).strip() for x in (list(getattr(rubric_review, "missing", []) or []) or [rubric_review.summary]) if str(x).strip())
-            updates["passed"] = False
-            updates["summary"] = note
-            updates["semantic_checks"] = [*list(getattr(report, "semantic_checks", []) or []), EvaluationCheck(id="semantic-review", label="semantic-review", status="failed", detail=detail)]
-        return report.model_copy(update=updates)
 
     @router.post("/evaluate/current-file")
     async def evaluate_current_file(request: EvaluateCurrentFileRequest):

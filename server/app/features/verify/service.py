@@ -44,6 +44,17 @@ class EvaluatorService(EvaluatorApiReportMixin, EvaluatorTrainingAcceptanceMixin
     ) -> EvaluationReport:
         if spec is not None and request.task_spec_id != spec.id:
             spec = None
+        from .rubric_eval_bridge import (
+            build_non_code_initial_report,
+            is_non_code_evaluation_request,
+            resolve_non_code_subject_family,
+        )
+
+        if is_non_code_evaluation_request(request):
+            return build_non_code_initial_report(
+                request,
+                subject_family=resolve_non_code_subject_family(request),
+            )
         use_training_acceptance_only = _uses_training_acceptance_only(
             source=request.evaluation_source,
             spec=spec,
@@ -115,6 +126,17 @@ class EvaluatorService(EvaluatorApiReportMixin, EvaluatorTrainingAcceptanceMixin
     ) -> EvaluationReport:
         if spec is not None and request.task_spec_id != spec.id:
             spec = None
+        from .rubric_eval_bridge import (
+            build_non_code_initial_report,
+            is_non_code_evaluation_request,
+            resolve_non_code_subject_family,
+        )
+
+        if is_non_code_evaluation_request(request):
+            return build_non_code_initial_report(
+                request,
+                subject_family=resolve_non_code_subject_family(request),
+            )
         use_training_acceptance_only = _uses_training_acceptance_only(
             source=request.evaluation_source,
             spec=spec,

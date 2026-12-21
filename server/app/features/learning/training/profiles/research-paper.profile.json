@@ -1,0 +1,110 @@
+{
+  "_type": "trainer.subject.profile",
+  "version": 1,
+  "id": "research_paper",
+  "family": "research_paper",
+  "verifier_pack": "research_paper",
+  "dimensions": [
+    "comprehension",
+    "evidence_grounding",
+    "critique",
+    "transfer",
+    "delayed_recall"
+  ],
+  "dimension_labels": {
+    "zh-CN": {
+      "comprehension": "理解",
+      "evidence_grounding": "证据锚定",
+      "critique": "批判分析",
+      "transfer": "迁移",
+      "delayed_recall": "延迟回忆"
+    },
+    "en-US": {
+      "comprehension": "Comprehension",
+      "evidence_grounding": "Evidence grounding",
+      "critique": "Critique",
+      "transfer": "Transfer",
+      "delayed_recall": "Delayed recall"
+    },
+    "es-ES": {
+      "comprehension": "Comprensión",
+      "evidence_grounding": "Anclaje de evidencia",
+      "critique": "Crítica",
+      "transfer": "Transferencia",
+      "delayed_recall": "Recuerdo diferido"
+    },
+    "fr-FR": {
+      "comprehension": "Compréhension",
+      "evidence_grounding": "Ancrage probant",
+      "critique": "Critique",
+      "transfer": "Transfert",
+      "delayed_recall": "Rappel différé"
+    },
+    "de-DE": {
+      "comprehension": "Verständnis",
+      "evidence_grounding": "Evidenzverankerung",
+      "critique": "Kritik",
+      "transfer": "Transfer",
+      "delayed_recall": "Verzögertes Erinnern"
+    },
+    "ja-JP": {
+      "comprehension": "理解",
+      "evidence_grounding": "根拠の明示",
+      "critique": "批判的検討",
+      "transfer": "転移",
+      "delayed_recall": "遅延想起"
+    },
+    "ko-KR": {
+      "comprehension": "이해",
+      "evidence_grounding": "근거 연결",
+      "critique": "비판적 분석",
+      "transfer": "전이",
+      "delayed_recall": "지연 회상"
+    },
+    "pt-BR": {
+      "comprehension": "Compreensão",
+      "evidence_grounding": "Ancoragem de evidências",
+      "critique": "Crítica",
+      "transfer": "Transferência",
+      "delayed_recall": "Recordação tardia"
+    }
+  },
+  "deliverable_kinds": [
+    "text_payload",
+    "file_based"
+  ],
+  "skill_triggers": [
+    "$精读论文",
+    "$文献对照",
+    "$paper_review"
+  ],
+  "scenario_packs": [],
+  "workspace_signatures": {
+    "manifests": [],
+    "extensions": [
+      ".pdf",
+      ".tex",
+      ".bib",
+      ".md"
+    ],
+    "prose_density_min": 0.55,
+    "no_build_manifests": true
+  },
+  "locale_adaptation": {
+    "default_content_locale": "en",
+    "supported_locales": [
+      "zh",
+      "en",
+      "ja",
+      "de",
+      "fr",
+      "ko",
+      "es",
+      "pt"
+    ],
+    "counter_mode": "cjk_char_or_latin_word"
+  },
+  "unverifiable_capabilities": [
+    "unindexed_supplementary_replication"
+  ]
+}

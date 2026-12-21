@@ -376,44 +376,35 @@ class TaskSpecifyRequest(BaseModel):
     natural_language_goal: str
 
 
-class EvaluateCurrentFileRequest(BaseModel):
+class _EvaluateRequestBase(BaseModel):
     verification_python: str | None = None
     session_id: str | None = None
     workspace_id: str | None = None
     task_spec_id: str | None = None
+    language_id: str
+    content: str
+    diagnostics: list[str] = Field(default_factory=list)
+    evaluation_source: str | None = None
+    training_card_id: str | None = None
+    training_card_title: str | None = None
+    acceptance_criteria: list[str] = Field(default_factory=list)
+    learner_deliverables: list[str] = Field(default_factory=list)
+    expected_symbols: list[str] = Field(default_factory=list)
+    rubric_items: list[dict[str, Any]] = Field(default_factory=list)
+    card_config: dict[str, Any] | None = None
+    subject_family: str | None = None
+    anchor_text: str | None = None
+    human_adopted: bool = False
+
+
+class EvaluateCurrentFileRequest(_EvaluateRequestBase):
     file_path: str
-    language_id: str
-    content: str
-    diagnostics: list[str] = Field(default_factory=list)
-    evaluation_source: str | None = None
-    training_card_id: str | None = None
-    training_card_title: str | None = None
-    # Explicit phase lets a failed Verify record FSRS AGAIN; without it the
-    # legacy pass-only behavior is retained (Try and Verify share this route).
+    # Explicit phase lets a failed Verify record FSRS AGAIN (Try and Verify share this route).
     training_phase: TrainingLearningPhase | None = None
-    acceptance_criteria: list[str] = Field(default_factory=list)
-    learner_deliverables: list[str] = Field(default_factory=list)
-    expected_symbols: list[str] = Field(default_factory=list)
-    rubric_items: list[dict[str, Any]] = Field(default_factory=list)
-    anchor_text: str | None = None
 
 
-class EvaluateSnippetRequest(BaseModel):
-    verification_python: str | None = None
-    session_id: str | None = None
-    workspace_id: str | None = None
-    task_spec_id: str | None = None
-    language_id: str
-    content: str
-    diagnostics: list[str] = Field(default_factory=list)
-    evaluation_source: str | None = None
-    training_card_id: str | None = None
-    training_card_title: str | None = None
-    acceptance_criteria: list[str] = Field(default_factory=list)
-    learner_deliverables: list[str] = Field(default_factory=list)
-    expected_symbols: list[str] = Field(default_factory=list)
-    rubric_items: list[dict[str, Any]] = Field(default_factory=list)
-    anchor_text: str | None = None
+class EvaluateSnippetRequest(_EvaluateRequestBase):
+    pass
 
 
 class LearningSignalRequest(BaseModel):

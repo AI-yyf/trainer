@@ -1,0 +1,110 @@
+{
+  "_type": "trainer.subject.profile",
+  "version": 1,
+  "id": "math_theory",
+  "family": "math_theory",
+  "verifier_pack": "math_theory",
+  "dimensions": [
+    "derivation",
+    "formalism",
+    "rigor",
+    "transfer",
+    "delayed_recall"
+  ],
+  "dimension_labels": {
+    "zh-CN": {
+      "derivation": "推导",
+      "formalism": "形式化",
+      "rigor": "严谨性",
+      "transfer": "迁移",
+      "delayed_recall": "延迟回忆"
+    },
+    "en-US": {
+      "derivation": "Derivation",
+      "formalism": "Formalism",
+      "rigor": "Rigor",
+      "transfer": "Transfer",
+      "delayed_recall": "Delayed recall"
+    },
+    "es-ES": {
+      "derivation": "Derivación",
+      "formalism": "Formalismo",
+      "rigor": "Rigor",
+      "transfer": "Transferencia",
+      "delayed_recall": "Recuerdo diferido"
+    },
+    "fr-FR": {
+      "derivation": "Dérivation",
+      "formalism": "Formalisme",
+      "rigor": "Rigueur",
+      "transfer": "Transfert",
+      "delayed_recall": "Rappel différé"
+    },
+    "de-DE": {
+      "derivation": "Herleitung",
+      "formalism": "Formalismus",
+      "rigor": "Strenge",
+      "transfer": "Transfer",
+      "delayed_recall": "Verzögertes Erinnern"
+    },
+    "ja-JP": {
+      "derivation": "導出",
+      "formalism": "形式化",
+      "rigor": "厳密性",
+      "transfer": "転移",
+      "delayed_recall": "遅延想起"
+    },
+    "ko-KR": {
+      "derivation": "유도",
+      "formalism": "형식화",
+      "rigor": "엄밀성",
+      "transfer": "전이",
+      "delayed_recall": "지연 회상"
+    },
+    "pt-BR": {
+      "derivation": "Derivação",
+      "formalism": "Formalismo",
+      "rigor": "Rigor",
+      "transfer": "Transferência",
+      "delayed_recall": "Recordação tardia"
+    }
+  },
+  "deliverable_kinds": [
+    "text_payload",
+    "file_based"
+  ],
+  "skill_triggers": [
+    "$推导",
+    "$证明",
+    "$derivation",
+    "$proof"
+  ],
+  "scenario_packs": [],
+  "workspace_signatures": {
+    "manifests": [],
+    "extensions": [
+      ".tex",
+      ".md",
+      ".pdf"
+    ],
+    "prose_density_min": 0.45,
+    "no_build_manifests": true
+  },
+  "locale_adaptation": {
+    "default_content_locale": "en",
+    "supported_locales": [
+      "zh",
+      "en",
+      "ja",
+      "de",
+      "fr",
+      "ko",
+      "es",
+      "pt"
+    ],
+    "counter_mode": "cjk_char_or_latin_word"
+  },
+  "unverifiable_capabilities": [
+    "handwritten_diagram_legibility"
+  ]
+}

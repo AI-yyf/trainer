@@ -44,7 +44,8 @@ _EXPLORATORY_OR_RESEARCH_TOKENS = (
     "tell me about this project", "tell me about this repo", "tell me about this codebase",
     "研究进展", "最新进展", "前沿进展", "联网", "上网", "能联网", "可以联网",
     "联网搜索", "联网查", "能搜索", "可以搜索", "搜索功能", "在线搜索",
-    "帮我查", "帮我找", "找找", "查一下", "搜一下", "搜索", "查找", "论文", "arxiv",
+    "帮我查", "帮我找", "找找", "查一下", "搜一下", "搜索", "帮我查找", "查找一下", "在线查找", "联网查找",
+    "找论文", "搜论文", "查论文", "最新论文", "相关论文", "检索论文", "查文献", "找文献", "arxiv",
     "latest research", "research progress", "web search", "search online",
     "internet access", "can you search", "go online",
     "プロジェクト", "構造", "ディレクトリ", "検索", "最新", "研究", "インターネット",
@@ -89,7 +90,12 @@ def is_exploratory_or_research_query(message: str) -> bool:
     raw = str(message or "").strip().lower()
     if not raw:
         return False
-    explicit_search = bool(re.search(r"搜索|搜一下|查一下|论文|arxiv|\b(?:search|look up|papers?)\b", raw))
+    explicit_search = bool(
+        re.search(
+            r"搜索|搜一下|查一下|帮我查找|查找一下|找论文|搜论文|查论文|最新论文|相关论文|检索论文|查文献|找文献|arxiv|\b(?:search|look up|find papers?)\b",
+            raw,
+        )
+    )
     if not explicit_search and _has_rescue_or_patch_token(raw):
         return False
     return any(token in raw for token in _EXPLORATORY_OR_RESEARCH_TOKENS)

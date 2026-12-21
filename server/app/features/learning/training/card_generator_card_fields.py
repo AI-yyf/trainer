@@ -88,7 +88,7 @@ _LLM_CARD_FIELD_MAP = frozenset({
     "feedback", "common_mistakes", "review_schedule",
     "expected_symbols", "scenario_pack", "source_chain", "next_after_completion",
     "files_to_touch", "learner_deliverables", "verification_steps",
-    "success_signal", "return_with", "acceptance_criteria",
+    "success_signal", "return_with", "acceptance_criteria", "rubric_items", "card_config",
 })
 
 _CARD_IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_\u4e00-\u9fff][A-Za-z0-9_\u4e00-\u9fff]*")
@@ -352,8 +352,8 @@ def _build_prompt(context: CardGenerationContext, source: str, card_type: str) -
         )
     elif card_type == "practice":
         prompt += (
-            "\n\nAcceptance criteria: include an \"acceptance_criteria\" array of 2-4 concise, "
-            "observable criteria appropriate to this non-coding subject (no python/pytest/SyntaxError boilerplate)."
+            "\n\nAcceptance criteria: include \"acceptance_criteria\" (2-4 observable criteria for this non-coding subject, "
+            "no python/pytest/SyntaxError boilerplate) and \"rubric_items\" (2-3 objects with non-empty \"statement\" and verbatim \"anchor\")."
         )
     if source != "resource_knowledge" and context.current_file_path and (
         context.current_file_content or context.current_file_excerpt or context.current_file_selection

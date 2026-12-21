@@ -8,6 +8,7 @@ import { mergeEvaluationResultSnapshot, mergeMemorySummarySnapshot } from '../co
 import { getRuntimeWorkspaceContext, getRuntimeWorkspaceId, withWorkspaceQuery } from './workspaceContext';
 import { describeProviderSendState, providerBaseUrlIsLocalService } from '../../../shared/src/providerStatus';
 import { normalizeTrainingFilePath, trainingFileMatchesEditorPath } from '../../../shared/src/trainingFilePaths';
+import { extractCardRubricPayload, type CardRubricPayload } from '../../../shared/src/rubricContract';
 import { documentSafetyCopy, looksLikeBinaryText, MAX_EVALUATION_FILE_CHARS, nonEditableActivePaneMessage, readBoundedSelectionText, readSafeDocumentForEvaluation } from '../core/documentContextSafety';
 import { findFirstExistingFileAsync, resolveUsableTextEditor } from '../core/editorContextHelpers';
 import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
@@ -208,6 +209,10 @@ async function evaluateDocument(
       ...(evaluationPayload.expectedSymbols.length > 0
         ? { expected_symbols: evaluationPayload.expectedSymbols }
         : {}),
+      ...(evaluationPayload.rubric.rubricItems ? { rubric_items: evaluationPayload.rubric.rubricItems } : {}),
+      ...(evaluationPayload.rubric.cardConfig ? { card_config: evaluationPayload.rubric.cardConfig } : {}),
+      ...(evaluationPayload.rubric.anchorText ? { anchor_text: evaluationPayload.rubric.anchorText } : {}),
+      ...(evaluationPayload.rubric.subjectFamily ? { subject_family: evaluationPayload.rubric.subjectFamily } : {}),
     }, { timeoutMs: 75_000 });
 
     await context.patchWorkbenchData(
@@ -304,6 +309,7 @@ function extractEvaluationPayload(payload: unknown): {
   learnerDeliverables: string[];
   expectedSymbols: string[];
   filesToTouch: string[];
+  rubric: CardRubricPayload;
 } {
   if (!payload || typeof payload !== 'object') {
     return {
@@ -311,6 +317,7 @@ function extractEvaluationPayload(payload: unknown): {
       learnerDeliverables: [],
       expectedSymbols: [],
       filesToTouch: [],
+      rubric: {},
     };
   }
   const record = payload as Record<string, unknown>;
@@ -329,6 +336,7 @@ function extractEvaluationPayload(payload: unknown): {
     filesToTouch: extractStringArray(record.filesToTouch ?? record.files_to_touch)
       .map(normalizeTrainingFilePath)
       .filter((filePath) => filePath.length > 0),
+    rubric: extractCardRubricPayload(record),
   };
 }
 

@@ -1,6 +1,7 @@
 import { useCallback,useMemo } from "react";
 import { trainerCommands } from "../../../../shared/src/commands";
 import type { TrainingPlanBinding } from "../../../../shared/src/models";
+import { extractCardRubricPayload, type CardRubricPayload } from "../../../../shared/src/rubricContract";
 import type { ActiveWorkbenchView } from "../lib/types";
 import { postMessage } from "../lib/vscode";
 
@@ -114,7 +115,7 @@ type PracticeFileVerificationRequestInput = {
   cardTitle: string;
   acceptanceCriteria: string[];
   learnerDeliverables: string[];
-};
+} & CardRubricPayload;
 
 type RequestTrainingPersistence = (
   commandId: string,
@@ -243,6 +244,7 @@ export function useTrainingCommands(
       cardTitle: request.cardTitle,
       acceptanceCriteria: request.acceptanceCriteria,
       learnerDeliverables: request.learnerDeliverables,
+      ...extractCardRubricPayload(request),
     });
   }, []);
 

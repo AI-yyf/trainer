@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import re
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from .models import CheckResult
+if TYPE_CHECKING:
+    from .models import CheckResult
 
 _CJK_RANGES = (
     (0x4E00, 0x9FFF),   # CJK unified ideographs

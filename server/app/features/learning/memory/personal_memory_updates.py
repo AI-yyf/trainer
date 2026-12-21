@@ -126,20 +126,33 @@ def _memory_jaccard(left: str, right: str) -> float:
     return len(a & b) / len(union)
 
 
+_VERSION_TOKEN_RE = re.compile(r"v?\d+(?:\.\d+)+")
+_NEGATION_CUE_RE = re.compile(r"(?:\b(?:never|avoid|don't|do not|stop)\b|不要|别|避免|禁止)", re.IGNORECASE)
+_POSITIVE_CUE_RE = re.compile(r"(?:\b(?:always|prefer|must|like)\b|总是|优先|喜欢|必须)", re.IGNORECASE)
+
+
 def _is_bilingual_near_duplicate(left: str, right: str) -> bool:
-    """Detect EN/ZH duplicate memories sharing distinctive proper nouns or code paths."""
+    """Detect EN/ZH duplicate memories sharing multiple distinctive anchors or a deep path."""
     left_norm = _normalize_memory_text(left)
     right_norm = _normalize_memory_text(right)
     left_has_cjk = bool(re.search(r"[\u4e00-\u9fff]", left_norm))
     right_has_cjk = bool(re.search(r"[\u4e00-\u9fff]", right_norm))
     if left_has_cjk == right_has_cjk:
         return False
-    left_anchors = {tok for tok in _BILINGUAL_ANCHOR_RE.findall(left_norm) if tok not in _GENERIC_EN_ANCHORS}
-    right_anchors = {tok for tok in _BILINGUAL_ANCHOR_RE.findall(right_norm) if tok not in _GENERIC_EN_ANCHORS}
-    shared = left_anchors & right_anchors
+    left_neg, right_neg = bool(_NEGATION_CUE_RE.search(left_norm)), bool(_NEGATION_CUE_RE.search(right_norm))
+    left_pos, right_pos = bool(_POSITIVE_CUE_RE.search(left_norm)), bool(_POSITIVE_CUE_RE.search(right_norm))
+    if (left_neg and right_pos and not right_neg) or (right_neg and left_pos and not left_neg):
+        return False
+    def _anchors(text: str) -> set[str]:
+        return {
+            tok
+            for tok in _BILINGUAL_ANCHOR_RE.findall(text)
+            if tok not in _GENERIC_EN_ANCHORS and not tok.isdigit() and not _VERSION_TOKEN_RE.fullmatch(tok)
+        }
+    shared = _anchors(left_norm) & _anchors(right_norm)
     if len(shared) >= 2:
         return True
-    return any("/" in tok or "." in tok for tok in shared)
+    return any(tok.count("/") >= 2 and len(tok) >= 12 for tok in shared)
 
 
 def _merge_evidence_summary(existing: str, incoming: str) -> str:
