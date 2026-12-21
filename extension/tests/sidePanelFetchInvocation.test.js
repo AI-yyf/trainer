@@ -5,7 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, "..");
+const repoRoot = path.resolve(__dirname, "../..");
 
 test("chromeSidePanelTransport wraps global fetch so Window receiver checks never throw Illegal invocation", () => {
   const source = fs.readFileSync(

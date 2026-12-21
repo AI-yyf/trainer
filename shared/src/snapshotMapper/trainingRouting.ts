@@ -1,4 +1,5 @@
 import { sanitizeErrorSurfaceText } from "../errorSurfaceSanitizer";
+import { extractCardRubricPayload } from "../rubricContract";
 import {
   asBoolean,
   asNumber,
@@ -180,6 +181,7 @@ const TRAINING_CARD_VERIFICATION_ARRAY_KEYS = [
 type TrainingCardVerificationFields = Pick<
   TrainingCardCandidateStateView,
   | "learningPhase" | "choices" | "learningFamily"
+  | "subjectFamily" | "anchorText" | "rubricItems" | "cardConfig"
   | (typeof TRAINING_CARD_VERIFICATION_STRING_KEYS)[number]
   | (typeof TRAINING_CARD_VERIFICATION_ARRAY_KEYS)[number]
 >;
@@ -189,12 +191,17 @@ function mapTrainingCardVerificationFields(
   fallback?: Partial<TrainingCardVerificationFields>,
 ): Partial<TrainingCardVerificationFields> {
   if (!record) return fallback ?? {};
+  const rubric = extractCardRubricPayload(record);
   return {
     ...pickRawStrings(record, TRAINING_CARD_VERIFICATION_STRING_KEYS, fallback),
     ...pickRawStringArrays(record, TRAINING_CARD_VERIFICATION_ARRAY_KEYS, fallback),
     learningPhase: toTrainingLearningPhase(pickRawStr(record, "learningPhase")) ?? fallback?.learningPhase,
     choices: asRawStringArray(record.choices ?? record.options) ?? fallback?.choices,
     learningFamily: pickEnum(pickRawStr(record, "learningFamily"), ["code", "theory"] as const, fallback?.learningFamily),
+    subjectFamily: rubric.subjectFamily ?? fallback?.subjectFamily,
+    anchorText: rubric.anchorText ?? fallback?.anchorText,
+    rubricItems: rubric.rubricItems ?? fallback?.rubricItems,
+    cardConfig: rubric.cardConfig ?? fallback?.cardConfig,
   };
 }
 

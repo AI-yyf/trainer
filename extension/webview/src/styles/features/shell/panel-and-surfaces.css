@@ -129,13 +129,42 @@
 
 .learning-drawer__due-preview {
   display: grid;
-  gap: 6px;
-  margin-top: var(--space-2);
-  padding: 9px 11px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-subtle);
+  gap: 2px;
+  width: 100%;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   list-style: none;
+}
+
+.learning-drawer__due-preview-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 6px;
+  margin-inline-start: -6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-0);
+  font: inherit;
+  font-size: var(--trainer-font-3xs);
+  font-weight: var(--trainer-font-weight-medium);
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+
+.learning-drawer__due-preview-btn:hover {
+  background: color-mix(in srgb, var(--bg-2) 60%, transparent);
+}
+
+.learning-drawer__due-preview-btn:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .browser-wizard__connected {
@@ -260,6 +289,50 @@
 
 .learning-drawer__controls:empty {
   display: none;
+}
+
+.learning-drawer__manage-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--space-2);
+  margin-inline-start: auto;
+}
+
+.learning-drawer__manage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--space-2);
+}
+
+.learning-drawer__manage-actions[hidden] {
+  display: none;
+}
+
+.learning-drawer__manage-toggle {
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--trainer-font-3xs);
+  font-weight: var(--trainer-font-weight-medium);
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
+}
+
+.learning-drawer__manage-toggle:hover,
+.learning-drawer__manage-toggle[aria-expanded="true"] {
+  color: var(--fg-1);
+  background: color-mix(in srgb, var(--bg-2) 56%, transparent);
+}
+
+.learning-drawer__manage-toggle:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .learning-drawer__danger-btn {

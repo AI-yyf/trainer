@@ -31,10 +31,10 @@
 }
 
 .inline-practice-slot .training-pane {
-  padding: 14px 16px;
-  border: 1px solid var(--line-hair);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--bg-1) 76%, var(--bg-0));
+  padding: 10px 14px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
 }
 
@@ -121,6 +121,15 @@ button.inline-practice-answer__cue:focus-visible {
   border: 1px solid var(--line-hair);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--bg-1) 66%, var(--bg-0));
+}
+
+.inline-practice-slot .inline-progress-card {
+  margin-top: 0;
+  padding: 10px 14px;
+  border: 0;
+  border-top: 1px solid var(--line-hair);
+  border-radius: 0;
+  background: transparent;
 }
 
 .inline-progress-card__header {

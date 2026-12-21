@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useTrainingStore } from "../../stores";
 import type { ComposerLanguage } from "../../lib/types";
 import { postMessage } from "../../lib/vscode";
@@ -12,6 +12,8 @@ interface ResetCopy {
   resetPracticePrompt: string;
   clearReviews: string;
   clearReviewsPrompt: string;
+  manage: string;
+  done: string;
   confirm: string;
   cancel: string;
 }
@@ -24,6 +26,8 @@ const RESET_COPY: Record<ComposerLanguage, ResetCopy> = {
     resetPracticePrompt: "清空当前练习卡片？不会删除已记录的掌握证据。",
     clearReviews: "清空待复习",
     clearReviewsPrompt: "清空所有待复习条目？",
+    manage: "管理",
+    done: "收起",
     confirm: "确认",
     cancel: "取消",
   },
@@ -34,6 +38,8 @@ const RESET_COPY: Record<ComposerLanguage, ResetCopy> = {
     resetPracticePrompt: "Clear current practice cards? Verified progress stays intact.",
     clearReviews: "Clear due reviews",
     clearReviewsPrompt: "Clear all due review items?",
+    manage: "Manage",
+    done: "Hide",
     confirm: "Confirm",
     cancel: "Cancel",
   },
@@ -44,6 +50,8 @@ const RESET_COPY: Record<ComposerLanguage, ResetCopy> = {
     resetPracticePrompt: "¿Limpiar las tarjetas de práctica actuales? El progreso verificado se conserva.",
     clearReviews: "Limpiar repasos",
     clearReviewsPrompt: "¿Limpiar todos los repasos pendientes?",
+    manage: "Gestionar",
+    done: "Ocultar",
     confirm: "Confirmar",
     cancel: "Cancelar",
   },
@@ -54,6 +62,8 @@ const RESET_COPY: Record<ComposerLanguage, ResetCopy> = {
     resetPracticePrompt: "Effacer les cartes d'exercice en cours ? Les progrès vérifiés sont conservés.",
     clearReviews: "Effacer les révisions",
     clearReviewsPrompt: "Effacer tous les éléments à revoir ?",
+    manage: "Gérer",
+    done: "Masquer",
     confirm: "Confirmer",
     cancel: "Annuler",
   },
@@ -64,6 +74,8 @@ const RESET_COPY: Record<ComposerLanguage, ResetCopy> = {
     resetPracticePrompt: "Aktuelle Übungskarten leeren? Geprüfte Fortschritte bleiben erhalten.",
     clearReviews: "Fällige leeren",
     clearReviewsPrompt: "Alle fälligen Wiederholungen leeren?",
+    manage: "Verwalten",
+    done: "Ausblenden",
     confirm: "Bestätigen",
     cancel: "Abbrechen",
   },
@@ -74,6 +86,8 @@ const RESET_COPY: Record<ComposerLanguage, ResetCopy> = {
     resetPracticePrompt: "現在の練習カードをクリアしますか？検証済みの記録は残ります。",
     clearReviews: "復習予定をクリア",
     clearReviewsPrompt: "すべての復習予定をクリアしますか？",
+    manage: "管理",
+    done: "閉じる",
     confirm: "確定",
     cancel: "キャンセル",
   },
@@ -84,6 +98,8 @@ const RESET_COPY: Record<ComposerLanguage, ResetCopy> = {
     resetPracticePrompt: "현재 연습 카드를 비울까요? 검증된 기록은 유지됩니다.",
     clearReviews: "복습 목록 비우기",
     clearReviewsPrompt: "예정된 복습 항목을 모두 비울까요?",
+    manage: "관리",
+    done: "접기",
     confirm: "확인",
     cancel: "취소",
   },
@@ -94,6 +110,8 @@ const RESET_COPY: Record<ComposerLanguage, ResetCopy> = {
     resetPracticePrompt: "Limpar os cartões de prática atuais? O progresso verificado permanece.",
     clearReviews: "Limpar revisões",
     clearReviewsPrompt: "Limpar todos os itens pendentes de revisão?",
+    manage: "Gerenciar",
+    done: "Ocultar",
     confirm: "Confirmar",
     cancel: "Cancelar",
   },
@@ -182,10 +200,45 @@ export function LearningResetAction({
   );
 }
 
+function LearningManageDisclosure({
+  language,
+  scope,
+  children,
+}: {
+  language: ComposerLanguage;
+  scope: "plan" | "practice";
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const copy = RESET_COPY[language] ?? RESET_COPY["en-US"];
+  return (
+    <div className="learning-drawer__manage-wrap" data-learning-manage-scope={scope}>
+      <div id={panelId} className="learning-drawer__manage-actions" hidden={!open}>
+        {open ? children : null}
+      </div>
+      <button
+        type="button"
+        className="learning-drawer__manage-toggle"
+        aria-expanded={open}
+        aria-controls={panelId}
+        data-learning-manage-toggle={scope}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        {open ? copy.done : copy.manage}
+      </button>
+    </div>
+  );
+}
+
 /** Reactive wrapper so `useLearningDrawerSections` stays hook-free and pure. */
 export function LearningDrawerPlanReset({ language }: { language: ComposerLanguage }) {
   const hasFormalPlan = useTrainingStore((state) => Boolean(state.hasFormalPlan));
-  return hasFormalPlan ? <LearningResetAction language={language} kind="plan" /> : null;
+  return hasFormalPlan ? (
+    <LearningManageDisclosure language={language} scope="plan">
+      <LearningResetAction language={language} kind="plan" />
+    </LearningManageDisclosure>
+  ) : null;
 }
 
 export function LearningDrawerPracticeReset({
@@ -204,9 +257,9 @@ export function LearningDrawerPracticeReset({
   });
   if (!hasResettablePractice && dueCount <= 0) return null;
   return (
-    <>
+    <LearningManageDisclosure language={language} scope="practice">
       {hasResettablePractice ? <LearningResetAction language={language} kind="practice" /> : null}
       {dueCount > 0 ? <LearningResetAction language={language} kind="reviews" /> : null}
-    </>
+    </LearningManageDisclosure>
   );
 }

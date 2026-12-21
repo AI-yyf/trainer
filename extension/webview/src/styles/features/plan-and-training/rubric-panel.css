@@ -1,0 +1,209 @@
+/* Calm Editorial Studio 2.0 — features/plan-and-training/rubric-panel */
+
+.rubric-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line-hair);
+}
+
+.rubric-panel__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px var(--space-2);
+}
+
+.rubric-panel__header strong {
+  color: var(--fg-0);
+  font-size: var(--trainer-font-xs);
+  font-weight: var(--trainer-font-weight-medium);
+}
+
+.rubric-panel__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.rubric-panel__badge {
+  padding: 1px 7px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-full);
+  background: var(--surface-subtle);
+  color: var(--fg-2);
+  font-size: var(--trainer-font-3xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.rubric-panel__criteria {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-hair);
+  font-size: var(--trainer-font-2xs);
+  color: var(--fg-1);
+}
+
+.rubric-panel__criteria > summary {
+  cursor: pointer;
+  color: var(--fg-2);
+  font-weight: var(--trainer-font-weight-medium);
+}
+
+.rubric-panel__criteria > ul {
+  margin: 6px 0 0;
+  padding-inline-start: 18px;
+  display: grid;
+  gap: 4px;
+}
+
+.rubric-panel__subcriteria {
+  margin: 2px 0 0;
+  padding-inline-start: 16px;
+  color: var(--fg-muted);
+}
+
+.rubric-panel__input {
+  width: 100%;
+  min-height: 96px;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--fg-0);
+  font: inherit;
+  font-size: var(--trainer-font-xs);
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.rubric-panel__input:focus-visible,
+.rubric-panel__criteria > summary:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.rubric-panel__error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--trainer-font-2xs);
+}
+
+.rubric-panel__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rubric-panel__meta {
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.rubric-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line-hair);
+}
+
+.rubric-breakdown__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rubric-breakdown__header strong {
+  color: var(--fg-0);
+  font-size: var(--trainer-font-xs);
+  font-weight: var(--trainer-font-weight-medium);
+}
+
+.rubric-breakdown__count {
+  font-size: var(--trainer-font-3xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.rubric-breakdown__count.is-pass {
+  color: var(--success);
+}
+
+.rubric-breakdown__count.is-fail {
+  color: var(--danger);
+}
+
+.rubric-breakdown__summary {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.45;
+}
+
+.rubric-breakdown__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rubric-breakdown__row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-hair);
+}
+
+.rubric-breakdown__row:last-child {
+  border-bottom: 0;
+}
+
+.rubric-breakdown__badge {
+  flex: none;
+  min-width: 44px;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  font-size: 10px;
+  font-weight: var(--trainer-font-weight-strong);
+  text-align: center;
+  background: var(--surface-subtle);
+  color: var(--fg-2);
+}
+
+.rubric-breakdown__row.is-pass .rubric-breakdown__badge {
+  color: var(--success);
+}
+
+.rubric-breakdown__row.is-fail .rubric-breakdown__badge {
+  color: var(--danger);
+}
+
+.rubric-breakdown__body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.rubric-breakdown__label {
+  color: var(--fg-0);
+  font-size: var(--trainer-font-2xs);
+  font-weight: var(--trainer-font-weight-medium);
+}
+
+.rubric-breakdown__detail {
+  margin: 2px 0 0;
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}

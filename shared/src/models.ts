@@ -4,6 +4,7 @@ import type { ProviderThinkingConfig } from "./providerThinking";
 import type { RemoteWorkspaceType } from "./remoteWorkspace";
 import type { ResearchBriefView, ResearchCitationPin, ResearchPreparation } from "./researchBrief";
 import type { ResourceSearchMode } from "./resourceSearch";
+import type { CardRubricPayload } from "./rubricContract";
 import type { TrainerCustomSkill } from "./skillCatalog";
 import type { TransferSkillStateRecord } from "./transferSkillGovernance";
 import type { ComposerLanguage } from "./types";
@@ -1607,17 +1608,7 @@ export interface TrainingNextHop {
   sourceChain?: string[];
 }
 
-export interface TrainingCardCandidate {
-  cardId: string;
-  type: TrainingCardType;
-  title: string;
-  whyNow?: string;
-  status?: string;
-  reviewState?: "pending" | "deferred" | "saved" | "rejected";
-  /** P1.4 candidate management: learner-controlled flags, server-owned. */
-  important?: boolean;
-  cardPriority?: number;
-  mergedInto?: string;
+export interface TrainingCardFields extends CardRubricPayload {
   learningPhase?: "learn" | "try" | "verify" | "reflect" | "return";
   question?: string;
   choices?: string[];
@@ -1655,47 +1646,25 @@ export interface TrainingCardCandidate {
   commonMistakes?: string[];
 }
 
+export interface TrainingCardCandidate extends TrainingCardFields {
+  cardId: string;
+  type: TrainingCardType;
+  title: string;
+  whyNow?: string;
+  status?: string;
+  reviewState?: "pending" | "deferred" | "saved" | "rejected";
+  /** P1.4 candidate management: learner-controlled flags, server-owned. */
+  important?: boolean;
+  cardPriority?: number;
+  mergedInto?: string;
+}
+
 interface ActiveTrainingCardRouting {
   selectedCardId?: string;
-  selectedCard?: {
+  selectedCard?: TrainingCardFields & {
     cardId?: string;
     title?: string;
     type?: TrainingCardType;
-    learningPhase?: "learn" | "try" | "verify" | "reflect" | "return";
-    question?: string;
-    choices?: string[];
-    answerMode?: string;
-    expectedAnswer?: string;
-    learnerAnswer?: string;
-    learningFamily?: TrainingLearningFamily;
-    learningSubtype?: TrainingLearningSubtype;
-    knowledgeType?: string;
-    focusArea?: string;
-    targetSkill?: string;
-    scenarioPack?: string;
-    scenario?: string;
-    problemStatement?: string;
-    suggestedWorkspaceAction?: string;
-    apiHints?: string[];
-    constraints?: string[];
-    deliverable?: string;
-    selfCheck?: string[];
-    expectedAnswerShape?: string;
-    validationMethod?: string;
-    verificationMethod?: string;
-    filesToTouch?: string[];
-    learnerDeliverables?: string[];
-    verificationSteps?: string[];
-    acceptanceCriteria?: string[];
-    successSignal?: string;
-    expectedSymbols?: string[];
-    returnWith?: string;
-    nextAfterCompletion?: string;
-    trainerReviewInput?: string;
-    stuckRecovery?: string;
-    reflectionPrompt?: string;
-    hintLadder?: string[];
-    commonMistakes?: string[];
   };
   whyThisCard?: string;
   blockedCandidates?: TrainingBlockedCardCandidate[];

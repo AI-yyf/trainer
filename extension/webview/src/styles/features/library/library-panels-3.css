@@ -8,7 +8,10 @@
   gap: 12px;
   text-align: center;
   padding: 28px 16px;
+  width: 100%;
+  min-width: 0;
   max-width: 480px;
+  box-sizing: border-box;
   margin: auto;
 }
 

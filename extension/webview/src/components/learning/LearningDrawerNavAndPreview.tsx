@@ -176,7 +176,7 @@ export function LearningDrawerDuePreview({
           {onStartItem ? (
             <button
               type="button"
-              className="button button--ghost button--compact learning-drawer__due-preview-title"
+              className="learning-drawer__due-preview-btn learning-drawer__due-preview-title"
               data-due-topic-concept={item.concept ?? item.title}
               onClick={() => onStartItem(item)}
             >

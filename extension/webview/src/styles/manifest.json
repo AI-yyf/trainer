@@ -171,6 +171,9 @@
     "file": "styles/features/plan-and-training/training-workbench-3.css"
   },
   {
+    "file": "styles/features/plan-and-training/rubric-panel.css"
+  },
+  {
     "file": "styles/features/library/library-toolbar.css"
   },
   {
@@ -190,6 +193,9 @@
   },
   {
     "file": "styles/features/library/library-panels-3.css"
+  },
+  {
+    "file": "styles/features/library/library-quick-list.css"
   },
   {
     "file": "styles/features/settings/settings-layout.css"

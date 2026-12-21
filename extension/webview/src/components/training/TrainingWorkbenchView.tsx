@@ -9,6 +9,10 @@ import {
   type TrainingExecutionState,
 } from "../../../../../shared/src/trainingExecutionGovernance";
 import { useCoachStore, useTrainingStore, useWorkspaceStore } from "../../stores";
+import type { CardRubricPayload } from "../../../../../shared/src/rubricContract";
+import { HintLadderReveal } from "./HintLadderReveal";
+import { NonCodeRubricSubmissionPanel } from "./NonCodeRubricSubmissionPanel";
+import { RubricEvaluationBreakdown } from "./RubricEvaluationBreakdown";
 import { resolveCopy as resolveWorkbenchCopy } from "../../lib/i18n/copy";
 import {
   manualPracticeFallbackCopy,
@@ -25,7 +29,7 @@ import {
   type TrainingVerificationReturnCopyKey,
   type TrainingWorkbenchTextKey
 } from "../../lib/i18n/segments/trainingInlineText";
-import type { ComposerLanguage,TrainingCardCandidate,TrainingCardType,TrainingReliability } from "../../lib/types";
+import type { ComposerLanguage,EvaluationReport,TrainingCardCandidate,TrainingCardType,TrainingReliability } from "../../lib/types";
 import { MessageRichContent } from "../coach/MessageRichContent";
 import { ArrowRightIcon, ChevronLeftIcon } from "../icons";
 import { InteractiveFlashcardPanel, type FlashcardAnswerSubmission } from "./InteractiveFlashcardPanel";
@@ -165,6 +169,9 @@ interface TrainingWorkbenchViewProps {
   revealedHints?: number;
   onNextCard?: () => void;
   onSubmitFlashcardAnswer?: (payload: FlashcardAnswerSubmission) => void | Promise<boolean>;
+  rubric?: CardRubricPayload;
+  latestEvaluation?: EvaluationReport;
+  onSubmitNonCodeAnswer?: (submission: string) => void | Promise<void>;
   leftoverNote?: string;
   primaryAction?: ReactNode;
   actions?: ReactNode;
@@ -606,6 +613,9 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
   revealedHints = 0,
   onNextCard,
   onSubmitFlashcardAnswer,
+  rubric,
+  latestEvaluation,
+  onSubmitNonCodeAnswer,
   leftoverNote,
   primaryAction,
   actions,
@@ -752,6 +762,12 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
     apiHints,
     expectedSymbols: visibleExpectedSymbols,
   });
+  const isNonCodeRubricCard =
+    !isFlashCard &&
+    practiceVerificationMode !== "file" &&
+    (learningFamily === "theory" ||
+      Boolean(rubric?.subjectFamily && rubric.subjectFamily !== "code") ||
+      Boolean(rubric?.rubricItems?.length));
   const manualPracticeCopy = resolveManualPracticeVerificationCopy(language, learningSubtype);
   const flashPromptText = flashPrompt?.trim() || currentStep.trim() || title;
   const resolvedWhyNow = firstText(whyThisCard?.trim(), whyNow?.trim());
@@ -1079,7 +1095,7 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                         }
                       />
                       ) : null}
-                      {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onSubmitAnswer={onSubmitFlashcardAnswer} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : response}
+                      {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onSubmitAnswer={onSubmitFlashcardAnswer} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : isNonCodeRubricCard ? <NonCodeRubricSubmissionPanel language={language} cardId={cardId} rubric={rubric} evaluation={latestEvaluation} busy={reliabilityInFlight} onSubmit={onSubmitNonCodeAnswer} /> : response}
                     </>
                   )}
                   {hintLadder.length > 0 ? <HintLadderReveal hints={hintLadder} revealed={revealedHints} onReveal={onHintReveal} language={language} /> : null}
@@ -1098,12 +1114,13 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                     ) : (
                       <NextAction label={templateCopy[language].nextAction} title={trainingSurfaceLabel(language, "verifyStepTitle")} action={{ label: trainingSurfaceLabel(language, "verifyCurrentFile"), disabled: Boolean(remoteVerification?.running) || reliabilityInFlight, onClick: onVerifyCurrentFile }} />
                     )
-                  ) : response}
+                  ) : isNonCodeRubricCard ? <NonCodeRubricSubmissionPanel language={language} cardId={cardId} rubric={rubric} evaluation={latestEvaluation} busy={reliabilityInFlight} onSubmit={onSubmitNonCodeAnswer} /> : response}
                   {isFlashCard ? nextCardButton : null}
                 </> : trainingExecutionState.composerPhase === "reflect" ? <>
                   {trainingExecutionState.verified ? (
                     <VerificationResult language={language} verdict="passed" summary={latestVerifiedResult} />
                   ) : null}
+                  {isNonCodeRubricCard && latestEvaluation?.checks?.length ? <RubricEvaluationBreakdown language={language} evaluation={latestEvaluation} /> : null}
                   {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onSubmitAnswer={onSubmitFlashcardAnswer} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : null}
                   {response}
                   {isFlashCard ? nextCardButton : null}
@@ -1258,51 +1275,6 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
   );
 });
 
-
-function HintLadderReveal({
-  hints,
-  revealed,
-  onReveal,
-  language,
-}: {
-  hints: string[];
-  revealed: number;
-  onReveal?: (hintLevel: number) => void;
-  language: ComposerLanguage;
-}) {
-  const total = hints.length;
-  const allRevealed = revealed >= total;
-  return (
-    <div
-      className="training-hint-reveal"
-      role="group"
-      aria-label={trainingWorkbenchText(language, "hintLadderLabel")}
-    >
-      {revealed > 0 ? (
-        <ul className="training-hint-reveal__list">
-          {hints.slice(0, revealed).map((hint, index) => (
-            <li key={`${index}-${hint}`}>
-              <span className="training-hint-reveal__index">{index + 1}</span>
-              {hint}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {!allRevealed ? (
-        <button
-          type="button"
-          className="toolbar-button training-hint-reveal__button"
-          onClick={() => {
-            const next = Math.min(revealed + 1, total);
-            onReveal?.(next);
-          }}
-        >
-          {`${trainingWorkbenchText(language, "hintProgressPrefix")} ${revealed + 1}/${total}`}
-        </button>
-      ) : null}
-    </div>
-  );
-}
 
 /** Exported for training-card phase rendering and unit checks. */
 export function FocusedPractice({

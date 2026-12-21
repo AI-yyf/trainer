@@ -12,6 +12,7 @@ import { extractCardRubricPayload, type CardRubricPayload } from '../../../share
 import { documentSafetyCopy, looksLikeBinaryText, MAX_EVALUATION_FILE_CHARS, nonEditableActivePaneMessage, readBoundedSelectionText, readSafeDocumentForEvaluation } from '../core/documentContextSafety';
 import { findFirstExistingFileAsync, resolveUsableTextEditor } from '../core/editorContextHelpers';
 import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
+import { evaluateNonCodeSubmissionCommand, isNonCodeTrainingSubmissionPayload } from './nonCodeEvaluation';
 import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
 import { trainingHostCopy } from './trainingHostCopy';
 
@@ -120,6 +121,9 @@ export async function evaluateSelectionCommand(
   }
 
   const evaluationPayload = extractEvaluationPayload(payload);
+  if (isNonCodeTrainingSubmissionPayload(payload)) {
+    return evaluateNonCodeSubmissionCommand(context, payload);
+  }
   if (evaluationPayload.source === 'training') {
     return {
       ok: false,

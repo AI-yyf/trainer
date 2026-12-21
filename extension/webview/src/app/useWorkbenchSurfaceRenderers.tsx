@@ -39,6 +39,8 @@ import {
   ChevronRightIcon
 } from "../components/icons";
 import { InlinePracticeSlotHeader } from "../components/training/InlinePracticeSlotHeader";
+import { ResourcesStageQuickList } from "../components/resources/ResourcesStageQuickList";
+import { buildRubricPayloadFromCard, submitNonCodeRubricAnswer } from "../components/training/rubricSubmission";
 import { TrainingCardLibrary,trainingCardLibraryHeadline,type TrainingCardLibraryAction } from "../components/training/TrainingCardLibrary";
 import { composerDockDraftScope, primaryDestinationForRoute } from "../lib/composerDock";
 import {
@@ -1271,28 +1273,17 @@ export function useWorkbenchSurfaceRenderers(ctx: AfterAdmissionStage) {
     const resourcesStreamEmptyState =
       liveResources.length > 0 ? (
         <div className="resources-stream-empty" data-resources-stream-empty="true">
-          <p className="resources-stream-empty__lead">
-            {isZhResources
-              ? activeComposerResourceIds.length > 0
-                ? `已锁定 ${activeComposerResourceIds.length} 份资料，直接在下方提问或追问`
-                : `已就绪 ${liveResources.length} 份资料，可直接跨资料检索问答，或点开目录锁定范围`
-              : activeComposerResourceIds.length > 0
-                ? `${activeComposerResourceIds.length} source(s) pinned — ask below`
-                : `${liveResources.length} source(s) ready — ask across your library or pin files above`}
-          </p>
+          <ResourcesStageQuickList
+            language={layout.composerLanguage}
+            resources={liveResources}
+            onSelectResource={(resourceId) => {
+              handleResourceSelectionChange([resourceId]);
+              setResourceRestoreContext({ surface: "detail", resourceId });
+            }}
+          />
           <div className="resources-stream-empty__starters">
             {resourceStarterPrompts.map((prompt) => (
-              <button
-                key={prompt}
-                type="button"
-                className="resources-starter-pill"
-                onClick={() => {
-                  setComposerDraft(prompt, resourcesDockScope);
-                  requestCoachComposerFocus();
-                }}
-              >
-                {prompt}
-              </button>
+              <button key={prompt} type="button" className="resources-starter-pill" onClick={() => { setComposerDraft(prompt, resourcesDockScope); requestCoachComposerFocus(); }}>{prompt}</button>
             ))}
           </div>
         </div>
@@ -1698,6 +1689,17 @@ export function useWorkbenchSurfaceRenderers(ctx: AfterAdmissionStage) {
           onSetPriority={inline ? undefined : handleSetCandidatePriority}
           onMergeDuplicates={inline ? undefined : handleMergeCandidateDuplicates}
           onVerifyCurrentFile={trainingPracticeVerificationMode === "file" ? handleVerifyCurrentFileFromCard : undefined}
+          rubric={buildRubricPayloadFromCard(selectedTrainingCardCandidate, selectedTrainingRouteCard)}
+          latestEvaluation={data.evaluation}
+          onSubmitNonCodeAnswer={(submission) =>
+            submitNonCodeRubricAnswer({
+              submission,
+              cardId: activeTrainingCardId,
+              cardTitle: title,
+              acceptanceCriteria: authoritativeVerifyItems,
+              rubric: buildRubricPayloadFromCard(selectedTrainingCardCandidate, selectedTrainingRouteCard),
+            })
+          }
           onSubmitFlashcardAnswer={async (payload) => {
             try {
               await requestTrainingPersistence(trainerCommands.trainingFlashcardAnswer, { ...payload });
