@@ -9,11 +9,12 @@ import {
   providerModelTokenLimitsKey,
 } from '../../../../shared/src/providerModelTokenLimits';
 import {
+  defaultCapabilitiesForProtocol,
   normalizeProviderBaseUrl,
   normalizeProviderProtocol,
 } from '../../../../shared/src/providerProtocols';
 import type { ComposerLanguage } from '../../../../shared/src/types';
-import type { CommandExecutionResult, ProviderConfig } from '../../core/types';
+import type { CapabilityFlags, CommandExecutionResult, ProviderConfig } from '../../core/types';
 import { providerMemoryHostCopy } from '../providerMemoryHostCopy';
 import type { ProviderModelLookupResult } from './typesAndState';
 
@@ -125,11 +126,42 @@ export function mergeCatalogModels(...groups: Array<string[] | string | undefine
   return next;
 }
 
+function mergeCatalogModelCapabilities(
+  existing: ProviderConfig['modelCapabilities'],
+  incoming: Record<string, Partial<CapabilityFlags>> | undefined,
+  protocol: ProviderConfig['protocol'],
+): ProviderConfig['modelCapabilities'] {
+  if (!incoming || Object.keys(incoming).length === 0) {
+    return existing;
+  }
+  const baseDefaults = defaultCapabilitiesForProtocol(normalizeProviderProtocol(protocol));
+  const merged: Record<string, CapabilityFlags> = { ...(existing ?? {}) };
+  for (const [rawModel, rawFlags] of Object.entries(incoming)) {
+    const model = rawModel.trim();
+    if (!model || !rawFlags || typeof rawFlags !== 'object') {
+      continue;
+    }
+    const prior = merged[model];
+    const next: CapabilityFlags = prior ? { ...prior } : { ...baseDefaults };
+    if (rawFlags.vision === true) {
+      next.vision = true;
+    }
+    if (rawFlags.tools === true) {
+      next.tools = true;
+    }
+    if (rawFlags.thinking === true) {
+      next.thinking = true;
+    }
+    merged[model] = next;
+  }
+  return merged;
+}
+
 export function applyModelLookupToProviderConfig(
   config: ProviderConfig,
   lookup: Pick<
     ProviderModelLookupResult,
-    'ok' | 'availableModels' | 'resolvedModel' | 'modelTokenLimits'
+    'ok' | 'availableModels' | 'resolvedModel' | 'modelTokenLimits' | 'modelCapabilities'
   >,
 ): ProviderConfig {
   const resolvedModel = allowedResolvedModel(config, lookup.resolvedModel) ?? config.model;
@@ -140,6 +172,11 @@ export function applyModelLookupToProviderConfig(
 
   return {
     ...nextCatalogConfig,
+    modelCapabilities: mergeCatalogModelCapabilities(
+      config.modelCapabilities,
+      lookup.modelCapabilities,
+      config.protocol,
+    ),
     availableModels: lookup.ok
       ? mergeAvailableModels(undefined, lookup.availableModels)
       : config.availableModels ?? [],
@@ -158,6 +195,7 @@ export function providerCatalogConfigDiffers(left: ProviderConfig, right: Provid
     left.contextWindowTokens !== right.contextWindowTokens ||
     left.maxOutputTokens !== right.maxOutputTokens ||
     providerModelTokenLimitsKey(left.modelTokenLimits) !== providerModelTokenLimitsKey(right.modelTokenLimits) ||
+    JSON.stringify(left.modelCapabilities ?? {}) !== JSON.stringify(right.modelCapabilities ?? {}) ||
     JSON.stringify(left.catalogModels ?? []) !== JSON.stringify(right.catalogModels ?? []) ||
     JSON.stringify(left.availableModels ?? []) !== JSON.stringify(right.availableModels ?? [])
   );

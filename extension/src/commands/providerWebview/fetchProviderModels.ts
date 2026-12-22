@@ -190,6 +190,11 @@ export async function fetchProviderModels(
       const modelTokenLimits = normalizeProviderModelTokenLimits(
         response.model_token_limits ?? response.modelTokenLimits,
       );
+      const rawModelCapabilities = response.model_capabilities ?? response.modelCapabilities;
+      const modelCapabilities =
+        rawModelCapabilities && typeof rawModelCapabilities === 'object' && !Array.isArray(rawModelCapabilities)
+          ? rawModelCapabilities
+          : undefined;
       // Fail-closed: never persist/UI key-shaped model-list detail.
       const safeDetail = response.detail?.trim()
         ? sanitizeErrorSurfaceText(response.detail)
@@ -200,6 +205,7 @@ export async function fetchProviderModels(
         availableModels,
         resolvedModel,
         modelTokenLimits,
+        modelCapabilities,
         source: 'live',
         fetchedAt,
         errorCategory: response.error_category,

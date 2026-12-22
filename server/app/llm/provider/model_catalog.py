@@ -19,8 +19,8 @@ from ..provider_gateway import (
     inspect_provider_gateway_headers,
 )
 from .capability import _allows_keyless_local_provider
+from .catalog_metadata import collect_openai_catalog_metadata, iter_native_catalog_page
 from .redaction import redact_provider_error
-from .service_support import extract_model_token_limit as _extract_model_token_limit
 
 logger = logging.getLogger(__name__)
 
@@ -184,16 +184,12 @@ def _string_body_field(body: dict[str, Any], key: str) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def _anthropic_page_model_items(body: dict[str, Any]) -> Iterator[tuple[str, ProviderModelTokenLimit | None]]:
-    for item in body.get("data") or []:
-        if isinstance(item, dict) and (model_id := normalize_model_id(item.get("id"))):
-            yield model_id, _extract_model_token_limit(item)
+def _anthropic_page_model_items(body: dict[str, Any]) -> Iterator[tuple[str, ProviderModelTokenLimit | None, dict[str, bool] | None]]:
+    return iter_native_catalog_page(body, collection_key="data", id_key="id", normalize_id=normalize_model_id)
 
 
-def _gemini_page_model_items(body: dict[str, Any]) -> Iterator[tuple[str, ProviderModelTokenLimit | None]]:
-    for item in body.get("models") or []:
-        if isinstance(item, dict) and (raw_name := normalize_model_id(item.get("name"))):
-            yield raw_name.removeprefix("models/"), _extract_model_token_limit(item)
+def _gemini_page_model_items(body: dict[str, Any]) -> Iterator[tuple[str, ProviderModelTokenLimit | None, dict[str, bool] | None]]:
+    return iter_native_catalog_page(body, collection_key="models", id_key="name", normalize_id=normalize_model_id, id_prefix="models/")
 
 
 def walk_native_model_pages(
@@ -207,20 +203,23 @@ def walk_native_model_pages(
     has_more: Callable[[dict[str, Any]], bool],
     cursor_of: Callable[[dict[str, Any]], str | None],
     params_with_cursor: Callable[[str], dict[str, Any]],
-    collect_items: Callable[[dict[str, Any]], Iterator[tuple[str, ProviderModelTokenLimit | None]]],
+    collect_items: Callable[[dict[str, Any]], Iterator[tuple[str, ProviderModelTokenLimit | None, dict[str, bool] | None]]],
     diagnostics: list[str],
-) -> tuple[list[str], dict[str, ProviderModelTokenLimit], bool]:
+) -> tuple[list[str], dict[str, ProviderModelTokenLimit], dict[str, dict[str, bool]], bool]:
     models: list[str] = []
     model_token_limits: dict[str, ProviderModelTokenLimit] = {}
+    model_capabilities: dict[str, dict[str, bool]] = {}
     seen: set[str] = set()
 
     def _consume(page_body: dict[str, Any]) -> None:
-        for model_id, token_limit in collect_items(page_body):
+        for model_id, token_limit, caps in collect_items(page_body):
             if model_id and model_id not in seen:
                 seen.add(model_id)
                 models.append(model_id)
                 if token_limit is not None:
                     model_token_limits[model_id] = token_limit
+                if caps:
+                    model_capabilities[model_id] = caps
 
     body = first_body
     pages = 1
@@ -228,30 +227,30 @@ def walk_native_model_pages(
     while has_more(body):
         if not (cursor := cursor_of(body)):
             diagnostics.append(f"{protocol_label} reported more models without a pagination cursor; returning the {len(seen)} models fetched so far.")
-            return models, model_token_limits, True
+            return models, model_token_limits, model_capabilities, True
         if pages >= _NATIVE_MODEL_DISCOVERY_MAX_PAGES:
             diagnostics.append(f"{protocol_label} listing stopped after {_NATIVE_MODEL_DISCOVERY_MAX_PAGES} pages; the provider reported more models.")
-            return models, model_token_limits, True
+            return models, model_token_limits, model_capabilities, True
         if len(seen) >= _NATIVE_MODEL_DISCOVERY_MAX_MODELS:
             diagnostics.append(f"{protocol_label} listing stopped at {_NATIVE_MODEL_DISCOVERY_MAX_MODELS} models; the provider reported more models.")
-            return models, model_token_limits, True
+            return models, model_token_limits, model_capabilities, True
         pages += 1
         try:
             response = client.get(url, headers=headers, params=params_with_cursor(cursor))
         except Exception as exc:
             logger.debug("Model catalog page request failed (%s)", exc.__class__.__name__)
             diagnostics.append(redact_provider_error(exc, api_key=api_key, fallback=f"{protocol_label} listing interrupted on page {pages}; returning the models fetched so far."))
-            return models, model_token_limits, True
+            return models, model_token_limits, model_capabilities, True
         if response.status_code >= 400:
             diagnostics.append(redact_provider_error({"upstream_body": response.text}, api_key=api_key, fallback=f"{protocol_label} listing stopped on page {pages} (HTTP {response.status_code}); returning the models fetched so far."))
-            return models, model_token_limits, True
+            return models, model_token_limits, model_capabilities, True
         try:
             body = response.json()
         except ValueError:
             diagnostics.append(f"{protocol_label} listing stopped on page {pages}: the response was not valid JSON; returning the models fetched so far.")
-            return models, model_token_limits, True
+            return models, model_token_limits, model_capabilities, True
         _consume(body)
-    return models, model_token_limits, False
+    return models, model_token_limits, model_capabilities, False
 
 
 def provider_cache_key(provider: ProviderConfig, api_key: str | None) -> tuple[str, str]:
@@ -295,6 +294,7 @@ def models_response_from_ids(
     diagnostics: list[str],
     listed: bool = True,
     model_token_limits: dict[str, ProviderModelTokenLimit] | None = None,
+    model_capabilities: dict[str, dict[str, bool]] | None = None,
     incomplete: bool = False,
 ) -> ProviderModelsResponse:
     unique_models = sorted({model for model in models if model}, key=str.lower)
@@ -311,6 +311,7 @@ def models_response_from_ids(
         available_models=unique_models,
         resolved_model=resolved,
         model_token_limits={k: v for k, v in (model_token_limits or {}).items() if k in unique_models},
+        model_capabilities={k: v for k, v in (model_capabilities or {}).items() if k in unique_models},
         resolved_from_input=bool(resolved and resolved != provider.model),
         listed=listed and has_visible,
         diagnostics=[*diagnostics, f"Listed {len(unique_models)} models from provider {provider.name}.", *([f"Resolved configured model to {resolved}."] if resolved else [])],
@@ -334,7 +335,7 @@ def _list_native_models(
     has_more: Callable[[dict[str, Any]], bool],
     cursor_of: Callable[[dict[str, Any]], str | None],
     params_with_cursor: Callable[[str], dict[str, Any]],
-    collect_items: Callable[[dict[str, Any]], Iterator[tuple[str, ProviderModelTokenLimit | None]]],
+    collect_items: Callable[[dict[str, Any]], Iterator[tuple[str, ProviderModelTokenLimit | None, dict[str, bool] | None]]],
 ) -> ProviderModelsResponse:
     diagnostics = [init_diag]
     with service._direct_http_client(provider, timeout=60.0) as client:
@@ -345,7 +346,7 @@ def _list_native_models(
                 fb = openai_list_models(service, provider, api_key)
                 return fb.model_copy(update={"diagnostics": [*diagnostics, fallback_note, detail, *fb.diagnostics]})
             raise provider_http_failure(response, detail=detail)
-        models, limits, incomplete = walk_native_model_pages(
+        models, limits, caps, incomplete = walk_native_model_pages(
             api_key=api_key, client=client, url=url, headers=headers, first_body=response.json(),
             protocol_label=protocol_label, has_more=has_more, cursor_of=cursor_of,
             params_with_cursor=params_with_cursor, collect_items=collect_items, diagnostics=diagnostics,
@@ -353,7 +354,7 @@ def _list_native_models(
     if empty_fallback_detail and not models and not is_official:
         fb = openai_list_models(service, provider, api_key)
         return fb.model_copy(update={"diagnostics": [*diagnostics, empty_fallback_detail, *fb.diagnostics]})
-    return models_response_from_ids(service, provider, models, diagnostics=diagnostics, model_token_limits=limits, incomplete=incomplete)
+    return models_response_from_ids(service, provider, models, diagnostics=diagnostics, model_token_limits=limits, model_capabilities=caps, incomplete=incomplete)
 
 
 def anthropic_list_models(service: Any, provider: ProviderConfig, api_key: str) -> ProviderModelsResponse:
@@ -397,15 +398,9 @@ def openai_list_models(service: Any, provider: ProviderConfig, api_key: str) -> 
     try:
         extra_headers = catalog_extra_headers(provider)
         response = client.models.list(extra_headers=extra_headers) if extra_headers else client.models.list()
-        models: list[str] = []
-        limits: dict[str, ProviderModelTokenLimit] = {}
         notes: list[str] = []
         items, incomplete = collect_listed_model_items(response, notes)
-        for item in items:
-            if model_id := normalize_model_id(getattr(item, "id", None)):
-                models.append(model_id)
-                if (tl := _extract_model_token_limit(item)) is not None:
-                    limits[model_id] = tl
+        models, limits, caps = collect_openai_catalog_metadata(items, normalize_model_id)
     finally:
         if callable(close := getattr(client, "close", None)):
             try:
@@ -418,7 +413,7 @@ def openai_list_models(service: Any, provider: ProviderConfig, api_key: str) -> 
         if protocol is None
         else f"Using OpenAI-compatible model listing for provider {provider.name}."
     )
-    return models_response_from_ids(service, provider, models, diagnostics=[listing_note, *notes], model_token_limits=limits, incomplete=incomplete)
+    return models_response_from_ids(service, provider, models, diagnostics=[listing_note, *notes], model_token_limits=limits, model_capabilities=caps, incomplete=incomplete)
 
 
 def gateway_fingerprint_diagnostics_for(service: Any, provider: ProviderConfig, api_key: str) -> list[str]:

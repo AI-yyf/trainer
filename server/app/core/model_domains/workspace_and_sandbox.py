@@ -191,6 +191,7 @@ class ProviderModelsResponse(BaseModel):
     available_models: list[str] = Field(default_factory=list)
     resolved_model: str | None = None
     model_token_limits: dict[str, ProviderModelTokenLimit] = Field(default_factory=dict)
+    model_capabilities: dict[str, dict[str, bool]] = Field(default_factory=dict)
     resolved_from_input: bool = False
     listed: bool = False
     error_category: str | None = None

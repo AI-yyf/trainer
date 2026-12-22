@@ -20,23 +20,13 @@ from ..prompts import _truncate_coaching_history_content, resolve_smart_history_
 from .capability import _normalized_provider_request_defaults
 from .errors import ContextBudgetExhaustedError
 from .model_catalog import model_candidates_for, resolve_model_name
+from .model_specs import resolve_model_spec
 from .service_support import extract_model_token_limit as _extract_model_token_limit
 from .service_support import positive_int as _positive_int
 
 DEFAULT_COACHING_MAX_OUTPUT_TOKENS = 16384
 MIN_CONTEXT_OUTPUT_TOKENS = 128
 CONTEXT_BUDGET_SAFETY_TOKENS = 256
-
-_OUTPUT_MAXIMA_BELOW_DEFAULT: tuple[tuple[str, int], ...] = (
-    ("claude-3-5-sonnet", 8192),
-    ("claude-3-5-haiku", 8192),
-    ("claude-3-7-sonnet", 8192),
-    ("claude-3-opus", 4096),
-    ("claude-3-sonnet", 4096),
-    ("claude-3-haiku", 4096),
-    ("claude-2", 4096),
-    ("claude-instant", 4096),
-)
 
 _OUTPUT_TOKEN_KEYS = {
     "max_tokens", "maxTokens", "max_output_tokens", "maxOutputTokens",
@@ -45,11 +35,14 @@ _OUTPUT_TOKEN_KEYS = {
 
 
 def known_output_token_limit(model: str | None) -> int | None:
-    """A model family's documented output maximum, when it is below the default."""
+    """A model's documented output maximum from the canonical spec table."""
+    spec = resolve_model_spec(model)
+    if spec is not None:
+        return spec.max_output_tokens
     name = str(model or "").strip().lower()
-    if not name:
-        return None
-    return next((limit for marker, limit in _OUTPUT_MAXIMA_BELOW_DEFAULT if marker in name), None)
+    if name and ("claude-2" in name or "claude-instant" in name):
+        return 4096
+    return None
 
 
 def request_default_max_output_tokens(defaults: dict[str, Any]) -> int | None:

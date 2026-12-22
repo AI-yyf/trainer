@@ -1,14 +1,18 @@
 import type { ProviderProtocol } from "./models";
+import {
+  resolveModelSpec,
+  UNKNOWN_MODEL_CONTEXT_WINDOW_TOKENS,
+  UNKNOWN_MODEL_MAX_OUTPUT_TOKENS,
+} from "./modelSpecs";
 import { inferProviderModelFamily, type ProviderModelFamily } from "./providerModelAdaptation";
 import { normalizeProviderProtocol } from "./providerProtocols";
 
 /**
- * Default context window and output budgets in the 1M-context era.
- * Used as the smart runtime/display baseline whenever neither the user nor
- * the provider catalog pinned a narrower model limit.
+ * Default context window and output budgets for unknown models when neither
+ * the user nor the provider catalog pinned a limit. Matches `modelSpecs.json`.
  */
-export const DEFAULT_SMART_CONTEXT_WINDOW_TOKENS = 1_000_000;
-export const DEFAULT_SMART_MAX_OUTPUT_TOKENS = 65_536;
+export const DEFAULT_SMART_CONTEXT_WINDOW_TOKENS = UNKNOWN_MODEL_CONTEXT_WINDOW_TOKENS;
+export const DEFAULT_SMART_MAX_OUTPUT_TOKENS = UNKNOWN_MODEL_MAX_OUTPUT_TOKENS;
 
 export const SMART_CONTEXT_WINDOW_PRESETS = [
   131_072,
@@ -97,8 +101,8 @@ export function formatCompactTokenLimit(value: number | undefined): string {
 }
 
 /**
- * Infer smart default context & output limits for modern models when the catalog
- * does not explicitly report limits. Defaults to 1M context rather than legacy 128K.
+ * Resolve default context & output limits from the canonical `modelSpecs.json`.
+ * Unknown models fall back to conservative 128K / 16K defaults.
  */
 export function inferModelDefaultTokenLimits(input: {
   model?: string;
@@ -106,120 +110,29 @@ export function inferModelDefaultTokenLimits(input: {
   providerName?: string;
   baseUrl?: string;
 }): SmartModelTokenDefaults {
-  const model = String(input.model ?? "").trim().toLowerCase();
+  const model = String(input.model ?? "").trim();
   const protocol = normalizeProviderProtocol(input.protocol);
+  const spec = model ? resolveModelSpec(model) : undefined;
+  if (spec) {
+    return {
+      family: spec.family,
+      contextWindowTokens: spec.contextWindowTokens,
+      maxOutputTokens: spec.maxOutputTokens,
+      inferredFromModel: true,
+    };
+  }
   const family = inferProviderModelFamily({
     model,
     protocol: protocol ?? undefined,
     providerName: input.providerName,
     baseUrl: input.baseUrl,
   });
-
-  switch (family) {
-    case "minimax":
-      return {
-        family,
-        contextWindowTokens: 1_000_000,
-        maxOutputTokens: 131_072,
-        inferredFromModel: Boolean(model),
-      };
-    case "gemini":
-      return {
-        family,
-        contextWindowTokens: 1_048_576,
-        maxOutputTokens: 65_536,
-        inferredFromModel: Boolean(model),
-      };
-    case "openai":
-      if (/\b(?:o1|o3|o4)\b/.test(model)) {
-        return {
-          family,
-          contextWindowTokens: 200_000,
-          maxOutputTokens: 100_000,
-          inferredFromModel: true,
-        };
-      }
-      if (model.includes("gpt-4o")) {
-        return {
-          family,
-          contextWindowTokens: 128_000,
-          maxOutputTokens: 16_384,
-          inferredFromModel: true,
-        };
-      }
-      return {
-        family,
-        contextWindowTokens: 1_000_000,
-        maxOutputTokens: 131_072,
-        inferredFromModel: Boolean(model),
-      };
-    case "anthropic":
-      if (/(?:3[.-]?5|3[.-]?7)/.test(model)) {
-        return {
-          family,
-          contextWindowTokens: 200_000,
-          maxOutputTokens: 64_000,
-          inferredFromModel: true,
-        };
-      }
-      return {
-        family,
-        contextWindowTokens: 1_000_000,
-        maxOutputTokens: 65_536,
-        inferredFromModel: Boolean(model),
-      };
-    case "qwen":
-      return {
-        family,
-        contextWindowTokens: 1_000_000,
-        maxOutputTokens: 65_536,
-        inferredFromModel: Boolean(model),
-      };
-    case "kimi":
-      return {
-        family,
-        contextWindowTokens: 1_000_000,
-        maxOutputTokens: 65_536,
-        inferredFromModel: Boolean(model),
-      };
-    case "glm":
-      if (/(?:4[.-]?5|4[.-]?6)/.test(model)) {
-        return {
-          family,
-          contextWindowTokens: 200_000,
-          maxOutputTokens: 98_304,
-          inferredFromModel: true,
-        };
-      }
-      return {
-        family,
-        contextWindowTokens: 1_000_000,
-        maxOutputTokens: 131_072,
-        inferredFromModel: Boolean(model),
-      };
-    case "deepseek":
-      if (!model.includes("v4") && model.length > 0) {
-        return {
-          family,
-          contextWindowTokens: 131_072,
-          maxOutputTokens: 65_536,
-          inferredFromModel: true,
-        };
-      }
-      return {
-        family,
-        contextWindowTokens: 1_000_000,
-        maxOutputTokens: 65_536,
-        inferredFromModel: Boolean(model),
-      };
-    default:
-      return {
-        family,
-        contextWindowTokens: DEFAULT_SMART_CONTEXT_WINDOW_TOKENS,
-        maxOutputTokens: DEFAULT_SMART_MAX_OUTPUT_TOKENS,
-        inferredFromModel: false,
-      };
-  }
+  return {
+    family,
+    contextWindowTokens: DEFAULT_SMART_CONTEXT_WINDOW_TOKENS,
+    maxOutputTokens: DEFAULT_SMART_MAX_OUTPUT_TOKENS,
+    inferredFromModel: false,
+  };
 }
 
 function alignPresetTokenValue(value: number): number {

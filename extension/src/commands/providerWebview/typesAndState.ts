@@ -61,6 +61,8 @@ export type ProviderModelsResponse = {
   resolved_model?: string | null;
   model_token_limits?: ProviderConfig['modelTokenLimits'];
   modelTokenLimits?: ProviderConfig['modelTokenLimits'];
+  model_capabilities?: Record<string, Partial<CapabilityFlags>>;
+  modelCapabilities?: Record<string, Partial<CapabilityFlags>>;
   resolved_from_input?: boolean;
   listed?: boolean;
   error_category?: string;
@@ -77,6 +79,7 @@ export type ProviderModelLookupResult = {
   availableModels: string[];
   resolvedModel?: string;
   modelTokenLimits?: ProviderConfig['modelTokenLimits'];
+  modelCapabilities?: Record<string, Partial<CapabilityFlags>>;
   source: 'live' | 'cache';
   fetchedAt?: string;
   expiresAt?: string;

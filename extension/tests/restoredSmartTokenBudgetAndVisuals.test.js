@@ -33,9 +33,9 @@ const { trainerSkillCatalog } = require(
   path.resolve(repoRoot, 'extension', 'dist', 'shared', 'src', 'skillCatalog.js'),
 );
 
-test('smartTokenBudget defaults modern models to 1M context without 977K glitch', () => {
-  assert.equal(DEFAULT_SMART_CONTEXT_WINDOW_TOKENS, 1_000_000);
-  assert.equal(DEFAULT_SMART_MAX_OUTPUT_TOKENS, 65_536);
+test('smartTokenBudget defaults unknown models to 128K/16K and matches canonical specs', () => {
+  assert.equal(DEFAULT_SMART_CONTEXT_WINDOW_TOKENS, 131_072);
+  assert.equal(DEFAULT_SMART_MAX_OUTPUT_TOKENS, 16_384);
 
   assert.equal(formatCompactTokenLimit(1_000_000), '1M');
   assert.equal(formatCompactTokenLimit(1_048_576), '1M');
@@ -48,12 +48,12 @@ test('smartTokenBudget defaults modern models to 1M context without 977K glitch'
   assert.ok(SMART_MAX_OUTPUT_PRESETS.includes(65_536));
 
   const minimaxLimits = inferModelDefaultTokenLimits({ model: 'MiniMax-M3.1-Flash' });
-  assert.equal(minimaxLimits.contextWindowTokens, 1_000_000);
+  assert.equal(minimaxLimits.contextWindowTokens, 204_800);
   assert.equal(minimaxLimits.maxOutputTokens, 131_072);
 
   const genericLimits = inferModelDefaultTokenLimits({ model: '' });
-  assert.equal(genericLimits.contextWindowTokens, 1_000_000);
-  assert.equal(genericLimits.maxOutputTokens, 65_536);
+  assert.equal(genericLimits.contextWindowTokens, 131_072);
+  assert.equal(genericLimits.maxOutputTokens, 16_384);
 });
 
 test('smart thinking budget coordinates safely below effectiveMaxOutputTokens', () => {

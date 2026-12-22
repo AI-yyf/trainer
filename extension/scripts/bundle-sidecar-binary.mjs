@@ -164,6 +164,8 @@ function runPyInstaller(paths) {
     "trainer-sidecar",
     "--collect-data",
     "app.features.learning.training",
+    "--collect-data",
+    "app.llm.provider",
     "--distpath",
     distRoot,
     "--workpath",
@@ -294,6 +296,10 @@ function copyBundle(paths) {
   ensureExists(
     path.join(sourceDir, "_internal", "app", "features", "learning", "training", "guided_training_scenario_packs.json"),
     "bundled training scenario catalog",
+  );
+  ensureExists(
+    path.join(sourceDir, "_internal", "app", "llm", "provider", "model_specs.json"),
+    "bundled canonical model spec table",
   );
 
   fs.rmSync(bundleRoot, { recursive: true, force: true });
