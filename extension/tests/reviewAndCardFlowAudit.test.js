@@ -160,8 +160,11 @@ test('InteractiveFlashcardPanel renders MCQ, multi-select, fill-blank, sorting, 
       },
     );
     assert.match(mcqActiveHtml, /data-flash-mode="single_choice"/);
-    assert.match(mcqActiveHtml, /A\. POST/);
-    assert.match(mcqActiveHtml, /B\. PUT/);
+    assert.match(mcqActiveHtml, /data-flash-choice-index="0"[^>]*>[\s\S]*?<kbd[^>]*>A<\/kbd>[\s\S]*?POST/);
+    assert.match(mcqActiveHtml, /data-flash-choice-index="1"[^>]*>[\s\S]*?<kbd[^>]*>B<\/kbd>[\s\S]*?PUT/);
+    assert.match(mcqActiveHtml, /data-flash-badge="true">单选题</);
+    assert.doesNotMatch(mcqActiveHtml, /复习卡 ·/);
+    assert.doesNotMatch(mcqActiveHtml, /training-flash-panel__hint/);
     assert.match(mcqActiveHtml, /data-flash-submit="true"/);
     assert.doesNotMatch(mcqActiveHtml, /data-flash-expected-answer="true"/);
     assert.doesNotMatch(mcqActiveHtml, /data-flash-rating=/);
@@ -270,7 +273,101 @@ test('InteractiveFlashcardPanel renders MCQ, multi-select, fill-blank, sorting, 
     assert.match(sortHtml, /data-flash-mode="sorting"/);
     assert.match(sortHtml, /data-flash-sort-move="up"/);
     assert.match(sortHtml, /data-flash-sort-move="down"/);
+
+    // 6. Open-recall card: renders reveal toggle without leaking expectedAnswer in initial HTML
+    const recallHtml = renderWebviewComponent(
+      'components/training/InteractiveFlashcardPanel.tsx',
+      'InteractiveFlashcardPanel',
+      {
+        language: 'en-US',
+        cardId: 'flash-text-1',
+        selectedCardStatus: 'active',
+        cardOverride: {
+          cardId: 'flash-text-1',
+          type: 'flash',
+          answerMode: 'text',
+          expectedAnswer: 'TOP_SECRET_RECALL_BACK',
+          status: 'active',
+        },
+      },
+    );
+    assert.match(recallHtml, /data-flash-mode="text"/);
+    assert.match(recallHtml, /data-flash-reveal="true"/);
+    assert.doesNotMatch(recallHtml, /TOP_SECRET_RECALL_BACK/);
+    assert.doesNotMatch(recallHtml, /data-flash-revealed-back="true"/);
+
+    // 7. Answered card with matching learnerAnswer omits redundant learnerAnswer row
+    const dedupAnsweredHtml = renderWebviewComponent(
+      'components/training/InteractiveFlashcardPanel.tsx',
+      'InteractiveFlashcardPanel',
+      {
+        language: 'en-US',
+        cardId: 'flash-mcq-dedup',
+        selectedCardStatus: 'answered',
+        cardOverride: {
+          cardId: 'flash-mcq-dedup',
+          type: 'flash',
+          answerMode: 'single_choice',
+          choices: ['POST', 'PUT'],
+          expectedAnswer: 'PUT',
+          learnerAnswer: ' put ',
+          status: 'answered',
+        },
+      },
+    );
+    assert.match(dedupAnsweredHtml, /data-flash-expected-answer="true"/);
+    assert.doesNotMatch(dedupAnsweredHtml, /data-flash-learner-answer="true"/);
   });
+});
+
+test('InlinePracticeSlotHeader hides duplicate title when expanded and shows it when collapsed', () => {
+  withFakeWindow(() => {
+    const expanded = renderWebviewComponent(
+      'components/training/InlinePracticeSlotHeader.tsx',
+      'InlinePracticeSlotHeader',
+      {
+        language: 'zh-CN',
+        collapsed: false,
+        kind: 'review',
+        title: 'Python 装饰器',
+        onToggle() {},
+      },
+    );
+    assert.match(expanded, /data-inline-practice-badge="review"/);
+    assert.doesNotMatch(expanded, /inline-practice-slot__summary/);
+
+    const collapsed = renderWebviewComponent(
+      'components/training/InlinePracticeSlotHeader.tsx',
+      'InlinePracticeSlotHeader',
+      {
+        language: 'zh-CN',
+        collapsed: true,
+        kind: 'review',
+        title: 'Python 装饰器',
+        onToggle() {},
+      },
+    );
+    assert.match(collapsed, /inline-practice-slot__summary">Python 装饰器</);
+  });
+});
+
+test('flashcardHelpers resolve keyboard shortcuts and answer equivalence cleanly', () => {
+  const {
+    flashAnswersEquivalent,
+    resolveFlashChoiceIndexFromKey,
+    resolveFlashRatingFromKey,
+  } = loadWebviewModule('components/training/flashcardHelpers.ts');
+
+  assert.equal(resolveFlashChoiceIndexFromKey('1', 3), 0);
+  assert.equal(resolveFlashChoiceIndexFromKey('b', 3), 1);
+  assert.equal(resolveFlashChoiceIndexFromKey('9', 3), null);
+  assert.equal(resolveFlashRatingFromKey('1'), 'again');
+  assert.equal(resolveFlashRatingFromKey('2'), 'hard');
+  assert.equal(resolveFlashRatingFromKey('3'), 'good');
+  assert.equal(resolveFlashRatingFromKey('4'), 'easy');
+  assert.equal(resolveFlashRatingFromKey('5'), null);
+  assert.equal(flashAnswersEquivalent('  Put  Value ', 'put value'), true);
+  assert.equal(flashAnswersEquivalent('POST', 'PUT'), false);
 });
 
 test('TrainingWorkbenchView surfaces interactive flashcards, hint ladder for flashcards, and one-click review queue actions', () => {

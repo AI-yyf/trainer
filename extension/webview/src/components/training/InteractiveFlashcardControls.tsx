@@ -1,3 +1,5 @@
+import { useId, type ReactNode } from "react";
+import { choiceLetter, flashAnswersEquivalent } from "./flashcardHelpers";
 import type {
   FlashRecallRating,
   InteractiveFlashcardCopy,
@@ -5,10 +7,6 @@ import type {
 } from "./interactiveFlashcardCopy";
 
 const FSRS_RATINGS: readonly FlashRecallRating[] = ["again", "hard", "good", "easy"];
-
-function choiceLetter(index: number): string {
-  return index < 26 ? String.fromCharCode(65 + index) : String(index + 1);
-}
 
 export function FlashcardStructuredControls({
   mode,
@@ -46,7 +44,6 @@ export function FlashcardStructuredControls({
   if (mode === "single_choice" || mode === "true_false") {
     return (
       <div className="training-flash-panel__choices" role="radiogroup" aria-label={copy.modeLabels[mode]}>
-        <p className="template-metadata training-flash-panel__hint">{copy.chooseOneHint}</p>
         <div className="training-flash-panel__option-list">
           {choices.map((choice, index) => {
             const selected = selectedIndex === index;
@@ -61,7 +58,10 @@ export function FlashcardStructuredControls({
                 disabled={busy}
                 onClick={() => onSelectSingle(index)}
               >
-                {`${choiceLetter(index)}. ${choice}`}
+                <kbd className="training-flash-panel__keycap" aria-hidden="true">
+                  {choiceLetter(index)}
+                </kbd>
+                <span className="training-flash-panel__option-text">{choice}</span>
               </button>
             );
           })}
@@ -84,7 +84,6 @@ export function FlashcardStructuredControls({
   if (mode === "multiple_choice") {
     return (
       <div className="training-flash-panel__choices" role="group" aria-label={copy.modeLabels[mode]}>
-        <p className="template-metadata training-flash-panel__hint">{copy.chooseMultipleHint}</p>
         <div className="training-flash-panel__option-list">
           {choices.map((choice, index) => {
             const checked = selectedIndices.includes(index);
@@ -99,7 +98,13 @@ export function FlashcardStructuredControls({
                 disabled={busy}
                 onClick={() => onToggleMulti(index)}
               >
-                {`${choiceLetter(index)}. ${choice}`}
+                <kbd className="training-flash-panel__keycap" aria-hidden="true">
+                  {choiceLetter(index)}
+                </kbd>
+                <span className="training-flash-panel__option-text">{choice}</span>
+                <span className="training-flash-panel__option-check" aria-hidden="true">
+                  {checked ? "✓" : ""}
+                </span>
               </button>
             );
           })}
@@ -122,10 +127,9 @@ export function FlashcardStructuredControls({
   if (mode === "fill_blank") {
     return (
       <div className="training-flash-panel__blanks" role="group" aria-label={copy.modeLabels[mode]}>
-        <p className="template-metadata training-flash-panel__hint">{copy.fillBlankHint}</p>
         {Array.from({ length: blankCount }, (_, index) => (
           <label key={index} className="training-flash-panel__blank-row">
-            <span>{copy.blankLabel(index)}</span>
+            <span className="training-flash-panel__blank-label">{copy.blankLabel(index)}</span>
             <input
               type="text"
               className="training-flash-panel__blank-input"
@@ -134,6 +138,12 @@ export function FlashcardStructuredControls({
               placeholder={copy.blankPlaceholder}
               disabled={busy}
               onChange={(event) => onChangeBlank(index, event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && canSubmit && !busy) {
+                  event.preventDefault();
+                  onSubmit();
+                }
+              }}
             />
           </label>
         ))}
@@ -156,33 +166,39 @@ export function FlashcardStructuredControls({
     const ordered = sortOrder.length === choices.length ? sortOrder : choices.map((_, index) => index);
     return (
       <div className="training-flash-panel__sorting" role="group" aria-label={copy.modeLabels[mode]}>
-        <p className="template-metadata training-flash-panel__hint">{copy.sortingHint}</p>
-        <ol className="training-card-list training-flash-panel__sort-list" data-flash-sort-list="true">
+        <ol className="training-flash-panel__sort-list" data-flash-sort-list="true">
           {ordered.map((choiceIdx, position) => (
             <li
               key={`${choiceIdx}-${choices[choiceIdx] ?? ""}`}
               className="training-flash-panel__sort-item"
               data-flash-sort-position={position}
             >
-              <span className="training-flash-panel__sort-label">{`${position + 1}. ${choices[choiceIdx] ?? ""}`}</span>
+              <span className="training-flash-panel__keycap" aria-hidden="true">
+                {position + 1}
+              </span>
+              <span className="training-flash-panel__sort-label">{choices[choiceIdx] ?? ""}</span>
               <span className="training-flash-panel__sort-controls">
                 <button
                   type="button"
-                  className="button button--ghost button--micro"
+                  className="button button--ghost button--micro training-flash-panel__sort-btn"
                   data-flash-sort-move="up"
+                  aria-label={copy.moveUp}
+                  title={copy.moveUp}
                   disabled={busy || position === 0}
                   onClick={() => onMoveSort(position, -1)}
                 >
-                  {copy.moveUp}
+                  <span aria-hidden="true">↑</span>
                 </button>
                 <button
                   type="button"
-                  className="button button--ghost button--micro"
+                  className="button button--ghost button--micro training-flash-panel__sort-btn"
                   data-flash-sort-move="down"
+                  aria-label={copy.moveDown}
+                  title={copy.moveDown}
                   disabled={busy || position === choices.length - 1}
                   onClick={() => onMoveSort(position, 1)}
                 >
-                  {copy.moveDown}
+                  <span aria-hidden="true">↓</span>
                 </button>
               </span>
             </li>
@@ -206,6 +222,68 @@ export function FlashcardStructuredControls({
   return null;
 }
 
+export function FlashcardRecallSection({
+  copy,
+  response,
+  canPeekAnswer,
+  answerRevealed,
+  expectedAnswerText,
+  busy,
+  onToggleReveal,
+  onMarkNeedReview,
+}: {
+  copy: InteractiveFlashcardCopy;
+  response?: ReactNode;
+  canPeekAnswer: boolean;
+  answerRevealed: boolean;
+  expectedAnswerText: string;
+  busy: boolean;
+  onToggleReveal: () => void;
+  onMarkNeedReview: () => void;
+}) {
+  const backId = useId();
+  return (
+    <div className="training-flash-panel__recall">
+      {response}
+      {canPeekAnswer ? (
+        <div className="training-flash-panel__reveal-bar">
+          <button
+            type="button"
+            className="button button--ghost button--compact training-flash-panel__reveal-btn"
+            data-flash-reveal="true"
+            aria-expanded={answerRevealed}
+            aria-controls={answerRevealed ? backId : undefined}
+            disabled={busy}
+            onClick={onToggleReveal}
+          >
+            {answerRevealed ? copy.hideAnswer : copy.showAnswer}
+          </button>
+        </div>
+      ) : null}
+      {canPeekAnswer && answerRevealed ? (
+        <div
+          id={backId}
+          className="training-flash-panel__back"
+          data-flash-revealed-back="true"
+          aria-live="polite"
+        >
+          <span className="training-flash-panel__answer-label">{copy.referenceAnswer}</span>
+          <p className="training-flash-panel__back-text">{expectedAnswerText}</p>
+          <button
+            type="button"
+            className="button button--ghost button--compact training-flash-panel__mark-again"
+            data-flash-mark-again="true"
+            disabled={busy}
+            onClick={onMarkNeedReview}
+          >
+            {copy.markNeedReview}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function FlashcardFeedbackSection({
   copy,
   displayedLearnerAnswer,
@@ -225,6 +303,10 @@ export function FlashcardFeedbackSection({
   onRetry: () => void;
   onRateRecall: (rating: FlashRecallRating) => void;
 }) {
+  const showLearnerAnswer =
+    Boolean(displayedLearnerAnswer) &&
+    !flashAnswersEquivalent(displayedLearnerAnswer, displayedExpectedAnswer);
+
   return (
     <section
       className="training-flash-panel__feedback"
@@ -232,15 +314,20 @@ export function FlashcardFeedbackSection({
       data-flash-outcome={isRetryRequired ? "retry" : "ready"}
       aria-live="polite"
     >
-      {displayedLearnerAnswer ? (
-        <p className="template-metadata training-flash-panel__answer-row" data-flash-learner-answer="true">
-          {`${copy.yourAnswer}: ${displayedLearnerAnswer}`}
-        </p>
+      {showLearnerAnswer ? (
+        <div className="training-flash-panel__answer-row" data-flash-learner-answer="true">
+          <span className="training-flash-panel__answer-label">{copy.yourAnswer}</span>
+          <span className="training-flash-panel__answer-value">{displayedLearnerAnswer}</span>
+        </div>
       ) : null}
       {displayedExpectedAnswer ? (
-        <p className="template-metadata training-flash-panel__answer-row" data-flash-expected-answer="true">
-          {`${copy.referenceAnswer}: ${displayedExpectedAnswer}`}
-        </p>
+        <div
+          className="training-flash-panel__answer-row training-flash-panel__answer-row--expected"
+          data-flash-expected-answer="true"
+        >
+          <span className="training-flash-panel__answer-label">{copy.referenceAnswer}</span>
+          <span className="training-flash-panel__answer-value">{displayedExpectedAnswer}</span>
+        </div>
       ) : null}
       {isRetryRequired ? (
         <div className="training-flash-panel__actions">
@@ -256,11 +343,11 @@ export function FlashcardFeedbackSection({
         </div>
       ) : (
         <div className="training-flash-panel__ratings" role="group" aria-label={copy.rateRecallPrompt}>
-          <p className="template-metadata training-flash-panel__rating-prompt">
+          <span className="training-flash-panel__rating-prompt">
             {recordedRating ? copy.ratingRecorded : copy.rateRecallPrompt}
-          </p>
+          </span>
           <div className="training-flash-panel__rating-grid">
-            {FSRS_RATINGS.map((rating) => (
+            {FSRS_RATINGS.map((rating, index) => (
               <button
                 key={rating}
                 type="button"
@@ -270,7 +357,10 @@ export function FlashcardFeedbackSection({
                 disabled={busy}
                 onClick={() => onRateRecall(rating)}
               >
-                {copy.ratings[rating]}
+                <kbd className="training-flash-panel__rating-key" aria-hidden="true">
+                  {index + 1}
+                </kbd>
+                <span>{copy.ratings[rating]}</span>
               </button>
             ))}
           </div>

@@ -64,6 +64,16 @@ export function NonCodeRubricSubmissionPanel({
     await onSubmit?.(cleaned);
   };
 
+  const guidanceItems = [
+    needsFormula ? copy.formulaGuidance : "",
+    needsCitation ? copy.citationGuidance : "",
+    wordTarget
+      ? copy.wordTarget
+          .replace("{min}", String(wordTarget.min ?? 0))
+          .replace("{max}", String(wordTarget.max ?? "∞"))
+      : "",
+  ].filter(Boolean);
+
   return (
     <section
       className="rubric-panel"
@@ -71,20 +81,11 @@ export function NonCodeRubricSubmissionPanel({
       data-rubric-card-id={cardId}
       aria-label={copy.heading}
     >
-      <header className="rubric-panel__header">
-        <strong>{copy.heading}</strong>
-        <div className="rubric-panel__badges">
-          {needsFormula ? <span className="rubric-panel__badge">{copy.formulaGuidance}</span> : null}
-          {needsCitation ? <span className="rubric-panel__badge">{copy.citationGuidance}</span> : null}
-          {wordTarget ? (
-            <span className="rubric-panel__badge">
-              {copy.wordTarget
-                .replace("{min}", String(wordTarget.min ?? 0))
-                .replace("{max}", String(wordTarget.max ?? "∞"))}
-            </span>
-          ) : null}
-        </div>
-      </header>
+      {guidanceItems.length > 0 ? (
+        <p className="rubric-panel__guidance">
+          {guidanceItems.join("  ")}
+        </p>
+      ) : null}
 
       {criteriaItems.length > 0 ? (
         <details className="rubric-panel__criteria" data-rubric-criteria="true">

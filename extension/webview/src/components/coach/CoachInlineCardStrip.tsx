@@ -349,7 +349,7 @@ export const CoachInlineCardStrip = memo(function CoachInlineCardStrip({
           >
             <div className="coach-inline-card__body">
               <div className="coach-inline-card__head">
-                <span className="coach-inline-card__badge">
+                <span className="coach-inline-card__eyebrow">
                   {isReview ? copy.reviewBadge : copy.practiceBadge}
                 </span>
                 {card.meta ? <span className="coach-inline-card__meta">{card.meta}</span> : null}
@@ -363,7 +363,8 @@ export const CoachInlineCardStrip = memo(function CoachInlineCardStrip({
               data-testid="coach-inline-card-open"
               onClick={() => openCoachTrainingCard(card.cardId)}
             >
-              {isReview ? copy.openReview : copy.openPractice}
+              <span>{isReview ? copy.openReview : copy.openPractice}</span>
+              <span className="coach-inline-card__arrow" aria-hidden="true">→</span>
             </button>
           </div>
         );

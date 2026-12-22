@@ -1,5 +1,5 @@
 import { memo,useEffect,useMemo,useRef,useState,type ReactNode } from "react";
-import { NextAction, VerificationResult } from "../common/WorkbenchStateBlocks";
+import { VerificationResult } from "../common/WorkbenchStateBlocks";
 import { templateCopy } from "../../lib/i18n/appUiCopy";
 
 import { groupReviewQueueByFocusArea } from "../../../../../shared/src/trainingExecutionGovernance";
@@ -33,6 +33,8 @@ import type { ComposerLanguage,EvaluationReport,TrainingCardCandidate,TrainingCa
 import { MessageRichContent } from "../coach/MessageRichContent";
 import { ArrowRightIcon, ChevronLeftIcon } from "../icons";
 import { InteractiveFlashcardPanel, type FlashcardAnswerSubmission } from "./InteractiveFlashcardPanel";
+import { CandidateManageDisclosure } from "./CandidateManageDisclosure";
+import { TrainingCardActionBlock } from "./TrainingCardActionBlock";
 import { trainingPolishCopy } from "./trainingPolishCopy";
 import { RemoteVerificationPanel } from "./RemoteVerificationPanel";
 import { remoteVerifyCopy } from "./remoteVerificationCopy";
@@ -923,11 +925,47 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
     </button>
   ) : null;
 
+  const renderFlashcardPanel = () => (
+    <InteractiveFlashcardPanel
+      language={language}
+      cardId={cardId}
+      promptText={flashPrompt || cardOnlyTask}
+      selectedCardStatus={selectedCardStatus}
+      busy={reliabilityInFlight}
+      response={response}
+      onSubmitAnswer={onSubmitFlashcardAnswer}
+      onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined}
+    />
+  );
+  const startStepAction = (
+    <TrainingCardActionBlock
+      label={trainingSurfaceLabel(language, "startStep")}
+      disabled={!onCardStatusTransition || !cardId || reliabilityInFlight}
+      onClick={() => { if (cardId) onCardStatusTransition?.(cardId, "active", "start_step"); }}
+    />
+  );
+  const fileDeliverableLine =
+    deliverablesListNode || (cardOnlyDeliverable && normalizeCardText(cardOnlyDeliverable) !== normalizeCardText(cardOnlyTask))
+      ? deliverablesListNode
+        ? <><span className="template-metadata">{templateCopy[language].complete}: </span>{deliverablesListNode}</>
+        : `${templateCopy[language].complete}: ${cardOnlyDeliverable}`
+      : undefined;
+  const flashBodyDistinct =
+    (flashPrompt || cardOnlyTask) &&
+    normalizeCardText(flashPrompt || cardOnlyTask) !== normalizeCardText(displayTitle)
+      ? (flashPrompt || cardOnlyTask)
+      : undefined;
+  const practiceBodyDistinct =
+    cardOnlyTask && normalizeCardText(cardOnlyTask) !== normalizeCardText(displayTitle)
+      ? cardOnlyTask
+      : undefined;
+  const activePromptBody = isFlashCard ? flashBodyDistinct : practiceBodyDistinct;
+
   // One collapsed disclosure per card (TASK 2): source, reason, deliverable,
   // verify and return facts as plain text — no nested composer, no competing
   // disclosures. Hidden while the learn phase owns the card face.
   const cardTaskDetails = learnPhaseActive ? undefined : (
-    <details className="template-disclosure" data-training-card-details="true">
+    <details className="template-disclosure training-card-details" data-training-card-details="true">
       <summary>{trainingWorkbenchText(language, "taskDetails")}</summary>
       <div>
         {currentFocus?.trim() ? <p className="template-metadata" data-training-card-fact="focus">{currentFocus}</p> : null}
@@ -1054,48 +1092,37 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                   </section>
                 ) : trainingExecutionState.composerPhase === "learn" ? (
                   isFlashCard && needsPrimerState ? <>
-                    <MessageRichContent body={flashPrompt || cardOnlyTask} language={language} />
+                    {flashBodyDistinct ? <div className="training-card__prompt"><MessageRichContent body={flashBodyDistinct} language={language} /></div> : null}
                     {cardOnlyBlockerDistinct ? <VerificationResult language={language} verdict="failed" summary={cardOnlyBlockerDistinct} /> : null}
-                    <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onSubmitAnswer={onSubmitFlashcardAnswer} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} />
+                    {renderFlashcardPanel()}
                     {hintLadder.length > 0 ? <HintLadderReveal hints={hintLadder} revealed={revealedHints} onReveal={onHintReveal} language={language} /> : null}
                   </> : <>
-                    <MessageRichContent body={learnFirstDetail ?? cardOnlyTask ?? ""} language={language} />
-                    <NextAction label={templateCopy[language].nextAction} title={cardOnlyTask || displayTitle} action={{ label: trainingSurfaceLabel(language, "startStep"), disabled: !onCardStatusTransition || !cardId || reliabilityInFlight, onClick: () => { if (cardId) onCardStatusTransition?.(cardId, "active", "start_step"); } }} />
+                    <div className="training-card__prompt"><MessageRichContent body={learnFirstDetail ?? cardOnlyTask ?? ""} language={language} /></div>
+                    {startStepAction}
                   </>
                 ) : trainingExecutionState.composerPhase === "try" || trainingExecutionState.composerPhase === "answer" ? <>
-                  {(isFlashCard || !cardOnlyTask || normalizeCardText(cardOnlyTask) !== normalizeCardText(displayTitle)) ? (
-                    <MessageRichContent body={isFlashCard ? flashPrompt || cardOnlyTask : cardOnlyTask} language={language} />
+                  {activePromptBody ? (
+                    <div className="training-card__prompt"><MessageRichContent body={activePromptBody} language={language} /></div>
                   ) : null}
                   {resolvedFilesToTouch.length ? (
                     <p className="template-metadata training-card-files" data-training-files="true">
-                      {resolvedFilesToTouch.map((file) => {
-                        const basename = file.split(/[\\/]/).pop() || file;
-                        return (
-                          <code key={file} className="training-card-files__item" title={file}>
-                            {basename}
-                          </code>
-                        );
-                      })}
+                      {resolvedFilesToTouch.map((file) => (
+                        <code key={file} className="training-card-files__item" title={file}>{file.split(/[\\/]/).pop() || file}</code>
+                      ))}
                     </p>
                   ) : null}
                   {cardOnlyBlockerDistinct ? <VerificationResult language={language} verdict={trainingExecutionState.blocked ? "failed" : "unknown"} summary={cardOnlyBlockerDistinct} /> : null}
-                  {selectedCardStatus === "candidate" || !selectedCardStatus ? (
-                    <NextAction label={templateCopy[language].nextAction} title={cardOnlyTask || displayTitle} action={{ label: trainingSurfaceLabel(language, "startStep"), disabled: !onCardStatusTransition || !cardId || reliabilityInFlight, onClick: () => { if (cardId) onCardStatusTransition?.(cardId, "active", "start_step"); } }} />
-                  ) : (
+                  {selectedCardStatus === "candidate" || !selectedCardStatus ? startStepAction : (
                     <>
                       {!isFlashCard && practiceVerificationMode === "file" ? (
-                        <NextAction label="" title="" detail={deliverablesListNode ? <><span className="template-metadata">{templateCopy[language].complete}: </span>{deliverablesListNode}</> : `${templateCopy[language].complete}: ${cardOnlyDeliverable}`} action={
-                          continueInVsCode
-                            ? { label: continueInVsCode.label, onClick: continueInVsCode.run }
-                            : {
-                                label: remoteName ? remoteVerifyCopy(language).verifyOn(remoteName) : trainingSurfaceLabel(language, "verifyCurrentFile"),
-                                disabled: !onVerifyCurrentFile || Boolean(remoteVerification?.running) || reliabilityInFlight,
-                                onClick: () => onVerifyCurrentFile?.(),
-                              }
-                        }
-                      />
+                        <TrainingCardActionBlock
+                          deliverable={fileDeliverableLine}
+                          label={continueInVsCode ? continueInVsCode.label : remoteName ? remoteVerifyCopy(language).verifyOn(remoteName) : trainingSurfaceLabel(language, "verifyCurrentFile")}
+                          disabled={continueInVsCode ? false : !onVerifyCurrentFile || Boolean(remoteVerification?.running) || reliabilityInFlight}
+                          onClick={continueInVsCode ? continueInVsCode.run : () => onVerifyCurrentFile?.()}
+                        />
                       ) : null}
-                      {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onSubmitAnswer={onSubmitFlashcardAnswer} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : isNonCodeRubricCard ? <NonCodeRubricSubmissionPanel language={language} cardId={cardId} rubric={rubric} evaluation={latestEvaluation} busy={reliabilityInFlight} onSubmit={onSubmitNonCodeAnswer} /> : response}
+                      {isFlashCard ? renderFlashcardPanel() : isNonCodeRubricCard ? <NonCodeRubricSubmissionPanel language={language} cardId={cardId} rubric={rubric} evaluation={latestEvaluation} busy={reliabilityInFlight} onSubmit={onSubmitNonCodeAnswer} /> : response}
                     </>
                   )}
                   {hintLadder.length > 0 ? <HintLadderReveal hints={hintLadder} revealed={revealedHints} onReveal={onHintReveal} language={language} /> : null}
@@ -1103,17 +1130,12 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                   {trainingExecutionState.verified || trainingExecutionState.blocked ? (
                     <VerificationResult language={language} verdict={trainingExecutionState.verified ? "passed" : "failed"} summary={latestVerifiedResult || latestLearningBlocker} />
                   ) : <MessageRichContent body={cardOnlyVerification || practiceSectionNote} language={language} />}
-                  {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onSubmitAnswer={onSubmitFlashcardAnswer} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : practiceVerificationMode === "file" && onVerifyCurrentFile ? (
-                    continueInVsCode ? (
-                      // One honest entry instead of a control that cannot run here.
-                      <NextAction
-                        label={continueInVsCode.title}
-                        title={continueInVsCode.title}
-                        action={{ label: continueInVsCode.label, onClick: continueInVsCode.run }}
-                      />
-                    ) : (
-                      <NextAction label={templateCopy[language].nextAction} title={trainingSurfaceLabel(language, "verifyStepTitle")} action={{ label: trainingSurfaceLabel(language, "verifyCurrentFile"), disabled: Boolean(remoteVerification?.running) || reliabilityInFlight, onClick: onVerifyCurrentFile }} />
-                    )
+                  {isFlashCard ? renderFlashcardPanel() : practiceVerificationMode === "file" && onVerifyCurrentFile ? (
+                    <TrainingCardActionBlock
+                      label={continueInVsCode ? continueInVsCode.label : trainingSurfaceLabel(language, "verifyCurrentFile")}
+                      disabled={continueInVsCode ? false : Boolean(remoteVerification?.running) || reliabilityInFlight}
+                      onClick={continueInVsCode ? continueInVsCode.run : onVerifyCurrentFile}
+                    />
                   ) : isNonCodeRubricCard ? <NonCodeRubricSubmissionPanel language={language} cardId={cardId} rubric={rubric} evaluation={latestEvaluation} busy={reliabilityInFlight} onSubmit={onSubmitNonCodeAnswer} /> : response}
                   {isFlashCard ? nextCardButton : null}
                 </> : trainingExecutionState.composerPhase === "reflect" ? <>
@@ -1121,7 +1143,7 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                     <VerificationResult language={language} verdict="passed" summary={latestVerifiedResult} />
                   ) : null}
                   {isNonCodeRubricCard && latestEvaluation?.checks?.length ? <RubricEvaluationBreakdown language={language} evaluation={latestEvaluation} /> : null}
-                  {isFlashCard ? <InteractiveFlashcardPanel language={language} cardId={cardId} promptText={flashPrompt || cardOnlyTask} selectedCardStatus={selectedCardStatus} busy={reliabilityInFlight} response={response} onSubmitAnswer={onSubmitFlashcardAnswer} onRetryCard={onCardStatusTransition ? (id) => onCardStatusTransition(id, "active", "retry_flashcard") : undefined} /> : null}
+                  {isFlashCard ? renderFlashcardPanel() : null}
                   {response}
                   {isFlashCard ? nextCardButton : null}
                 </> : <>
@@ -1131,52 +1153,16 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
                 </>}
                 {remoteVerification && (remoteVerification.running || remoteVerification.summary) ? <RemoteVerificationPanel verification={remoteVerification} remoteName={remoteName} language={language} onStop={onStopRemoteVerification} /> : null}
                 {selectedCardStatus === "candidate" && cardId && (onMarkImportant || onSetPriority || onMergeDuplicates) ? (
-                  <details className="training-candidate-manage" data-candidate-management="true">
-                    <summary>{trainingWorkbenchText(language, "candidateManage")}</summary>
-                    <div className="training-candidate-manage__body">
-                      {onMarkImportant ? (
-                        <button
-                          type="button"
-                          className="training-candidate-manage__action"
-                          data-candidate-action="important"
-                          data-candidate-important={cardImportant ? "true" : "false"}
-                          onClick={() => onMarkImportant(cardId, !cardImportant)}
-                        >
-                          {trainingWorkbenchText(language, cardImportant ? "candidateUnmarkImportant" : "candidateMarkImportant")}
-                        </button>
-                      ) : null}
-                      {onSetPriority ? (
-                        <label className="training-candidate-manage__priority" data-candidate-priority="true">
-                          <span>{trainingWorkbenchText(language, "candidatePriorityLabel")}</span>
-                          <select
-                            value={String(cardPriorityValue)}
-                            onChange={(event) => onSetPriority(cardId, Number(event.target.value))}
-                          >
-                            <option value="2">{trainingWorkbenchText(language, "candidatePriorityHigh")}</option>
-                            <option value="0">{trainingWorkbenchText(language, "candidatePriorityNormal")}</option>
-                            <option value="-1">{trainingWorkbenchText(language, "candidatePriorityLow")}</option>
-                          </select>
-                        </label>
-                      ) : null}
-                      {onMergeDuplicates && (siblingCandidates?.length ?? 0) > 0 ? (
-                        <ul className="training-candidate-manage__duplicates" data-candidate-duplicates="true">
-                          {siblingCandidates!.map((sibling) => (
-                            <li key={sibling.cardId}>
-                              <span className="training-candidate-manage__duplicate-title">{sibling.title}</span>
-                              <button
-                                type="button"
-                                className="training-candidate-manage__action"
-                                data-candidate-merge={sibling.cardId}
-                                onClick={() => onMergeDuplicates(cardId, [sibling.cardId])}
-                              >
-                                {trainingWorkbenchText(language, "candidateMergeInto")}
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </div>
-                  </details>
+                  <CandidateManageDisclosure
+                    language={language}
+                    cardId={cardId}
+                    cardImportant={cardImportant}
+                    cardPriorityValue={cardPriorityValue}
+                    siblingCandidates={siblingCandidates}
+                    onMarkImportant={onMarkImportant}
+                    onSetPriority={onSetPriority}
+                    onMergeDuplicates={onMergeDuplicates}
+                  />
                 ) : null}
               </FocusedPractice>
             ) : null}

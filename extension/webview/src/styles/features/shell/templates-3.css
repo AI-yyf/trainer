@@ -1,57 +1,25 @@
 /* Calm Editorial Studio 2.0 — features/shell/templates-3 */
 
-.inline-practice-slot__toggle {
-  flex: none;
-  min-height: 26px;
-  padding: 2px 9px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg-muted);
-  font: inherit;
-  font-size: var(--trainer-font-2xs);
-  font-weight: var(--trainer-font-weight-medium);
-  cursor: pointer;
-  transition: color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
-}
-
-.inline-practice-slot__toggle:hover {
-  color: var(--fg-0);
-  border-color: var(--line-hair);
-  background: color-mix(in srgb, var(--bg-2) 60%, transparent);
-}
-
-.inline-practice-slot__toggle:focus-visible {
-  outline: 1.5px solid var(--focus-ring);
-  outline-offset: 1px;
-}
-
 .inline-practice-slot .training-view {
   padding: 0;
 }
 
 .inline-practice-slot .training-pane {
-  padding: 10px 14px 14px;
+  padding: 12px 14px 14px;
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
 }
 
-.inline-practice-slot .training-state, .inline-practice-slot .training-active-card-route {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
 .inline-practice-slot .template-activity-header {
   gap: 3px;
-  padding-block: 0 8px;
+  padding-block: 0 6px;
 }
 
 .inline-practice-slot .template-activity-header h2 {
-  font-size: var(--trainer-font-md);
+  font-size: var(--trainer-font-sm);
+  font-weight: var(--trainer-font-weight-medium);
   line-height: 1.4;
 }
 
@@ -73,12 +41,24 @@
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
-.inline-practice-answer__cue {
+.inline-practice-answer__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-hair);
+}
+
+p.inline-practice-answer__cue {
+  flex: 1 1 160px;
+  order: 1;
   margin: 0;
-  padding: 2px 0 0;
+  padding: 0;
   border: 0;
   background: transparent;
   font: inherit;
@@ -88,26 +68,28 @@
   color: var(--fg-muted);
 }
 
-button.inline-practice-answer__cue {
-  align-self: flex-start;
-  min-height: 28px;
-  padding: 4px 11px;
-  border: 1px solid var(--line-hair);
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--bg-2) 56%, var(--bg-1));
-  color: var(--fg-1);
+button.inline-practice-answer__action {
+  flex: none;
+  order: 2;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  font-size: var(--trainer-font-2xs);
   font-weight: var(--trainer-font-weight-medium);
   cursor: pointer;
-  transition: color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
+  transition: color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
 }
 
-button.inline-practice-answer__cue:hover {
-  border-color: color-mix(in srgb, var(--line) 78%, transparent);
-  background: var(--bg-2);
-  color: var(--fg-0);
+button.inline-practice-answer__action:hover {
+  background: color-mix(in srgb, var(--link) 8%, transparent);
 }
 
-button.inline-practice-answer__cue:focus-visible {
+button.inline-practice-answer__action:focus-visible {
   outline: 1.5px solid var(--focus-ring);
   outline-offset: 1px;
 }

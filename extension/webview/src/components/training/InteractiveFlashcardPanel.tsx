@@ -1,19 +1,28 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { trainerCommands } from "../../../../../shared/src/commands";
 import { useTrainingStore } from "../../stores";
 import type { ComposerLanguage, TrainingCardCandidate } from "../../lib/types";
 import { postMessage } from "../../lib/vscode";
 import {
+  detectBlankCount,
+  isEditableKeyTarget,
+  normalizeFlashAnswerMode,
+  resolveFlashChoiceIndexFromKey,
+  resolveFlashRatingFromKey,
+} from "./flashcardHelpers";
+import {
   FlashcardFeedbackSection,
+  FlashcardRecallSection,
   FlashcardStructuredControls,
 } from "./InteractiveFlashcardControls";
 import {
   interactiveFlashcardCopy,
   type FlashRecallRating,
-  type NormalizedFlashAnswerMode,
 } from "./interactiveFlashcardCopy";
 import { trainingPolishCopy } from "./trainingPolishCopy";
+
+export { normalizeFlashAnswerMode };
 
 export interface FlashcardAnswerSubmission {
   cardId: string;
@@ -38,56 +47,6 @@ export interface InteractiveFlashcardPanelProps {
   >;
   onSubmitAnswer?: (payload: FlashcardAnswerSubmission) => void | Promise<boolean>;
   onRetryCard?: (cardId: string) => void;
-}
-
-export function normalizeFlashAnswerMode(
-  rawMode: string | undefined,
-  choices: readonly string[],
-): NormalizedFlashAnswerMode {
-  const normalized = (rawMode ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
-  if (
-    normalized === "multiple_choice" ||
-    normalized === "multi_choice" ||
-    normalized === "multi_select" ||
-    normalized === "checkbox"
-  ) {
-    return choices.length > 0 ? "multiple_choice" : "text";
-  }
-  if (normalized === "true_false" || normalized === "boolean" || normalized === "tf") {
-    return choices.length > 0 ? "true_false" : "text";
-  }
-  if (
-    normalized === "single_choice" ||
-    normalized === "choice" ||
-    normalized === "mcq" ||
-    normalized === "single_select"
-  ) {
-    return choices.length > 0 ? "single_choice" : "text";
-  }
-  if (
-    normalized === "fill_blank" ||
-    normalized === "fill_in_blank" ||
-    normalized === "fill" ||
-    normalized === "cloze"
-  ) {
-    return "fill_blank";
-  }
-  if (normalized === "sorting" || normalized === "sort" || normalized === "order" || normalized === "ordering") {
-    return choices.length > 1 ? "sorting" : "text";
-  }
-  if (choices.length > 0) {
-    return "single_choice";
-  }
-  return "text";
-}
-
-function detectBlankCount(promptText: string | undefined): number {
-  const text = (promptText ?? "").trim();
-  if (!text) return 1;
-  // Avoid counting empty call parens like `def foo():` or `asyncio.run()` as blanks.
-  const matches = text.match(/_{3,}|\{\d+\}|\[blank\]|（\s*）|(?<![A-Za-z0-9_])\(\s*\)/gi);
-  if (!matches || matches.length === 0) return 1;
-  return Math.min(6, matches.length);
 }
 
 export function InteractiveFlashcardPanel({
@@ -130,6 +89,7 @@ export function InteractiveFlashcardPanel({
   const [sortOrder, setSortOrder] = useState<number[]>([]);
   const [lastSubmission, setLastSubmission] = useState<FlashcardAnswerSubmission | null>(null);
   const [recordedRating, setRecordedRating] = useState<FlashRecallRating | null>(null);
+  const [answerRevealed, setAnswerRevealed] = useState(false);
   const [localBusy, setLocalBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const effectiveBusy = busy || localBusy;
@@ -145,6 +105,7 @@ export function InteractiveFlashcardPanel({
   useEffect(() => {
     setLastSubmission(null);
     setRecordedRating(null);
+    setAnswerRevealed(false);
     setSubmitError(null);
   }, [resolvedCardId]);
 
@@ -253,6 +214,7 @@ export function InteractiveFlashcardPanel({
     setBlankValues(Array.from({ length: Math.max(1, blankCount) }, () => ""));
     setSortOrder(choices.map((_, index) => index));
     setRecordedRating(null);
+    setAnswerRevealed(false);
     setSubmitError(null);
     if (onRetryCard) {
       onRetryCard(resolvedCardId);
@@ -306,10 +268,49 @@ export function InteractiveFlashcardPanel({
             : false;
 
   const showInteractiveControls = isOpenAttempt || isRetryRequired;
+  const expectedAnswerText = activeCard?.expectedAnswer?.trim() || "";
+  const canPeekAnswer = showInteractiveControls && !isRetryRequired && mode === "text" && Boolean(expectedAnswerText);
   const displayedLearnerAnswer = hasSubmitted
     ? activeCard?.learnerAnswer?.trim() || lastSubmission?.learnerAnswer?.trim()
     : undefined;
-  const displayedExpectedAnswer = hasSubmitted ? activeCard?.expectedAnswer?.trim() : undefined;
+  const displayedExpectedAnswer = hasSubmitted ? expectedAnswerText || undefined : undefined;
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (effectiveBusy || event.metaKey || event.ctrlKey || event.altKey || isEditableKeyTarget(event.target)) {
+      return;
+    }
+    const targetEl = event.target as { tagName?: string } | null;
+    const onControl = targetEl?.tagName === "BUTTON" || targetEl?.tagName === "A";
+
+    if (hasSubmitted && !isRetryRequired) {
+      const rating = resolveFlashRatingFromKey(event.key);
+      if (rating) {
+        event.preventDefault();
+        handleRateRecall(rating);
+      }
+      return;
+    }
+
+    if (showInteractiveControls && (mode === "single_choice" || mode === "true_false" || mode === "multiple_choice")) {
+      const index = resolveFlashChoiceIndexFromKey(event.key, choices.length);
+      if (index !== null) {
+        event.preventDefault();
+        if (mode === "multiple_choice") toggleMultiChoice(index);
+        else setSelectedIndex(index);
+        return;
+      }
+      if (event.key === "Enter" && !onControl && canSubmitStructured) {
+        event.preventDefault();
+        handleSubmitStructured();
+      }
+      return;
+    }
+
+    if (canPeekAnswer && event.key === " " && !onControl) {
+      event.preventDefault();
+      setAnswerRevealed((current) => !current);
+    }
+  };
 
   return (
     <div
@@ -317,10 +318,12 @@ export function InteractiveFlashcardPanel({
       data-interactive-flashcard="true"
       data-flash-mode={mode}
       data-flash-status={effectiveStatus || "active"}
+      tabIndex={-1}
+      onKeyDown={handleKeyDown}
     >
       <div className="training-flash-panel__header">
-        <span className="training-flash-panel__badge" data-flash-badge="true">
-          {`${copy.reviewCardBadge} · ${copy.modeLabels[mode]}`}
+        <span className="training-flash-panel__eyebrow" data-flash-badge="true">
+          {copy.modeLabels[mode]}
         </span>
       </div>
 
@@ -350,7 +353,18 @@ export function InteractiveFlashcardPanel({
         </p>
       ) : null}
 
-      {showInteractiveControls && mode === "text" ? response : null}
+      {showInteractiveControls && mode === "text" ? (
+        <FlashcardRecallSection
+          copy={copy}
+          response={response}
+          canPeekAnswer={canPeekAnswer}
+          answerRevealed={answerRevealed}
+          expectedAnswerText={expectedAnswerText}
+          busy={effectiveBusy}
+          onToggleReveal={() => setAnswerRevealed((current) => !current)}
+          onMarkNeedReview={() => void dispatchSubmission({ cardId: resolvedCardId, learnerAnswer: "", rating: "again" })}
+        />
+      ) : null}
 
       {hasSubmitted ? (
         <FlashcardFeedbackSection

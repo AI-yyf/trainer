@@ -94,7 +94,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .resource-library-authority > summary::after, .training-active-card-route, .resources-search input, .resource-library-row, .training-review-row, .training-review-row__actions-details > summary::before, .training-review-row__fsrs > summary::before, .training-guidance-details__nested > summary::before, .resources-starter-pill {
+  .resource-library-authority > summary::after, .resources-search input, .resource-library-row, .training-review-row, .resources-starter-pill {
     transition: none;
     animation: none;
   }

@@ -54,7 +54,10 @@ export function RubricEvaluationBreakdown({
               data-rubric-check-id={check.id}
               data-rubric-check-status={check.status}
             >
-              <span className="rubric-breakdown__badge">{statusLabel(check.status)}</span>
+              <span className="rubric-breakdown__status">
+                <span className="rubric-breakdown__dot" aria-hidden="true" />
+                <span>{statusLabel(check.status)}</span>
+              </span>
               <div className="rubric-breakdown__body">
                 <span className="rubric-breakdown__label">{check.label}</span>
                 {check.detail?.trim() ? (

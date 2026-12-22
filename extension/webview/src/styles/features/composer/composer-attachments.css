@@ -179,7 +179,7 @@
   opacity: 0.6;
 }
 
-.coach-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *), .plan-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *), .resources-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *), .training-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *), .settings-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *), .section-block__header h2, .workbench-pane__heading h2, .settings-sheet__header h2, .coach-conversation-view__heading, .resource-library-view__title, .practice-card__title, .training-state__title, .training-active-card-route__pill-title, .card-title, .tip-title, .rhythm-title, .memory-title, .schedule-title, .resources-inline-context__title, .practice-card__section-label, .training-current h2, .training-current h3, .training-carryover-row h4, .training-review-row h4, .flash-create-form__title, .flash-empty__title, .flash-complete__title, .humanized-empty-state__title, .quick-actions-panel__title, .coach-empty-state__lead, .coach-super-entry__copy h3, .coach-super-entry__status span, .coach-super-entry__status strong, .coach-turn-recap__title, .coach-turn-recap__fact-value, .composer-presencebar__copy strong, .composer-presencebar__provider span, .composer-presencebar__provider strong, .tool-call-renderer__name, .file-preview-renderer__filename, .command-deck__header strong, .command-deck__body strong {
+.coach-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *), .plan-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *), .resources-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *), .training-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *), .settings-view :where(h1, h2, h3, h4, h5, h6):not(.message-markdown *), .section-block__header h2, .workbench-pane__heading h2, .settings-sheet__header h2, .coach-conversation-view__heading, .resource-library-view__title, .practice-card__title, .card-title, .tip-title, .rhythm-title, .memory-title, .schedule-title, .resources-inline-context__title, .practice-card__section-label, .training-current h2, .training-current h3, .training-review-row h4, .flash-create-form__title, .flash-empty__title, .flash-complete__title, .humanized-empty-state__title, .quick-actions-panel__title, .coach-empty-state__lead, .coach-super-entry__copy h3, .coach-super-entry__status span, .coach-super-entry__status strong, .coach-turn-recap__title, .coach-turn-recap__fact-value, .composer-presencebar__copy strong, .composer-presencebar__provider span, .composer-presencebar__provider strong, .tool-call-renderer__name, .file-preview-renderer__filename, .command-deck__header strong, .command-deck__body strong {
   font-size: var(--trainer-font-xs) !important;
   line-height: 1.35;
   font-weight: 400 !important;
@@ -191,7 +191,7 @@
   color: var(--fg-0) !important;
 }
 
-.coach-plan-view__decision-copy strong, .coach-plan-view__read-rail-item strong, .coach-plan-view__now-card strong, .coach-plan-view__empty-outline-row strong, .training-next-move strong, .training-verification-return strong, .workspace-authority-summary__item strong {
+.coach-plan-view__decision-copy strong, .coach-plan-view__read-rail-item strong, .coach-plan-view__now-card strong, .coach-plan-view__empty-outline-row strong, .training-verification-return strong, .workspace-authority-summary__item strong {
   font-size: var(--trainer-font-2xs);
   font-weight: 400;
   letter-spacing: 0;

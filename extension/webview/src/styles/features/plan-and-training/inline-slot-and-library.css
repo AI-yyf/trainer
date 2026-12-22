@@ -1,0 +1,208 @@
+/* Calm Editorial Studio 2.0 — features/plan-and-training/inline-slot-and-library */
+
+.training-library__card {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 0;
+  border-inline-start: 2px solid var(--line-hair);
+  background: color-mix(in srgb, var(--bg-1) 52%, transparent);
+}
+
+.training-library__card[data-library-card-type="flash"] {
+  border-inline-start-color: color-mix(in srgb, var(--warning) 66%, var(--line));
+}
+
+.training-library__card[data-library-card-type="practice"] {
+  border-inline-start-color: color-mix(in srgb, var(--link) 62%, var(--line));
+}
+
+.training-library__counts,
+.training-review-row__memory {
+  font-variant-numeric: tabular-nums;
+}
+
+.training-candidate-manage > summary {
+  min-height: 30px;
+  cursor: pointer;
+}
+
+.training-candidate-manage__body {
+  display: grid;
+  gap: 8px;
+  padding-block: 6px;
+}
+
+.training-candidate-manage__action {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-1);
+}
+
+.training-candidate-manage__action:hover {
+  border-color: var(--border-default);
+  color: var(--fg-0);
+}
+
+.training-candidate-manage__priority {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.training-candidate-manage__priority select {
+  min-height: 28px;
+  border: 1px solid var(--line-hair);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--fg-0);
+}
+
+.training-candidate-manage__duplicates {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.training-candidate-manage__duplicates li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.training-candidate-manage__duplicate-title {
+  overflow-wrap: anywhere;
+}
+
+/* Inline practice & review slot docked cleanly inside the Coach conversation. */
+.inline-practice-slot {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.inline-practice-slot__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 32px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 14px;
+  border: 0;
+  background: transparent;
+  box-sizing: border-box;
+}
+
+.inline-practice-slot__header--expanded {
+  border-bottom: 1px solid var(--line-hair);
+}
+
+.inline-practice-slot__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.inline-practice-slot__badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: var(--trainer-font-weight-medium);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.inline-practice-slot__badge::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--link);
+  flex: none;
+}
+
+.inline-practice-slot__badge[data-inline-practice-badge="review"]::before,
+.inline-practice-slot__badge[data-inline-practice-badge="queue"]::before {
+  background: var(--warning);
+}
+
+.inline-practice-slot__summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-meta);
+  color: var(--fg-1);
+}
+
+.inline-practice-slot__toggle {
+  flex: none;
+  white-space: nowrap;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--type-meta);
+  font-weight: var(--trainer-font-weight-medium);
+  line-height: 1.35;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+.inline-practice-slot__toggle:hover {
+  color: var(--fg-0);
+  background: color-mix(in srgb, var(--bg-2) 56%, transparent);
+}
+
+.inline-practice-slot__body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.inline-practice-slot__body > .training-pane {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+:is(
+  .inline-practice-slot__toggle,
+  .training-candidate-manage > summary,
+  .training-candidate-manage__action,
+  .training-candidate-manage__priority select
+):focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inline-practice-slot__toggle {
+    transition: none;
+  }
+}

@@ -90,14 +90,16 @@ export function InlinePracticeSlotHeader({
       className={`inline-practice-slot__header${collapsed ? "" : " inline-practice-slot__header--expanded"}`}
       data-inline-practice-kind={kind}
     >
-      <div className="inline-practice-slot__meta" title={fullSummary}>
+      <div className="inline-practice-slot__meta" title={collapsed ? fullSummary : kindLabel}>
         <span className="inline-practice-slot__badge" data-inline-practice-badge={kind}>
           {kindLabel}
         </span>
-        {cleanTitle ? (
-          <span className="inline-practice-slot__summary">{cleanTitle}</span>
-        ) : summaryPrefix?.trim() && summaryPrefix.trim() !== kindLabel ? (
-          <span className="inline-practice-slot__summary">{summaryPrefix.trim()}</span>
+        {collapsed ? (
+          cleanTitle ? (
+            <span className="inline-practice-slot__summary">{cleanTitle}</span>
+          ) : summaryPrefix?.trim() && summaryPrefix.trim() !== kindLabel ? (
+            <span className="inline-practice-slot__summary">{summaryPrefix.trim()}</span>
+          ) : null
         ) : null}
       </div>
       <button

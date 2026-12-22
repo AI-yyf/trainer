@@ -168,10 +168,10 @@
     "file": "styles/features/plan-and-training/training-workbench.css"
   },
   {
-    "file": "styles/features/plan-and-training/training-workbench-2.css"
+    "file": "styles/features/plan-and-training/inline-slot-and-library.css"
   },
   {
-    "file": "styles/features/plan-and-training/training-workbench-3.css"
+    "file": "styles/features/plan-and-training/flashcard.css"
   },
   {
     "file": "styles/features/plan-and-training/rubric-panel.css"

@@ -74,15 +74,12 @@ export function InlinePracticeAnswer({
     >
       {prompt}
       {onFocusComposer ? (
-        <>
+        <div className="inline-practice-answer__row">
           {/* The button names the action it performs ("Focus input"), not the
-              instruction about the exercise: a name that is a whole sentence
-              about the content tells a screen-reader user nothing about what
-              pressing it does (WCAG 2.4.6). The visible instruction stays on
-              screen as the button's description, so nothing is lost. */}
+              instruction about the exercise (WCAG 2.4.6). */}
           <button
             type="button"
-            className="inline-practice-answer__cue"
+            className="inline-practice-answer__cue inline-practice-answer__action"
             aria-describedby={cueId}
             onClick={onFocusComposer}
           >
@@ -91,7 +88,7 @@ export function InlinePracticeAnswer({
           <p className="inline-practice-answer__cue" id={cueId}>
             {cueText}
           </p>
-        </>
+        </div>
       ) : (
         <p className="inline-practice-answer__cue">
           {cueText}

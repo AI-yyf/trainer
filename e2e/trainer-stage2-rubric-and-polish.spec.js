@@ -111,3 +111,78 @@ test('Non-code rubric card renders editor and breakdown without leaking anchor t
   await expect(breakdown.locator('[data-rubric-check-id="formula-structure"]')).toHaveAttribute('data-rubric-check-status', 'pass');
   await expect(breakdown.locator('[data-rubric-check-id="semantic-review"]')).toHaveAttribute('data-rubric-check-status', 'fail');
 });
+
+test('Purified flashcard uses quiet header, keycaps, and reveal-on-demand without leaking spoilers', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 860 });
+  await page.goto('/vscode-preview.html?view=coach&lang=zh-CN&connection=connected&run=pure-flashcard');
+  await expect(page.locator('#root[data-trainer-app-ready="true"]')).toBeVisible();
+
+  await page.evaluate(() => {
+    const current = window.__TRAINER_BOOTSTRAP__;
+    const workspaceId = current.memory?.workspace?.workspaceId || 'ws-pure-flash';
+    const card = {
+      cardId: 'pure-flash-recall-1',
+      type: 'flash',
+      status: 'active',
+      learningPhase: 'try',
+      answerMode: 'text',
+      title: '解释 functools.wraps 的作用',
+      question: '解释 functools.wraps 的作用',
+      expectedAnswer: 'REVEALED_BACK_ANSWER_ONLY_AFTER_CLICK',
+    };
+    window.__TRAINER_PREVIEW_APPLY_HOST_MESSAGE__({
+      type: 'bootstrap',
+      payload: {
+        ...current,
+        memory: {
+          ...current.memory,
+          workspace: {
+            ...current.memory.workspace,
+            workspaceId,
+            selectedCardId: card.cardId,
+            liveTrainingSelection: { workspaceId, cardId: card.cardId, selectedAt: '2026-12-22T00:00:00Z' },
+          },
+        },
+        workspaceTrainingState: {
+          ...current.workspaceTrainingState,
+          workspaceId,
+          selectedCardId: card.cardId,
+          selectedCardType: 'flash',
+          selectedCardStatus: 'active',
+          selectedCardTitle: card.title,
+          trainingCardCandidates: [card],
+          activeTrainingCardRouting: { selectedCardId: card.cardId, selectedCard: card },
+        },
+      },
+    });
+  });
+
+  const slot = page.locator('[data-inline-practice="true"]');
+  await expect(slot).toBeVisible();
+  await expect(slot.locator('.inline-practice-slot__summary')).toHaveCount(0);
+  await expect(slot.locator('[data-flash-badge="true"]')).toHaveText('主动回忆');
+  await expect(slot).not.toContainText('REVEALED_BACK_ANSWER_ONLY_AFTER_CLICK');
+  await expect(slot.locator('[data-flash-revealed-back="true"]')).toHaveCount(0);
+
+  await slot.locator('[data-flash-reveal="true"]').click();
+  await expect(slot.locator('[data-flash-revealed-back="true"]')).toBeVisible();
+  await expect(slot.locator('[data-flash-revealed-back="true"]')).toContainText('REVEALED_BACK_ANSWER_ONLY_AFTER_CLICK');
+  const overflow360 = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow360).toBeLessThanOrEqual(1);
+
+  await page.setViewportSize({ width: 1280, height: 860 });
+  const overflow1280 = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow1280).toBeLessThanOrEqual(1);
+});
+
+test('Purified training card avoids nested NextAction box inside FocusedPractice', async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 900 });
+  await page.goto('/vscode-preview.html?view=training&lang=en-US&scenario=training-remote&connection=connected');
+  await expect(page.locator('#root[data-trainer-app-ready="true"]')).toBeVisible();
+
+  const card = page.locator('[data-template="FocusedPractice"]');
+  await expect(card).toBeVisible();
+  await expect(card.locator('[data-template="NextAction"]')).toHaveCount(0);
+  await expect(card.locator('[data-primary-action="true"]')).toHaveCount(1);
+  await expect(card.locator('[data-training-card-details="true"]')).not.toHaveAttribute('open', '');
+});
