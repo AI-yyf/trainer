@@ -279,7 +279,7 @@ type HostMessageBody =
   | { type: "ui/restoreView"; payload: RestoreViewPayload }
   | { type: "ui/openReviewQueue" }
   | { type: "ui/pageContext"; payload: { selection?: string; title?: string; url?: string; includePage?: boolean } }
-  | { type: "ui/screenshotCaptured"; payload: { dataUrl: string; title?: string; url?: string } }
+  | { type: "ui/screenshotCaptured"; payload: { dataUrl: string; title?: string; url?: string; directAttach?: boolean } }
   | { type: "ui/sessionForked"; payload: { sessionId: string; parentSessionId: string; anchorMessageId?: string } }
   | { type: "ui/sidePanelProjects"; payload: SidePanelProjectsPayload }
   | { type: "stream/steerRejected"; payload: { text: string; reason?: string } }

@@ -89,6 +89,12 @@
 .composer__leading-actions {
   display: flex;
   align-items: center;
+  gap: 4px;
+}
+
+.composer-screenshot-trigger[aria-disabled="true"],
+.composer__page-context-action[aria-disabled="true"] {
+  opacity: 0.55;
 }
 
 .composer__buttons {

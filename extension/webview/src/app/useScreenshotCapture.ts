@@ -1,16 +1,39 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { CapturedScreenshotPayload } from "../components/composer/ScreenshotCropModal";
 import {
   isBrowserSidePanelSurface,
   readImageAttachments,
   sanitizeImageAttachments,
+  stripImageDataUrlPrefix,
 } from "../lib/imageAttachments";
 import type { MessageAttachment } from "../lib/types";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 
 export const SCREENSHOT_CAPTURED_EVENT = "trainer:screenshot-captured";
 export const PROMPT_ATTACHMENTS_EVENT = "trainer:coach-prompt-attachments";
+
+function dataUrlToFile(dataUrl: string, rawTitle?: string): File | null {
+  const { base64, mimeType } = stripImageDataUrlPrefix(dataUrl);
+  if (!base64) return null;
+  const resolvedMime = mimeType || "image/jpeg";
+  const ext = resolvedMime.includes("png") ? "png" : resolvedMime.includes("webp") ? "webp" : "jpg";
+  const stem =
+    String(rawTitle || "screenshot")
+      .trim()
+      .replace(/\.[^.]+$/, "")
+      .replace(/[^\p{L}\p{N}_-]+/gu, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || "screenshot";
+  try {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new File([bytes], `${stem}.${ext}`, { type: resolvedMime });
+  } catch {
+    return null;
+  }
+}
 
 export function useScreenshotCapture({
   activeView,
@@ -27,12 +50,18 @@ export function useScreenshotCapture({
 }) {
   const [captured, setCaptured] = useState<CapturedScreenshotPayload | null>(null);
   const [pendingPromptFiles, setPendingPromptFiles] = useState<MessageAttachment[]>([]);
+  const confirmRef = useRef<(file: File) => void | Promise<void>>(async () => {});
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onShot = (event: Event) => {
       const detail = (event as CustomEvent<CapturedScreenshotPayload | undefined>).detail;
       if (detail && typeof detail.dataUrl === "string" && detail.dataUrl.startsWith("data:image/")) {
+        if (detail.directAttach === true) {
+          const file = dataUrlToFile(detail.dataUrl, detail.title);
+          if (file) void confirmRef.current(file);
+          return;
+        }
         setCaptured(detail);
       }
     };
@@ -81,6 +110,7 @@ export function useScreenshotCapture({
     },
     [activeView, attachments, onAttached, onError, pendingPromptFiles, setAttachments],
   );
+  confirmRef.current = confirmScreenshot;
 
   return {
     capturedScreenshot: captured,

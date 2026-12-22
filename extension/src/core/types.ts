@@ -307,6 +307,7 @@ type TrainerWebviewMessageBody =
   | { type: 'session/steerStreamMessage'; payload?: { text?: string; messageId?: string } }
   | { type: 'settings/saveCoach'; payload: CoachSettingsPayload }
   | { type: 'ui/liveFollow'; payload: { enabled: boolean } }
+  | { type: 'ui/captureScreenshot' }
   | { type: 'ui/collapseToSidebar' }
   | { type: 'ui/openInVsCode'; payload?: { target?: string } }
   | { type: 'plan/generate' }
@@ -551,6 +552,7 @@ type HostMessageBody =
   | { type: 'training/persistenceAck'; payload: TrainingPersistenceAck }
   | { type: 'ui/restoreView'; payload: RestoreViewPayload }
   | { type: 'ui/openReviewQueue' }
+  | { type: 'ui/screenshotCaptured'; payload: { dataUrl: string; title?: string; url?: string; directAttach?: boolean } }
   | { type: 'ui/sessionForked'; payload: { sessionId: string; parentSessionId: string; anchorMessageId?: string } }
   | { type: 'stream/steerRejected'; payload: { text: string; reason?: string } }
   | { type: 'ui/coachPrompt'; payload: { draft: string; source?: 'commandPalette' | 'recovery'; submit?: boolean; preserveExistingDraft?: boolean; closedBookAssessment?: boolean; attachments?: MessageAttachmentPayload[] } }

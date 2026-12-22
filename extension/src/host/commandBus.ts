@@ -314,6 +314,11 @@ async function dispatchInner(
       case 'ui/collapseToSidebar':
         await adapter.collapseToSidebar?.();
         return;
+      case 'ui/captureScreenshot': {
+        const { captureHostScreenshot } = await import('../features/screenshot/captureHostScreenshot');
+        await captureHostScreenshot(adapter);
+        return;
+      }
       case 'debug/error':
         adapter.outputChannel.appendLine(
           `${adapter.logPrefix.slice(0, -1)}:${message.payload.source}] ${sanitizeErrorSurfaceText(

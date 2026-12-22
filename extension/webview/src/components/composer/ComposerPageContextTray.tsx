@@ -5,7 +5,7 @@ export interface ComposerContextChipItem {
   id: string;
   label: string;
   title?: string;
-  kind?: "resource" | "file";
+  kind?: "resource" | "file" | "goal";
   removeLabel?: string;
   onRemove?: () => void;
 }
@@ -32,7 +32,7 @@ interface PageTrayCopy {
   localPdfHint: string;
 }
 
-const PAGE_TRAY_COPY: Record<ComposerLanguage, PageTrayCopy> = {
+export const PAGE_TRAY_COPY: Record<ComposerLanguage, PageTrayCopy> = {
   "zh-CN": {
     page: "结合当前页面",
     selection: "引用当前选区（{n} 字）",
@@ -115,88 +115,6 @@ export function hasDisplayablePageContext(capsule?: ComposerPageContextCapsule):
     return classifyBrowserPageUrl(rawUrl).kind !== "restricted";
   }
   return Boolean(capsule.pageTitle?.trim());
-}
-
-export function ComposerPageContextChip({
-  language,
-  capsule,
-}: {
-  language: ComposerLanguage;
-  capsule?: ComposerPageContextCapsule;
-}) {
-  if (!capsule) return null;
-  const copy = PAGE_TRAY_COPY[language] ?? PAGE_TRAY_COPY["en-US"];
-  const rawUrl = capsule.url?.trim() || "";
-  const pageClass = rawUrl ? classifyBrowserPageUrl(rawUrl) : undefined;
-  const rawTitle = capsule.pageTitle?.trim() || "";
-  const shortPageTitle = rawTitle.length > 26 ? `${rawTitle.slice(0, 25)}…` : rawTitle;
-
-  if (pageClass?.kind === "restricted") {
-    return null;
-  }
-  if (pageClass?.kind === "http-pdf") {
-    return (
-      <>
-        <button
-          type="button"
-          className={`composer__page-context-chip composer__page-context-toggle ${
-            capsule.includePage ? "composer__page-context-chip--on" : ""
-          }`.trim()}
-          data-testid="composer-pdf-page-chip"
-          title={rawTitle || rawUrl}
-          aria-pressed={capsule.includePage}
-          onClick={capsule.onTogglePage}
-        >
-          <span>{copy.pdfLabel}</span>
-          {shortPageTitle ? <span className="composer__page-context-title"> · {shortPageTitle}</span> : null}
-        </button>
-        {capsule.onCapturePdf ? (
-          <button
-            type="button"
-            className="composer__page-context-action"
-            data-testid="composer-capture-pdf-btn"
-            onClick={capsule.onCapturePdf}
-          >
-            {copy.savePdf}
-          </button>
-        ) : null}
-      </>
-    );
-  }
-  if (pageClass?.kind === "local-pdf") {
-    return (
-      <button
-        type="button"
-        className={`composer__page-context-chip composer__page-context-toggle ${
-          capsule.includePage ? "composer__page-context-chip--on" : ""
-        }`.trim()}
-        data-testid="composer-local-pdf-note"
-        title={rawTitle || rawUrl}
-        aria-pressed={capsule.includePage}
-        onClick={capsule.onTogglePage}
-      >
-        <span>{copy.pdfLabel}</span>
-        {shortPageTitle ? <span className="composer__page-context-title"> · {shortPageTitle}</span> : null}
-      </button>
-    );
-  }
-  if (!rawTitle && !capsule.selection) {
-    return null;
-  }
-  return (
-    <button
-      type="button"
-      className={`composer__page-context-chip composer__page-context-toggle ${
-        capsule.includePage ? "composer__page-context-chip--on" : ""
-      }`.trim()}
-      title={rawTitle || undefined}
-      aria-pressed={capsule.includePage}
-      onClick={capsule.onTogglePage}
-    >
-      <span>{copy.page}</span>
-      {shortPageTitle ? <span className="composer__page-context-title"> · {shortPageTitle}</span> : null}
-    </button>
-  );
 }
 
 export function ComposerPageContextTray({
@@ -314,7 +232,7 @@ export function ComposerPageContextTray({
           type="button"
           className="composer__page-context-action"
           data-testid="composer-capture-screenshot-btn"
-          disabled={Boolean(pageContextCapsule.screenshotDisabledReason)}
+          aria-disabled={Boolean(pageContextCapsule.screenshotDisabledReason) || undefined}
           title={pageContextCapsule.screenshotDisabledReason || copy.screenshot}
           onClick={pageContextCapsule.onCaptureScreenshot}
         >

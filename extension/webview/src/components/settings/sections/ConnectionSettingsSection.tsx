@@ -644,7 +644,7 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                   <label className="settings-advanced-toggle">
                     <input
                       type="checkbox"
-                      checked={Boolean(draftCapabilities.vision)}
+                      checked={draftCapabilities.visionOverride ?? (visionVerificationFact.tone === "connected" && Boolean(draftCapabilities.vision))}
                       onChange={(event) =>
                         onProviderDraftChange({
                           capabilities: {

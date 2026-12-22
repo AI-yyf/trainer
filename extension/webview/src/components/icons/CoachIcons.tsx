@@ -296,3 +296,15 @@ export function CollapsePanelIcon(props: CoachIconProps) {
   );
 }
 
+export function ScreenshotIcon(props: CoachIconProps) {
+  return (
+    <CoachIconBase {...props}>
+      <path d="M2.6 5.4V3.7A1.1 1.1 0 0 1 3.7 2.6h1.7" />
+      <path d="M10.6 2.6h1.7a1.1 1.1 0 0 1 1.1 1.1v1.7" />
+      <path d="M13.4 10.6v1.7a1.1 1.1 0 0 1-1.1 1.1h-1.7" />
+      <path d="M5.4 13.4H3.7a1.1 1.1 0 0 1-1.1-1.1v-1.7" />
+      <circle cx="8" cy="8" r="2.1" />
+    </CoachIconBase>
+  );
+}
+

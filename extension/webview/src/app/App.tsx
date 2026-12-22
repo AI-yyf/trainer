@@ -1082,6 +1082,7 @@ export function App() {
               attachmentsUnavailableReason={
                 providerImageInputState.detail ?? providerImageInputState.reason
               }
+              onCaptureScreenshot={() => postMessage({ type: "ui/captureScreenshot" })}
               secondaryActions={composerSecondaryActions}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) {

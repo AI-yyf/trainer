@@ -20,9 +20,9 @@ import { useModalFocus } from "../../lib/modalFocus";
 import type { ComposerLanguage,MessageAttachment } from "../../lib/types";
 import { useImageAttachmentStaging } from "../../lib/useImageAttachmentStaging";
 import { SystemState } from "../common/WorkbenchStateBlocks";
-import { AttachmentIcon,CheckMarkIcon,CloseIcon,PlusIcon,SendIcon,SquareIcon } from "../icons";
+import { AttachmentIcon,CheckMarkIcon,CloseIcon,PlusIcon,ScreenshotIcon,SendIcon,SquareIcon } from "../icons";
 import { ComposerIconButton } from "./ComposerIconButton";
-import { ComposerPageContextChip, hasDisplayablePageContext } from "./ComposerPageContextTray";
+import { ComposerPageContextTray, PAGE_TRAY_COPY } from "./ComposerPageContextTray";
 
 interface ComposerActionItem {
   id: string;
@@ -162,6 +162,7 @@ interface CoachComposerProps {
   onAttachmentsChange?: (attachments: MessageAttachment[]) => void;
   attachmentsAvailable?: boolean;
   attachmentsUnavailableReason?: string;
+  onCaptureScreenshot?: () => void;
   submitBlockedReason?: string;
   /** @-mention candidates: linked resources and workspace files. */
   mentionItems?: ComposerMentionItem[];
@@ -212,17 +213,6 @@ export const COMPOSER_CLOSED_BOOK_COPY: Record<
   "ja-JP": { label: "閉巻テスト中 − 先に自分で答えてください", reveal: "答えを見る", toggle: "閉巻テスト", exit: "閉巻を終了" },
   "ko-KR": { label: "닫힌 책 평가 중 — 기억으로 답하세요", reveal: "정답 보기", toggle: "닫힌 책 테스트", exit: "닫힌 책 종료" },
   "pt-BR": { label: "Verificação a livro fechado — responda de memória", reveal: "Ver resposta", toggle: "Modo livro fechado", exit: "Sair do livro fechado" },
-};
-
-const PAGE_CONTEXT_COPY: Record<ComposerLanguage, { selection: string; page: string; dismiss: string }> = {
-  "zh-CN": { selection: "引用当前选区（{n} 字）", page: "结合当前页面", dismiss: "取消引用选区" },
-  "en-US": { selection: "Quote the selected passage ({n} chars)", page: "Use this page", dismiss: "Drop the selected passage" },
-  "es-ES": { selection: "Citar el pasaje seleccionado ({n} caracteres)", page: "Usar esta página", dismiss: "Quitar el pasaje seleccionado" },
-  "fr-FR": { selection: "Citer le passage sélectionné ({n} caractères)", page: "Utiliser cette page", dismiss: "Retirer le passage sélectionné" },
-  "de-DE": { selection: "Auswahl zitieren ({n} Zeichen)", page: "Diese Seite verwenden", dismiss: "Auswahl entfernen" },
-  "ja-JP": { selection: "選択した文章を引用（{n} 文字）", page: "このページを参照", dismiss: "選択した文章を外す" },
-  "ko-KR": { selection: "선택한 문단 인용 ({n}자)", page: "이 페이지 사용", dismiss: "선택한 문단 제거" },
-  "pt-BR": { selection: "Citar o trecho selecionado ({n} caracteres)", page: "Usar esta página", dismiss: "Remover o trecho selecionado" },
 };
 
 const COMPOSER_STEER_HINT_COPY: Record<ComposerLanguage, string> = {
@@ -282,6 +272,7 @@ export const CoachComposer = memo(function CoachComposer({
   attachmentScope = textareaId,
   attachmentsAvailable = true,
   attachmentsUnavailableReason,
+  onCaptureScreenshot,
   submitBlockedReason,
   mentionItems = [],
   onMentionSelect,
@@ -408,6 +399,24 @@ export const CoachComposer = memo(function CoachComposer({
   const revealAttachmentCapabilityNote = useCallback(() => {
     setShowAttachmentCapabilityNote(true);
   }, []);
+  const screenshotLabel = (PAGE_TRAY_COPY[language] ?? PAGE_TRAY_COPY["en-US"]).screenshot;
+  const handleCaptureScreenshot = useCallback(() => {
+    if (!onCaptureScreenshot) return;
+    if (attachmentsInteractive) onCaptureScreenshot();
+    else revealAttachmentCapabilityNote();
+  }, [attachmentsInteractive, onCaptureScreenshot, revealAttachmentCapabilityNote]);
+  const resolvedPageContextCapsule = useMemo(() => {
+    if (!pageContextCapsule) return undefined;
+    const rawCapture = pageContextCapsule.onCaptureScreenshot ?? onCaptureScreenshot;
+    if (!rawCapture) return pageContextCapsule;
+    return {
+      ...pageContextCapsule,
+      onCaptureScreenshot: () => {
+        if (attachmentsInteractive) rawCapture();
+        else revealAttachmentCapabilityNote();
+      },
+    };
+  }, [attachmentsInteractive, onCaptureScreenshot, pageContextCapsule, revealAttachmentCapabilityNote]);
 
   useEffect(() => {
     if (attachmentsInteractive) {
@@ -529,6 +538,12 @@ export const CoachComposer = memo(function CoachComposer({
         else revealAttachmentCapabilityNote();
       },
     }] : []),
+    ...(attachmentsEnabled && onCaptureScreenshot ? [{
+      id: "capture-screenshot",
+      label: screenshotLabel,
+      icon: <ScreenshotIcon size={16} />,
+      onClick: handleCaptureScreenshot,
+    }] : []),
     ...(leadingActions ?? []),
   ];
   const hasPlusMenu = plusMenuActions.length > 0;
@@ -603,8 +618,6 @@ export const CoachComposer = memo(function CoachComposer({
   const charCount = value.length;
   const isNearLimit = charCount >= maxLength * 0.9;
   const dropPromptText = attachmentsInteractive ? localizedCopy.dropToAttach : localizedCopy.imageUnavailable;
-  const hasContextChips = Boolean(contextChips && contextChips.length > 0);
-  const hasPageContext = hasDisplayablePageContext(pageContextCapsule);
 
   const focusModeOption = useCallback((index: number) => {
     modeOptionRefs.current[index]?.focus();
@@ -1075,55 +1088,11 @@ export const CoachComposer = memo(function CoachComposer({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
-          {hasPageContext || hasContextChips ? (
-            <div className="composer__page-context composer__context-tray" data-testid={hasPageContext ? "composer-page-context" : "composer-context-tray"}>
-              {pageContextCapsule?.selection ? (
-                <>
-                  <span className="composer__page-context-chip composer__page-context-chip--on">
-                    {(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).selection.replace(
-                      "{n}",
-                      String(pageContextCapsule.selection.length),
-                    )}
-                  </span>
-                  <button
-                    type="button"
-                    className="composer__page-context-dismiss"
-                    aria-label={(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).dismiss}
-                    title={(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).dismiss}
-                    onClick={pageContextCapsule.onDismissSelection}
-                  >
-                    ×
-                  </button>
-                </>
-              ) : null}
-              {hasPageContext && pageContextCapsule ? (
-                <ComposerPageContextChip language={language} capsule={pageContextCapsule} />
-              ) : null}
-              {contextChips?.map((chip) => (
-                <span
-                  key={chip.id}
-                  className={`composer__page-context-chip composer__page-context-chip--on composer__context-pill${
-                    chip.kind ? ` composer__context-pill--${chip.kind}` : ""
-                  }`}
-                  title={chip.title ?? chip.label}
-                  data-context-chip-kind={chip.kind}
-                >
-                  <span className="composer__context-pill-label">{chip.label}</span>
-                  {chip.onRemove ? (
-                    <button
-                      type="button"
-                      className="composer__page-context-dismiss composer__context-pill-remove"
-                      aria-label={chip.removeLabel ?? chip.label}
-                      title={chip.removeLabel ?? chip.label}
-                      onClick={chip.onRemove}
-                    >
-                      ×
-                    </button>
-                  ) : null}
-                </span>
-              ))}
-            </div>
-          ) : null}
+          <ComposerPageContextTray
+            language={language}
+            pageContextCapsule={resolvedPageContextCapsule}
+            contextChips={contextChips}
+          />
           {branchDraft ? (
             <div className="composer__branch" role="status" data-testid="composer-branch">
               <span className="composer__branch-label">
@@ -1380,9 +1349,10 @@ export const CoachComposer = memo(function CoachComposer({
         )}
 
         <div className="composer__actions">
-          {hasPlusMenu ? (
+          {hasPlusMenu || (attachmentsEnabled && Boolean(onCaptureScreenshot)) ? (
             <div className="composer__leading-actions">
-              <div className="composer__plus-control" ref={plusControlRef} onBlur={(event) => {
+              {hasPlusMenu ? (
+                <div className="composer__plus-control" ref={plusControlRef} onBlur={(event) => {
                 if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closePlusMenu();
               }}>
                 <button
@@ -1451,7 +1421,24 @@ export const CoachComposer = memo(function CoachComposer({
                     })}
                   </div>
                 ) : null}
-              </div>
+                </div>
+              ) : null}
+              {attachmentsEnabled && onCaptureScreenshot ? (
+                <button
+                  aria-disabled={!attachmentsInteractive || undefined}
+                  aria-label={screenshotLabel}
+                  className="icon-button composer-screenshot-trigger"
+                  data-testid="composer-toolbar-screenshot-btn"
+                  disabled={areActionsDisabled}
+                  onClick={handleCaptureScreenshot}
+                  title={!attachmentsInteractive && attachmentCapabilityText ? attachmentCapabilityText : screenshotLabel}
+                  type="button"
+                >
+                  <span className="icon-button__glyph" aria-hidden="true">
+                    <ScreenshotIcon size={16} />
+                  </span>
+                </button>
+              ) : null}
             </div>
           ) : null}
 

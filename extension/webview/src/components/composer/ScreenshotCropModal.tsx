@@ -90,6 +90,7 @@ export interface CapturedScreenshotPayload {
   dataUrl: string;
   title?: string;
   url?: string;
+  directAttach?: boolean;
 }
 
 function safeFileStem(title?: string): string {
