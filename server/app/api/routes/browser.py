@@ -57,11 +57,13 @@ from ...features.browser_bridge.extension_sync import (
 )
 from ...features.browser_bridge.service import BOOTSTRAP_PAIR_PREFIX, normalize_extension_origin
 from ...features.library.resources.library import LibraryService
+from ...platform.access_log_filter import install_retired_route_access_log_filter
 from ..domains.training import effective_response_language
 from ..domains.workspace import current_workspace_id
 from ..runtime import TrainerRuntime
 
 logger = logging.getLogger(__name__)
+install_retired_route_access_log_filter()
 
 
 def _staged_extension_dir() -> Path:

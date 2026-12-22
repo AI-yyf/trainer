@@ -1,4 +1,11 @@
 import type { PairedAuth, SidecarStatus } from "../types/capture";
+import {
+  recordAuthRejected,
+  recordAuthSucceeded,
+  shouldSkipDeadCredential,
+  shouldTriggerRePairForDeadCredential,
+  syncBrowserHomeHash,
+} from "./authBackoff";
 import { ensureAutoPair, persistStatusWithAutoReload } from "./autoPair";
 import { getUpdateCoordinatorHooks } from "./autoSync";
 import { ensureBackgroundEventStream, stopBackgroundEventStream } from "./autoSyncStream";
@@ -174,9 +181,24 @@ export async function buildState(options?: { skipAutoPair?: boolean }) {
 
 async function fetchStatusWithRecovery(auth: PairedAuth) {
   const tc = getTC();
+  const home = await tc.readBrowserHome?.().catch(() => null);
+  if (home) syncBrowserHomeHash(JSON.stringify(home));
+  if (shouldSkipDeadCredential(auth.baseUrl, auth.credential)) {
+    if (shouldTriggerRePairForDeadCredential(auth.baseUrl, auth.credential)) {
+      const auto = await ensureAutoPair({ forceRePair: true, staleCredential: auth.credential });
+      if (auto.ok && auto.auth && auto.auth.credential !== auth.credential) {
+        return tc.fetchStatus(auto.auth.baseUrl, auto.auth.credential);
+      }
+    }
+    return { ok: false, unauthorized: true, status: 401, transportError: false, message: dict().errUnauthorized };
+  }
   let result = await tc.fetchStatus(auth.baseUrl, auth.credential);
-  if (result.ok) return result;
+  if (result.ok) {
+    recordAuthSucceeded(auth.baseUrl, auth.credential);
+    return result;
+  }
   if (result.unauthorized) {
+    recordAuthRejected(auth.baseUrl, auth.credential);
     const recoveredBaseUrl = await findPairedBaseUrl(auth);
     if (recoveredBaseUrl && recoveredBaseUrl !== auth.baseUrl) {
       await tc.saveAuth(recoveredBaseUrl, auth.credential, auth.workspaceId);

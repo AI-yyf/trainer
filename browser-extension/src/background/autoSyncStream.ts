@@ -1,3 +1,10 @@
+import {
+  recordAuthRejected,
+  recordAuthSucceeded,
+  shouldSkipDeadCredential,
+  shouldTriggerRePairForDeadCredential,
+  syncBrowserHomeHash,
+} from "./authBackoff";
 import { getUpdateCoordinatorHooks, handleStagedExtensionSignal, unrefIfPossible } from "./autoSync";
 import { bgState, getTC } from "./state";
 import { pollStagedExtensionUpdate } from "./updateCoordinator";
@@ -85,6 +92,14 @@ export async function ensureBackgroundEventStream(options?: { forceRestart?: boo
     stopBackgroundEventStream();
     return;
   }
+  const home = await tc.readBrowserHome?.().catch(() => null);
+  if (home) {
+    syncBrowserHomeHash(JSON.stringify(home));
+  }
+  if (shouldSkipDeadCredential(auth.baseUrl, auth.credential)) {
+    stopBackgroundEventStream();
+    return;
+  }
   const key = `${auth.baseUrl}|${auth.workspaceId}|${auth.credential}`;
   if (!(options && options.forceRestart) && bgEventStreamAbort && bgEventStreamKey === key) return;
   stopBackgroundEventStream();
@@ -101,11 +116,20 @@ export async function ensureBackgroundEventStream(options?: { forceRestart?: boo
         cache: "no-store",
         signal: controller.signal,
       });
-      if (!response || response.status === 401 || response.status === 403 || response.status === 404) return;
+      if (!response || response.status === 401 || response.status === 403) {
+        recordAuthRejected(auth.baseUrl, auth.credential);
+        if (shouldTriggerRePairForDeadCredential(auth.baseUrl, auth.credential)) {
+          const { ensureAutoPair } = await import("./autoPair");
+          void ensureAutoPair({ forceRePair: true, staleCredential: auth.credential });
+        }
+        return;
+      }
+      if (response.status === 404) return;
       if (!response.ok || !response.body || typeof response.body.getReader !== "function") {
         shouldReconnect = response.status >= 500;
         return;
       }
+      recordAuthSucceeded(auth.baseUrl, auth.credential);
       bgEventStreamBackoffMs = AUTO_SYNC_SSE_BACKOFF_BASE_MS;
       const reader = response.body.getReader();
       const decoder = new TextDecoder();

@@ -37,14 +37,49 @@ function dataUrlToFile(dataUrl: string, rawTitle?: string): File | null {
   }
 }
 
-async function normalizeDirectScreenshotToFile(dataUrl: string, rawTitle?: string): Promise<File | null> {
+export async function normalizeDirectScreenshotToFile(
+  dataUrl: string,
+  rawTitle?: string,
+  options?: { decodeTimeoutMs?: number },
+): Promise<File | null> {
   const rawFile = dataUrlToFile(dataUrl, rawTitle);
   if (!rawFile) return null;
   if (typeof Image !== "function" || typeof document === "undefined") return rawFile;
   try {
     const img = new Image();
-    img.src = dataUrl;
-    if (typeof img.decode === "function") await img.decode().catch(() => undefined);
+    let decoded = false;
+    if (typeof img.decode === "function") {
+      try {
+        img.src = dataUrl;
+        await img.decode();
+        decoded = true;
+      } catch {
+        decoded = false;
+      }
+    }
+    if (!decoded) {
+      const timeoutMs = options?.decodeTimeoutMs ?? 5000;
+      const loaded = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          img.onload = null;
+          img.onerror = null;
+          resolve(ok);
+        };
+        const timer = setTimeout(() => finish(false), timeoutMs);
+        img.onload = () => finish(true);
+        img.onerror = () => finish(false);
+        if (!img.src) {
+          img.src = dataUrl;
+        } else if (img.complete) {
+          finish(Boolean(img.naturalWidth && img.naturalHeight));
+        }
+      });
+      if (!loaded) return rawFile;
+    }
     const natW = img.naturalWidth;
     const natH = img.naturalHeight;
     if (!natW || !natH || (Math.max(natW, natH) <= 1600 && rawFile.type === "image/jpeg")) return rawFile;

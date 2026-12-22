@@ -251,10 +251,14 @@ export async function ensureAutoPair(options?: {
       return { ok: false, message: dict().autoPairFailed, pinnedMissing: true };
     }
     if (pairingNeededUrl && tc.isVsCodeManagedBaseUrl(pairingNeededUrl)) {
+      if (home?.baseUrl) {
+        const seededHome = await redeemBootstrapSeed([home.baseUrl], seedHooks);
+        if (seededHome && seededHome.ok) return seededHome;
+      }
       const seededVsCode = await redeemBootstrapSeed([pairingNeededUrl, ...selection.candidateUrls], seedHooks);
       if (seededVsCode && seededVsCode.ok) return seededVsCode;
       await rememberPairingNeededUrl(pairingNeededUrl);
-      if (existing.credential && existing.baseUrl) {
+      if (existing.credential && existing.baseUrl && !home?.baseUrl) {
         return {
           ok: true,
           auth: existing,

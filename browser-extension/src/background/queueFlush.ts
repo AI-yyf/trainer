@@ -1,3 +1,10 @@
+import {
+  recordAuthRejected,
+  recordAuthSucceeded,
+  shouldSkipDeadCredential,
+  shouldTriggerRePairForDeadCredential,
+  syncBrowserHomeHash,
+} from "./authBackoff";
 import type { CaptureDeps } from "./captureRunner";
 import { buildHistoryEntry, sendCaptureWithRecovery } from "./captureRunner";
 import { dict, notifyResult, recordConnection, updateBadge, withQueueLock } from "./notificationsAndBadge";
@@ -26,6 +33,16 @@ async function flushQueueLocked(
   const settings = options || {};
   const copy = dict();
   let auth = await deps.usableAuth(await tc.loadAuth());
+  const home = await tc.readBrowserHome?.().catch(() => null);
+  if (home) syncBrowserHomeHash(JSON.stringify(home));
+  if (auth.credential && auth.baseUrl && shouldSkipDeadCredential(auth.baseUrl, auth.credential)) {
+    if (shouldTriggerRePairForDeadCredential(auth.baseUrl, auth.credential)) {
+      const auto = await deps.ensureAutoPair({ forceRePair: true, staleCredential: auth.credential });
+      if (auto.ok && auto.auth) auth = await deps.usableAuth(auto.auth);
+    } else {
+      return { ok: false, flushed: 0, remaining: (await tc.loadQueue()).length + (await tc.loadDraftQueue()).length, reason: "auth_backoff", message: copy.errUnauthorized };
+    }
+  }
   if (!auth.credential || !auth.baseUrl) {
     const auto = await deps.ensureAutoPair();
     if (auto.ok && auto.auth) auth = await deps.usableAuth(auto.auth);
@@ -87,6 +104,7 @@ async function flushQueueLocked(
     const response = await sendCaptureWithRecovery(payload, auth, deps.findPairedBaseUrl);
 
     if (response.ok) {
+      recordAuthSucceeded(auth.baseUrl, auth.credential);
       queue = tc.dequeueCapture(queue, item.clientCaptureId);
       flushed += 1;
       const status = response.deduped ? "duplicated" : "ok";
@@ -122,6 +140,7 @@ async function flushQueueLocked(
     }
 
     if (response.unauthorized) {
+      recordAuthRejected(auth.baseUrl, auth.credential);
       const recoveredBaseUrl = await deps.findPairedBaseUrl(auth);
       if (recoveredBaseUrl && recoveredBaseUrl !== auth.baseUrl) {
         await tc.saveAuth(recoveredBaseUrl, auth.credential, auth.workspaceId);
