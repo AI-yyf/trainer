@@ -150,12 +150,12 @@ def ensure_agent_tools_ready(runtime: TrainerRuntime,
         getattr(config, "base_url", None)
     )
     if coaching_service.has_api_key or local_without_key:
+        from ...llm.provider.capability_resolution import resolve_capability
         tools_override = getattr(getattr(config, "capabilities", None), "tools_override", None)
         state = runtime.provider_capability_state_for(coaching_service, "tools")
-        if tools_override is True:
-            return
         if tools_override is not False and state not in {"unsupported", "disabled"} and (
-            (runtime.provider_connection_verified(coaching_service) and state == "verified")
+            resolve_capability(config, "tools", observed_state=state)
+            or (runtime.provider_connection_verified(coaching_service) and state == "verified")
             or coaching_service.supports_executable_tools()
             or _provider_can_attempt_autonomous_tools(coaching_service)
         ):

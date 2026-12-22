@@ -29,11 +29,8 @@ from app.llm.agent_loop_replies import clip_before_trainer_image_ref
 from app.llm.agent_tool_context import _build_agent_tool_context_extra
 from app.llm.harness import is_prompt_too_long_error, split_tool_result_channels
 from app.llm.provider.agentic_execution import _downgrade_plain_attachment_delivery
-from app.llm.provider.thinking import (
-    chat_parameter_repairs,
-    repair_chat_parameters,
-    response_rejects_responses_reasoning,
-)
+from app.llm.provider.param_repair import chat_parameter_repairs, repair_chat_parameters
+from app.llm.provider.thinking import response_rejects_responses_reasoning
 from app.llm.provider_service import ProviderRuntimeResponseError
 from app.llm.tool_handlers.argument_parsing import (
     coerce_arguments_for_schema,

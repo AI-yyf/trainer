@@ -29,6 +29,11 @@ from .assessment import _reasoning_budget_exhausted, _unusable_visible_reply_cat
 from .capability import _should_fingerprint_gateway
 from .errors import provider_http_failure
 from .model_catalog import gemini_base_url_is_google_native
+from .param_repair import (
+    MAX_PARAM_REPAIRS_PER_REQUEST,
+    classify_parameter_rejection,
+    remember_output_cap,
+)
 from .redaction import redact_provider_error
 from .runtime_shared import (
     _TOOL_CAPABILITY_PROBE_NAME,
@@ -43,13 +48,11 @@ from .thinking import (
     DEFAULT_POLICY,
     ThinkingPolicy,
     anthropic_adaptive_thinking_payload,
-    chat_parameter_repairs,
     clamp_anthropic_thinking_budget,
     clamp_wire_thinking_budget,
     declared_thinking,
     learned_policy,
     remember_param_repairs,
-    repair_chat_parameters,
     response_requires_anthropic_adaptive_thinking,
     thinking_rejection_policy,
 )
@@ -59,25 +62,22 @@ logger = logging.getLogger(__name__)
 
 
 def negotiate_next_chat_payload(
-    service: Any,
-    exc: Exception,
-    current_payload: dict[str, Any],
-    first_error: Exception,
-    scope: ProviderConfig | None,
-    attempted: ThinkingPolicy,
-) -> tuple[dict[str, Any], ThinkingPolicy] | None:
+    service: Any, exc: Exception, current_payload: dict[str, Any], first_error: Exception,
+    scope: ProviderConfig | None, attempted: ThinkingPolicy, *, allow_param_repair: bool = True,
+) -> tuple[dict[str, Any], ThinkingPolicy, bool] | None:
     """Resolve parameter-repair or thinking-policy retry payload after a chat failure."""
-    repairs = chat_parameter_repairs(exc)
-    repaired = repair_chat_parameters(current_payload, repairs) if repairs else None
-    if repaired is not None:
-        if scope is not None:
-            remember_param_repairs(scope, repairs)
-        return repaired, attempted
-    policy = thinking_rejection_policy(exc, attempted)
-    if policy is not None:
-        retry_payload = service._retry_payload_for_thinking(current_payload, scope, attempted, policy)
-        if retry_payload is not None:
-            return retry_payload, policy
+    if allow_param_repair:
+        repaired, repairs, cap = classify_parameter_rejection(exc, current_payload)
+        if repaired is not None:
+            if scope is not None:
+                if repairs:
+                    remember_param_repairs(scope, repairs)
+                if cap is not None:
+                    remember_output_cap(scope, cap)
+            return repaired, attempted, True
+    if (policy := thinking_rejection_policy(exc, attempted)) is not None:
+        if (retry_payload := service._retry_payload_for_thinking(current_payload, scope, attempted, policy)) is not None:
+            return retry_payload, policy, False
     if first_error is not exc:
         raise first_error from exc
     return None
@@ -87,43 +87,38 @@ async def create_chat_completion_negotiated_async(
     service: Any, client: Any, payload: dict[str, Any], provider: ProviderConfig | None = None
 ) -> Any:
     """Async ``chat.completions.create`` with bounded parameter and thinking repair."""
-    scope = service._thinking_scope(provider)
-    current_payload = dict(payload)
+    scope, current_payload, first_error, param_repairs = service._thinking_scope(provider), dict(payload), None, 0
     attempted = declared_thinking(current_payload) or (learned_policy(scope) if scope else None) or DEFAULT_POLICY
-    first_error: Exception | None = None
     for _ in range(4):
         try:
             return await run_with_transient_retry(lambda p=current_payload: client.chat.completions.create(**p), max_attempts=2)
         except Exception as exc:
             first_error = first_error or exc
-            next_step = negotiate_next_chat_payload(service, exc, current_payload, first_error, scope, attempted)
+            next_step = negotiate_next_chat_payload(service, exc, current_payload, first_error, scope, attempted, allow_param_repair=param_repairs < MAX_PARAM_REPAIRS_PER_REQUEST)
             if next_step is None:
                 raise
-            current_payload, attempted = next_step
+            current_payload, attempted, used_param = next_step
+            param_repairs += int(used_param)
     assert first_error is not None
     raise first_error
 
 
 def create_chat_completion_negotiated_sync(
-    service: Any,
-    client: Any,
-    payload: dict[str, Any],
-    provider: ProviderConfig | None = None,
+    service: Any, client: Any, payload: dict[str, Any], provider: ProviderConfig | None = None,
 ) -> Any:
     """Sync ``chat.completions.create`` with bounded parameter and thinking repair."""
-    scope = service._thinking_scope(provider)
-    current_payload = dict(payload)
+    scope, current_payload, first_error, param_repairs = service._thinking_scope(provider), dict(payload), None, 0
     attempted = declared_thinking(current_payload) or (learned_policy(scope) if scope else None) or DEFAULT_POLICY
-    first_error: Exception | None = None
     for _ in range(4):
         try:
             return run_sync_with_transient_retry(lambda p=current_payload: client.chat.completions.create(**p), max_attempts=2)
         except Exception as exc:
             first_error = first_error or exc
-            next_step = negotiate_next_chat_payload(service, exc, current_payload, first_error, scope, attempted)
+            next_step = negotiate_next_chat_payload(service, exc, current_payload, first_error, scope, attempted, allow_param_repair=param_repairs < MAX_PARAM_REPAIRS_PER_REQUEST)
             if next_step is None:
                 raise
-            current_payload, attempted = next_step
+            current_payload, attempted, used_param = next_step
+            param_repairs += int(used_param)
     assert first_error is not None
     raise first_error
 

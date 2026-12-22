@@ -106,6 +106,7 @@ from .provider.capability import (
     _normalized_provider_request_defaults,
     _should_fingerprint_gateway,
 )
+from .provider.capability_resolution import resolve_capability
 from .provider.coaching_reply import (
     build_agent_provider_for_service as _build_agent_provider_for_service_impl,
 )
@@ -306,6 +307,11 @@ from .provider.model_catalog import (
 from .provider.model_catalog import (
     resolve_model_name as _resolve_model_name_impl,
 )
+from .provider.param_repair import (
+    apply_learned_output_cap,
+    chat_parameter_repairs,
+    repair_chat_parameters,
+)
 from .provider.redaction import _compact_text, redact_provider_error
 from .provider.runtime_shared import (
     _NOT_REPAIRED,
@@ -368,7 +374,6 @@ from .provider.thinking import (
     anthropic_adaptive_thinking_payload,
     apply_reasoning_effort_to_payload,
     apply_thinking_policy,
-    chat_parameter_repairs,
     clamp_anthropic_thinking_budget,
     clamp_wire_thinking_budget,
     declared_thinking,
@@ -377,7 +382,6 @@ from .provider.thinking import (
     normalize_reasoning_effort,
     remember_param_repairs,
     remember_policy,
-    repair_chat_parameters,
     resolve_thinking_policy,
     response_requires_anthropic_adaptive_thinking,
     thinking_rejection_policy,
@@ -515,18 +519,8 @@ class ProviderService(ProviderReplyStateMixin):
             getattr(self._config, "base_url", None)
         ):
             return False
-        capabilities = getattr(self._config, "capabilities", None)
-        tools_override = getattr(capabilities, "tools_override", None)
-        if tools_override is False:
-            return False
-        if tools_override is True:
-            return True
         truth = str(self._capability_truth.get("tools") or "").strip().lower()
-        if truth == "verified":
-            return True
-        if truth in {"unsupported", "disabled"}:
-            return False
-        return bool(capabilities is not None and getattr(capabilities, "tools", False))
+        return resolve_capability(self._config, "tools", observed_state=truth)
 
     @property
     def has_api_key(self) -> bool:
@@ -985,7 +979,7 @@ class ProviderService(ProviderReplyStateMixin):
         )
         if known_repairs := learned_param_repairs(scope):
             applied = repair_chat_parameters(applied, known_repairs) or applied
-        return clamp_wire_thinking_budget(applied)
+        return clamp_wire_thinking_budget(apply_learned_output_cap(applied, scope))
 
 
     @staticmethod
@@ -1022,10 +1016,8 @@ class ProviderService(ProviderReplyStateMixin):
                 "attachments_delivery_reason": "no_attachments",
             }
 
-        vision_override = getattr(getattr(config, "capabilities", None), "vision_override", None)
-        if config is not None and (
-            vision_override is False
-            or (vision_override is not True and self._capability_truth.get("vision") != "verified")
+        if config is not None and not resolve_capability(
+            config, "vision", observed_state=self._capability_truth.get("vision")
         ):
             return {
                 "attachments_present": True,

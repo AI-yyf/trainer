@@ -762,7 +762,7 @@ test('Manual visionOverride, retry branch plan, continue bar, stopped partial re
 
 test('Audit wave 3: snapshotMapper truncation, stream/complete truncated, model switch override reset, and nested history branches', () => {
   const { mapConversationMessage } = loadWebviewModule('../../../shared/src/snapshotMapper.ts');
-  const { buildModelAdaptationDraftPatch } = loadWebviewModule('components/settings/coachSettingsHelpers.ts');
+  const { buildModelAdaptationDraftPatch } = loadWebviewModule('../../../shared/src/officialModelProfile.ts');
 
   // 1. Sidepanel/shared snapshotMapper maps truncated and stopped_partial_reply.
   const mappedTruncated = mapConversationMessage(

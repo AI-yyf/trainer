@@ -1,5 +1,6 @@
+import { resolveCapability } from "../../../../../shared/src/capabilityResolution";
 import { trainerCommands } from "../../../../../shared/src/commands";
-import { inferProviderModelAdaptation, isNonChatModel } from "../../../../../shared/src/providerModelAdaptation";
+import { isNonChatModel } from "../../../../../shared/src/providerModelAdaptation";
 import { filterProviderModelOptions } from "../../../../../shared/src/providerModelPolicy";
 import { providerBaseUrlIsLocalService, providerHasVisionCapability } from "../../../../../shared/src/providerStatus";
 import { selectScopedSettingsLastTest } from "../../../../../shared/src/settingsCapabilityGovernance";
@@ -197,7 +198,7 @@ export function ComposerModelMenu({
         if (model === defaultModel) {
           return rawCapabilities.vision === true;
         }
-        return inferProviderModelAdaptation({ model }).supportsVision;
+        return resolveCapability({ model, capability: "vision", catalogCapability: (rawModelCapabilities[model] as Record<string, unknown> | undefined)?.vision === true }).enabled;
       }),
     );
     return [{ id, label, models, visionModels }];
@@ -284,12 +285,13 @@ export function ComposerModelMenu({
   });
   const modelHasVision = (model: string): boolean => {
     if (isNonChatModel(model)) return false;
-    const modelCapability = providerConfig.modelCapabilities?.[model]?.vision;
-    if (typeof modelCapability === "boolean") return modelCapability;
-    if (model.trim().toLowerCase() === activeModelName.toLowerCase()) {
-      return providerHasVisionCapability({ capabilities: providerConfig.capabilities, lastTestResult: scopedLastTest });
-    }
-    return inferProviderModelAdaptation({ model }).supportsVision;
+    const isActive = model.trim().toLowerCase() === activeModelName.toLowerCase();
+    return resolveCapability({
+      model, capability: "vision",
+      override: isActive ? providerConfig.capabilities?.visionOverride : undefined,
+      observedState: isActive && providerHasVisionCapability({ model: activeModelName, capabilities: providerConfig.capabilities, lastTestResult: scopedLastTest }) ? "verified" : undefined,
+      catalogCapability: providerConfig.modelCapabilities?.[model]?.vision,
+    }).enabled;
   };
   const thinkingSupport = classifyProviderThinkingSupport({
     protocol: providerConfig.protocol,

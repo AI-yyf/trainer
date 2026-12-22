@@ -3468,8 +3468,6 @@ def _make_provider_service_with_mock_client() -> tuple[Any, MagicMock]:
 
 async def test_openai_chat_call_extracts_content_and_tool_calls() -> None:
     service, mock_client = _make_provider_service_with_mock_client()
-    # gpt-4o-mini caps output at 16K; use gpt-4.1 (32K) to exercise escalation headroom.
-    service._config = service._config.model_copy(update={"model": "gpt-4.1"})  # noqa: SLF001
     binding = ProviderAgentBinding(provider_service=service, protocol="openai_chat_completions")
 
     message = MagicMock()
@@ -3712,8 +3710,6 @@ async def test_agent_binding_protocol_call_matrix_preserves_tools() -> None:
 
 async def test_openai_chat_stream_emits_delta_and_final() -> None:
     service, mock_client = _make_provider_service_with_mock_client()
-    # gpt-4o-mini caps output at 16K; use gpt-4.1 (32K) to exercise escalation headroom.
-    service._config = service._config.model_copy(update={"model": "gpt-4.1"})  # noqa: SLF001
     binding = ProviderAgentBinding(provider_service=service, protocol="openai_chat_completions")
 
     async def _chunk_iter():

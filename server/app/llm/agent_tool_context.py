@@ -186,9 +186,12 @@ def _provider_disallows_tools(
 ) -> bool:
     if tools_supported is False:
         return True
+    from .provider.capability_resolution import resolve_capability
     caps = getattr(provider_config, "capabilities", None) if provider_config is not None else None
     if getattr(caps, "tools_override", None) is False:
         return True
+    if tools_supported is None and resolve_capability(provider_config, "tools"):
+        return False
     return bool(
         tools_supported is None
         and attachment_delivery.get("attachments_delivered_to_model")

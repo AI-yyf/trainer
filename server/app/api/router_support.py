@@ -731,19 +731,12 @@ def _provider_can_attempt_autonomous_tools(coaching_service: ProviderService) ->
     config = getattr(coaching_service, "_config", None)
     if config is None:
         return False
-    tools_override = getattr(getattr(config, "capabilities", None), "tools_override", None)
-    if tools_override is False:
+    from ..llm.provider.capability_resolution import resolve_capability
+    if getattr(getattr(config, "capabilities", None), "tools_override", None) is False:
         return False
-    if tools_override is True:
+    if resolve_capability(config, "tools", observed_state=tools_truth if isinstance(truth_map, dict) else None):
         return True
-    haystack = " ".join(
-        str(part or "")
-        for part in (
-            getattr(config, "model", ""),
-            getattr(config, "name", ""),
-            getattr(config, "base_url", ""),
-        )
-    ).lower()
+    haystack = " ".join(str(part or "") for part in (getattr(config, "model", ""), getattr(config, "name", ""), getattr(config, "base_url", ""))).lower()
     return any(hint in haystack for hint in _TOOL_CAPABLE_FAMILY_HINTS)
 
 

@@ -1,3 +1,4 @@
+import { applyOfficialProfileOnModelSwitch } from '../../../../shared/src/officialModelProfile';
 import { evaluateProviderModelPolicy } from '../../../../shared/src/providerModelPolicy';
 import { resolveProviderModelTokenState } from '../../../../shared/src/providerModelTokenLimits';
 import { normalizeProviderProtocol } from '../../../../shared/src/providerProtocols';
@@ -178,8 +179,9 @@ export async function switchProviderModelCommand(
       hasMaxOutputTokens: false,
       hasModelTokenLimits: false,
     });
+    const profileSwitched = applyOfficialProfileOnModelSwitch(committedBaseConfig, model);
     const nextConfig: ProviderConfig = {
-      ...committedBaseConfig,
+      ...profileSwitched,
       model,
       contextWindowTokens: tokenState.contextWindowTokens,
       maxOutputTokens: tokenState.maxOutputTokens,
@@ -194,7 +196,7 @@ export async function switchProviderModelCommand(
       availableModels: availableModels.length > 0 ? availableModels : committedBaseConfig.availableModels,
     };
     nextConfig.thinkingConfig = normalizeProviderThinkingConfig(
-      committedBaseConfig.thinkingConfig,
+      profileSwitched.thinkingConfig,
       committedBaseConfig.protocol,
     );
     // Atomic persistence: only the newest generation may write. If a newer

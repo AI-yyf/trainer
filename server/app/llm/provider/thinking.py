@@ -241,10 +241,13 @@ def remember_param_repairs(provider: Any, repairs: tuple[str, ...]) -> None:
 
 
 def reset_learned_policies() -> None:
-    """Test hook — clears every learned per-model policy and parameter repair."""
+    """Test hook — clears every learned per-model policy, repair, and output cap."""
     with _LEARNED_STATE_GUARD:
         _learned_policy.clear()
         _learned_param_repairs.clear()
+    from .param_repair import reset_learned_output_caps
+
+    reset_learned_output_caps()
 
 
 # --- classification ----------------------------------------------------------
@@ -603,57 +606,3 @@ def anthropic_adaptive_thinking_payload(
         next_output_cfg.setdefault("effort", _ANTHROPIC_ADAPTIVE_EFFORT_MAP[level])
         out["output_config"] = next_output_cfg
     return out
-
-
-# --- unsupported-parameter repair ---------------------------------------------
-_MAX_TOKENS_PARAM_RE = re.compile(r"\bmax_tokens\b", re.IGNORECASE)
-_TEMPERATURE_PARAM_RE = re.compile(r"\btemperature\b", re.IGNORECASE)
-_REASONING_EFFORT_PARAM_RE = re.compile(r"\b(?:reasoning_effort|reasoningEffort)\b", re.IGNORECASE)
-
-
-def chat_parameter_repairs(error: BaseException) -> tuple[str, ...]:
-    """Parameters an upstream HTTP 400 explicitly named as unsupported."""
-    status = _status_code(error)
-    if status is not None and status != 400:
-        return ()
-    text = _error_text(error)
-    if not text or not _REJECTION_RE.search(text):
-        return ()
-    return tuple(
-        name
-        for name, rx in (
-            ("max_tokens", _MAX_TOKENS_PARAM_RE),
-            ("temperature", _TEMPERATURE_PARAM_RE),
-            ("reasoning_effort", _REASONING_EFFORT_PARAM_RE),
-        )
-        if rx.search(text)
-    )
-
-
-def repair_chat_parameters(
-    payload: dict[str, Any], repairs: tuple[str, ...]
-) -> dict[str, Any] | None:
-    """Rebuild ``payload`` without the named unsupported parameters."""
-    if not repairs:
-        return None
-    out = dict(payload)
-    changed = False
-    if "max_tokens" in repairs and "max_tokens" in out and "max_completion_tokens" not in out:
-        out["max_completion_tokens"] = out.pop("max_tokens")
-        changed = True
-    if "temperature" in repairs and "temperature" in out:
-        out.pop("temperature")
-        changed = True
-    if "reasoning_effort" in repairs:
-        for key in ("reasoning_effort", "reasoningEffort"):
-            if key in out:
-                out.pop(key, None)
-                changed = True
-        if isinstance(raw_eb := out.get("extra_body"), dict):
-            eb = {k: v for k, v in raw_eb.items() if k not in {"reasoning_effort", "reasoningEffort"}}
-            if len(eb) != len(raw_eb):
-                changed = True
-                out["extra_body"] = eb
-                if not eb:
-                    out.pop("extra_body", None)
-    return out if changed else None

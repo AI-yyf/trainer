@@ -61,6 +61,7 @@ const LOCALE_KEYED_TABLES = [
   [WORKSPACE_FILE_PATH, "WORKSPACE_FILE_COPY"],
   // Webview copy that the two call-site tables above do not cover.
   [path.join(WEBVIEW_SRC, "lib", "i18n", "segments", "branchCopy.ts"), "BRANCH_COPY"],
+  [path.join(WEBVIEW_SRC, "components", "settings", "officialProfileCopy.ts"), "OFFICIAL_PROFILE_COPY"],
   [path.join(WEBVIEW_SRC, "components", "common", "SidePanelProjectChip.tsx"), "PROJECT_CHIP_COPY"],
   [path.join(WEBVIEW_SRC, "lib", "continueInVsCode.ts"), "CONTINUE_IN_VS_CODE_COPY"],
   [path.join(WEBVIEW_SRC, "components", "composer", "ComposerPageContextTray.tsx"), "PAGE_TRAY_COPY"],

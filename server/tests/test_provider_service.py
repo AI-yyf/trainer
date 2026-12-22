@@ -6032,7 +6032,7 @@ def test_loopback_provider_runs_tool_loop_without_api_key() -> None:
         baseUrl="http://127.0.0.1:1234/v1",
         apiKeyRef="trainer.loopback",
         model="fixture-model",
-        capabilities=CapabilityFlags(tools=True, streaming=True),
+        capabilities=CapabilityFlags(tools=True, toolsOverride=True, streaming=True),
     )
     service = ProviderService(config=config, api_key="")
     assert service.has_api_key is False
@@ -6045,7 +6045,7 @@ def test_remote_provider_still_needs_a_key_for_the_tool_loop() -> None:
         baseUrl="https://gateway.example/v1",
         apiKeyRef="trainer.remote",
         model="fixture-model",
-        capabilities=CapabilityFlags(tools=True, streaming=True),
+        capabilities=CapabilityFlags(tools=True, toolsOverride=True, streaming=True),
     )
     service = ProviderService(config=config, api_key="")
     assert service.supports_executable_tools() is False

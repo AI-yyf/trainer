@@ -162,12 +162,47 @@ export function useDraftCatalogAndDiscovery(
       return "blob";
     }
     if (field === "apiKey" && looksLikeProviderServiceAddress(text)) {
-      onProviderDraftChange({ baseUrl: text });
+      const cleaned = text.replace(/\/+(?:chat\/completions|responses|messages)\/?$/i, "");
+      const lower = cleaned.toLowerCase();
+      const protocolPatch = lower.includes("generativelanguage.googleapis.com")
+        ? { protocol: "gemini_generate_content" as const, baseUrl: cleaned.endsWith("/v1beta") ? cleaned : "https://generativelanguage.googleapis.com/v1beta" }
+        : lower.includes("anthropic")
+          ? { protocol: "anthropic_messages" as const, baseUrl: cleaned }
+          : { baseUrl: cleaned };
+      onProviderDraftChange(protocolPatch);
       return "moved-url";
     }
     if (field === "baseUrl" && looksLikeProviderApiKeyToken(text)) {
-      onProviderDraftChange({ apiKey: text });
+      const protocolPatch = text.startsWith("sk-ant-")
+        ? { apiKey: text, protocol: "anthropic_messages" as const }
+        : text.startsWith("AIza")
+          ? { apiKey: text, protocol: "gemini_generate_content" as const, ...(!providerDraft.baseUrl.trim() || providerDraft.baseUrl.toLowerCase().includes("googleapis.com") ? { baseUrl: "https://generativelanguage.googleapis.com/v1beta" } : {}) }
+          : { apiKey: text };
+      onProviderDraftChange(protocolPatch);
       return "moved-key";
+    }
+    if (field === "apiKey") {
+      if (text.startsWith("sk-ant-")) {
+        onProviderDraftChange({ apiKey: text, protocol: "anthropic_messages" });
+      } else if (text.startsWith("AIza")) {
+        const cur = providerDraft.baseUrl.trim();
+        onProviderDraftChange({
+          apiKey: text,
+          protocol: "gemini_generate_content",
+          ...(!cur || cur.toLowerCase().includes("googleapis.com") ? { baseUrl: "https://generativelanguage.googleapis.com/v1beta" } : {}),
+        });
+      }
+    }
+    if (field === "baseUrl") {
+      const stripped = text.replace(/\/+(?:chat\/completions|responses|messages)\/?$/i, "");
+      const lower = stripped.toLowerCase();
+      if (stripped !== text || lower.includes("anthropic") || lower.includes("generativelanguage.googleapis.com")) {
+        onProviderDraftChange({
+          baseUrl: lower.includes("generativelanguage.googleapis.com") && !stripped.endsWith("/v1beta") ? "https://generativelanguage.googleapis.com/v1beta" : stripped,
+          ...(lower.includes("anthropic") ? { protocol: "anthropic_messages" as const } : {}),
+          ...(lower.includes("generativelanguage.googleapis.com") ? { protocol: "gemini_generate_content" as const } : {}),
+        });
+      }
     }
     return null;
   };

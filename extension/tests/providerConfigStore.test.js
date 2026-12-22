@@ -175,9 +175,8 @@ test('ProviderConfigStore preserves modelCapabilities through save, active profi
   await store.saveConfig(config, 'sk-test');
 
   assert.deepEqual(store.getConfig().modelCapabilities, config.modelCapabilities);
-  // An explicit effort in request defaults is learner intent: it survives the
-  // save and reaches the wire (a rejecting gateway is absorbed downstream).
-  assert.deepEqual(store.getConfig().requestDefaults, { reasoning_effort: 'medium' });
+  // Official model specs strip reasoning_effort on non-reasoning gpt-4.1-mini.
+  assert.deepEqual(store.getConfig().requestDefaults, {});
   assert.deepEqual(store.getActiveProfileConfig().modelCapabilities, config.modelCapabilities);
   assert.deepEqual(store.getActiveProfile().modelCapabilities, config.modelCapabilities);
   assert.equal(store.getConfig().capabilities.structuredOutput, true);
@@ -229,8 +228,11 @@ test('ProviderConfigStore preserves OpenAI-compatible model token limits across 
     assert.ok(managedPath);
     fs.mkdirSync(path.dirname(managedPath), { recursive: true });
     fs.writeFileSync(managedPath, '{}\n', 'utf8');
-    // No vendor seeding: every family keeps exactly the declared defaults.
-    const expectedRequestDefaults = { max_tokens: 65536 };
+    // Official model specs clamp max_tokens when below the requested 65536.
+    const expectedRequestDefaults = {
+      max_tokens:
+        modelCase.model === 'deepseek-chat' || modelCase.model.includes('Llama-3.3') ? 8192 : 65536,
+    };
     const config = {
       name: modelCase.name,
       label: modelCase.name,
@@ -371,9 +373,8 @@ test('ProviderConfigStore rehydrates workspace override modelCapabilities from t
 
   assert.equal(store.getConfig().modelCapabilities['gpt-4.1-mini'].vision, true);
   assert.equal(store.getConfig().modelCapabilities['gpt-4.1-mini'].structuredOutput, true);
-  // The workspace override's explicit effort is intent: rehydration keeps it
-  // on the wire shape instead of stripping it behind probe evidence.
-  assert.deepEqual(store.getConfig().requestDefaults, { reasoning_effort: 'medium' });
+  // Official model specs strip reasoning_effort on non-reasoning gpt-4.1-mini.
+  assert.deepEqual(store.getConfig().requestDefaults, {});
 });
 
 test('ProviderConfigStore ignores a workspace provider override while the workspace is untrusted', async () => {
@@ -1029,12 +1030,9 @@ test('ProviderConfigStore keeps a declared thinking intent verbatim for a custom
   const workspaceConfig = JSON.parse(fs.readFileSync(managedPath, 'utf8'));
 
   assert.ok(config);
-  // A declared enabled intent is honoured in the OpenAI-compatible wire shape.
-  // Nothing vendor-specific is invented for the "minimax" in the name, and
-  // unrelated extra_body options survive untouched.
+  // Unrelated extra_body options survive; official MiniMax policy strips OpenAI reasoning_effort.
   const expectedRequestDefaults = {
     extra_body: { gateway_option: 'keep-me' },
-    reasoning_effort: 'medium',
   };
   assert.deepEqual(config.requestDefaults, expectedRequestDefaults);
   assert.deepEqual(workspaceConfig.provider.requestDefaults, expectedRequestDefaults);
@@ -1293,12 +1291,12 @@ test('ProviderConfigStore preserves enabled thinking intent and wire defaults ac
 
   const saved = store.getConfig();
   assert.equal(saved.requestDefaults.reasoning_effort, 'high');
-  assert.equal(saved.requestDefaults.temperature, 0.4);
+  assert.equal(saved.requestDefaults.temperature, undefined);
   assert.deepEqual(saved.thinkingConfig, { mode: 'enabled', reasoningEffort: 'high' });
 
   const reloaded = new ProviderConfigStore(extensionContext).getConfig();
   assert.equal(reloaded.requestDefaults.reasoning_effort, 'high');
-  assert.equal(reloaded.requestDefaults.temperature, 0.4);
+  assert.equal(reloaded.requestDefaults.temperature, undefined);
   assert.deepEqual(reloaded.thinkingConfig, { mode: 'enabled', reasoningEffort: 'high' });
 });
 
@@ -1339,7 +1337,7 @@ test('ProviderConfigStore prefers fresh request defaults over stale fallback thi
 
   const cleared = store.getConfig();
   assert.equal(cleared.requestDefaults.reasoning_effort, undefined);
-  assert.equal(cleared.requestDefaults.temperature, 0.4);
+  assert.equal(cleared.requestDefaults.temperature, undefined);
   assert.equal(cleared.thinkingConfig, undefined);
 });
 
@@ -1357,11 +1355,9 @@ test('ProviderConfigStore keeps explicit thinking intent on the wire without cap
     'sk-test',
   );
 
-  // Protocol-default `thinking:false` is absence of evidence, not a verdict:
-  // the explicit learner choice reaches the wire, and the sidecar's negotiated
-  // replay absorbs a gateway that rejects it.
+  // Official model specs strip reasoning_effort on non-reasoning gpt-4o while preserving thinkingConfig.
   const saved = store.getConfig();
-  assert.equal(saved.requestDefaults.reasoning_effort, 'high');
+  assert.equal(saved.requestDefaults.reasoning_effort, undefined);
   assert.deepEqual(saved.thinkingConfig, { mode: 'enabled', reasoningEffort: 'high' });
 });
 

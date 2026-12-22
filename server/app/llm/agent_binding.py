@@ -55,8 +55,10 @@ from .agent_binding_codecs import (
 from .agent_binding_retry import merge_anthropic_stream_usage
 from .agent_loop import AgentProvider, CoachAgentLoop
 from .provider.capability import _allows_keyless_local_provider, _is_loopback_provider_url
+from .provider.capability_resolution import resolve_capability
 from .provider.context_budget import DEFAULT_COACHING_MAX_OUTPUT_TOKENS, known_output_token_limit
 from .provider.errors import ContextBudgetExhaustedError
+from .provider.param_repair import learned_output_cap
 from .provider.streaming import (
     STREAM_IDLE_TIMEOUT_SECONDS,
     _iterate_provider_stream_with_cancellation,
@@ -1535,6 +1537,8 @@ class ProviderAgentBinding:
         known_cap = known_output_token_limit(model_name if isinstance(model_name, str) else None)
         if isinstance(known_cap, int) and known_cap > 0:
             caps.append(known_cap)
+        if (learned_cap := learned_output_cap(config)) is not None and learned_cap > 0:
+            caps.append(learned_cap)
         return min(caps) if caps else None
 
     def _apply_openai_responses_request_defaults(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1691,19 +1695,10 @@ class ProviderAgentBinding:
 
     def _infer_vision_enabled(self) -> bool:
         config = getattr(self._provider_service, "_config", None)
-        capabilities = getattr(config, "capabilities", None)
-        vision_override = getattr(capabilities, "vision_override", None)
-        if vision_override is False:
-            return False
-        if vision_override is True:
-            return attachments_supported(self._protocol, True)
-        declared = bool(getattr(capabilities, "vision", False))
         truth = getattr(self._provider_service, "_capability_truth", {})
-        verified = truth.get("vision") == "verified" or any(
-            getattr(item, "name", "") == "vision" and getattr(item, "state", "") == "verified" and getattr(item, "observed", False) is True
-            for item in (getattr(getattr(self._provider_service, "_last_capability_result", None), "capability_evidence", None) or [])
-        )
-        return attachments_supported(self._protocol, declared and verified)
+        evidence = getattr(getattr(self._provider_service, "_last_capability_result", None), "capability_evidence", None) or []
+        observed = "verified" if truth.get("vision") == "verified" or any(getattr(i, "name", "") == "vision" and getattr(i, "state", "") == "verified" and getattr(i, "observed", False) is True for i in evidence) else truth.get("vision")
+        return resolve_capability(config, "vision", observed_state=observed, attachments_supported=attachments_supported(self._protocol, True))
 
     def _infer_anthropic_base_url(self) -> str | None:
         url = getattr(getattr(self._provider_service, "_config", None), "base_url", None)

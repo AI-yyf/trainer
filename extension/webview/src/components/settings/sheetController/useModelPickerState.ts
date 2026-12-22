@@ -1,9 +1,9 @@
+import { buildModelAdaptationDraftPatch } from "../../../../../../shared/src/officialModelProfile";
 import {
   evaluateProviderModelPolicy,
   filterProviderModelOptions,
 } from "../../../../../../shared/src/providerModelPolicy";
 import {
-  buildModelAdaptationDraftPatch,
   formatRequestDefaultsDraft,
   mergeDraftStringList,
   MODEL_PICKER_DEFENSIVE_OPTION_LIMIT,
@@ -68,6 +68,8 @@ export function useModelPickerState(
           baseUrl: normalizedDraftBaseUrl,
           providerName: providerDraft.name,
           currentCapabilities: providerDraft.capabilities ?? provider.capabilities,
+          currentRequestDefaults: providerDraft.requestDefaults,
+          currentThinkingConfig: providerDraft.thinkingConfig,
         }),
       );
     },

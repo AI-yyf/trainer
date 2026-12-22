@@ -192,9 +192,8 @@ def test_a_binding_built_without_a_budget_gets_the_generous_cap() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_provider_that_refuses_the_cap_is_asked_once_more_without_it() -> None:
-    """The cap is not worth a failure: a provider that names it as too large is
-    answered once more with no cap at all, and that is remembered for the model."""
+async def test_a_provider_that_refuses_the_cap_is_asked_once_more_with_the_gateway_limit() -> None:
+    """A provider that names an output limit is replayed clamped to it, and learned."""
     reset_learned_policies()
     provider = _provider("some-plain-model", "Plain", "https://plain.example/v1")
     service = ProviderService(config=provider, api_key="sk-test")
@@ -216,11 +215,10 @@ async def test_a_provider_that_refuses_the_cap_is_asked_once_more_without_it() -
         reply = await service.coaching_reply(_profile(), QUESTION)
     try:
         assert reply == "ok"
-        assert caps == [DEFAULT_COACHING_MAX_OUTPUT_TOKENS, None]
+        assert caps == [DEFAULT_COACHING_MAX_OUTPUT_TOKENS, 8192]
         assert service.consume_last_reply_failure() is None
-        # Learned: the next turn starts without the cap instead of paying again.
-        following = service._apply_request_defaults({"model": provider.model, "messages": []}, provider)
-        assert "max_tokens" not in following
+        following = service._apply_request_defaults({"model": provider.model, "messages": [], "max_tokens": 16384}, provider)
+        assert following["max_tokens"] == 8192
     finally:
         reset_learned_policies()
 

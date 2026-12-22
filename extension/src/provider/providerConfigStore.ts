@@ -18,11 +18,10 @@ import type {
   ResolvedProviderConfig,
 } from '../core/types';
 import type { ProviderCapabilityEvidence } from '../../../shared/src/providerTest';
-import { normalizeProviderRequestDefaults } from '../../../shared/src/providerRequestDefaults';
-import { mergeProviderRequestDefaults } from '../../../shared/src/providerRequestDefaults';
-import { defaultCapabilitiesForProtocol, normalizeProviderBaseUrl, normalizeProviderProtocol, OPENAI_COMPATIBLE_PROTOCOL } from '../../../shared/src/providerProtocols';
+import { sanitizeRequestDefaultsForModel } from '../../../shared/src/modelSpecs';
+import { mergeProviderRequestDefaults, normalizeProviderRequestDefaults } from '../../../shared/src/providerRequestDefaults';
+import { defaultCapabilitiesForProtocol, normalizeProviderBaseUrl, normalizeProviderProtocol, OPENAI_COMPATIBLE_PROTOCOL, providerEndpointIdentity } from '../../../shared/src/providerProtocols';
 import { normalizeProviderConnectionType } from '../../../shared/src/providerGateway';
-import { providerEndpointIdentity } from '../../../shared/src/providerProtocols';
 import { normalizeProviderThinkingConfig, removeThinkingFields, updateProviderThinking } from '../../../shared/src/providerThinking';
 import {
   clearHostLastTest,
@@ -1523,9 +1522,7 @@ export class ProviderConfigStore implements vscode.Disposable {
       capabilities,
       modelCapabilities,
     );
-    // Fallback defaults merge forward, but thinking fields must not: they are
-    // derived exclusively from thinkingConfig (or the fresh requestDefaults
-    // intent). Merging stale wire fields would resurrect a cleared choice.
+    // Strip stale thinking wire fields before merging forward.
     const fallbackRequestDefaults = this.readRequestDefaults(fallback?.requestDefaults) ?? {};
     removeThinkingFields(fallbackRequestDefaults);
     const normalizedRequestDefaults = normalizeProviderRequestDefaults(
@@ -1563,22 +1560,25 @@ export class ProviderConfigStore implements vscode.Disposable {
       profileHistory: fallback?.profileHistory ?? config.profileHistory,
       providerProfiles: fallback?.providerProfiles ?? config.providerProfiles,
       modelTokenLimits: nextModelTokenLimits,
-      requestDefaults: thinkingConfig
-        ? updateProviderThinking(
-            {
-              protocol,
-              model,
-              providerName: config.name.trim(),
-              baseUrl: normalizedBaseUrl,
-              ...thinkingEvidence,
-              ...(thinkingConfig.mode === 'enabled' && capabilities.thinking === true
-                ? { capabilityEvidence: undefined, supported: true }
-                : {}),
-            },
-            normalizedRequestDefaults,
-            thinkingConfig,
-          )
-        : normalizedRequestDefaults,
+      requestDefaults: sanitizeRequestDefaultsForModel(
+        thinkingConfig
+          ? updateProviderThinking(
+              {
+                protocol,
+                model,
+                providerName: config.name.trim(),
+                baseUrl: normalizedBaseUrl,
+                ...thinkingEvidence,
+                ...(thinkingConfig.mode === 'enabled' && capabilities.thinking === true
+                  ? { capabilityEvidence: undefined, supported: true }
+                  : {}),
+              },
+              normalizedRequestDefaults,
+              thinkingConfig,
+            )
+          : normalizedRequestDefaults,
+        model,
+      ),
       thinkingConfig,
       modelCapabilities,
     };

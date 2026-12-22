@@ -58,7 +58,7 @@ def test_lesson_prep_keeps_agent_tools_and_dynamically_binds_provider() -> None:
             baseUrl="https://example.invalid/v1",
             apiKeyRef="ref",
             model="m1",
-            capabilities=CapabilityFlags(tools=True, chat=True, streaming=True),
+            capabilities=CapabilityFlags(tools=True, toolsOverride=True, chat=True, streaming=True),
         ),
         api_key="sk-prep-test",
     )
@@ -75,7 +75,7 @@ def test_resources_content_adjustment_upgrades_analyze_to_tool_enabled_organize(
             baseUrl="https://example.invalid/v1",
             apiKeyRef="ref",
             model="m1",
-            capabilities=CapabilityFlags(tools=True, chat=True, streaming=True),
+            capabilities=CapabilityFlags(tools=True, toolsOverride=True, chat=True, streaming=True),
         ),
         api_key="sk-res-edit",
     )
@@ -359,7 +359,7 @@ def test_browser_chat_defaults_agent_loop_enabled(
             baseUrl="https://example.invalid/v1",
             apiKeyRef="ref",
             model="m1",
-            capabilities=CapabilityFlags(tools=True, chat=True, streaming=True),
+            capabilities=CapabilityFlags(tools=True, toolsOverride=True, chat=True, streaming=True),
         )
         runtime.provider_config = cfg
         runtime.provider_api_key = "sk-browser"

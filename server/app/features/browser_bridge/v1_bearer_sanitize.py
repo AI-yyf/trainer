@@ -285,16 +285,12 @@ def apply_browser_message_fields(
         )
         if provider_svc is not None:
             state = runtime.provider_capability_state_for(provider_svc, "tools")
-            tools_override = getattr(
-                getattr(getattr(provider_svc, "_config", None), "capabilities", None),
-                "tools_override",
-                None,
-            )
+            from ...llm.provider.capability_resolution import resolve_capability
             supports = getattr(provider_svc, "supports_executable_tools", None)
-            if tools_override is True or (
-                tools_override is not False
-                and state not in {"unsupported", "disabled"}
-                and (callable(supports) and bool(supports()))
+            if resolve_capability(getattr(provider_svc, "_config", None), "tools", observed_state=state) or (
+                state not in {"unsupported", "disabled"}
+                and getattr(getattr(getattr(provider_svc, "_config", None), "capabilities", None), "tools_override", None) is not False
+                and callable(supports) and bool(supports())
             ):
                 payload["use_agent_loop"] = True
     ctx_text = build_page_context_text(context)

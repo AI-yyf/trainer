@@ -1,3 +1,4 @@
+import { resolveCapability } from "./capabilityResolution";
 import type { ProviderProtocol } from "./models";
 import { normalizeProviderProtocol, providerEndpointIdentity } from "./providerProtocols";
 import type { ComposerLanguage } from "./types";
@@ -561,16 +562,11 @@ function providerCapabilityIsVerified(
 }
 
 export function providerHasVisionCapability(
-  provider: Pick<ProviderStatusLike, 'capabilities' | 'lastTestResult'> | undefined,
+  provider: (Pick<ProviderStatusLike, 'capabilities' | 'lastTestResult'> & { model?: string }) | undefined,
 ): boolean {
-  const visionOverride = (provider?.capabilities as { visionOverride?: boolean } | undefined)?.visionOverride;
-  if (visionOverride === false) {
-    return false;
-  }
-  if (visionOverride === true) {
-    return true;
-  }
-  return providerCapabilityIsVerified(provider, 'vision');
+  const override = (provider?.capabilities as { visionOverride?: boolean } | undefined)?.visionOverride;
+  const observed = providerCapabilityIsVerified(provider, 'vision') ? 'verified' : undefined;
+  return resolveCapability({ model: provider?.model, capability: 'vision', override, observedState: observed }).enabled;
 }
 
 function providerSupportsImageProtocol(

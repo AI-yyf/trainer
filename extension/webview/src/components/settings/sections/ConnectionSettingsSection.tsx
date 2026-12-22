@@ -12,6 +12,7 @@ import {
 import {
   providerConnectionNameLabel
 } from "../../../lib/i18n/segments/providerSettingsCopy";
+import { OfficialModelProfileCard } from "../OfficialModelProfileCard";
 import {
   ChoiceList,
   SummaryCard
@@ -611,53 +612,19 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                   </p>
                 </div>
 
-                <div
-                  className="settings-advanced-card__capabilities"
-                  data-testid="settings-model-capabilities"
-                >
-                  <div className="settings-advanced-card__section-heading">
-                    <strong>{settingsText(language, "模型能力", "Model capabilities")}</strong>
-                    <span>
-                      {settingsText(
-                        language,
-                        "可手动开启或关闭，也可点击上方测试验证。",
-                        "Toggle manually or run a live test to verify.",
-                      )}
-                    </span>
-                  </div>
-                  <label className="settings-advanced-toggle">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(draftCapabilities.tools)}
-                      onChange={(event) =>
-                        onProviderDraftChange({
-                          capabilities: {
-                            ...draftCapabilities,
-                            tools: event.target.checked,
-                            toolsOverride: event.target.checked,
-                          },
-                        })
-                      }
-                    />
-                    <span>{toolsCopy.label}</span>
-                  </label>
-                  <label className="settings-advanced-toggle">
-                    <input
-                      type="checkbox"
-                      checked={draftCapabilities.visionOverride ?? (visionVerificationFact.tone === "connected" && Boolean(draftCapabilities.vision))}
-                      onChange={(event) =>
-                        onProviderDraftChange({
-                          capabilities: {
-                            ...draftCapabilities,
-                            vision: event.target.checked,
-                            visionOverride: event.target.checked,
-                          },
-                        })
-                      }
-                    />
-                    <span>{visionCopy.label}</span>
-                  </label>
-                </div>
+                <OfficialModelProfileCard
+                  language={language}
+                  model={providerDraft.model}
+                  draftCapabilities={draftCapabilities}
+                  toolsLabel={toolsCopy.label}
+                  visionLabel={visionCopy.label}
+                  toolsObservedState={toolsVerificationFact.tone === "connected" ? "verified" : undefined}
+                  visionObservedState={visionVerificationFact.tone === "connected" ? "verified" : undefined}
+                  catalogTools={controller.provider.modelCapabilities?.[providerDraft.model.trim()]?.tools}
+                  catalogVision={controller.provider.modelCapabilities?.[providerDraft.model.trim()]?.vision}
+                  requestDefaults={providerDraft.requestDefaults}
+                  onPatchDraft={(patch) => onProviderDraftChange(patch)}
+                />
               </div>
 
               <details className="settings-sheet__minor-panel settings-connection-advanced" data-testid="connection-advanced-settings">

@@ -1,3 +1,4 @@
+import { resolveCapability } from "./capabilityResolution";
 import type { ProviderCapabilityTruth } from "./providerTest";
 
 export interface TrainerCapabilityVerdict {
@@ -20,6 +21,9 @@ interface TrainerCapabilityVerdictInput {
   capabilityTruth?: Partial<ProviderCapabilityTruth>;
   toolsOverride?: boolean;
   visionOverride?: boolean;
+  model?: string;
+  catalogTools?: boolean;
+  catalogVision?: boolean;
   imageProtocolSupported?: boolean;
   authority?: {
     authorityScope?: string;
@@ -55,20 +59,24 @@ export function deriveTrainerCapabilityVerdict(
   const streaming =
     transportReady && lastTestOk && input.capabilityTruth?.streamingReady === true;
   const verifiedTools =
-    input.toolsOverride === false
-      ? false
-      : input.toolsOverride === true
-        ? transportReady
-        : transportReady && lastTestOk && input.capabilityTruth?.toolsReady === true;
+    transportReady &&
+    resolveCapability({
+      model: input.model,
+      capability: "tools",
+      override: input.toolsOverride,
+      observedState: lastTestOk && input.capabilityTruth?.toolsReady === true ? "verified" : undefined,
+      catalogCapability: input.catalogTools,
+    }).enabled;
   const imageInput =
-    input.visionOverride === false
-      ? false
-      : input.visionOverride === true
-        ? transportReady && input.imageProtocolSupported === true
-        : transportReady &&
-          lastTestOk &&
-          input.capabilityTruth?.visionReady === true &&
-          input.imageProtocolSupported === true;
+    transportReady &&
+    resolveCapability({
+      model: input.model,
+      capability: "vision",
+      override: input.visionOverride,
+      observedState: lastTestOk && input.capabilityTruth?.visionReady === true ? "verified" : undefined,
+      catalogCapability: input.catalogVision,
+      attachmentsSupported: input.imageProtocolSupported === true,
+    }).enabled;
   const authorityEvidence = input.authority?.resourceWriteEvidence;
   const resourceWrite =
     input.authority?.authorityScope === "trainer_sandbox" &&

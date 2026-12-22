@@ -4065,11 +4065,11 @@ test('setProviderThinkingCommand persists xhigh across OpenAI, Responses, and An
   assert.equal(compatContext.__savedConfigs[0].requestDefaults.reasoning_effort, 'xhigh');
   assert.equal(compatContext.__savedConfigs[0].requestDefaults.temperature, 0.2);
 
-  // Persists across model switches on the profile
+  // Switching to glm-5.3 strips incompatible xhigh from the previous model.
   await switchProviderModelCommand(compatContext, { model: 'glm-5.3' });
   const afterSwitch = compatContext.__savedConfigs[compatContext.__savedConfigs.length - 1];
   assert.equal(afterSwitch.model, 'glm-5.3');
-  assert.deepEqual(afterSwitch.thinkingConfig, { mode: 'enabled', reasoningEffort: 'xhigh' });
+  assert.deepEqual(afterSwitch.thinkingConfig, { mode: 'enabled' });
 
   // OpenAI Responses wire emits flat reasoning_effort: 'xhigh'
   const respContext = createThinkingTestContext({
