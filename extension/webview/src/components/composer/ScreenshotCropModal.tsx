@@ -147,6 +147,7 @@ export function ScreenshotCropModal({
   const imgRef = useRef<HTMLImageElement>(null);
   const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
   const [selection, setSelection] = useState<CropRect | null>(null);
+  const [selectionOffset, setSelectionOffset] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState<string | undefined>();
 
@@ -159,12 +160,24 @@ export function ScreenshotCropModal({
     resolveInitialFocus: (container) => container,
   });
 
+  const measureImageAndOffset = () => {
+    const imgBounds = imgRef.current?.getBoundingClientRect();
+    const stageBounds = stageRef.current?.getBoundingClientRect();
+    const bounds = imgBounds ?? stageBounds;
+    const offset =
+      imgBounds && stageBounds
+        ? { left: imgBounds.left - stageBounds.left, top: imgBounds.top - stageBounds.top }
+        : { left: 0, top: 0 };
+    return { bounds, offset };
+  };
+
   const localPoint = (event: React.PointerEvent<HTMLDivElement>) => {
-    const bounds = stageRef.current?.getBoundingClientRect();
-    if (!bounds) return { x: 0, y: 0 };
+    const { bounds, offset } = measureImageAndOffset();
+    if (!bounds) return { x: 0, y: 0, offset };
     return {
       x: Math.max(0, Math.min(event.clientX - bounds.left, bounds.width)),
       y: Math.max(0, Math.min(event.clientY - bounds.top, bounds.height)),
+      offset,
     };
   };
 
@@ -172,7 +185,8 @@ export function ScreenshotCropModal({
     if (event.button !== 0 || busy) return;
     event.preventDefault();
     const origin = localPoint(event);
-    dragOriginRef.current = origin;
+    dragOriginRef.current = { x: origin.x, y: origin.y };
+    setSelectionOffset(origin.offset);
     setSelection({ x: origin.x, y: origin.y, w: 0, h: 0 });
     setErrorText(undefined);
     event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -182,6 +196,7 @@ export function ScreenshotCropModal({
     const origin = dragOriginRef.current;
     if (!origin) return;
     const pt = localPoint(event);
+    setSelectionOffset(pt.offset);
     setSelection({
       x: Math.min(origin.x, pt.x),
       y: Math.min(origin.y, pt.y),
@@ -245,6 +260,7 @@ export function ScreenshotCropModal({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
         >
           <img
             ref={imgRef}
@@ -256,7 +272,12 @@ export function ScreenshotCropModal({
           {selection && selection.w >= 4 && selection.h >= 4 ? (
             <div
               className="screenshot-crop-modal__selection"
-              style={{ left: selection.x, top: selection.y, width: selection.w, height: selection.h }}
+              style={{
+                left: selectionOffset.left + selection.x,
+                top: selectionOffset.top + selection.y,
+                width: selection.w,
+                height: selection.h,
+              }}
             />
           ) : null}
         </div>

@@ -91,6 +91,21 @@ export function resolveFlashRatingFromKey(key: string): FlashRecallRating | null
   return FSRS_KEY_RATING[key] ?? null;
 }
 
+export function resolveNextRadioIndex(
+  key: string,
+  currentIndex: number | null,
+  count: number,
+): number | null {
+  if (count <= 0) return null;
+  if (key === "ArrowDown" || key === "ArrowRight") {
+    return currentIndex === null ? 0 : (currentIndex + 1) % count;
+  }
+  if (key === "ArrowUp" || key === "ArrowLeft") {
+    return currentIndex === null ? count - 1 : (currentIndex - 1 + count) % count;
+  }
+  return null;
+}
+
 export function isEditableKeyTarget(target: EventTarget | null): boolean {
   if (!target || typeof target !== "object") return false;
   const el = target as { tagName?: string; isContentEditable?: boolean };

@@ -135,3 +135,149 @@ test('browser sidepanel resourceCommandHandlers uploads data:application/pdf;bas
   assert.equal(posts[0].body.content, b64);
   assert.equal(posts[0].body.target_dir, 'Papers');
 });
+
+test('remoteBinarySnapshot maps base64 entries, resolves active remote PDF URI, and enforces size caps', async () => {
+  const {
+    MAX_SNAPSHOT_BINARY_BYTES,
+    MAX_SNAPSHOT_TOTAL_BINARY_BYTES,
+    mapRemoteSnapshotContentEntry,
+    readExplicitBinarySnapshotEntry,
+    resolveActiveRemotePdfUri,
+  } = loadWebviewModule(
+    path.join(repoRoot, 'extension', 'src', 'commands', 'session', 'remoteBinarySnapshot.ts'),
+    {
+      vscodeMock: {
+        Uri: {
+          parse: (raw) => {
+            const u = new URL(raw);
+            return { scheme: u.protocol.replace(/:$/, ''), authority: u.host, path: u.pathname, query: u.search.replace(/^\?/, ''), fragment: u.hash.replace(/^#/, ''), toString: () => raw };
+          },
+        },
+        workspace: { fs: { readFile: async () => new Uint8Array() } },
+      },
+    },
+  );
+  const rootUri = { scheme: 'vscode-remote', authority: 'ssh-remote+box', path: '/srv/repo', query: '', fragment: '' };
+  const resolved = resolveActiveRemotePdfUri(
+    { filePath: '/srv/repo/docs/paper.pdf', uri: 'vscode-remote://ssh-remote+box/srv/repo/docs/paper.pdf' },
+    rootUri,
+  );
+  assert.equal(resolved.path, '/srv/repo/docs/paper.pdf');
+  assert.equal(
+    resolveActiveRemotePdfUri(
+      { filePath: '/etc/passwd', uri: 'vscode-remote://ssh-remote+box/etc/passwd' },
+      rootUri,
+    ),
+    undefined,
+  );
+
+  const b64 = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00]).toString('base64');
+  assert.deepEqual(
+    mapRemoteSnapshotContentEntry({ uri: 'file:///srv/repo/a.pdf', content: b64, contentEncoding: 'base64', byteLength: 5 }, undefined),
+    { content: b64, language_id: undefined, content_encoding: 'base64', byte_length: 5 },
+  );
+  assert.equal(mapRemoteSnapshotContentEntry({ uri: 'file:///srv/repo/a.txt', content: '   ' }, 'plaintext'), undefined);
+
+  const big = new Uint8Array(MAX_SNAPSHOT_BINARY_BYTES + 1);
+  assert.equal(await readExplicitBinarySnapshotEntry(resolved, { readFile: async () => big }, 0, undefined), undefined);
+  const medium = new Uint8Array(1024);
+  assert.equal(
+    await readExplicitBinarySnapshotEntry(resolved, { readFile: async () => medium }, MAX_SNAPSHOT_TOTAL_BINARY_BYTES - 512, undefined),
+    undefined,
+  );
+  const ok = await readExplicitBinarySnapshotEntry(resolved, { readFile: async () => Buffer.from('%PDF-1.7\x00') }, 0, undefined);
+  assert.equal(ok.entry.content_encoding, 'base64');
+  assert.equal(ok.byteLength, 9);
+});
+
+test('remote-extension buildSnapshot encodes explicit binary URIs as base64 while skipping ranked binaries', () => {
+  const src = fs.readFileSync(path.join(repoRoot, 'remote-extension', 'src', 'extension.ts'), 'utf8');
+  assert.match(src, /const MAX_SNAPSHOT_BINARY_BYTES = 16 \* 1024 \* 1024;/);
+  assert.match(src, /const MAX_SNAPSHOT_TOTAL_BINARY_BYTES = 24 \* 1024 \* 1024;/);
+  assert.match(src, /const explicitUriSet = new Set/);
+  assert.match(src, /contentEncoding: 'base64', byteLength: bytes\.byteLength/);
+  assert.match(src, /if \(bytes\.byteLength > MAX_READ_BYTES \|\| bytes\.includes\(0\) \|\| usedChars >= contentCharLimit\) continue;/);
+});
+
+test('workspaceFileSnapshot forwards base64 content_encoding and requests active remote PDF on turn 1', async () => {
+  const Module = require('node:module');
+  const distSnap = path.join(repoRoot, 'extension', 'dist', 'extension', 'src', 'core', 'workspaceFileSnapshot.js');
+  const distPdf = path.join(repoRoot, 'extension', 'dist', 'extension', 'src', 'features', 'pdf', 'pdfjsViewer.js');
+  const rootUri = {
+    scheme: 'vscode-remote', authority: 'ssh-remote+box', path: '/srv/repo', fsPath: '/srv/repo', query: '', fragment: '',
+    toString: () => 'vscode-remote://ssh-remote+box/srv/repo',
+    with(patch) { return { ...rootUri, ...patch, toString: () => `vscode-remote://ssh-remote+box${patch.path || rootUri.path}` }; },
+  };
+  const pdfUri = 'vscode-remote://ssh-remote+box/srv/repo/docs/paper.pdf';
+  const b64 = Buffer.from('%PDF-1.7\x00test').toString('base64');
+  let capturedOptions;
+  const vscodeMock = {
+    env: { remoteName: 'ssh-remote', language: 'en-US' },
+    Uri: {
+      parse: (raw) => {
+        const u = new URL(raw);
+        return { scheme: u.protocol.replace(/:$/, ''), authority: u.host, path: u.pathname, fsPath: u.pathname, query: u.search.replace(/^\?/, ''), fragment: u.hash.replace(/^#/, ''), toString: () => raw };
+      },
+      joinPath: (base, ...segs) => {
+        const joined = path.posix.join(base.path, ...segs);
+        return { ...base, path: joined, fsPath: joined, toString: () => `${base.scheme}://${base.authority}${joined}` };
+      },
+      file: (p) => ({ scheme: 'file', authority: '', path: p, fsPath: p, query: '', fragment: '', toString: () => `file://${p}` }),
+    },
+    workspace: {
+      isTrusted: true,
+      workspaceFolders: [{ name: 'repo', uri: rootUri }],
+      asRelativePath: (uri) => path.posix.relative('/srv/repo', typeof uri === 'string' ? uri : uri.path),
+      findFiles: async () => [],
+      fs: { readFile: async () => new Uint8Array() },
+    },
+    window: { activeTextEditor: undefined },
+  };
+  const origLoad = Module._load;
+  Module._load = function patchedLoad(request, parent, isMain) {
+    return request === 'vscode' ? vscodeMock : origLoad.call(this, request, parent, isMain);
+  };
+  let disposePanel;
+  try {
+    const extDistRoot = path.join(repoRoot, 'extension', 'dist', 'extension', 'src');
+    for (const key of Object.keys(require.cache)) if (key.startsWith(extDistRoot)) delete require.cache[key];
+    const mod = require(distSnap);
+    const pdfMod = require(distPdf);
+    const provider = new pdfMod.PdfStudyEditorProvider({
+      extensionContext: { extensionPath: path.join(repoRoot, 'extension') },
+      workbench: { revealActiveSurface: async () => {}, syncState: async () => {}, postMessage: async () => {} },
+    });
+    await provider.resolveCustomEditor(provider.openCustomDocument(vscodeMock.Uri.parse(pdfUri)), {
+      active: true,
+      webview: { cspSource: 'vscode-webview:', options: {}, html: '', asWebviewUri: (u) => u, postMessage: async () => true, onDidReceiveMessage: () => ({ dispose() {} }) },
+      onDidDispose: (fn) => { disposePanel = fn; },
+    });
+    const snap = await mod.buildWorkspaceFileSnapshot({
+      trustGuard: { getLastActiveEditor: () => undefined },
+      getHostState: () => ({ workspace: { activeWorkspaceRoot: '/srv/repo', workspaceFolder: '/srv/repo' } }),
+      workspaceGateway: {
+        capabilities: async () => ({ companionAvailable: true, protocolVersion: 2 }),
+        findFiles: async () => [],
+        stat: async () => ({ size: 13 }),
+        readFile: async () => Buffer.from('%PDF-1.7\x00test'),
+        snapshot: async (opts) => {
+          capturedOptions = opts;
+          return {
+            files: [{ uri: pdfUri, size: 13 }],
+            contents: [{ uri: pdfUri, content: b64, contentEncoding: 'base64', byteLength: 13 }],
+          };
+        },
+      },
+    });
+    assert.deepEqual(capturedOptions.extra_uris, [pdfUri]);
+    assert.deepEqual(snap.contents['docs/paper.pdf'], {
+      content: b64,
+      language_id: undefined,
+      content_encoding: 'base64',
+      byte_length: 13,
+    });
+  } finally {
+    disposePanel?.();
+    Module._load = origLoad;
+  }
+});

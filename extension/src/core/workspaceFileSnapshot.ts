@@ -1,18 +1,15 @@
 import * as vscode from 'vscode';
-import * as path from 'node:path';
 import { RemoteWorkspaceGateway } from '../workspace/remoteWorkspaceGateway';
 import type { WorkspaceGateway } from '../workspace/workspaceGateway';
+import { isBinarySnapshotPath, isRemoteSnapshotUriWithinRoot, mapRemoteSnapshotContentEntry, readExplicitBinarySnapshotEntry, resolveActiveRemotePdfUri, type WorkspaceSnapshotContentEntry } from '../commands/session/remoteBinarySnapshot';
 import { MAX_WORKSPACE_SNAPSHOT_FILE_BYTES } from './documentContextSafety';
-import {
-  resolveActiveWorkspaceContextForSnapshot,
-  uriMatchesFolder,
-} from './editorContextHelpers';
+import { resolveActiveWorkspaceContextForSnapshot, uriMatchesFolder } from './editorContextHelpers';
 
 export type WorkspaceFileSnapshot = {
   is_remote: boolean;
   root_uri: string;
   files: Array<{ path: string; size?: number }>;
-  contents: Record<string, { content: string; language_id?: string }>;
+  contents: Record<string, WorkspaceSnapshotContentEntry>;
 };
 
 const LIST_LIMIT_LOCAL = 300;
@@ -139,6 +136,12 @@ export async function buildWorkspaceFileSnapshot(
   const extraUris = validExtraPaths.map((relative) =>
     vscode.Uri.joinPath(folder.uri, ...relative.split('/').filter(Boolean)),
   );
+  const activePdfUri = isRemote && typeof vscode.Uri?.parse === 'function'
+    ? resolveActiveRemotePdfUri((await import('../features/pdf/pdfjsViewer')).PdfStudyEditorProvider.getActivePdfContext(), folder.uri)
+    : undefined;
+  if (activePdfUri && !extraUris.some((uri) => uri.toString() === activePdfUri.toString())) {
+    extraUris.push(activePdfUri);
+  }
 
   // Fast single-RPC path for Remote-SSH / WSL / Dev Containers when the
   // protocol-v2 Companion supports batch `snapshot` (reduces ~897 serial SSH
@@ -181,17 +184,15 @@ export async function buildWorkspaceFileSnapshot(
           seenPaths.add(relative);
           batchFiles.push({ path: relative, size: Number(item.size) });
         }
-        const batchContents: Record<string, { content: string; language_id?: string }> = {};
+        const batchContents: Record<string, WorkspaceSnapshotContentEntry> = {};
         for (const entry of batch.contents) {
           const parsed = vscode.Uri.parse(entry.uri, true);
-          if (!remoteUriWithinRoot(parsed, folder.uri)) continue;
+          if (!isRemoteSnapshotUriWithinRoot(parsed, folder.uri)) continue;
           const relative = vscode.workspace.asRelativePath(parsed, false).replace(/\\/g, '/');
-          if (!relative || batchContents[relative] || !entry.content?.trim()) continue;
-          const languageId =
-            editor?.document.uri.toString() === parsed.toString()
-              ? editor.document.languageId
-              : languageHint(relative);
-          batchContents[relative] = { content: entry.content, language_id: languageId };
+          if (!relative || batchContents[relative]) continue;
+          const languageId = editor?.document.uri.toString() === parsed.toString() ? editor.document.languageId : languageHint(relative);
+          const mapped = mapRemoteSnapshotContentEntry(entry, languageId);
+          if (mapped) batchContents[relative] = mapped;
         }
         return {
           is_remote: true,
@@ -269,8 +270,9 @@ export async function buildWorkspaceFileSnapshot(
     }
   }
 
-  const contents: Record<string, { content: string; language_id?: string }> = {};
-  let usedChars = 0;
+  const contents: Record<string, WorkspaceSnapshotContentEntry> = {};
+  const explicitUriSet = new Set([...extraUris.map((u) => u.toString()), ...(activePdfUri ? [activePdfUri.toString()] : [])]);
+  let usedChars = 0, usedBinaryBytes = 0;
   const ranked = [...listed].sort((left, right) => {
     const leftPath = vscode.workspace.asRelativePath(left, false).replace(/\\/g, '/');
     const rightPath = vscode.workspace.asRelativePath(right, false).replace(/\\/g, '/');
@@ -291,22 +293,21 @@ export async function buildWorkspaceFileSnapshot(
 
   const sizeByPath = new Map(files.map((item) => [item.path, item.size]));
   for (const uri of prioritized) {
-    if (usedChars >= contentCharLimit) {
-      break;
-    }
-    if (isRemote && !remoteUriWithinRoot(uri, folder.uri)) continue;
+    const isExplicit = explicitUriSet.has(uri.toString());
+    if (!isExplicit && usedChars >= contentCharLimit) break;
+    if (isRemote && !isRemoteSnapshotUriWithinRoot(uri, folder.uri)) continue;
     const relative = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, '/');
     const knownSize = sizeByPath.get(relative);
-    if (!relative || contents[relative] || (typeof knownSize === 'number' && knownSize > MAX_WORKSPACE_SNAPSHOT_FILE_BYTES)) {
+    if (!relative || contents[relative]) continue;
+    const languageId = editor?.document.uri.toString() === uri.toString() ? editor.document.languageId : languageHint(relative);
+    if (isExplicit && isBinarySnapshotPath(relative)) {
+      const bin = await readExplicitBinarySnapshotEntry(uri, gateway, usedBinaryBytes, languageId);
+      if (bin) { contents[relative] = bin.entry; usedBinaryBytes += bin.byteLength; }
       continue;
     }
+    if (typeof knownSize === 'number' && knownSize > MAX_WORKSPACE_SNAPSHOT_FILE_BYTES) continue;
     const text = await readWorkspaceText(uri, PER_FILE_CHAR_LIMIT, gateway);
-    if (text === undefined) {
-      continue;
-    }
-    const languageId = editor?.document.uri.toString() === uri.toString()
-      ? editor.document.languageId
-      : languageHint(relative);
+    if (text === undefined || usedChars >= contentCharLimit) continue;
     contents[relative] = { content: text, language_id: languageId };
     usedChars += text.length;
   }
@@ -336,9 +337,7 @@ function contentPriority(relativePath: string): number {
 }
 
 function remoteUriWithinRoot(uri: vscode.Uri, root: vscode.Uri): boolean {
-  const relative = path.posix.relative(root.path, uri.path);
-  return uri.scheme === root.scheme && uri.authority === root.authority && !uri.query && !uri.fragment &&
-    Boolean(relative && relative !== '..' && !relative.startsWith('../') && !path.posix.isAbsolute(relative));
+  return isRemoteSnapshotUriWithinRoot(uri, root);
 }
 
 function remoteSnapshotGateway(owner?: object): WorkspaceGateway {

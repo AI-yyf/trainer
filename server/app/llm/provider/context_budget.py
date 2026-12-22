@@ -9,7 +9,11 @@ from __future__ import annotations
 from typing import Any, cast
 
 from ...core.models import ProviderConfig, ProviderModelTokenLimit
-from ...platform.llm_client import estimate_messages_tokens
+from ...platform.llm_client import (
+    IMAGE_TOKEN_ESTIMATE,
+    count_image_attachments,
+    estimate_messages_tokens,
+)
 from ..coaching_recovery import _localized_text
 from ..harness import DEFAULT_CONTEXT_WINDOW_TOKENS
 from ..prompts import _truncate_coaching_history_content, resolve_smart_history_budget
@@ -122,8 +126,8 @@ def configured_token_limits(
     )
 
 
-def estimate_request_input_tokens(messages: list[dict[str, Any]] | None) -> int:
-    return estimate_messages_tokens(messages)
+def estimate_request_input_tokens(messages: list[dict[str, Any]] | None, *, attachments: list[dict[str, Any]] | None = None) -> int:
+    return estimate_messages_tokens(messages) + count_image_attachments(attachments) * IMAGE_TOKEN_ESTIMATE
 
 
 def desired_output_token_budget(
@@ -183,10 +187,11 @@ def available_output_token_budget(
     *,
     desired_output_tokens: int,
     context_window_tokens: int,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> int:
     return (
         context_window_tokens
-        - estimate_request_input_tokens(messages)
+        - estimate_request_input_tokens(messages, attachments=attachments)
         - context_budget_safety_margin(desired_output_tokens=desired_output_tokens, context_window_tokens=context_window_tokens)
     )
 
@@ -211,6 +216,7 @@ def compact_message_content_for_context_budget(
     minimum_output_tokens: int,
     context_window_tokens: int,
     preserved_content: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> bool:
     message = messages[index]
     original_content = message.get("content")
@@ -221,7 +227,7 @@ def compact_message_content_for_context_budget(
     def has_visible_budget() -> bool:
         return (
             available_output_token_budget(
-                messages, desired_output_tokens=desired_output_tokens, context_window_tokens=context_window_tokens
+                messages, desired_output_tokens=desired_output_tokens, context_window_tokens=context_window_tokens, attachments=attachments
             )
             >= minimum_output_tokens
         )
@@ -256,56 +262,59 @@ def compact_messages_for_context_budget(
     desired_output_tokens: int,
     minimum_output_tokens: int,
     context_window_tokens: int,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     compacted = [dict(message) for message in messages if isinstance(message, dict)]
 
     def has_visible_budget() -> bool:
-        return (
-            available_output_token_budget(
-                compacted, desired_output_tokens=desired_output_tokens, context_window_tokens=context_window_tokens
-            )
-            >= minimum_output_tokens
-        )
+        return available_output_token_budget(
+            compacted, desired_output_tokens=desired_output_tokens, context_window_tokens=context_window_tokens, attachments=attachments
+        ) >= minimum_output_tokens
 
+    if has_visible_budget() or not compacted:
+        return compacted
+    def role_at(idx: int) -> str:
+        return str(compacted[idx].get("role") or "").strip().lower()
+    leading_system_count = 0
+    while leading_system_count < len(compacted) and role_at(leading_system_count) in {"system", "developer"}:
+        leading_system_count += 1
+    def drop_leading_tools() -> None:
+        while leading_system_count < len(compacted) and role_at(leading_system_count) == "tool":
+            del compacted[leading_system_count]
+
+    drop_leading_tools()
     if has_visible_budget() or not compacted:
         return compacted
 
     for index in range(len(compacted) - 1):
         if has_visible_budget():
             return compacted
-        if str(compacted[index].get("role") or "").strip().lower() in {"system", "developer"}:
+        if role_at(index) in {"system", "developer"}:
             continue
         compact_message_content_for_context_budget(
-            compacted, index,
-            desired_output_tokens=desired_output_tokens,
-            minimum_output_tokens=minimum_output_tokens,
-            context_window_tokens=context_window_tokens,
+            compacted, index, desired_output_tokens=desired_output_tokens,
+            minimum_output_tokens=minimum_output_tokens, context_window_tokens=context_window_tokens, attachments=attachments,
         )
 
     if has_visible_budget():
         return compacted
 
-    leading_system_count = 0
-    while leading_system_count < len(compacted) and (
-        str(compacted[leading_system_count].get("role") or "").strip().lower() in {"system", "developer"}
-    ):
-        leading_system_count += 1
-
     while not has_visible_budget() and len(compacted) > leading_system_count + 1:
         oldest_idx = leading_system_count
-        if oldest_idx >= len(compacted) - 1:
-            break
         drop_end = oldest_idx + 1
-        oldest_role = str(compacted[oldest_idx].get("role") or "").strip().lower()
+        oldest_role = role_at(oldest_idx)
         if oldest_role == "assistant" and compacted[oldest_idx].get("tool_calls"):
-            while drop_end < len(compacted) - 1 and str(compacted[drop_end].get("role") or "").strip().lower() == "tool":
+            while drop_end < len(compacted) and role_at(drop_end) == "tool":
                 drop_end += 1
         elif oldest_role == "user":
-            while drop_end < len(compacted) - 1 and str(compacted[drop_end].get("role") or "").strip().lower() != "user":
+            while drop_end < len(compacted) - 1 and role_at(drop_end) != "user":
                 drop_end += 1
+            while drop_end < len(compacted) and role_at(drop_end) == "tool":
+                drop_end += 1
+        if drop_end >= len(compacted):
+            break
         del compacted[oldest_idx:drop_end]
-        while leading_system_count < len(compacted) - 1 and str(compacted[leading_system_count].get("role") or "").strip().lower() == "tool":
-            del compacted[leading_system_count]
+        drop_leading_tools()
 
     if has_visible_budget() or not compacted:
         return compacted
@@ -314,20 +323,16 @@ def compact_messages_for_context_budget(
         if str(item.get("role") or "").strip().lower() not in {"system", "developer"}:
             continue
         compact_message_content_for_context_budget(
-            compacted, index,
-            desired_output_tokens=desired_output_tokens,
-            minimum_output_tokens=minimum_output_tokens,
-            context_window_tokens=context_window_tokens,
-            preserved_content=essential_system_context(str(item.get("content") or "")),
+            compacted, index, desired_output_tokens=desired_output_tokens,
+            minimum_output_tokens=minimum_output_tokens, context_window_tokens=context_window_tokens,
+            preserved_content=essential_system_context(str(item.get("content") or "")), attachments=attachments,
         )
         if has_visible_budget():
             return compacted
 
     compact_message_content_for_context_budget(
-        compacted, len(compacted) - 1,
-        desired_output_tokens=desired_output_tokens,
-        minimum_output_tokens=minimum_output_tokens,
-        context_window_tokens=context_window_tokens,
+        compacted, len(compacted) - 1, desired_output_tokens=desired_output_tokens,
+        minimum_output_tokens=minimum_output_tokens, context_window_tokens=context_window_tokens, attachments=attachments,
     )
     return compacted
 
@@ -340,6 +345,7 @@ def prepare_context_budget(
     requested_max_tokens: int | None = None,
     prefer_configured_output: bool = False,
     provider: ProviderConfig | None = None,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     config = provider or getattr(service, "_config", None)
     context_window_tokens, _ = _service_configured_limits(service, config, model)
@@ -352,24 +358,24 @@ def prepare_context_budget(
 
     minimum_output = minimum_visible_output_tokens(desired_output_tokens)
     available = available_output_token_budget(
-        messages, desired_output_tokens=desired_output_tokens, context_window_tokens=context_window_tokens,
+        messages, desired_output_tokens=desired_output_tokens, context_window_tokens=context_window_tokens, attachments=attachments,
     )
     if available >= minimum_output:
         return messages, min(desired_output_tokens, available)
 
     compacted_messages = compact_messages_for_context_budget(
         messages, desired_output_tokens=desired_output_tokens,
-        minimum_output_tokens=minimum_output, context_window_tokens=context_window_tokens,
+        minimum_output_tokens=minimum_output, context_window_tokens=context_window_tokens, attachments=attachments,
     )
     available = available_output_token_budget(
-        compacted_messages, desired_output_tokens=desired_output_tokens, context_window_tokens=context_window_tokens,
+        compacted_messages, desired_output_tokens=desired_output_tokens, context_window_tokens=context_window_tokens, attachments=attachments,
     )
     if available >= minimum_output:
         return compacted_messages, min(desired_output_tokens, available)
 
     raise ContextBudgetExhaustedError(
         context_window_tokens=context_window_tokens,
-        input_tokens=estimate_request_input_tokens(compacted_messages),
+        input_tokens=estimate_request_input_tokens(compacted_messages, attachments=attachments),
         minimum_output_tokens=minimum_output,
     )
 
@@ -382,6 +388,7 @@ def effective_output_token_budget(
     requested_max_tokens: int | None = None,
     prefer_configured_output: bool = False,
     provider: ProviderConfig | None = None,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> int:
     config = provider or getattr(service, "_config", None)
     context_window_tokens, _ = _service_configured_limits(service, config, model)
@@ -393,12 +400,12 @@ def effective_output_token_budget(
         return desired
     minimum_output = minimum_visible_output_tokens(desired)
     available = available_output_token_budget(
-        messages, desired_output_tokens=desired, context_window_tokens=context_window_tokens,
+        messages, desired_output_tokens=desired, context_window_tokens=context_window_tokens, attachments=attachments,
     )
     if available < minimum_output:
         raise ContextBudgetExhaustedError(
             context_window_tokens=context_window_tokens,
-            input_tokens=estimate_request_input_tokens(messages),
+            input_tokens=estimate_request_input_tokens(messages, attachments=attachments),
             minimum_output_tokens=minimum_output,
         )
     return min(desired, available)

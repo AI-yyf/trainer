@@ -227,13 +227,16 @@ def _maybe_attach_browser_pdf_image(
     runtime: Any,
     workspace_id: str,
 ) -> bool:
+    composer_intent = sanitized_payload.get("resource_composer_intent")
+    if isinstance(composer_intent, dict) and str(composer_intent.get("mode") or "").strip().lower() == "analyze":
+        return False
     existing = sanitized_payload.get("attachments")
     att_list = list(existing) if isinstance(existing, list) else []
     if len(att_list) >= 4:
         return False
     if not (scanned or req_page is not None or prompt_requests_visual_inspection(message)):
         return False
-    if not provider_vision_available(runtime, workspace_id):
+    if not provider_vision_available(runtime, workspace_id, use_agent_loop=True):
         return False
     rendered = render_pdf_page_image(pdf_path, max(1, target_page), max_edge=1280, max_bytes=165_000)
     if rendered is None:

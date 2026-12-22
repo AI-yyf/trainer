@@ -109,7 +109,8 @@ test('sidecarProcessManager, chromeSidePanelTransport, autoSync, and UI polish c
 
   const pdfHtml =
     fs.readFileSync(path.join(REPO, 'extension/src/features/pdf/pdfjsViewerHtml.ts'), 'utf8') +
-    fs.readFileSync(path.join(REPO, 'extension/src/features/pdf/pdfjsViewerScript.ts'), 'utf8');
+    fs.readFileSync(path.join(REPO, 'extension/src/features/pdf/pdfjsViewerScript.ts'), 'utf8') +
+    fs.readFileSync(path.join(REPO, 'extension/src/features/pdf/pdfjsViewerCaptureScript.ts'), 'utf8');
   assert.match(pdfHtml, /font-src \$\{options\.cspSource\} data: blob:;/);
   assert.match(pdfHtml, /catch\s*(\(_?err\))?\s*\{\s*if \(token === searchToken\)/);
   assert.match(pdfHtml, /item\.end > hitStart && item\.start < hitEnd/);

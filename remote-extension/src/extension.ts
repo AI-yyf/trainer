@@ -849,17 +849,12 @@ function buildNonPollutingVerifyEnv(
 }
 
 const MAX_SNAPSHOT_FILES = 600;
+const MAX_SNAPSHOT_BINARY_BYTES = 16 * 1024 * 1024;
+const MAX_SNAPSHOT_TOTAL_BINARY_BYTES = 24 * 1024 * 1024;
+const SNAPSHOT_BINARY_EXT_RE = /\.(?:pdf|docx|xlsx|pptx|sqlite|db|png|jpe?g|webp|gif|zip)$/i;
 const SNAPSHOT_PRIORITY_BASENAMES = new Set([
-  'readme.md',
-  'readme',
-  'setup.py',
-  'pyproject.toml',
-  'requirements.txt',
-  'package.json',
-  'cargo.toml',
-  'go.mod',
-  'cmakelists.txt',
-  'environment.yml',
+  'readme.md', 'readme', 'setup.py', 'pyproject.toml', 'requirements.txt',
+  'package.json', 'cargo.toml', 'go.mod', 'cmakelists.txt', 'environment.yml',
 ]);
 
 function snapshotContentPriority(uriPath: string): number {
@@ -977,23 +972,30 @@ async function buildSnapshot(value: unknown): Promise<RemoteSnapshotResult> {
     }
   }
 
-  const contents: Array<{ uri: string; content: string }> = [];
+  const explicitUriSet = new Set([...extraUris, ...(activeUri ? [activeUri] : [])].map((u) => u.toString()));
+  const contents: RemoteSnapshotResult['contents'] = [];
   let usedChars = 0;
+  let usedBinaryBytes = 0;
   for (const targetUri of prioritized) {
-    if (usedChars >= contentCharLimit) {
+    const uriKey = targetUri.toString();
+    const isExplicit = explicitUriSet.has(uriKey);
+    if (!isExplicit && usedChars >= contentCharLimit) {
       break;
     }
     try {
       const bytes = await vscode.workspace.fs.readFile(targetUri);
-      if (bytes.byteLength > MAX_READ_BYTES || bytes.includes(0)) {
+      const isBinary = bytes.includes(0) || SNAPSHOT_BINARY_EXT_RE.test(targetUri.path);
+      if (isExplicit && isBinary) {
+        if (bytes.byteLength <= 0 || bytes.byteLength > MAX_SNAPSHOT_BINARY_BYTES || usedBinaryBytes + bytes.byteLength > MAX_SNAPSHOT_TOTAL_BINARY_BYTES) continue;
+        contents.push({ uri: uriKey, content: Buffer.from(bytes).toString('base64'), contentEncoding: 'base64', byteLength: bytes.byteLength });
+        usedBinaryBytes += bytes.byteLength;
         continue;
       }
+      if (bytes.byteLength > MAX_READ_BYTES || bytes.includes(0) || usedChars >= contentCharLimit) continue;
       const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-      if (!decoded.trim()) {
-        continue;
-      }
+      if (!decoded.trim()) continue;
       const trimmed = decoded.length > perFileCharLimit ? decoded.slice(0, perFileCharLimit) : decoded;
-      contents.push({ uri: targetUri.toString(), content: trimmed });
+      contents.push({ uri: uriKey, content: trimmed });
       usedChars += trimmed.length;
     } catch {
       continue;

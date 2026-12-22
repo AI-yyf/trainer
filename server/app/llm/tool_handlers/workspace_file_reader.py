@@ -8,7 +8,12 @@ slicing the requested line range without ever writing to the project.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
+import re
+import tempfile
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .organization_and_sandbox import (
@@ -25,6 +30,76 @@ from .registry_core import (
 )
 
 logger = logging.getLogger("trainer.llm.tools")
+_MAX_SNAPSHOT_BINARY_BYTES = 25 * 1024 * 1024
+_MAX_SNAPSHOT_BASE64_CHARS = ((_MAX_SNAPSHOT_BINARY_BYTES + 2) // 3) * 4 + 4
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _opt_int(raw: Any) -> int | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _read_snapshot_binary(
+    record: dict[str, Any],
+    *,
+    path_raw: str,
+    context: ToolContext,
+    args: dict[str, Any],
+    max_chars: int,
+    start_line_raw: Any,
+    end_line_raw: Any,
+) -> dict[str, Any]:
+    from ...features.workspace.universal_file_reader import read_universal_file
+
+    raw_b64 = record.get("content_base64")
+    source_b64 = raw_b64 if isinstance(raw_b64, str) and raw_b64.strip() else str(record.get("content") or "")
+    compact = "".join(source_b64.split())
+    if len(compact) > _MAX_SNAPSHOT_BASE64_CHARS:
+        return {"ok": False, "error": "snapshot_too_large", "detail": "Snapshot binary payload exceeds the 25 MB safety limit."}
+    try:
+        decoded = base64.b64decode(compact, validate=True)
+    except (ValueError, binascii.Error):
+        return {"ok": False, "error": "invalid_snapshot_encoding", "detail": "Snapshot base64 content could not be decoded."}
+    if len(decoded) > _MAX_SNAPSHOT_BINARY_BYTES:
+        return {"ok": False, "error": "snapshot_too_large", "detail": "Snapshot binary payload exceeds the 25 MB safety limit."}
+    record_path = str(record.get("path") or path_raw)
+    raw_name = PurePosixPath(record_path.replace("\\", "/")).name
+    safe_name = _SAFE_FILENAME_RE.sub("_", raw_name).strip("._") or "snapshot.bin"
+    if safe_name in {".", ".."}:
+        safe_name = "snapshot.bin"
+    elif "." in raw_name and not Path(safe_name).suffix:
+        ext = _SAFE_FILENAME_RE.sub("", PurePosixPath(raw_name).suffix)[:16]
+        safe_name = f"{safe_name}{ext}" if ext.startswith(".") else safe_name
+    try:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_file = Path(tmp_dir) / safe_name
+            tmp_file.write_bytes(decoded)
+            info = read_universal_file(
+                tmp_file,
+                max_chars=max_chars,
+                start_line=_opt_int(start_line_raw),
+                end_line=_opt_int(end_line_raw),
+                page=_opt_int(args.get("page")),
+                start_page=_opt_int(args.get("start_page")),
+                end_page=_opt_int(args.get("end_page")),
+                render_images=bool(args.get("render_images")),
+                vision_available=bool(context.extra.get("vision_enabled")),
+            )
+    except Exception as exc:
+        logger.debug("Suppressed exception in workspace_file_reader snapshot binary: %s", exc)
+        return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
+    return {
+        "ok": True,
+        "path": record_path,
+        "source": "workspace_snapshot",
+        "language_id": record.get("language_id"),
+        **info,
+    }
 
 
 async def _handle_read_workspace_file(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -70,14 +145,6 @@ async def _handle_read_workspace_file(context: ToolContext, args: dict[str, Any]
     if target is not None and target.is_file():
         from ...features.workspace.universal_file_reader import read_universal_file
 
-        def _opt_int(raw: Any) -> int | None:
-            if raw is None or isinstance(raw, bool):
-                return None
-            try:
-                return int(raw)
-            except (TypeError, ValueError):
-                return None
-
         try:
             info = read_universal_file(
                 target,
@@ -102,6 +169,13 @@ async def _handle_read_workspace_file(context: ToolContext, args: dict[str, Any]
         }
     record = _snapshot_file_record(context, path_raw)
     if record is not None:
+        enc = str(record.get("content_encoding") or record.get("contentEncoding") or "").strip().lower()
+        raw_b64 = record.get("content_base64")
+        if enc == "base64" or (isinstance(raw_b64, str) and raw_b64.strip()):
+            return _read_snapshot_binary(
+                record, path_raw=path_raw, context=context, args=args,
+                max_chars=max_chars, start_line_raw=start_line_raw, end_line_raw=end_line_raw,
+            )
         text = str(record.get("content") or "")
         sliced_info = _slice_text_by_lines(
             text,

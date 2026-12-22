@@ -923,11 +923,17 @@ def _build_sandboxed_exec_argv(
         return argv, "linux_bwrap"
     win_sandbox = _windows_appcontainer_bin()
     if win_sandbox:
+        from ..features.verify.sandbox_profiles import build_windows_library_exec_argv
+
         comspec = (os.environ.get("ComSpec") or "").strip() or shutil.which("cmd.exe") or "cmd.exe"
-        win_argv: list[str] = [win_sandbox, "--mode", "library-exec", "--scope", _platform_process.windows_sandbox_scope(resolved_lib), "--rw", str(resolved_lib), "--cwd", str(resolved_lib)]
-        for rel in (*_TRASH_DIRNAMES, *_PROTECTED_LIBRARY_SUBPATHS, *_PROTECTED_LIBRARY_READ_DENY_SUBPATHS):
-            win_argv.extend(["--deny", str(_lexical_norm_path(resolved_lib / rel))])
-        win_argv.extend(["--", comspec, "/d", "/c", command])
+        secret_roots, secret_vaults = _sidecar_secret_deny_paths()
+        win_argv = build_windows_library_exec_argv(
+            win_sandbox, scope=_platform_process.windows_sandbox_scope(resolved_lib),
+            resolved_lib=resolved_lib, project_root=project_root,
+            guard_dir=_ensure_python_audit_guard_dir(resolved_lib),
+            protected_rels=(*_TRASH_DIRNAMES, *_PROTECTED_LIBRARY_SUBPATHS, *_PROTECTED_LIBRARY_READ_DENY_SUBPATHS),
+            secret_paths=(*secret_roots, *secret_vaults), comspec=comspec, command=command,
+        )
         return win_argv, "windows_appcontainer"
     return _build_direct_audited_fallback_argv(command)
 
@@ -968,7 +974,10 @@ def _build_library_exec_env(
     clean_env["PATH"] = os.pathsep.join(merged_path)
     clean_env["HOME"] = str(library_root)
     clean_env["PWD"] = str(library_root)
-    clean_env["TMPDIR"] = str(library_root / ".trainer-tmp")
+    sandbox_tmp = library_root / ".trainer-tmp"
+    clean_env["TMPDIR"] = str(sandbox_tmp)
+    clean_env["TEMP"] = str(sandbox_tmp)
+    clean_env["TMP"] = str(sandbox_tmp)
     clean_env["TRAINER_LIBRARY_ROOT"] = str(library_root)
     if project_root is not None:
         clean_env["TRAINER_PROJECT_ROOT"] = str(project_root.resolve())

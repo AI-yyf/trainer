@@ -44,7 +44,18 @@
         Opting out of the forced palette keeps the shape; without it the
         background becomes the page colour and the glyph disappears. */
   .resources-library-tree__folder-icon,
-  .resources-library-tree__file-icon {
+  .resources-library-tree__file-icon,
+  .inline-practice-slot__badge::before,
+  .inline-practice-slot__badge[data-inline-practice-badge="review"]::before,
+  .inline-practice-slot__badge[data-inline-practice-badge="queue"]::before,
+  .rubric-breakdown__dot,
+  .rubric-breakdown__row.is-pass .rubric-breakdown__dot,
+  .rubric-breakdown__row.is-fail .rubric-breakdown__dot,
+  .rubric-breakdown__row.is-warn .rubric-breakdown__dot,
+  .training-verification-return__rail,
+  .training-verification-return.is-verified .training-verification-return__rail,
+  .training-verification-return.is-needs-review .training-verification-return__rail,
+  .training-verification-return.is-blocked .training-verification-return__rail {
     forced-color-adjust: none;
     background-color: CanvasText;
   }

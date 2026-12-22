@@ -91,13 +91,13 @@ async def apply_non_code_rubric_and_hooks(
     raw_cfg = getattr(request, "card_config", None)
     card_config = dict(raw_cfg) if isinstance(raw_cfg, Mapping) else None
     subject_family = resolve_non_code_subject_family(request)
-    is_non_code = bool(subject_family)
+    is_non_code = bool(subject_family) or is_non_code_evaluation_request(request)
     if not parsed_items and not (is_non_code and card_config):
         return report
 
     submission = str(getattr(request, "content", "") or "")
     hook_results: tuple[CheckResult, ...] = ()
-    if is_non_code and card_config:
+    if subject_family and card_config:
         pack = verifier_pack_for(subject_family)
         hooks: list[Hook] = []
         for builder in pack.deterministic_hooks:
@@ -121,6 +121,27 @@ async def apply_non_code_rubric_and_hooks(
                 anchor_text=str(getattr(request, "anchor_text", "") or ""),
             ),
             submission,
+        )
+
+    is_training = str(getattr(request, "evaluation_source", "") or "").strip().lower() == "training"
+    if (
+        is_non_code
+        and is_training
+        and not hook_results
+        and rubric_review is not None
+        and rubric_review.status == CheckStatus.PASSED
+    ):
+        non_empty = bool(submission.strip())
+        hook_results = (
+            CheckResult(
+                name="submission_non_empty",
+                status=CheckStatus.PASSED if non_empty else CheckStatus.FAILED,
+                summary=(
+                    "Submission is non-empty and anchor-grounded rubric review passed."
+                    if non_empty
+                    else "Submission is empty."
+                ),
+            ),
         )
 
     verdict = combine_verdict(
@@ -167,3 +188,30 @@ async def apply_non_code_rubric_and_hooks(
         updates["summary"] = verdict.summary
         updates["next_step"] = "All deterministic and rubric checks passed."
     return report.model_copy(update=updates)
+
+
+def resolve_practice_verification(
+    report: EvaluationReport,
+    evidence_source: str,
+    *,
+    has_executed_pass: bool,
+) -> tuple[bool, str]:
+    """Return ``(verified_by_evaluator, persisted_evidence_source)`` for practice persistence."""
+    checks = (*report.static_checks, *report.semantic_checks)
+    has_non_code_pass = (
+        evidence_source == "non_code_rubric"
+        and bool(report.passed)
+        and not any(str(getattr(c, "status", "") or "").strip().lower() == "failed" for c in checks)
+        and any(str(getattr(c, "status", "") or "").strip().lower() == "passed" for c in checks)
+    )
+    verified = bool(report.passed) and (has_executed_pass or has_non_code_pass)
+    persisted_source = (
+        "rubric_dual_review" if evidence_source == "non_code_rubric" else evidence_source
+    )
+    return verified, persisted_source
+
+
+def snippet_training_context(request: Any) -> tuple[bool, bool]:
+    """Return ``(is_training, is_non_code)`` for ``/evaluate/snippet`` routing."""
+    is_training = str(getattr(request, "evaluation_source", "") or "").strip().lower() == "training"
+    return is_training, is_non_code_evaluation_request(request)

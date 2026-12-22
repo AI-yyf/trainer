@@ -384,7 +384,7 @@ export type RemoteSnapshotOptions = {
 
 export type RemoteSnapshotResult = {
   files: Array<{ uri: string; size: number }>;
-  contents: Array<{ uri: string; content: string }>;
+  contents: Array<{ uri: string; content: string; contentEncoding?: 'utf8' | 'base64'; byteLength?: number }>;
 };
 
 type RemoteCompanionOperation =

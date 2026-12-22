@@ -208,16 +208,49 @@ export function createCommandDispatcher(
         return;
       case trainerCommands.refreshTelemetryStatus: {
         const res = state.currentAuth
-          ? await authClient.fetchSidecarJson<Record<string, unknown>>(
-              state.currentAuth,
-              "/v1/learning/state?kind=telemetry_status",
-              { cache: "no-store" },
-            )
+          ? await authClient.fetchSidecarJson<Record<string, unknown>>(state.currentAuth, "/v1/learning/state?kind=telemetry_status", { cache: "no-store" })
           : undefined;
-        services.emitStatePatch(
-          { telemetryOptIn: Boolean(res?.opt_in ?? res?.optIn ?? res?.enabled) },
-          state.currentAuth?.workspaceId,
+        services.emitStatePatch({ telemetryOptIn: Boolean(res?.opt_in ?? res?.optIn ?? res?.enabled) }, state.currentAuth?.workspaceId);
+        return;
+      }
+      case trainerCommands.setTelemetryOptIn: {
+        const auth = await authClient.requirePairedAuth();
+        if (!auth) return;
+        const enabled = payload.enabled === true;
+        const response = await authClient.fetchSidecar(auth, "/v1/learning/memory/action", {
+          method: "POST", body: { op: "telemetry_consent", opt_in: enabled, source: "settings" },
+        });
+        const optIn = asRecord(await authClient.readResponseJson(response))?.opt_in === true;
+        if (!response?.ok || optIn !== enabled) {
+          services.emitOperationStatus("error", authClient.formatHttpFailure("Telemetry update failed", response));
+          return;
+        }
+        services.emitStatePatch({ telemetryOptIn: optIn }, auth.workspaceId);
+        services.emitOperationStatus("success", "OK");
+        return;
+      }
+      case trainerCommands.evidenceRefreshQueue: {
+        const requestId = typeof payload.__trainerTrainingPersistenceId === "string" ? payload.__trainerTrainingPersistenceId : undefined;
+        const auth = await authClient.requirePairedAuth(
+          requestId
+            ? () => services.emitHostMessage({ type: "training/persistenceAck", payload: { requestId, commandId, ok: false, message: services.activeBridgeCopy().notConnected } })
+            : undefined,
         );
+        if (!auth) return;
+        const action = nonEmptyString(payload.action);
+        const concept = nonEmptyString(payload.concept);
+        if (action && concept) {
+          await authClient.fetchSidecar(auth, "/v1/learning/training/attempts", {
+            method: "POST", includeSession: true,
+            body: { op: "evidence_enqueue", source: "review_queue_action", summary: `${action} ${concept}`, concepts: [concept] },
+          });
+        }
+        const q = new URLSearchParams({ kind: "evidence_queue", ...(auth.workspaceId ? { workspace_id: auth.workspaceId } : {}) });
+        const response = await authClient.fetchSidecar(auth, `/v1/learning/state?${q.toString()}`, { cache: "no-store" });
+        const data = await authClient.readResponseJson(response, {});
+        if (requestId) services.emitHostMessage({ type: "training/persistenceAck", payload: { requestId, commandId, ok: Boolean(response?.ok), data } });
+        if (response?.ok) await deps.fetchBootstrapSnapshot(state.activeSessionId, { follow: false });
+        else services.emitOperationStatus("error", authClient.formatHttpFailure("Evidence refresh failed", response));
         return;
       }
       case trainerCommands.openResource: {
@@ -240,53 +273,25 @@ export function createCommandDispatcher(
         const description = nonEmptyString(payload.description) ?? "";
         const { auth } = await authClient.loadPairedAuth(true);
         if (!auth) {
-          services.emitHostMessage({
-            type: "skills/draftResult",
-            payload: { requestId, ok: false, message: services.activeBridgeCopy().notConnected },
-          });
+          services.emitHostMessage({ type: "skills/draftResult", payload: { requestId, ok: false, message: services.activeBridgeCopy().notConnected } });
           return;
         }
         if (description.length < 2 || description.length > 2000) {
-          services.emitHostMessage({
-            type: "skills/draftResult",
-            payload: { requestId, ok: false, message: "Describe the skill in 2-2000 characters." },
-          });
+          services.emitHostMessage({ type: "skills/draftResult", payload: { requestId, ok: false, message: "Describe the skill in 2-2000 characters." } });
           return;
         }
         const response = await authClient.fetchSidecar(auth, "/v1/providers/action", {
-          method: "POST",
-          body: { op: "skill_draft", description, response_language: language },
+          method: "POST", body: { op: "skill_draft", description, response_language: language },
         });
         const body = asRecord(await response?.json().catch(() => undefined));
-        const trigger = nonEmptyString(body?.trigger);
-        const title = nonEmptyString(body?.title);
-        const detail = nonEmptyString(body?.detail);
-        const prompt = nonEmptyString(body?.prompt);
+        const trigger = nonEmptyString(body?.trigger), title = nonEmptyString(body?.title);
+        const detail = nonEmptyString(body?.detail), prompt = nonEmptyString(body?.prompt);
         if (response?.ok && trigger && title && detail && prompt) {
-          services.emitHostMessage({
-            type: "skills/draftResult",
-            payload: {
-              requestId,
-              ok: true,
-              draft: {
-                trigger,
-                title,
-                detail,
-                prompt,
-                source: body?.source === "template" ? "template" : "model",
-              },
-            },
-          });
+          services.emitHostMessage({ type: "skills/draftResult", payload: { requestId, ok: true, draft: { trigger, title, detail, prompt, source: body?.source === "template" ? "template" : "model" } } });
           return;
         }
-        const errDetail =
-          nonEmptyString(asRecord(body?.detail)?.message) ??
-          nonEmptyString(body?.detail) ??
-          authClient.formatHttpFailure("Skill generation failed.", response);
-        services.emitHostMessage({
-          type: "skills/draftResult",
-          payload: { requestId, ok: false, message: errDetail },
-        });
+        const errDetail = nonEmptyString(asRecord(body?.detail)?.message) ?? nonEmptyString(body?.detail) ?? authClient.formatHttpFailure("Skill generation failed.", response);
+        services.emitHostMessage({ type: "skills/draftResult", payload: { requestId, ok: false, message: errDetail } });
         return;
       }
       case trainerCommands.refreshLocalUsage: {
@@ -294,33 +299,16 @@ export function createCommandDispatcher(
         const windowDays = resolveUsageWindowDays(payload.windowDays ?? payload.window_days);
         const { auth } = await authClient.loadPairedAuth(true);
         if (!auth) {
-          services.emitHostMessage({
-            type: "insights/localUsageResult",
-            payload: { requestId, ok: false, message: services.activeBridgeCopy().notConnected },
-          });
+          services.emitHostMessage({ type: "insights/localUsageResult", payload: { requestId, ok: false, message: services.activeBridgeCopy().notConnected } });
           return;
         }
-        const response = await authClient.fetchSidecar(
-          auth,
-          `/v1/learning/state?kind=insights_local_usage&window_days=${windowDays}`,
-          { cache: "no-store" },
-        );
+        const response = await authClient.fetchSidecar(auth, `/v1/learning/state?kind=insights_local_usage&window_days=${windowDays}`, { cache: "no-store" });
         const insights = asRecord(await authClient.readResponseJson(response));
         if (response?.ok && insights) {
-          services.emitHostMessage({
-            type: "insights/localUsageResult",
-            payload: { requestId, ok: true, insights: insights as unknown as LocalUsageInsights },
-          });
+          services.emitHostMessage({ type: "insights/localUsageResult", payload: { requestId, ok: true, insights: insights as unknown as LocalUsageInsights } });
           return;
         }
-        services.emitHostMessage({
-          type: "insights/localUsageResult",
-          payload: {
-            requestId,
-            ok: false,
-            message: authClient.formatHttpFailure("Local usage data is unavailable right now.", response),
-          },
-        });
+        services.emitHostMessage({ type: "insights/localUsageResult", payload: { requestId, ok: false, message: authClient.formatHttpFailure("Local usage data is unavailable right now.", response) } });
         return;
       }
       case trainerCommands.refreshMemory:

@@ -41,6 +41,7 @@ from .tool_handlers.argument_parsing import (
 )
 from .tool_vision import (
     anthropic_tool_result_content,
+    append_gemini_turn,
     collect_active_tool_images,
     expand_tool_image_messages,
 )
@@ -211,7 +212,10 @@ def _get_field(value: Any, name: str, default: Any = None) -> Any:
 
 def _last_index_with_role(messages: list[dict[str, Any]], role: str) -> int:
     for index in range(len(messages) - 1, -1, -1):
-        if str(messages[index].get("role") or "") == role and not messages[index].get("_tool_image_followup"):
+        msg = messages[index]
+        if str(msg.get("role") or "") == role and not (
+            msg.get("_tool_image_followup") or msg.get("_truncation_continuation") or msg.get("_steering")
+        ):
             return index
     return -1
 
@@ -655,18 +659,14 @@ def _format_gemini_payload(
         role = str(msg.get("role") or "")
         if role == "control":
             if text := str(msg.get("content") or "").strip():
-                contents.append({"role": "user", "parts": [{"text": text}]})
+                append_gemini_turn(contents, "user", [{"text": text}])
         elif role == "system":
             if text := str(msg.get("content") or "").strip():
                 system_parts.append(text)
         elif role == "tool":
             tool_call_id = str(msg.get("tool_call_id") or "").strip()
             fn_resp: dict[str, Any] = {"name": str(msg.get("name") or tool_call_id or ""), "response": {"content": str(msg.get("content") or "")}, **({"id": tool_call_id} if tool_call_id else {})}
-            fn_part = {"functionResponse": fn_resp}
-            if contents and contents[-1].get("role") == "function" and isinstance(contents[-1].get("parts"), list):
-                contents[-1]["parts"].append(fn_part)
-            else:
-                contents.append({"role": "function", "parts": [fn_part]})
+            append_gemini_turn(contents, "function", [{"functionResponse": fn_resp}])
         elif role == "assistant":
             parts: list[dict[str, Any]] = []
             pr = msg.get("_provider_reasoning")
@@ -680,8 +680,7 @@ def _format_gemini_payload(
                 if isinstance(sigs, list) and call_idx < len(sigs) and isinstance(sigs[call_idx], str) and sigs[call_idx]:
                     fc_part["thoughtSignature"] = sigs[call_idx]
                 parts.append(fc_part)
-            if parts:
-                contents.append({"role": "model", "parts": parts})
+            append_gemini_turn(contents, "model", parts)
         elif role == "user":
             text_value, inline_images = _extract_message_text_and_images(msg.get("content"))
             user_images = [{"inlineData": {"mimeType": m, "data": d}} for m, d in inline_images] if vision_enabled else []
@@ -689,7 +688,7 @@ def _format_gemini_payload(
                 user_images.extend(image_parts)
             user_parts: list[dict[str, Any]] = [{"text": text_value}] if (text_value or not user_images) else []
             user_parts.extend(user_images)
-            contents.append({"role": "user", "parts": user_parts})
+            append_gemini_turn(contents, "user", user_parts)
     payload: dict[str, Any] = {"contents": contents, "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}}
     if system_parts:
         payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}

@@ -86,10 +86,18 @@ def sanitize_json_body(
     if path == "/v1/learning/training/attempts":
         return _require_op_fields(workspace_id, body, ATTEMPT_ACTION_FIELDS, "Attempt")
     if path == "/v1/learning/memory/action":
-        if str(body.get("op") or "").strip() != "settings":
+        op = str(body.get("op") or "").strip()
+        if op == "telemetry_consent":
+            if not isinstance(body.get("opt_in"), bool):
+                raise HTTPException(
+                    status_code=422,
+                    detail={"code": "invalid_opt_in", "message": "opt_in must be a boolean."},
+                )
+            return build_allowlisted_payload(workspace_id, body, ("op", "opt_in", "source"))
+        if op != "settings":
             raise HTTPException(
                 status_code=403,
-                detail={"code": "browser_op_forbidden", "message": "Only op='settings' is allowed on Bearer lane."},
+                detail={"code": "browser_op_forbidden", "message": f"Memory op {op!r} is forbidden on Bearer lane."},
             )
         return build_allowlisted_payload(workspace_id, body, COACH_SETTINGS_FIELDS)
     if path == "/v1/learning/user/action":
@@ -207,6 +215,11 @@ def _sanitize_non_code_eval(workspace_id: str, body: dict[str, Any]) -> dict[str
 
 def sanitize_inline_upload(workspace_id: str, body: dict[str, Any]) -> dict[str, Any]:
     raw_uploads = body.get("uploads")
+    if isinstance(raw_uploads, list) and len(raw_uploads) > 1:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "multi_upload_not_supported", "message": "Submit one upload item per request."},
+        )
     first = (
         raw_uploads[0]
         if isinstance(raw_uploads, list) and raw_uploads and isinstance(raw_uploads[0], dict)

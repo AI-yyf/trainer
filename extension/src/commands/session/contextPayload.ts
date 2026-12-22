@@ -450,6 +450,8 @@ export async function getCurrentFilePayload(
       content_excerpt?: string;
       content_line_span?: string;
       content_strategy?: string;
+      page_number?: number;
+      cursor_line?: number;
       selection_text?: string;
       selection_range?: string;
       diagnostics?: string[];

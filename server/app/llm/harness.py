@@ -1322,7 +1322,7 @@ def append_steering_messages(history: list[dict[str, Any]], texts: list[str]) ->
         cleaned = str(text or "").strip()
         if not cleaned:
             continue
-        history.append({"role": "user", "content": cleaned})
+        history.append({"role": "user", "_steering": True, "content": cleaned})
         count += 1
     return count
 

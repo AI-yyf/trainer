@@ -25,7 +25,7 @@ from ..library.resources.preview import (
     _is_archive_preview_candidate,
     get_structured_preview_markdown,
 )
-from .pdf_visual import apply_pdf_visual_mode
+from .pdf_visual import apply_pdf_visual_mode, encode_image_for_vision
 
 logger = logging.getLogger("trainer.workspace.universal_reader")
 
@@ -232,7 +232,7 @@ def read_pdf_pages_readonly(
     )
 
 
-def _read_image_readonly(path: Path, kind: str) -> dict[str, Any]:
+def _read_image_readonly(path: Path, kind: str, *, vision_available: bool = False) -> dict[str, Any]:
     meta = safe_binary_metadata(path, kind)
     lines = [f"Image: {path.name} ({meta['byte_size']} bytes)"]
     try:
@@ -254,6 +254,8 @@ def _read_image_readonly(path: Path, kind: str) -> dict[str, Any]:
             if ocr.text.strip():
                 lines.extend(["", "## OCR Text", ocr.text.strip()])
                 meta["extracted_from"] = "image_ocr"
+            if vision_available and (img_item := encode_image_for_vision(raw, name=path.name)) is not None:
+                meta["_llm_images"] = [img_item]
     except OSError:
         pass
     content = "\n".join(lines)
@@ -341,7 +343,7 @@ def read_universal_file(
             return {**meta, "extracted_from": suffix.lstrip(".") or "document", **sliced}
     if kind is not None:
         if suffix in _IMAGE_SUFFIXES:
-            return _read_image_readonly(path, kind)
+            return _read_image_readonly(path, kind, vision_available=vision_available)
         if kind == "sqlite":
             return _read_sqlite_readonly(path, max_chars)
         meta = safe_binary_metadata(path, kind)

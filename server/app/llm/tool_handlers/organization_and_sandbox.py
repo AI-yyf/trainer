@@ -1202,30 +1202,31 @@ async def _handle_read_sandbox_file(context: ToolContext, args: dict[str, Any]) 
     start_line_raw = args.get("start_line")
     end_line_raw = args.get("end_line")
     page_args = {k: args.get(k) for k in ("page", "start_page", "end_page") if args.get(k) is not None}
-    try:
-        preview = sandbox_service.preview(
-            context.workspace_id,
-            SandboxPreviewRequest(workspace_id=context.workspace_id, path=relative),
-        )
-    except Exception as exc:
-        logger.debug("Suppressed exception in organization_and_sandbox: %s", exc)
-        return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
-    line_target = resolved_target if resolved_target.exists() else Path(str(getattr(preview, "path", "") or ""))
     from ...features.workspace.universal_file_reader import (
         EXTRACTABLE_DOCUMENT_SUFFIXES,
         read_universal_file,
     )
 
-    is_doc_file = line_target.is_file() and line_target.suffix.lower() in EXTRACTABLE_DOCUMENT_SUFFIXES
     wants_images = bool(args.get("render_images"))
-    if is_doc_file and (page_args or wants_images or start_line_raw is not None or end_line_raw is not None):
+    preview: Any = None
+    line_target = resolved_target
+    is_visual = resolved_target.is_file() and resolved_target.suffix.lower() in {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif"}
+    if not is_visual:
+        try:
+            preview = sandbox_service.preview(
+                context.workspace_id, SandboxPreviewRequest(workspace_id=context.workspace_id, path=relative),
+            )
+        except Exception as exc:
+            logger.debug("Suppressed exception in organization_and_sandbox: %s", exc)
+            return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
+        line_target = resolved_target if resolved_target.exists() else Path(str(getattr(preview, "path", "") or ""))
+    is_doc_file = line_target.is_file() and line_target.suffix.lower() in EXTRACTABLE_DOCUMENT_SUFFIXES
+    if is_visual or (is_doc_file and (page_args or wants_images or start_line_raw is not None or end_line_raw is not None)):
         payload = read_universal_file(
             line_target, max_chars=max_chars,
             start_line=int(s_val) if (s_val := str(start_line_raw or "")).isdigit() else None,
             end_line=int(e_val) if (e_val := str(end_line_raw or "")).isdigit() else None,
-            render_images=wants_images,
-            vision_available=bool(context.extra.get("vision_enabled")),
-            **page_args,
+            render_images=wants_images, vision_available=bool(context.extra.get("vision_enabled")), **page_args,
         )
     elif start_line_raw is not None or end_line_raw is not None:
         try:

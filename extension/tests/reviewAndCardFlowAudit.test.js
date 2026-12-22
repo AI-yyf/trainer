@@ -194,7 +194,7 @@ test('InteractiveFlashcardPanel renders MCQ, multi-select, fill-blank, sorting, 
     assert.match(mcqAnsweredHtml, /data-flash-rating="good"/);
     assert.match(mcqAnsweredHtml, /data-flash-rating="easy"/);
 
-    // 3. Needs-primer card: shows retry control + interactive choices, NEVER misleading FSRS ratings
+    // 3. Needs-primer card: shows retry control + interactive choices, NEVER misleading FSRS ratings or reference answer spoiler
     const retryHtml = renderWebviewComponent(
       'components/training/InteractiveFlashcardPanel.tsx',
       'InteractiveFlashcardPanel',
@@ -204,13 +204,15 @@ test('InteractiveFlashcardPanel renders MCQ, multi-select, fill-blank, sorting, 
         selectedCardStatus: 'needs_primer',
         cardOverride: {
           cardId: 'flash-mcq-1', type: 'flash', answerMode: 'single_choice',
-          choices: ['POST', 'PUT'], expectedAnswer: 'PUT', learnerAnswer: 'POST', status: 'needs_primer',
+          choices: ['POST', 'PUT'], expectedAnswer: 'SECRET_EXPECTED_ON_RETRY', learnerAnswer: 'POST', status: 'needs_primer',
         },
       },
     );
     assert.match(retryHtml, /data-flash-retry="true"/);
     assert.match(retryHtml, /data-flash-choice-index="0"/);
     assert.doesNotMatch(retryHtml, /data-flash-rating=/);
+    assert.doesNotMatch(retryHtml, /data-flash-expected-answer="true"/);
+    assert.doesNotMatch(retryHtml, /SECRET_EXPECTED_ON_RETRY/);
 
     // 3b. Reopened/retried active card carrying stale learnerAnswer restores controls & never spoils expectedAnswer
     const reopenedHtml = renderWebviewComponent(
@@ -480,4 +482,213 @@ test('useLearningDrawerSections dispatches action=accept with canonical concept 
   sections.practice.onAction();
   assert.equal(openedQueue, 1);
   assert.deepEqual(started, [{ concept: 'python/decorators', action: 'accept', focusArea: 'Python', taskHint: '回忆 wraps' }]);
+});
+
+test('flashcardHelpers resolveNextRadioIndex wraps radiogroup arrow keys cleanly', () => {
+  const { resolveNextRadioIndex } = loadWebviewModule('components/training/flashcardHelpers.ts');
+  assert.equal(resolveNextRadioIndex('ArrowDown', null, 3), 0);
+  assert.equal(resolveNextRadioIndex('ArrowRight', 1, 3), 2);
+  assert.equal(resolveNextRadioIndex('ArrowDown', 2, 3), 0);
+  assert.equal(resolveNextRadioIndex('ArrowUp', null, 3), 2);
+  assert.equal(resolveNextRadioIndex('ArrowLeft', 0, 3), 2);
+  assert.equal(resolveNextRadioIndex('Enter', 1, 3), null);
+  assert.equal(resolveNextRadioIndex('ArrowDown', 0, 0), null);
+});
+
+test('InteractiveFlashcardPanel syncs focus on 1-9/arrows, submits selected option on Enter, and clears text card after markNeedReview', async (t) => {
+  const { createDomWorld, React } = require('./helpers/webviewDomWorld');
+  const dom = createDomWorld();
+  t.after(async () => { await dom.flush(); dom.restore(); });
+  const { InteractiveFlashcardPanel } = loadWebviewModule('components/training/InteractiveFlashcardPanel.tsx');
+  const submitted = [];
+
+  dom.mount(React.createElement(InteractiveFlashcardPanel, {
+    language: 'zh-CN',
+    cardId: 'flash-kb-1',
+    selectedCardStatus: 'active',
+    onSubmitAnswer: async (payload) => { submitted.push(payload); return true; },
+    cardOverride: {
+      cardId: 'flash-kb-1',
+      type: 'flash',
+      answerMode: 'single_choice',
+      choices: ['POST', 'PUT', 'PATCH'],
+      expectedAnswer: 'PUT',
+      status: 'active',
+    },
+  }));
+
+  const panel = dom.document.querySelector('[data-interactive-flashcard="true"]');
+  const opt0 = dom.document.querySelector('[data-flash-choice-index="0"]');
+  const opt1 = dom.document.querySelector('[data-flash-choice-index="1"]');
+  const opt2 = dom.document.querySelector('[data-flash-choice-index="2"]');
+  dom.act(() => panel.focus());
+  dom.keydown(panel, '1');
+  assert.equal(dom.activeElement(), opt0, 'pressing 1 moves DOM focus to choice 0');
+  assert.equal(opt0.getAttribute('aria-checked'), 'true');
+  dom.keydown(opt0, 'ArrowDown');
+  assert.equal(dom.activeElement(), opt1, 'ArrowDown moves DOM focus to choice 1');
+  assert.equal(opt1.getAttribute('aria-checked'), 'true');
+  dom.keydown(opt1, 'ArrowUp');
+  dom.keydown(opt0, 'ArrowUp');
+  assert.equal(dom.activeElement(), opt2, 'ArrowUp wraps to choice 2');
+  dom.keydown(opt2, 'Enter');
+  await dom.flush();
+  assert.equal(submitted.length, 1, 'Enter on selected option submits immediately');
+  assert.equal(submitted[0].selectedOptionIndex, 2);
+
+  // Open-recall markNeedReview collapses back into calm single retry action without spoiler or ratings
+  const recallSubmits = [];
+  dom.mount(React.createElement(InteractiveFlashcardPanel, {
+    language: 'zh-CN',
+    cardId: 'flash-recall-again',
+    selectedCardStatus: 'active',
+    onSubmitAnswer: async (payload) => { recallSubmits.push(payload); return true; },
+    cardOverride: {
+      cardId: 'flash-recall-again',
+      type: 'flash',
+      answerMode: 'text',
+      expectedAnswer: 'SECRET_BACK_TEXT',
+      status: 'active',
+    },
+  }));
+  dom.click(dom.document.querySelector('[data-flash-reveal="true"]'));
+  assert.ok(dom.document.querySelector('[data-flash-revealed-back="true"]'));
+  dom.click(dom.document.querySelector('[data-flash-mark-again="true"]'));
+  await dom.flush();
+  assert.equal(recallSubmits[0]?.rating, 'again');
+  assert.equal(dom.document.querySelector('[data-flash-revealed-back="true"]'), null);
+  assert.equal(dom.document.querySelector('[data-flash-expected-answer="true"]'), null);
+  assert.equal(dom.document.querySelector('[data-flash-rating="again"]'), null);
+  assert.ok(dom.document.querySelector('[data-flash-retry="true"]'));
+  assert.ok(dom.document.querySelector('[data-flash-status-note="true"]'));
+});
+
+test('CandidateManageDisclosure represents all priority values in -5..5', () => {
+  withFakeWindow(() => {
+    const html = renderWebviewComponent(
+      'components/training/CandidateManageDisclosure.tsx',
+      'CandidateManageDisclosure',
+      {
+        language: 'en-US',
+        cardId: 'cand-1',
+        cardPriorityValue: 4,
+        onSetPriority() {},
+      },
+    );
+    assert.match(html, /<option[^>]*value="5"/);
+    assert.match(html, /<option[^>]*value="4"[^>]*selected=""/);
+    assert.match(html, /<option[^>]*value="-5"/);
+  });
+});
+
+test('applyCoachPromptMessage preserves unsent draft only when preserveExistingDraft=true and not submitting', () => {
+  const stores = loadWebviewModule('stores/index.ts', { cache: false });
+  stores.hydrateWorkbenchStores();
+  const data = stores.composeBootstrapData();
+  const sessionKey = `${data.workspaceName}\u0000${data.sessionLabel}`;
+  stores.useCoachStore.getState().selectComposerDraftScope(sessionKey);
+  stores.useCoachStore.getState().setComposerDraft('Draft in progress');
+
+  stores.applyHostMessageToStores({
+    type: 'ui/coachPrompt',
+    payload: { draft: 'PDF figure question', submit: false, preserveExistingDraft: true },
+  });
+  assert.equal(
+    stores.composePersistedLayout().composerDraft,
+    'Draft in progress\n\nPDF figure question',
+  );
+
+  // Deduplicates when identical draft already present
+  stores.applyHostMessageToStores({
+    type: 'ui/coachPrompt',
+    payload: { draft: 'PDF figure question', submit: false, preserveExistingDraft: true },
+  });
+  assert.equal(
+    stores.composePersistedLayout().composerDraft,
+    'Draft in progress\n\nPDF figure question',
+  );
+
+  // Without preserveExistingDraft, legacy host prompt replacement still matches e2e/trainer-session-recovery.spec.js
+  stores.applyHostMessageToStores({
+    type: 'ui/coachPrompt',
+    payload: { draft: 'HOST PROMPT' },
+  });
+  assert.equal(stores.composePersistedLayout().composerDraft, 'HOST PROMPT');
+});
+
+test('hostMessageSchema preserves preserveExistingDraft on ui/coachPrompt', () => {
+  const listeners = new Map();
+  withFakeWindow(
+    () => {
+      const { subscribeToHostMessages } = loadWebviewModule('lib/vscode.ts', { cache: false });
+      const received = [];
+      const unsubscribe = subscribeToHostMessages((msg) => received.push(msg));
+      try {
+        for (const fn of listeners.get('message') ?? []) {
+          fn({
+            data: {
+              type: 'ui/coachPrompt',
+              payload: { draft: 'Look at this figure', submit: false, preserveExistingDraft: true },
+            },
+          });
+        }
+      } finally {
+        unsubscribe();
+      }
+      assert.equal(received.length, 1);
+      assert.equal(received[0]?.type, 'ui/coachPrompt');
+      assert.equal(received[0]?.payload?.preserveExistingDraft, true);
+    },
+    {
+      extraWindow: {
+        addEventListener: (type, fn) => {
+          const list = listeners.get(type) ?? [];
+          list.push(fn);
+          listeners.set(type, list);
+        },
+        removeEventListener: (type, fn) => {
+          listeners.set(type, (listeners.get(type) ?? []).filter((entry) => entry !== fn));
+        },
+      },
+    },
+  );
+});
+
+test('CoachInlineCardStrip openCoachTrainingCard closes drawer and dispatches start without opening empty drawer prematurely', () => {
+  const Module = require('node:module');
+  const webviewRoot = path.resolve(__dirname, '..', 'webview');
+  const webviewRequire = Module.createRequire(path.join(webviewRoot, 'package.json'));
+  const { buildSync } = webviewRequire('esbuild');
+  const entry = path.join(webviewRoot, 'src', '__test_inline_card_open.ts');
+  const { outputFiles } = buildSync({
+    stdin: {
+      contents: `
+        export { openCoachTrainingCard } from "./components/coach/CoachInlineCardStrip";
+        export { useTrainingStore, useWorkspaceStore } from "./stores";
+      `,
+      resolveDir: path.join(webviewRoot, 'src'),
+      loader: 'ts',
+    },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    write: false,
+    logLevel: 'silent',
+    tsconfig: path.join(webviewRoot, 'tsconfig.json'),
+  });
+  const mod = new Module(entry, module);
+  mod.filename = entry;
+  mod.paths = Module._nodeModulePaths(webviewRoot);
+  mod._compile(outputFiles[0].text, entry);
+  const { openCoachTrainingCard, useTrainingStore, useWorkspaceStore } = mod.exports;
+
+  const posted = [];
+  withFakeWindow(() => {
+    useWorkspaceStore.getState().openLearningDrawer('practice');
+    openCoachTrainingCard('card-abc');
+    assert.equal(useWorkspaceStore.getState().learningDrawerOpen, false);
+    assert.equal(useTrainingStore.getState().requestedTrainingCardId, 'card-abc');
+    assert.equal(posted[0]?.payload?.commandId, 'trainer.trainingCard.libraryAction');
+    assert.deepEqual(posted[0]?.payload?.payload, { cardId: 'card-abc', action: 'start' });
+  }, { postedMessages: posted });
 });

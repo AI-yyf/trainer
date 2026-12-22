@@ -49,10 +49,10 @@ export const PDF_VIEWER_STYLES = `
     .toolbar .search-count { min-width: 40px; padding-inline: 4px; text-align: center; font-size: 11px; }
     .toolbar .spacer { flex: 1; min-width: 8px; }
     .toolbar button[aria-pressed="true"] { background: var(--pdf-hover); border-color: color-mix(in srgb, var(--pdf-focus) 55%, var(--pdf-line)); }
-    .viewport { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 20px 20px 40px; }
+    .viewport { position: relative; flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 20px 20px 40px; }
     .viewport.is-capturing { cursor: crosshair; user-select: none; touch-action: none; }
     .viewport.is-capturing .text-layer { pointer-events: none; }
-    .snap-selection { position: fixed; z-index: 50; border: 2px solid var(--pdf-focus); background: color-mix(in srgb, var(--pdf-focus) 16%, transparent); border-radius: 3px; pointer-events: none; }
+    .snap-selection { position: absolute; z-index: 50; border: 2px solid var(--pdf-focus); background: color-mix(in srgb, var(--pdf-focus) 16%, transparent); border-radius: 3px; pointer-events: none; }
     .pages-container { display: flex; flex-direction: column; align-items: center; gap: 18px; width: 100%; }
     .pages-container[hidden] { display: none; }
     .status-banner { max-width: 480px; width: 100%; padding: 12px 16px; border-radius: 11px; border: 1px solid var(--pdf-line-hair); background: var(--pdf-chrome-bg); color: var(--pdf-muted); font-size: 13px; line-height: 1.5; text-align: center; }
@@ -66,4 +66,5 @@ export const PDF_VIEWER_STYLES = `
     .text-layer span.search-hit { background: var(--pdf-hit); border-radius: 2px; }
     @media (prefers-reduced-motion: reduce) { .toolbar button { transition: none; } }
     @media (forced-colors: active) { .toolbar-group, .page-shell, .status-banner { border-color: CanvasText; box-shadow: none; } .toolbar button:focus-visible, .toolbar input:focus-visible { outline: 2px solid CanvasText; } }
+    @media (forced-colors: active) { .snap-selection { background: transparent; border: 2px solid Highlight; box-shadow: none; } }
 `;

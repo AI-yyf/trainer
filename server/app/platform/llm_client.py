@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -172,17 +173,78 @@ def estimate_text_tokens(text: str) -> int:
     return wide + math.ceil((len(text) - wide) / 4)
 
 
+IMAGE_TOKEN_ESTIMATE = 1200
+_DATA_URL_IMAGE_RE = re.compile(r"data:image/[^;\"'\s,]+;base64,[A-Za-z0-9+/=_-]+", re.IGNORECASE)
+_IMAGE_CHANNEL_KEYS: frozenset[str] = frozenset({"_tool_images", "_llm_images"})
+
+
+def count_image_attachments(attachments: list[Any] | None) -> int:
+    """Count image-bearing attachments without inspecting or inflating base64 bytes."""
+    if not attachments:
+        return 0
+    count = 0
+    for item in attachments:
+        if isinstance(item, dict):
+            kind = str(item.get("kind") or "").strip().lower()
+            mime = str(item.get("mime_type") or item.get("mimeType") or "").strip().lower()
+        else:
+            kind = str(getattr(item, "kind", "") or "").strip().lower()
+            mime = str(getattr(item, "mime_type", "") or "").strip().lower()
+        if kind == "image" or (not kind and mime.startswith("image/")):
+            count += 1
+    return count
+
+
+def _strip_images_and_count(value: Any) -> tuple[Any, int]:
+    """Strip image channels and inline base64 payloads, returning ``(sanitized, image_count)``."""
+    if isinstance(value, str):
+        return _DATA_URL_IMAGE_RE.sub("[image]", value), 0
+    if isinstance(value, list):
+        items: list[Any] = []
+        total = 0
+        for elem in value:
+            cleaned, count = _strip_images_and_count(elem)
+            items.append(cleaned)
+            total += count
+        return items, total
+    if not isinstance(value, dict):
+        return value, 0
+    block_type = str(value.get("type") or "").strip().lower()
+    if block_type in {"image_url", "input_image"}:
+        return {"type": block_type}, 1
+    if block_type == "image" and isinstance(value.get("source"), dict):
+        return {"type": "image"}, 1
+    cleaned_dict: dict[str, Any] = {}
+    total = 0
+    for key, val in value.items():
+        if key in _IMAGE_CHANNEL_KEYS:
+            if isinstance(val, list):
+                total += sum(1 for entry in val if entry)
+            elif val:
+                total += 1
+            continue
+        if key == "inlineData" and isinstance(val, dict):
+            total += 1
+            cleaned_dict[key] = "[image]"
+            continue
+        cleaned_val, count = _strip_images_and_count(val)
+        cleaned_dict[key] = cleaned_val
+        total += count
+    return cleaned_dict, total
+
+
 def estimate_messages_tokens(messages: list[dict[str, Any]] | None) -> int:
-    """Canonical offline token estimate for a chat message list."""
+    """Canonical offline token estimate for a chat message list (image-aware)."""
     if not messages:
         return 0
     estimated = 32
     for message in messages:
+        sanitized, image_count = _strip_images_and_count(message)
         try:
-            serialized = json.dumps(message, ensure_ascii=False, default=str)
+            serialized = json.dumps(sanitized, ensure_ascii=False, default=str)
         except (TypeError, ValueError):
-            serialized = str(message)
-        estimated += estimate_text_tokens(serialized) + 16
+            serialized = str(sanitized)
+        estimated += estimate_text_tokens(serialized) + (image_count * IMAGE_TOKEN_ESTIMATE) + 16
     return estimated
 
 

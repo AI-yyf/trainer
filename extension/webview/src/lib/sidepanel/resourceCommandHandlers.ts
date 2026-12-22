@@ -121,15 +121,26 @@ export function createResourceCommandHandlers(
         return true;
       }
       case trainerCommands.uploadResource: {
-        const inlineUploads = Array.isArray(payload.uploads) ? payload.uploads : [];
+        const inlineUploads = Array.isArray(payload.uploads)
+          ? payload.uploads.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+          : [];
         if (inlineUploads.length > 0) {
-          await runResourcePost(
-            "upload",
-            opId,
-            "/v1/library/resources/upload",
-            { uploads: inlineUploads },
-            { ok: "Saved", fail: "Save failed" },
+          const auth = await authClient.requirePairedAuth(() =>
+            services.emitResourceOperationResult("upload", opId, false, services.activeBridgeCopy().notConnected),
           );
+          if (!auth) return true;
+          let failedCount = 0;
+          for (const item of inlineUploads) {
+            const response = await authClient.fetchSidecar(auth, "/v1/library/resources/upload", {
+              method: "POST",
+              body: { ...item },
+              includeSession: true,
+            });
+            if (!response?.ok) failedCount += 1;
+          }
+          await fetchBootstrapSnapshot(state.activeSessionId, { follow: false });
+          const allOk = failedCount === 0;
+          services.emitResourceOperationResult("upload", opId, allOk, allOk ? "Saved" : "Save failed");
           return true;
         }
         // Importing a local file needs the VS Code app: the browser panel has
@@ -142,6 +153,18 @@ export function createResourceCommandHandlers(
           services.activeBridgeCopy().unsupportedActionInBrowser,
         );
         services.emitOperationStatus("error", services.activeBridgeCopy().unsupportedActionInBrowser);
+        return true;
+      }
+      case trainerCommands.markdownOnlyMigration: {
+        const operationId = nonEmptyString(payload.operationId) ?? opId;
+        services.emitHostMessage({
+          type: "library/migration",
+          payload: {
+            ...(operationId ? { operationId } : {}),
+            ok: false,
+            message: services.activeBridgeCopy().unsupportedActionInBrowser,
+          },
+        });
         return true;
       }
       case trainerCommands.saveResearchBrief:

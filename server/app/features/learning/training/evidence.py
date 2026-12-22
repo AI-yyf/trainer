@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import TYPE_CHECKING, Any
+
+from fastapi import HTTPException
 
 from ....core.models import (
     EvidenceItem,
@@ -134,6 +137,73 @@ def schedule_recall_reinforcement(
         logger.warning("recall reinforcement scheduling failed", exc_info=True)
 
 
+def _invoke_schedule_training_card_recall(
+    memory: Any, workspace_id: str, *, training_card_id: str, passed: bool,
+    rating: str, assistance_level: str, replace_last_review: bool = False,
+) -> dict[str, Any] | None:
+    kwargs: dict[str, Any] = {
+        "training_card_id": training_card_id, "passed": passed,
+        "rating": rating, "replace_last_review": replace_last_review,
+    }
+    fn = memory.schedule_training_card_recall
+    try:
+        params = inspect.signature(fn).parameters
+        accepts = "assistance_level" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        accepts = False
+    if accepts:
+        return fn(workspace_id, assistance_level=assistance_level, **kwargs)
+    plan_runtime = getattr(memory, "_plan_runtime", None)
+    if plan_runtime is not None and hasattr(plan_runtime, "schedule_training_card_recall"):
+        return plan_runtime.schedule_training_card_recall(workspace_id, assistance_level=assistance_level, **kwargs)
+    return fn(workspace_id, **kwargs)
+
+
+def try_handle_self_rated_again_flashcard(
+    runtime: "TrainerRuntime", *, workspace_id: str, card_id: str, explicit_rating: str | None,
+    learner_answer: str = "", selected_option_index: int | None = None,
+    selected_option_indices: list[int] | None = None, fill_blank_answers: dict[Any, Any] | None = None,
+    sort_order: list[int] | None = None, assistance_level: object | None = None,
+) -> dict[str, object] | None:
+    """Record explicit self-rated ``again`` on a text flashcard without a retry loop."""
+    if str(explicit_rating or "").strip().lower() != "again" or str(learner_answer or "").strip():
+        return None
+    if selected_option_index is not None or selected_option_indices or fill_blank_answers or sort_order:
+        return None
+    memory = runtime.memory_service
+    card = memory.get_card(workspace_id, card_id)
+    if card is None or card.card_type != "flash" or str(card.answer_mode or "text").strip().lower() != "text":
+        return None
+    if card.status == "archived" or card.review_state in {"dismissed", "rejected", "deferred"}:
+        raise HTTPException(status_code=409, detail="Select an available card from your library.")
+    structured = memory._structured_for(workspace_id)
+    if card.review_state == "pending":
+        card = card.model_copy(update={"review_state": "saved", "updated_at": memory._now().isoformat()})
+        structured._training_cards[card.card_id] = card
+    if card.status in {"candidate", "needs_primer", "blocked", "skipped"}:
+        card = memory.transition_card_status(workspace_id, card.card_id, "active", reason="Self-rated again review recorded.").card
+    if card.status == "active":
+        card = memory.transition_card_status(workspace_id, card.card_id, "answered", reason="Self-rated again review recorded.").card
+    detail = "Marked for review (self-rated Again)."
+    feedback: dict[str, object] = {
+        "kind": "flashcard_answer", "answer_mode": "text", "correct": False, "score": 0.0,
+        "detail": detail, "retry_required": False, "self_rated_again": True, "recall_credited": False, "mismatches": [],
+    }
+    card = card.model_copy(update={"last_feedback": feedback, "updated_at": memory._now().isoformat()})
+    structured._training_cards[card.card_id] = card
+    memory._persist_structured(workspace_id)
+    recall_evidence = record_recall_evidence(
+        runtime, workspace_id=workspace_id, card_id=card_id, correct=False, source="flashcard",
+        answer_mode="text", detail=detail, immediate_dimension="delayed_recall", explicit_rating="again",
+        assistance_level=resolve_recall_assistance_level(runtime, workspace_id, card_id, assistance_level),
+    )
+    return {
+        "correct": False, "score": 0.0, "detail": detail, "feedback": feedback,
+        "card_status": card.status, "retry_required": False, "self_rated_again": True,
+        "attempt": None, "recall_evidence": recall_evidence,
+    }
+
+
 def _resolve_honest_recall_rating(
     correct: bool,
     assistance_level: str,
@@ -184,11 +254,13 @@ def record_recall_evidence(
         scheduled = None
     else:
         try:
-            scheduled = memory.schedule_training_card_recall(
+            scheduled = _invoke_schedule_training_card_recall(
+                memory,
                 workspace,
                 training_card_id=card,
                 passed=correct,
                 rating=rating,
+                assistance_level=canonical_assistance,
             )
         except (RuntimeError, TypeError, ValueError):
             logger.warning("recall FSRS scheduling failed", exc_info=True)
@@ -293,11 +365,14 @@ def try_adjust_answered_flashcard_rating(
         runtime, workspace_id, card_id, assistance_level
     )
     clamped_rating = _resolve_honest_recall_rating(passed, canonical_assistance, requested)
-    scheduled = memory.schedule_training_card_recall(
+    effective_passed = passed and clamped_rating != "again"
+    scheduled = _invoke_schedule_training_card_recall(
+        memory,
         workspace_id,
         training_card_id=card_id,
-        passed=passed,
+        passed=effective_passed,
         rating=clamped_rating,
+        assistance_level=canonical_assistance,
         replace_last_review=True,
     )
     score_raw = last_feedback.get("score")

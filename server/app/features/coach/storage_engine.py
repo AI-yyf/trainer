@@ -149,6 +149,10 @@ def _maybe_externalize_value(
         if workspace_id:
             record_turn_blob_ref(conn, workspace_id=workspace_id, session_id=session_id, sha256=value[BLOB_REF_KEY])
         return value
+    if _is_lazy_pointer(value):
+        if workspace_id:
+            record_turn_blob_ref(conn, workspace_id=workspace_id, session_id=session_id, sha256=value["blob_id"])
+        return value
     if isinstance(value, str) and key in HEAVY_TEXT_KEYS:
         raw_bytes = len(value.encode("utf-8"))
         if raw_bytes >= threshold:
@@ -162,10 +166,17 @@ def _maybe_externalize_value(
             if raw_bytes >= threshold:
                 digest = put_turn_blob(conn, serialized, workspace_id=workspace_id, session_id=session_id)
                 return {BLOB_REF_KEY: digest, "raw_bytes": raw_bytes, "is_json": True, "preview": serialized[:PREVIEW_CHARS]}
-        return {
-            k: _maybe_externalize_value(conn, v, key=k, threshold=threshold, workspace_id=workspace_id, session_id=session_id)
-            for k, v in value.items()
-        }
+        part_type = value.get("type")
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            if part_type == "reasoning" and k == "text" and isinstance(v, str):
+                raw_bytes = len(v.encode("utf-8"))
+                if raw_bytes >= threshold:
+                    digest = put_turn_blob(conn, v, workspace_id=workspace_id, session_id=session_id)
+                    out[k] = {BLOB_REF_KEY: digest, "raw_bytes": raw_bytes, "preview": v[:PREVIEW_CHARS]}
+                    continue
+            out[k] = _maybe_externalize_value(conn, v, key=k, threshold=threshold, workspace_id=workspace_id, session_id=session_id)
+        return out
     if isinstance(value, list):
         return [
             _maybe_externalize_value(conn, item, key=key, threshold=threshold, workspace_id=workspace_id, session_id=session_id)

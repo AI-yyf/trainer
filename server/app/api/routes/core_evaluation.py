@@ -41,6 +41,10 @@ from ...features.learning.training.card_identity import (
 )
 from ...features.learning.training.reliability import busy_marker
 from ...features.learning.training.skill_evidence import record_executed_training_evidence
+from ...features.verify.rubric_eval_bridge import (
+    resolve_practice_verification,
+    snippet_training_context,
+)
 from ...platform.text import (
     contains_cjk_text,
     localized_text,
@@ -326,6 +330,9 @@ def record_training_practice_evaluation(
     )
     failed_checks, _, missing_requirements = report_learning_payload(report)
     assistance_level = _resolve_active_assistance_level(runtime, workspace_id, training_card_id)
+    verified_exec_pass, persisted_evidence_source = resolve_practice_verification(
+        report, evidence_source, has_executed_pass=report_has_executed_pass(report)
+    )
     evaluation_workspace = runtime.memory_service.record_training_practice_evaluation_result(
         workspace_id=workspace_id,
         card_id=training_card_id,
@@ -336,8 +343,8 @@ def record_training_practice_evaluation(
         focus_area=focus_area,
         failed_checks=failed_checks,
         missing_requirements=missing_requirements,
-        evidence_source=evidence_source,
-        verified_by_evaluator=bool(report.passed) and report_has_executed_pass(report),
+        evidence_source=persisted_evidence_source,
+        verified_by_evaluator=verified_exec_pass,
         assistance_level=assistance_level,
     )
     if busy_marker(evaluation_workspace) is not None:
@@ -351,7 +358,6 @@ def record_training_practice_evaluation(
             returned_card=return_context,
         )
     phase = str(getattr(request, "training_phase", "") or "").strip().lower()
-    verified_exec_pass = bool(report.passed) and report_has_executed_pass(report)
     if phase == "verify" or (not phase and verified_exec_pass):
         runtime.memory_service.schedule_live_training_card_fsrs_after_verify(
             workspace_id,
@@ -998,7 +1004,8 @@ def register_core_evaluation_routes(
                 workspace_id=request.workspace_id,
             )
             state = runtime.ensure_session(request.session_id, workspace_id=workspace_id)
-            if str(request.evaluation_source or "").strip().lower() == "training":
+            is_training, is_non_code_req = snippet_training_context(request)
+            if is_training and not is_non_code_req:
                 require_live_selected_card_for_status(
                     runtime, workspace_id, str(request.training_card_id or "")
                 )
@@ -1010,16 +1017,12 @@ def register_core_evaluation_routes(
                     workspace_id,
                 )
                 return _finalize_evaluation_report(
-                    runtime,
-                    workspace_id=workspace_id,
-                    state=state,
-                    request=request,
-                    report=report,
-                    action_type="evaluate_snippet",
-                    fallback_focus_area="snippet",
-                    training_card_id=request.training_card_id,
-                    evidence_source="snippet_or_selection",
+                    runtime, workspace_id=workspace_id, state=state, request=request,
+                    report=report, action_type="evaluate_snippet", fallback_focus_area="snippet",
+                    training_card_id=request.training_card_id, evidence_source="snippet_or_selection",
                 )
+            if is_training and request.training_card_id:
+                require_live_selected_card_for_status(runtime, workspace_id, str(request.training_card_id))
             leftover = leftover_plan_state_fields(runtime, workspace_id)
             leftover_runtime = leftover.get("leftover_runtime")
             lib_carrier = runtime.resolve_library_carrier_root(workspace_id)
@@ -1050,13 +1053,10 @@ def register_core_evaluation_routes(
                 report=report,
             )
             return _finalize_evaluation_report(
-                runtime,
-                workspace_id=workspace_id,
-                state=state,
-                request=request,
-                report=report,
-                action_type="evaluate_snippet",
-                fallback_focus_area="snippet",
+                runtime, workspace_id=workspace_id, state=state, request=request,
+                report=report, action_type="evaluate_snippet", fallback_focus_area="snippet",
+                training_card_id=request.training_card_id if is_training else None,
+                evidence_source="non_code_rubric" if (is_training and is_non_code_req) else None,
                 distill_reason="milestone:evaluation_snippet",
             )
 

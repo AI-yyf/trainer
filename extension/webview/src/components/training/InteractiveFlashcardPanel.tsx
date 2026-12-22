@@ -10,6 +10,7 @@ import {
   normalizeFlashAnswerMode,
   resolveFlashChoiceIndexFromKey,
   resolveFlashRatingFromKey,
+  resolveNextRadioIndex,
 } from "./flashcardHelpers";
 import {
   FlashcardFeedbackSection,
@@ -90,6 +91,7 @@ export function InteractiveFlashcardPanel({
   const [lastSubmission, setLastSubmission] = useState<FlashcardAnswerSubmission | null>(null);
   const [recordedRating, setRecordedRating] = useState<FlashRecallRating | null>(null);
   const [answerRevealed, setAnswerRevealed] = useState(false);
+  const [selfMarkedAgain, setSelfMarkedAgain] = useState(false);
   const [localBusy, setLocalBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const effectiveBusy = busy || localBusy;
@@ -106,6 +108,7 @@ export function InteractiveFlashcardPanel({
     setLastSubmission(null);
     setRecordedRating(null);
     setAnswerRevealed(false);
+    setSelfMarkedAgain(false);
     setSubmitError(null);
   }, [resolvedCardId]);
 
@@ -215,6 +218,7 @@ export function InteractiveFlashcardPanel({
     setSortOrder(choices.map((_, index) => index));
     setRecordedRating(null);
     setAnswerRevealed(false);
+    setSelfMarkedAgain(false);
     setSubmitError(null);
     if (onRetryCard) {
       onRetryCard(resolvedCardId);
@@ -268,48 +272,49 @@ export function InteractiveFlashcardPanel({
             : false;
 
   const showInteractiveControls = isOpenAttempt || isRetryRequired;
+  const isTextRetryView = mode === "text" && (selfMarkedAgain || isRetryRequired);
+  const showFeedback = hasSubmitted || (mode === "text" && selfMarkedAgain);
   const expectedAnswerText = activeCard?.expectedAnswer?.trim() || "";
-  const canPeekAnswer = showInteractiveControls && !isRetryRequired && mode === "text" && Boolean(expectedAnswerText);
-  const displayedLearnerAnswer = hasSubmitted
-    ? activeCard?.learnerAnswer?.trim() || lastSubmission?.learnerAnswer?.trim()
-    : undefined;
-  const displayedExpectedAnswer = hasSubmitted ? expectedAnswerText || undefined : undefined;
+  const canPeekAnswer = showInteractiveControls && !isTextRetryView && mode === "text" && Boolean(expectedAnswerText);
+  const displayedLearnerAnswer =
+    hasSubmitted && !selfMarkedAgain ? activeCard?.learnerAnswer?.trim() || lastSubmission?.learnerAnswer?.trim() : undefined;
+  const displayedExpectedAnswer =
+    hasSubmitted && !isRetryRequired && !selfMarkedAgain ? expectedAnswerText || undefined : undefined;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (effectiveBusy || event.metaKey || event.ctrlKey || event.altKey || isEditableKeyTarget(event.target)) {
-      return;
-    }
-    const targetEl = event.target as { tagName?: string } | null;
-    const onControl = targetEl?.tagName === "BUTTON" || targetEl?.tagName === "A";
-
-    if (hasSubmitted && !isRetryRequired) {
+    if (effectiveBusy || event.metaKey || event.ctrlKey || event.altKey || isEditableKeyTarget(event.target)) return;
+    const targetEl = event.target as HTMLElement | null;
+    const onControl = Boolean(targetEl?.closest?.("button, a, summary"));
+    const optionBtn = targetEl?.closest?.("[data-flash-choice-index]") as HTMLElement | null;
+    const optionIdx = optionBtn ? Number(optionBtn.dataset.flashChoiceIndex) : Number.NaN;
+    const focusOption = (idx: number) =>
+      event.currentTarget.querySelector?.<HTMLButtonElement>(`[data-flash-choice-index="${idx}"]`)?.focus();
+    if (hasSubmitted && !isRetryRequired && !(mode === "text" && selfMarkedAgain)) {
       const rating = resolveFlashRatingFromKey(event.key);
-      if (rating) {
-        event.preventDefault();
-        handleRateRecall(rating);
-      }
+      if (rating) { event.preventDefault(); handleRateRecall(rating); }
       return;
     }
-
     if (showInteractiveControls && (mode === "single_choice" || mode === "true_false" || mode === "multiple_choice")) {
       const index = resolveFlashChoiceIndexFromKey(event.key, choices.length);
       if (index !== null) {
         event.preventDefault();
         if (mode === "multiple_choice") toggleMultiChoice(index);
         else setSelectedIndex(index);
+        focusOption(index);
         return;
       }
-      if (event.key === "Enter" && !onControl && canSubmitStructured) {
+      if ((mode === "single_choice" || mode === "true_false") && (event.target === event.currentTarget || Boolean(optionBtn) || Boolean(targetEl?.closest?.('[role="radiogroup"]')))) {
+        const nextIdx = resolveNextRadioIndex(event.key, selectedIndex ?? (Number.isInteger(optionIdx) ? optionIdx : null), choices.length);
+        if (nextIdx !== null) { event.preventDefault(); setSelectedIndex(nextIdx); focusOption(nextIdx); return; }
+      }
+      const onSelectedOption = Boolean(optionBtn) && Number.isInteger(optionIdx) && (mode === "multiple_choice" ? selectedIndices.includes(optionIdx) : optionIdx === selectedIndex);
+      if (event.key === "Enter" && canSubmitStructured && (event.target === event.currentTarget || onSelectedOption || !onControl)) {
         event.preventDefault();
         handleSubmitStructured();
       }
       return;
     }
-
-    if (canPeekAnswer && event.key === " " && !onControl) {
-      event.preventDefault();
-      setAnswerRevealed((current) => !current);
-    }
+    if (canPeekAnswer && event.key === " " && !onControl) { event.preventDefault(); setAnswerRevealed((current) => !current); }
   };
 
   return (
@@ -353,7 +358,7 @@ export function InteractiveFlashcardPanel({
         </p>
       ) : null}
 
-      {showInteractiveControls && mode === "text" ? (
+      {showInteractiveControls && mode === "text" && !isTextRetryView ? (
         <FlashcardRecallSection
           copy={copy}
           response={response}
@@ -362,16 +367,21 @@ export function InteractiveFlashcardPanel({
           expectedAnswerText={expectedAnswerText}
           busy={effectiveBusy}
           onToggleReveal={() => setAnswerRevealed((current) => !current)}
-          onMarkNeedReview={() => void dispatchSubmission({ cardId: resolvedCardId, learnerAnswer: "", rating: "again" })}
+          onMarkNeedReview={() =>
+            void dispatchSubmission({ cardId: resolvedCardId, learnerAnswer: "", rating: "again" }).then((ok) => {
+              if (ok) { setSelfMarkedAgain(true); setRecordedRating("again"); setAnswerRevealed(false); }
+            })
+          }
         />
       ) : null}
 
-      {hasSubmitted ? (
+      {showFeedback ? (
         <FlashcardFeedbackSection
           copy={copy}
           displayedLearnerAnswer={displayedLearnerAnswer}
           displayedExpectedAnswer={displayedExpectedAnswer}
-          isRetryRequired={isRetryRequired}
+          isRetryRequired={isRetryRequired || (mode === "text" && selfMarkedAgain)}
+          statusNote={mode === "text" && selfMarkedAgain ? copy.ratingRecorded : undefined}
           recordedRating={recordedRating}
           busy={effectiveBusy}
           onRetry={handleRetry}

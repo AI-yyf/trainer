@@ -83,7 +83,7 @@ def collect_active_tool_images(
     for index in range(len(messages) - 1, -1, -1):
         role = str(messages[index].get("role") or "")
         if role != "tool":
-            if saw_tool_batch and selected:
+            if saw_tool_batch:
                 break
             continue
         saw_tool_batch = True
@@ -119,30 +119,22 @@ def openai_chat_tool_image_followup(images: list[NormalizedToolImage]) -> dict[s
     }
 
 
-def openai_responses_tool_image_followup(images: list[NormalizedToolImage]) -> dict[str, Any]:
-    return {
-        "role": "user",
-        "content": [
-            {"type": "input_text", "text": _image_caption(images)},
-            *[
-                {"type": "input_image", "image_url": f"data:{mime};base64,{data}"}
-                for mime, data, _ in images
-            ],
-        ],
-    }
-
-
-def gemini_tool_image_followup(images: list[NormalizedToolImage]) -> dict[str, Any]:
-    return {
-        "role": "user",
-        "parts": [
-            {"text": _image_caption(images)},
-            *[
-                {"inlineData": {"mimeType": mime, "data": data}}
-                for mime, data, _ in images
-            ],
-        ],
-    }
+def append_gemini_turn(
+    contents: list[dict[str, Any]],
+    role: str,
+    parts: list[dict[str, Any]],
+) -> None:
+    """Append Gemini parts while preserving strict model <-> non-model alternation."""
+    if not parts:
+        return
+    if contents and isinstance(contents[-1].get("parts"), list):
+        prev_role = str(contents[-1].get("role") or "")
+        if (prev_role == "model") == (role == "model"):
+            contents[-1]["parts"].extend(parts)
+            if prev_role == "function" and role == "user":
+                contents[-1]["role"] = "user"
+            return
+    contents.append({"role": role, "parts": list(parts)})
 
 
 def anthropic_tool_result_content(
@@ -193,14 +185,3 @@ def expand_tool_image_messages(
     if pending:
         expanded.append({**openai_chat_tool_image_followup(pending), "_tool_image_followup": True})
     return expanded
-
-
-def flush_pending_tool_images(
-    target: list[dict[str, Any]],
-    pending: list[NormalizedToolImage],
-    builder: Any,
-) -> None:
-    """Append a protocol-specific visual observation message after a tool-result run."""
-    if pending:
-        target.append(builder(list(pending)))
-        pending.clear()

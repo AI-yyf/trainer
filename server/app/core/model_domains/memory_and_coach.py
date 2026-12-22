@@ -69,14 +69,8 @@ class FlashcardAnswerRequest(BaseModel):
     card_id: str
     learner_answer: str = ""
     selected_option_index: int | None = None
-    selected_option_indices: list[int] = Field(
-        default_factory=list,
-        alias="selectedOptionIndices",
-    )
-    fill_blank_answers: dict[str, str] = Field(
-        default_factory=dict,
-        alias="fillBlankAnswers",
-    )
+    selected_option_indices: list[int] = Field(default_factory=list, alias="selectedOptionIndices")
+    fill_blank_answers: dict[str, str] = Field(default_factory=dict, alias="fillBlankAnswers")
     sort_order: list[int] = Field(default_factory=list, alias="sortOrder")
     assistance_level: str | None = Field(default=None, alias="assistanceLevel")
 
@@ -1044,6 +1038,8 @@ class CurrentFilePayload(BaseModel):
     card_config: dict[str, Any] | None = None
     anchor_text: str | None = None
     subject_family: str | None = None
+    page_number: int | None = None
+    cursor_line: int | None = None
 
 
 class MessageAttachment(BaseModel):

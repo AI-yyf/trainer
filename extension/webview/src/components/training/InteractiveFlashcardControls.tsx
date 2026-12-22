@@ -289,6 +289,7 @@ export function FlashcardFeedbackSection({
   displayedLearnerAnswer,
   displayedExpectedAnswer,
   isRetryRequired,
+  statusNote,
   recordedRating,
   busy,
   onRetry,
@@ -298,6 +299,7 @@ export function FlashcardFeedbackSection({
   displayedLearnerAnswer?: string;
   displayedExpectedAnswer?: string;
   isRetryRequired: boolean;
+  statusNote?: string;
   recordedRating: FlashRecallRating | null;
   busy: boolean;
   onRetry: () => void;
@@ -331,6 +333,11 @@ export function FlashcardFeedbackSection({
       ) : null}
       {isRetryRequired ? (
         <div className="training-flash-panel__actions">
+          {statusNote ? (
+            <span className="training-flash-panel__rating-prompt" data-flash-status-note="true">
+              {statusNote}
+            </span>
+          ) : null}
           <button
             type="button"
             className="button button--ghost button--compact"

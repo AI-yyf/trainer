@@ -45,6 +45,7 @@ export async function handleSidePanelNonCodeEvaluation(
     rubric_items: rubric.rubricItems,
     card_config: rubric.cardConfig,
     subject_family: rubric.subjectFamily,
+    ...(rubric?.anchorText ? { anchor_text: rubric.anchorText } : {}),
   });
   const response = await authClient.fetchSidecar(auth, "/v1/verify/evaluate", {
     method: "POST",

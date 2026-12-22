@@ -523,7 +523,7 @@ def build_agent_provider_for_service(
     if protocol is None and service._config is not None:
         protocol = getattr(service._config, "protocol", None)
     effective_max_tokens = service.recommended_generation_max_tokens(
-        service._effective_output_token_budget(messages or [], requested_max_tokens=max_tokens, prefer_configured_output=True)
+        service._effective_output_token_budget(messages or [], requested_max_tokens=max_tokens, prefer_configured_output=True, attachments=attachments)
     )
     provider_obj, binding = build_agent_provider_for(
         service,
@@ -550,7 +550,7 @@ def build_agent_provider_for_service(
     async def guarded_call(call_messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> dict[str, Any]:
         try:
             prepared, call_max = service._prepare_context_budget(
-                call_messages, requested_max_tokens=effective_max_tokens, prefer_configured_output=True,
+                call_messages, requested_max_tokens=effective_max_tokens, prefer_configured_output=True, attachments=attachments,
             )
         except ContextBudgetExhaustedError as exc:
             context_budget_state["error"] = exc
@@ -571,7 +571,7 @@ def build_agent_provider_for_service(
         async def guarded_call_stream(call_messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None):
             try:
                 prepared, call_max = service._prepare_context_budget(
-                    call_messages, requested_max_tokens=effective_max_tokens, prefer_configured_output=True,
+                    call_messages, requested_max_tokens=effective_max_tokens, prefer_configured_output=True, attachments=attachments,
                 )
             except ContextBudgetExhaustedError as exc:
                 context_budget_state["error"] = exc

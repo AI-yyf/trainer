@@ -14,6 +14,7 @@ export const TRAINING_RESET_COMMAND = "trainer.training.reset";
 export const TRAINING_REVIEWS_CLEAR_COMMAND = "trainer.training.reviewsClear";
 
 export interface SidePanelLaneRequest {
+  method?: "GET" | "POST";
   lanePath: string;
   body: Record<string, unknown>;
 }
@@ -235,11 +236,33 @@ export function buildExtendedTrainingLaneRequest(
     });
   }
   if (commandId === TRAINING_REVIEWS_CLEAR_COMMAND) {
-    return cardLane("clear_reviews", {
-      session_id: activeSessionId || undefined,
-      reason: nonEmptyString(rawPayload.reason),
-      response_language: language,
+    return cardLane("clear_reviews", { session_id: activeSessionId || undefined, reason: nonEmptyString(rawPayload.reason), response_language: language });
+  }
+  if (commandId === trainerCommands.evidenceAdopt || commandId === trainerCommands.evidenceDefer || commandId === trainerCommands.evidenceReject) {
+    const op = commandId === trainerCommands.evidenceAdopt ? "evidence_adopt" : commandId === trainerCommands.evidenceDefer ? "evidence_defer" : "evidence_reject";
+    return attemptLane(op, {
+      evidence_id: nonEmptyString(rawPayload.evidenceId ?? rawPayload.evidence_id ?? rawPayload.id),
+      reason: op === "evidence_adopt" ? undefined : typeof rawPayload.reason === "string" ? rawPayload.reason : "",
     });
+  }
+  if (commandId === trainerCommands.evidenceEnqueue) {
+    const waiting = rawPayload.waitingComposer === true || rawPayload.waiting_composer === true;
+    return attemptLane("evidence_enqueue", waiting
+      ? { waiting_composer: true, summary: String(rawPayload.summary ?? rawPayload.text ?? "").trim() }
+      : {
+          source: nonEmptyString(rawPayload.source) ?? "card_result", summary: String(rawPayload.summary ?? "").trim(),
+          concepts: Array.isArray(rawPayload.concepts) ? rawPayload.concepts : [], outcome: nonEmptyString(rawPayload.outcome) ?? "pass",
+          source_card_id: nonEmptyString(rawPayload.sourceCardId ?? rawPayload.source_card_id) ?? "",
+          target_plan_stage_id: nonEmptyString(rawPayload.targetPlanStageId ?? rawPayload.target_plan_stage_id) ?? "",
+          confidence: finiteNumber(rawPayload.confidence) ?? 0.75,
+        });
+  }
+  if (commandId === trainerCommands.evidenceRefreshQueue) {
+    return {
+      method: "GET",
+      lanePath: "/v1/learning/state?kind=evidence_queue",
+      body: omitUndefined({ kind: "evidence_queue", action: nonEmptyString(rawPayload.action), concept: nonEmptyString(rawPayload.concept) }),
+    };
   }
   return null;
 }

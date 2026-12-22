@@ -175,14 +175,22 @@ export function applyCoachPromptMessage(
   const drafts = layout.composerDraftScope
     ? { ...layout.composerDrafts, [layout.composerDraftScope]: layout.composerDraft }
     : { ...(layout.composerDrafts ?? {}) };
-  drafts[coachScope] = draft;
+  const preserveExisting = message.payload.preserveExistingDraft === true;
+  const existingDraft = String(drafts[coachScope] ?? "");
+  const nextDraft =
+    preserveExisting && existingDraft.trim().length > 0
+      ? existingDraft.includes(draft)
+        ? existingDraft
+        : `${existingDraft.trimEnd()}\n\n${draft}`
+      : draft;
+  drafts[coachScope] = nextDraft;
   applyLayoutToStores(
     persistCurrentLayoutSnapshot({
       activeView: "coach",
       learningDrawerOpen: false,
       composerDraftScope: coachScope,
       composerDrafts: drafts,
-      composerDraft: draft,
+      composerDraft: nextDraft,
     }),
   );
 }

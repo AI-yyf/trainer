@@ -19,6 +19,35 @@ export function buildPdfViewerCaptureScript(): string {
       else { clearDragBox(); if (pdfDoc) hideStatus(); }
     }
 
+    function applyTextHighlights(textLayer) {
+      const needle = searchQuery.trim().toLowerCase().replace(/\\s+/g, ' ');
+      const spans = Array.from(textLayer.querySelectorAll('span'));
+      for (const span of spans) span.classList.remove('search-hit');
+      if (!needle || !spans.length) return;
+      const ranges = [];
+      let combined = '';
+      for (const span of spans) {
+        const piece = (span.textContent || '').toLowerCase();
+        if (combined && piece) combined += ' ';
+        ranges.push({ span, start: combined.length, end: (combined += piece).length });
+      }
+      for (let cursor = 0; cursor <= combined.length - needle.length; ) {
+        const hitStart = combined.indexOf(needle, cursor);
+        if (hitStart < 0) break;
+        const hitEnd = hitStart + needle.length;
+        for (const item of ranges) if (item.end > hitStart && item.start < hitEnd) item.span.classList.add('search-hit');
+        cursor = hitStart + Math.max(1, needle.length);
+      }
+    }
+
+    function toViewportContentPoint(event) {
+      const vpRect = viewportEl.getBoundingClientRect();
+      return {
+        x: event.clientX - vpRect.left + viewportEl.scrollLeft,
+        y: event.clientY - vpRect.top + viewportEl.scrollTop,
+      };
+    }
+
     function exportCroppedCanvas(slot, srcX, srcY, srcW, srcH) {
       const cw = slot.canvas.width;
       const ch = slot.canvas.height;
@@ -33,6 +62,50 @@ export function buildPdfViewerCaptureScript(): string {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, out.width, out.height);
       ctx.drawImage(slot.canvas, srcX, srcY, srcW, srcH, 0, 0, out.width, out.height);
+      return out.toDataURL('image/jpeg', 0.88);
+    }
+
+    function exportStitchedCanvases(regions) {
+      if (!regions.length) return null;
+      if (regions.length === 1) {
+        const only = regions[0];
+        return exportCroppedCanvas(only.slot, only.srcX, only.srcY, only.srcW, only.srcH);
+      }
+      const unionLeft = Math.min(...regions.map((r) => r.ix1));
+      const unionRight = Math.max(...regions.map((r) => r.ix2));
+      const pxPerCss = Math.max(...regions.map((r) => r.srcW / Math.max(1, r.ix2 - r.ix1)));
+      const rawW = Math.max(1, Math.round((unionRight - unionLeft) * pxPerCss));
+      const laidOut = regions.map((r) => ({
+        ...r,
+        drawX: Math.round((r.ix1 - unionLeft) * pxPerCss),
+        drawW: Math.max(1, Math.round((r.ix2 - r.ix1) * pxPerCss)),
+        drawH: Math.max(1, Math.round((r.iy2 - r.iy1) * pxPerCss)),
+      }));
+      const rawH = laidOut.reduce((sum, r) => sum + r.drawH, 0);
+      if (rawW < 8 || rawH < 8) return null;
+      const outScale = Math.min(1, 1400 / Math.max(rawW, rawH));
+      const out = document.createElement('canvas');
+      out.width = Math.max(1, Math.round(rawW * outScale));
+      out.height = Math.max(1, Math.round(rawH * outScale));
+      const ctx = out.getContext('2d');
+      if (!ctx) return null;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, out.width, out.height);
+      let cursorY = 0;
+      for (const item of laidOut) {
+        ctx.drawImage(
+          item.slot.canvas,
+          item.srcX,
+          item.srcY,
+          item.srcW,
+          item.srcH,
+          Math.round(item.drawX * outScale),
+          Math.round(cursorY * outScale),
+          Math.max(1, Math.round(item.drawW * outScale)),
+          Math.max(1, Math.round(item.drawH * outScale)),
+        );
+        cursorY += item.drawH;
+      }
       return out.toDataURL('image/jpeg', 0.88);
     }
 
@@ -68,62 +141,88 @@ export function buildPdfViewerCaptureScript(): string {
       if (!captureMode || event.button !== 0) return;
       event.preventDefault();
       clearDragBox();
-      dragStart = { x: event.clientX, y: event.clientY };
+      const pt = toViewportContentPoint(event);
+      dragStart = pt;
       dragBox = document.createElement('div');
       dragBox.className = 'snap-selection';
-      dragBox.style.left = event.clientX + 'px';
-      dragBox.style.top = event.clientY + 'px';
+      dragBox.style.left = pt.x + 'px';
+      dragBox.style.top = pt.y + 'px';
       dragBox.style.width = '0px';
       dragBox.style.height = '0px';
-      document.body.appendChild(dragBox);
+      viewportEl.appendChild(dragBox);
       viewportEl.setPointerCapture?.(event.pointerId);
     });
 
     viewportEl.addEventListener('pointermove', (event) => {
       if (!captureMode || !dragStart || !dragBox) return;
-      const left = Math.min(dragStart.x, event.clientX);
-      const top = Math.min(dragStart.y, event.clientY);
+      const pt = toViewportContentPoint(event);
+      const left = Math.min(dragStart.x, pt.x);
+      const top = Math.min(dragStart.y, pt.y);
       dragBox.style.left = left + 'px';
       dragBox.style.top = top + 'px';
-      dragBox.style.width = Math.abs(event.clientX - dragStart.x) + 'px';
-      dragBox.style.height = Math.abs(event.clientY - dragStart.y) + 'px';
+      dragBox.style.width = Math.abs(pt.x - dragStart.x) + 'px';
+      dragBox.style.height = Math.abs(pt.y - dragStart.y) + 'px';
     });
 
-    viewportEl.addEventListener('pointerup', (event) => {
+    viewportEl.addEventListener('pointercancel', clearDragBox);
+    window.addEventListener('blur', clearDragBox);
+
+    viewportEl.addEventListener('pointerup', async (event) => {
       if (!captureMode || !dragStart) return;
-      const left = Math.min(dragStart.x, event.clientX);
-      const top = Math.min(dragStart.y, event.clientY);
-      const right = Math.max(dragStart.x, event.clientX);
-      const bottom = Math.max(dragStart.y, event.clientY);
+      const pt = toViewportContentPoint(event);
+      const left = Math.min(dragStart.x, pt.x);
+      const top = Math.min(dragStart.y, pt.y);
+      const right = Math.max(dragStart.x, pt.x);
+      const bottom = Math.max(dragStart.y, pt.y);
       clearDragBox();
       if (right - left < 12 || bottom - top < 12) return;
-      let targetSlot = null;
-      let bestArea = 0;
-      let cropRect = null;
+      const vpRect = viewportEl.getBoundingClientRect();
+      const intersected = [];
       for (const slot of pageSlots) {
-        if (!slot.canvas.width || !slot.canvas.height) continue;
-        const r = slot.canvas.getBoundingClientRect();
-        const ix1 = Math.max(left, r.left);
-        const iy1 = Math.max(top, r.top);
-        const ix2 = Math.min(right, r.right);
-        const iy2 = Math.min(bottom, r.bottom);
-        const area = Math.max(0, ix2 - ix1) * Math.max(0, iy2 - iy1);
-        if (area > bestArea) {
-          bestArea = area;
-          targetSlot = slot;
-          cropRect = {
-            x: ((ix1 - r.left) / Math.max(1, r.width)) * slot.canvas.width,
-            y: ((iy1 - r.top) / Math.max(1, r.height)) * slot.canvas.height,
-            w: ((ix2 - ix1) / Math.max(1, r.width)) * slot.canvas.width,
-            h: ((iy2 - iy1) / Math.max(1, r.height)) * slot.canvas.height,
-          };
-        }
+        const r = slot.shell.getBoundingClientRect();
+        const sLeft = r.left - vpRect.left + viewportEl.scrollLeft;
+        const sTop = r.top - vpRect.top + viewportEl.scrollTop;
+        const ix1 = Math.max(left, sLeft);
+        const iy1 = Math.max(top, sTop);
+        const ix2 = Math.min(right, sLeft + r.width);
+        const iy2 = Math.min(bottom, sTop + r.height);
+        if (ix2 > ix1 && iy2 > iy1) intersected.push(slot);
       }
-      if (!targetSlot || !cropRect) { showStatus(config.copy.captureFailed, false); return; }
-      sendCapturedImage(
-        targetSlot.pageNum,
-        exportCroppedCanvas(targetSlot, Math.floor(cropRect.x), Math.floor(cropRect.y), Math.ceil(cropRect.w), Math.ceil(cropRect.h)),
-      );
+      if (!intersected.length) { showStatus(config.copy.captureFailed, false); return; }
+      for (const slot of intersected) pinnedPages.add(slot.pageNum);
+      try {
+        await Promise.all(intersected.map((slot) => renderSlot(slot)));
+        const vpRectAfter = viewportEl.getBoundingClientRect();
+        const regions = [];
+        for (const slot of intersected) {
+          if (!slot.canvas.width || !slot.canvas.height) continue;
+          const r = slot.canvas.getBoundingClientRect();
+          const cLeft = r.left - vpRectAfter.left + viewportEl.scrollLeft;
+          const cTop = r.top - vpRectAfter.top + viewportEl.scrollTop;
+          const ix1 = Math.max(left, cLeft);
+          const iy1 = Math.max(top, cTop);
+          const ix2 = Math.min(right, cLeft + r.width);
+          const iy2 = Math.min(bottom, cTop + r.height);
+          if (ix2 <= ix1 || iy2 <= iy1) continue;
+          const srcX = Math.max(0, Math.floor(((ix1 - cLeft) / Math.max(1, r.width)) * slot.canvas.width));
+          const srcY = Math.max(0, Math.floor(((iy1 - cTop) / Math.max(1, r.height)) * slot.canvas.height));
+          const srcW = Math.min(slot.canvas.width - srcX, Math.ceil(((ix2 - ix1) / Math.max(1, r.width)) * slot.canvas.width));
+          const srcH = Math.min(slot.canvas.height - srcY, Math.ceil(((iy2 - iy1) / Math.max(1, r.height)) * slot.canvas.height));
+          if (srcW >= 8 && srcH >= 8) regions.push({ slot, ix1, iy1, ix2, iy2, srcX, srcY, srcW, srcH });
+        }
+        if (!regions.length) { showStatus(config.copy.captureFailed, false); return; }
+        regions.sort((a, b) => a.slot.pageNum - b.slot.pageNum);
+        let primary = regions[0];
+        let bestArea = 0;
+        for (const reg of regions) {
+          const area = (reg.ix2 - reg.ix1) * (reg.iy2 - reg.iy1);
+          if (area > bestArea) { bestArea = area; primary = reg; }
+        }
+        sendCapturedImage(primary.slot.pageNum, exportStitchedCanvases(regions));
+      } finally {
+        for (const slot of intersected) pinnedPages.delete(slot.pageNum);
+        evictDistantPages();
+      }
     });
 
     window.addEventListener('keydown', (event) => {

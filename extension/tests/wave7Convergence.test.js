@@ -1316,7 +1316,8 @@ test('Wave 7 post-audit fixes: 1-line fenced code, c++ language tags, PDF citati
     'utf8',
   );
   assert.match(surfaceRenderersSrc, /anchorMessageId:\s*"__root__"/);
-  assert.match(pdfProviderSrc, /async function renderSlot\(slot\)/);
+  assert.match(pdfProviderSrc, /function renderSlot\(slot\)/);
+  assert.match(pdfProviderSrc, /renderPromises\.get\(slot\.pageNum\)/);
   assert.match(pdfProviderSrc, /scrollToPage\(/);
 });
 

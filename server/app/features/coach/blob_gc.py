@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any
 
-from ...platform.compression import decode_json_payload
+from ...platform.compression import decode_json_payload, decompress_bytes
 from ...platform.db import run_incremental_vacuum
 
 BLOB_REF_SCHEMA: tuple[str, ...] = (
@@ -55,6 +56,10 @@ def collect_blob_refs(value: Any, out: set[str]) -> None:
         blob_id = value.get("__trainer_blob__")
         if isinstance(blob_id, str) and len(blob_id) == 64:
             out.add(blob_id.lower())
+        if value.get("lazy") is True:
+            lazy_id = value.get("blob_id")
+            if isinstance(lazy_id, str) and len(lazy_id) == 64:
+                out.add(lazy_id.lower())
         for k, v in value.items():
             if k.endswith("_blob_ref") and isinstance(v, str) and len(v) == 64:
                 out.add(v.lower())
@@ -63,6 +68,48 @@ def collect_blob_refs(value: Any, out: set[str]) -> None:
     elif isinstance(value, list):
         for item in value:
             collect_blob_refs(item, out)
+
+
+def _collect_session_node_refs(
+    conn: sqlite3.Connection,
+    where_sql: str,
+    params: tuple[Any, ...],
+    out: set[str],
+) -> None:
+    seen_node_blobs: set[str] = set()
+    rows = conn.execute(
+        f"SELECT blob_ref, inline_json FROM session_nodes {where_sql}",
+        params,
+    )
+    for row in rows:
+        blob_ref = row["blob_ref"]
+        if isinstance(blob_ref, str) and len(blob_ref) == 64:
+            digest = blob_ref.lower()
+            out.add(digest)
+            if digest not in seen_node_blobs:
+                seen_node_blobs.add(digest)
+                blob_row = conn.execute(
+                    "SELECT codec, data FROM turn_blobs WHERE sha256 = ? LIMIT 1",
+                    (digest,),
+                ).fetchone()
+                if blob_row is not None:
+                    try:
+                        parsed_blob = json.loads(
+                            decompress_bytes(str(blob_row["codec"]), blob_row["data"]).decode("utf-8")
+                        )
+                    except Exception:
+                        parsed_blob = None
+                    if parsed_blob is not None:
+                        collect_blob_refs(parsed_blob, out)
+        inline = row["inline_json"]
+        if isinstance(inline, str) and (
+            "__trainer_blob__" in inline or "_blob_ref" in inline or '"lazy"' in inline
+        ):
+            try:
+                parsed_inline = json.loads(inline)
+            except Exception:
+                continue
+            collect_blob_refs(parsed_inline, out)
 
 
 def register_payload_blob_refs(
@@ -123,12 +170,7 @@ def sync_session_blob_refs(
     )
     refs: set[str] = set()
     collect_blob_refs(payload, refs)
-    for row in conn.execute(
-        "SELECT blob_ref FROM session_nodes WHERE workspace_id = ? AND session_id = ? AND blob_ref IS NOT NULL",
-        (ws, sid),
-    ):
-        if isinstance(row["blob_ref"], str) and len(row["blob_ref"]) == 64:
-            refs.add(row["blob_ref"].lower())
+    _collect_session_node_refs(conn, "WHERE workspace_id = ? AND session_id = ?", (ws, sid), refs)
     for row in conn.execute(
         "SELECT payload FROM agent_turn_checkpoints WHERE workspace_id = ? AND session_id = ?",
         (ws, sid),
@@ -179,8 +221,7 @@ def _collect_all_live_blob_refs(conn: sqlite3.Connection) -> set[str]:
     live: set[str] = set()
     for row in conn.execute("SELECT DISTINCT sha256 FROM turn_blob_refs"):
         live.add(str(row["sha256"]).lower())
-    for row in conn.execute("SELECT DISTINCT blob_ref FROM session_nodes WHERE blob_ref IS NOT NULL"):
-        live.add(str(row["blob_ref"]).lower())
+    _collect_session_node_refs(conn, "", (), live)
     for table, col in (
         ("sessions", "payload"),
         ("agent_turn_checkpoints", "payload"),

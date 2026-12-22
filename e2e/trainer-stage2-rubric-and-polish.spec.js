@@ -186,3 +186,64 @@ test('Purified training card avoids nested NextAction box inside FocusedPractice
   await expect(card.locator('[data-primary-action="true"]')).toHaveCount(1);
   await expect(card.locator('[data-training-card-details="true"]')).not.toHaveAttribute('open', '');
 });
+
+test('Flashcard retry hides expected answer spoiler and supports 1-9 + Enter submit', async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 860 });
+  await page.goto('/vscode-preview.html?view=coach&lang=zh-CN&connection=connected&run=flash-retry-kb');
+  await expect(page.locator('#root[data-trainer-app-ready="true"]')).toBeVisible();
+
+  await page.evaluate(() => {
+    const current = window.__TRAINER_BOOTSTRAP__;
+    const workspaceId = current.memory?.workspace?.workspaceId || 'ws-flash-retry';
+    const card = {
+      cardId: 'flash-retry-card-1',
+      type: 'flash',
+      status: 'needs_primer',
+      learningPhase: 'try',
+      answerMode: 'single_choice',
+      title: '幂等 HTTP 方法',
+      question: '以下哪个方法通常用于幂等替换资源？',
+      choices: ['POST', 'PUT', 'PATCH'],
+      learnerAnswer: 'POST',
+      expectedAnswer: 'SECRET_RETRY_ANSWER',
+    };
+    window.__TRAINER_PREVIEW_APPLY_HOST_MESSAGE__({
+      type: 'bootstrap',
+      payload: {
+        ...current,
+        memory: {
+          ...current.memory,
+          workspace: {
+            ...current.memory.workspace,
+            workspaceId,
+            selectedCardId: card.cardId,
+            liveTrainingSelection: { workspaceId, cardId: card.cardId, selectedAt: '2026-12-22T00:00:00Z' },
+          },
+        },
+        workspaceTrainingState: {
+          ...current.workspaceTrainingState,
+          workspaceId,
+          selectedCardId: card.cardId,
+          selectedCardType: 'flash',
+          selectedCardStatus: 'needs_primer',
+          selectedCardTitle: card.title,
+          trainingCardCandidates: [card],
+          activeTrainingCardRouting: { selectedCardId: card.cardId, selectedCard: card },
+        },
+      },
+    });
+  });
+
+  const panel = page.locator('[data-interactive-flashcard="true"]');
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('[data-flash-retry="true"]')).toBeVisible();
+  await expect(panel.locator('[data-flash-expected-answer="true"]')).toHaveCount(0);
+  await expect(panel).not.toContainText('SECRET_RETRY_ANSWER');
+  await expect(panel.locator('[data-flash-rating]')).toHaveCount(0);
+
+  await panel.focus();
+  await page.keyboard.press('2');
+  const opt1 = panel.locator('[data-flash-choice-index="1"]');
+  await expect(opt1).toBeFocused();
+  await expect(opt1).toHaveAttribute('aria-checked', 'true');
+});

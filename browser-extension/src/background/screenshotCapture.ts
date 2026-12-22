@@ -3,6 +3,24 @@ import { activeTab } from "./pairingState";
 
 const RESTRICTED_SCREENSHOT_RE = /^(?:chrome|edge|brave|about|view-source|devtools|chrome-extension):/i;
 const WEB_STORE_RE = /^https?:\/\/(?:chrome\.google\.com\/webstore|chromewebstore\.google\.com)\b/i;
+const EXTENSION_BLOB_RE = /^blob:chrome-extension:\/\/([^/\s]+)\/.+/i;
+const PERMISSION_ERROR_RE = /<all_urls>|activeTab|permission(?:s)?\s+(?:is\s+)?required|permission_required|cannot\s+access\s+contents|host\s+permission/i;
+
+export function originPatternForUrl(rawUrl: string): string | undefined {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    return `${parsed.protocol}//${parsed.hostname}/*`;
+  } catch {
+    return undefined;
+  }
+}
+
+export function isInlineExtensionBlobUrl(raw: string, ownRuntimeId = ""): boolean {
+  const match = EXTENSION_BLOB_RE.exec(String(raw || "").trim());
+  if (!match) return false;
+  return !ownRuntimeId || match[1].toLowerCase() === ownRuntimeId.toLowerCase();
+}
 
 export function isLocalPdfUrl(raw: string): boolean {
   try {
@@ -39,11 +57,11 @@ export function parseHashPage(raw: string): number | undefined {
   }
 }
 
-export function isScreenshotAllowedUrl(rawUrl: string): boolean {
+export function isScreenshotAllowedUrl(rawUrl: string, ownRuntimeId = ""): boolean {
   const url = String(rawUrl || "").trim();
   if (!url) return false;
   if (RESTRICTED_SCREENSHOT_RE.test(url) || WEB_STORE_RE.test(url)) return false;
-  return /^https?:\/\//i.test(url) || isLocalPdfUrl(url);
+  return /^https?:\/\//i.test(url) || isLocalPdfUrl(url) || isInlineExtensionBlobUrl(url, ownRuntimeId);
 }
 
 export async function handleCaptureVisibleScreenshot(
@@ -76,7 +94,7 @@ export async function handleCaptureVisibleScreenshot(
     return { ok: false, reason: "no_active_tab", message: "No active tab found to capture." };
   }
   const tabUrl = typeof tab.url === "string" ? tab.url : "";
-  if (!isScreenshotAllowedUrl(tabUrl)) {
+  if (!isScreenshotAllowedUrl(tabUrl, runtimeId)) {
     return {
       ok: false,
       reason: "restricted_page",
@@ -97,10 +115,23 @@ export async function handleCaptureVisibleScreenshot(
       title: String(tab.title || tabUrl),
     };
   } catch (error) {
+    const errMsg = String((error as Error)?.message || error || "Screenshot capture failed.");
+    const originPattern = originPatternForUrl(tabUrl);
+    if (PERMISSION_ERROR_RE.test(errMsg) && originPattern) {
+      return {
+        ok: false,
+        reason: "origin_permission_required",
+        originPattern,
+        tabId: tab.id,
+        url: tabUrl,
+        title: String(tab.title || tabUrl),
+        message: `Grant screenshot permission for ${originPattern} by clicking Screenshot in the side panel.`,
+      };
+    }
     return {
       ok: false,
       reason: "capture_failed",
-      message: String((error as Error)?.message || error || "Screenshot capture failed."),
+      message: errMsg,
     };
   }
 }

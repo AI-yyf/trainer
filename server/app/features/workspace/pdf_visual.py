@@ -71,6 +71,37 @@ def _compress_png_to_jpeg(
         return buf.getvalue(), width, height
 
 
+def encode_image_for_vision(
+    raw_bytes: bytes,
+    *,
+    name: str,
+    max_edge: int = 1280,
+    max_bytes: int = 260_000,
+    image_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Compress raw image bytes into a bounded RGB JPEG ``_llm_images`` entry."""
+    if not raw_bytes:
+        return None
+    try:
+        jpeg_bytes, width, height = _compress_png_to_jpeg(raw_bytes, max_edge=max_edge, max_bytes=max_bytes)
+    except (OSError, ValueError) as exc:
+        logger.debug("Image vision compression failed for %s: %s", name, exc)
+        return None
+    if not jpeg_bytes or len(jpeg_bytes) > max_bytes:
+        return None
+    digest = hashlib.sha256(jpeg_bytes).hexdigest()[:10]
+    return {
+        "id": image_id or f"img-{digest}",
+        "kind": "image",
+        "mime_type": "image/jpeg",
+        "data_base64": base64.b64encode(jpeg_bytes).decode("ascii"),
+        "byte_size": len(jpeg_bytes),
+        "width": width,
+        "height": height,
+        "name": name,
+    }
+
+
 def render_pdf_page_image(
     pdf_path: Path,
     page: int,
@@ -95,30 +126,14 @@ def render_pdf_page_image(
     except PdfWorkerError as exc:
         logger.debug("PDF visual render failed for %s page %s: %s", pdf_path, page, exc)
         return None
-    if not png_bytes:
+    item = encode_image_for_vision(
+        png_bytes, name=f"{pdf_path.name} (p.{int(page)})", max_edge=max_edge, max_bytes=max_bytes
+    )
+    if item is None:
         return None
-    try:
-        jpeg_bytes, width, height = _compress_png_to_jpeg(
-            png_bytes, max_edge=max_edge, max_bytes=max_bytes
-        )
-    except (OSError, ValueError) as exc:
-        logger.debug("PDF visual compression failed for %s page %s: %s", pdf_path, page, exc)
-        return None
-    if not jpeg_bytes or len(jpeg_bytes) > max_bytes:
-        return None
-    encoded = base64.b64encode(jpeg_bytes).decode("ascii")
-    digest = hashlib.sha256(jpeg_bytes).hexdigest()[:10]
-    return {
-        "id": f"pdf-p{int(page)}-{digest}",
-        "kind": "image",
-        "mime_type": "image/jpeg",
-        "data_base64": encoded,
-        "byte_size": len(jpeg_bytes),
-        "width": width,
-        "height": height,
-        "page": int(page),
-        "name": f"{pdf_path.name} (p.{int(page)})",
-    }
+    item["id"] = f"pdf-p{int(page)}-{item['id'].removeprefix('img-')}"
+    item["page"] = int(page)
+    return item
 
 
 def render_pdf_pages_images(
@@ -152,6 +167,7 @@ def provider_vision_available(
     workspace_id: str = "",
     *,
     protocol: str | None = None,
+    use_agent_loop: bool = True,
 ) -> bool:
     """Return True when the active provider service can deliver images to the model."""
     provider_svc = runtime_or_service
@@ -167,7 +183,7 @@ def provider_vision_available(
         return False
     probe = [{"kind": "image", "mime_type": "image/png", "data_base64": "AA=="}]
     try:
-        delivery = describe(attachments=probe, protocol=protocol, use_agent_loop=True)
+        delivery = describe(attachments=probe, protocol=protocol, use_agent_loop=use_agent_loop)
     except TypeError:
         try:
             delivery = describe(attachments=probe, protocol=protocol)
@@ -268,17 +284,21 @@ def maybe_attach_current_pdf_page_image(
     )
     if pdf_path is None:
         return attachments
-    raw_page = current_file.get("cursor_line") or current_file.get("page_number") or 1
+    raw_page = current_file.get("page_number") or current_file.get("cursor_line")
+    if not raw_page:
+        match = re.search(r"\bpage=(\d+)\b", str(current_file.get("content_excerpt") or ""), re.IGNORECASE)
+        raw_page = match.group(1) if match else 1
     try:
         page = max(1, int(str(raw_page)))
     except (TypeError, ValueError):
         page = 1
-    has_selection = bool(str(current_file.get("selection") or "").strip())
-    wants_visual = (
-        prompt_requests_visual_inspection(message)
-        or not has_selection
-        or not _page_has_selectable_text(pdf_path, page)
-    )
+    has_selection = bool(str(current_file.get("selection_text") or current_file.get("selection") or "").strip())
+    if prompt_requests_visual_inspection(message):
+        wants_visual = True
+    elif has_selection:
+        wants_visual = False
+    else:
+        wants_visual = not _page_has_selectable_text(pdf_path, page)
     if not wants_visual:
         return attachments
     rendered = render_pdf_page_image(

@@ -154,6 +154,8 @@ def build_seatbelt_profile(
         "(version 1)",
         "(allow default)",
         "(deny network*)",
+        "(deny file-write*)",
+        '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
         *[f'(deny process-exec (literal "{sbpl_escape(h)}"))' for h in SEATBELT_BRIDGING_HELPERS],
         '(deny file-read* (subpath "/private/var/folders"))',
         '(deny file-read* (subpath "/var/folders"))',
@@ -187,6 +189,9 @@ def build_seatbelt_profile(
         lines.append(f'(deny file-read* file-write* (subpath "{sbpl_escape(secret_path)}"))')
     for cache_path in safe_cache_dirs:
         lines.append(f'(allow file-read* file-write* (subpath "{sbpl_escape(cache_path)}"))')
+    for secret_path in isolated_dirs:
+        if any(_is_within(secret_path, cache_path) for cache_path in safe_cache_dirs):
+            lines.append(f'(deny file-read* file-write* (subpath "{sbpl_escape(secret_path)}"))')
     if resolved_project is not None:
         lines.append(f'(deny file-write* (subpath "{sbpl_escape(resolved_project)}"))')
     return "\n".join(lines)
@@ -291,3 +296,40 @@ def prepare_sandbox_temp_env(
         sandbox_tmp.mkdir(parents=True, exist_ok=True)
         child_env["TMPDIR"] = str(sandbox_tmp)
     return child_env
+
+
+def build_windows_library_exec_argv(
+    win_sandbox: str,
+    *,
+    scope: str,
+    resolved_lib: Path,
+    project_root: Path | None,
+    guard_dir: Path,
+    protected_rels: Sequence[str],
+    secret_paths: Sequence[Path],
+    comspec: str,
+    command: str,
+) -> list[str]:
+    """Build hardened Windows AppContainer argv for ``library_exec``."""
+    argv: list[str] = [
+        win_sandbox, "--mode", "library-exec", "--scope", scope,
+        "--rw", str(resolved_lib), "--cwd", str(resolved_lib),
+    ]
+    if guard_dir.exists():
+        argv.extend(["--ro", str(guard_dir)])
+    deny_paths: list[Path] = [lexical_norm_path(resolved_lib / rel) for rel in protected_rels]
+    if project_root is not None:
+        resolved_proj = project_root.resolve()
+        if resolved_proj != resolved_lib and _is_within(resolved_proj, resolved_lib):
+            deny_paths.append(resolved_proj)
+    for secret_path in secret_paths:
+        if _is_within(secret_path.resolve(), resolved_lib):
+            deny_paths.append(secret_path)
+    seen: set[str] = set()
+    for deny_path in deny_paths:
+        deny_str = str(deny_path)
+        if deny_str not in seen:
+            seen.add(deny_str)
+            argv.extend(["--deny", deny_str])
+    argv.extend(["--", comspec, "/d", "/c", command])
+    return argv

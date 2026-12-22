@@ -33,6 +33,8 @@ export interface ActivePdfContext {
   fileName: string;
   pageNumber: number;
   totalPages: number;
+  selectionText?: string;
+  uri?: string;
 }
 
 export function buildActivePdfFilePayload(activePdf: ActivePdfContext | undefined): {
@@ -40,17 +42,22 @@ export function buildActivePdfFilePayload(activePdf: ActivePdfContext | undefine
   language_id: string;
   content: string;
   content_excerpt: string;
+  page_number: number;
+  cursor_line: number;
+  selection_text?: string;
 } | undefined {
   if (!activePdf) return undefined;
-  const pageInfo =
-    activePdf.totalPages > 0
-      ? `page ${activePdf.pageNumber}/${activePdf.totalPages}`
-      : `page ${activePdf.pageNumber}`;
+  const pageNumber = Math.max(1, Math.floor(activePdf.pageNumber || 1));
+  const pageInfo = activePdf.totalPages > 0 ? `page ${pageNumber}/${activePdf.totalPages}` : `page ${pageNumber}`;
+  const selectionText = activePdf.selectionText?.trim();
   return {
     path: activePdf.filePath,
     language_id: 'pdf',
     content: '',
-    content_excerpt: `[Active PDF in Trainer PDF Viewer: ${activePdf.fileName}, ${pageInfo}. Use project_read or library_read with page=${activePdf.pageNumber} to inspect its text.]`,
+    content_excerpt: `[Active PDF in Trainer PDF Viewer: ${activePdf.fileName}, ${pageInfo}. Use project_read or library_read with page=${pageNumber} to inspect its text.]`,
+    page_number: pageNumber,
+    cursor_line: pageNumber,
+    ...(selectionText ? { selection_text: selectionText.slice(0, 4000) } : {}),
   };
 }
 
@@ -268,7 +275,8 @@ export class PdfStudyEditorProvider
       : '';
     const filePath = document.uri.fsPath || document.uri.path;
     const fileName = path.basename(filePath);
-    const panelState: ActivePdfContext = { filePath, fileName, pageNumber: initialPage, totalPages: 0 };
+    const docUriStr = typeof document.uri.toString === 'function' ? document.uri.toString(true) : undefined;
+    const panelState: ActivePdfContext = { filePath, fileName, pageNumber: initialPage, totalPages: 0, ...(docUriStr ? { uri: docUriStr } : {}) };
     PdfStudyEditorProvider.panelStates.set(webviewPanel, panelState);
     PdfStudyEditorProvider.activePdfState = panelState;
 
@@ -334,15 +342,14 @@ export class PdfStudyEditorProvider
             record.imageDataUrl, record.imageName, `${fileName}-p${Math.max(1, Math.floor(Number(record.pageNumber ?? 1) || 1))}.jpg`,
           );
           const pageNum = Math.max(1, Math.floor(Number(record.pageNumber ?? 1) || 1));
+          const selText = typeof record.selectedText === 'string' ? record.selectedText.trim() : '';
+          panelState.selectionText = selText || undefined;
           const copy = resolvePdfViewerCopy(lang);
           const promptDraft = attachment
             ? copy.captureDefaultPrompt.replace('{file}', fileName).replace('{page}', String(pageNum))
             : buildPdfSelectionAskPayload({
-                filePath: document.uri.fsPath || document.uri.path,
-                pageNumber: pageNum,
-                selectedText: String(record.selectedText ?? ''),
-                question: typeof record.question === 'string' ? record.question : undefined,
-                language: lang,
+                filePath: document.uri.fsPath || document.uri.path, pageNumber: pageNum, selectedText: selText,
+                question: typeof record.question === 'string' ? record.question : undefined, language: lang,
               }).prompt;
           await (this.context.workbench.revealActiveSurface
             ? this.context.workbench.revealActiveSurface()
@@ -351,9 +358,7 @@ export class PdfStudyEditorProvider
           await this.context.workbench.postMessage({
             type: 'ui/coachPrompt',
             payload: {
-              draft: promptDraft,
-              source: 'commandPalette',
-              submit: false,
+              draft: promptDraft, source: 'commandPalette', submit: false, preserveExistingDraft: true,
               ...(attachment ? { attachments: [attachment] } : {}),
             },
           });

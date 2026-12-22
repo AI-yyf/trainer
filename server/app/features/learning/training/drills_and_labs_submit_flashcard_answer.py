@@ -38,12 +38,29 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
         if structured._dependency_mastery and structured._flash_deck is None:
             structured._flash_deck = self._build_flash_deck_snapshot(structured)
         card = self._memory.get_card(workspace_id, card_id)
-        if card is not None and (card.review_state != "saved" or card.status == "archived"):
-            raise HTTPException(status_code=409, detail="Select an available card from your library.")
-        if card is not None and card.reviewed_at and self._memory.live_selected_training_card_id(workspace_id) != card_id:
-            raise HTTPException(status_code=409, detail="Open this card for practice before answering.")
         if card is None:
             raise HTTPException(status_code=404, detail="Flashcard not found. Refresh Training to load the current cards.")
+        if card.status == "archived" or card.review_state in {"dismissed", "rejected", "deferred"}:
+            raise HTTPException(status_code=409, detail="Select an available card from your library.")
+        if card.review_state == "pending":
+            card = card.model_copy(
+                update={"review_state": "saved", "updated_at": self._memory._now().isoformat()}
+            )
+            structured._training_cards[card.card_id] = card
+        if card.review_state == "saved" and self._memory.live_selected_training_card_id(workspace_id) != card_id:
+            from ....core.models import ActiveCardSelectionResult
+
+            if card.status in {"reviewed", "fed_back"}:
+                structured._active_training_card_routing = ActiveCardSelectionResult(
+                    selected_card=card,
+                    selected_card_id=card.card_id,
+                )
+            else:
+                selected = self._memory.persist_active_card_selection(
+                    workspace_id,
+                    ActiveCardSelectionResult(selected_card=card, selected_card_id=card.card_id),
+                )
+                card = selected.selected_card or self._memory.get_card(workspace_id, card_id) or card
 
         answer_text = learner_answer.strip()
         selected_indices = sorted(

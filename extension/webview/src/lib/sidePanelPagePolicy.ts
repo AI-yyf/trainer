@@ -1,7 +1,78 @@
 import type { BootstrapData } from "./types";
 import { nonEmptyString } from "./chromeSidePanelHelpers";
 
-export type BrowserPageKind = "webpage" | "http-pdf" | "local-pdf" | "restricted";
+export type BrowserPageKind = "webpage" | "http-pdf" | "local-pdf" | "inline-pdf" | "restricted";
+
+export interface RegisteredInlinePdfMeta {
+  blobUrl: string;
+  resourceId: string;
+  title: string;
+  source?: string;
+}
+
+const MAX_INLINE_PDF_BLOBS = 6;
+const INLINE_PDF_REGISTRY_KEY = Symbol.for("trainer.inlinePdfBlobRegistry");
+const INLINE_EXTENSION_BLOB_RE = /^blob:chrome-extension:\/\/[^/\s]+\/.+/i;
+
+function getInlinePdfBlobRegistry(): Map<string, RegisteredInlinePdfMeta> {
+  const scope = globalThis as Record<symbol, Map<string, RegisteredInlinePdfMeta> | undefined>;
+  let registry = scope[INLINE_PDF_REGISTRY_KEY];
+  if (!registry) {
+    registry = new Map<string, RegisteredInlinePdfMeta>();
+    scope[INLINE_PDF_REGISTRY_KEY] = registry;
+  }
+  return registry;
+}
+
+const defaultRevokeObjectUrl = (url: string): void => {
+  if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(url);
+  }
+};
+
+function normalizeInlinePdfBlobKey(rawUrl: string | undefined): string {
+  const trimmed = nonEmptyString(rawUrl) ?? "";
+  if (!trimmed) return "";
+  const hashIdx = trimmed.indexOf("#");
+  return hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+}
+
+export function registerInlinePdfBlobUrl(
+  blobUrl: string,
+  meta: Omit<RegisteredInlinePdfMeta, "blobUrl">,
+  revokeFn: (url: string) => void = defaultRevokeObjectUrl,
+): void {
+  const key = normalizeInlinePdfBlobKey(blobUrl);
+  if (!key) return;
+  const registry = getInlinePdfBlobRegistry();
+  if (registry.has(key)) registry.delete(key);
+  registry.set(key, { ...meta, blobUrl: key });
+  while (registry.size > MAX_INLINE_PDF_BLOBS) {
+    const oldestKey = registry.keys().next().value;
+    if (oldestKey === undefined) break;
+    registry.delete(oldestKey);
+    revokeFn(oldestKey);
+  }
+}
+
+export function lookupInlinePdfBlobMeta(rawUrl: string | undefined): RegisteredInlinePdfMeta | undefined {
+  const key = normalizeInlinePdfBlobKey(rawUrl);
+  if (!key) return undefined;
+  const registry = getInlinePdfBlobRegistry();
+  const hit = registry.get(key);
+  if (!hit) return undefined;
+  registry.delete(key);
+  registry.set(key, hit);
+  return hit;
+}
+
+export function clearInlinePdfBlobRegistry(revokeFn: (url: string) => void = defaultRevokeObjectUrl): void {
+  const registry = getInlinePdfBlobRegistry();
+  for (const key of Array.from(registry.keys())) {
+    registry.delete(key);
+    revokeFn(key);
+  }
+}
 
 export interface BrowserPageClassification {
   kind: BrowserPageKind;
@@ -45,6 +116,9 @@ export function classifyBrowserPageUrl(rawUrl: string | undefined): BrowserPageC
   }
   try {
     const parsed = new URL(url);
+    if (parsed.protocol === "blob:" && INLINE_EXTENSION_BLOB_RE.test(url)) {
+      return { kind: "inline-pdf", readable: true, domReadable: false, capturable: true, url };
+    }
     if (parsed.protocol === "file:") {
       if (parsed.pathname.toLowerCase().endsWith(".pdf")) {
         return { kind: "local-pdf", readable: true, domReadable: false, capturable: false, url };

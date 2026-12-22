@@ -553,7 +553,7 @@ type HostMessageBody =
   | { type: 'ui/openReviewQueue' }
   | { type: 'ui/sessionForked'; payload: { sessionId: string; parentSessionId: string; anchorMessageId?: string } }
   | { type: 'stream/steerRejected'; payload: { text: string; reason?: string } }
-  | { type: 'ui/coachPrompt'; payload: { draft: string; source?: 'commandPalette' | 'recovery'; submit?: boolean; closedBookAssessment?: boolean; attachments?: MessageAttachmentPayload[] } }
+  | { type: 'ui/coachPrompt'; payload: { draft: string; source?: 'commandPalette' | 'recovery'; submit?: boolean; preserveExistingDraft?: boolean; closedBookAssessment?: boolean; attachments?: MessageAttachmentPayload[] } }
   | { type: 'stream/start'; payload: { messageId: string } }
   | { type: 'stream/chunk'; payload: StreamChunkPayload }
   | { type: 'stream/reasoning'; payload: StreamReasoningPayload }

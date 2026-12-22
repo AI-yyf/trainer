@@ -293,6 +293,7 @@ class SqliteConnectionPool:
         self._local.database_path = target_path
         self._local.depth = 0
         self._local.in_write_tx = False
+        self._local.changes_before = -1
         tid = threading.get_ident()
         with self._connections_lock:
             self._open_connections.append((tid, connection))
@@ -337,6 +338,13 @@ class SqliteConnectionPool:
                 if not connection.in_transaction:
                     connection.execute("BEGIN IMMEDIATE")
                     self._local.in_write_tx = True
+                elif (
+                    depth == 1
+                    and connection.total_changes == getattr(self._local, "changes_before", -1)
+                ):
+                    connection.commit()
+                    connection.execute("BEGIN IMMEDIATE")
+                    self._local.in_write_tx = True
             sp_name = f"sp_nested_{depth}"
             connection.execute(f"SAVEPOINT {sp_name}")
             self._local.depth = depth + 1
@@ -352,6 +360,7 @@ class SqliteConnectionPool:
                 self._local.depth = depth
             return
         changes_before = connection.total_changes
+        self._local.changes_before = changes_before
         self._local.depth = 1
         self._local.in_write_tx = bool(immediate)
         committed = False
@@ -374,6 +383,7 @@ class SqliteConnectionPool:
         finally:
             self._local.depth = 0
             self._local.in_write_tx = False
+            self._local.changes_before = -1
             if committed and connection.total_changes > changes_before:
                 with self._write_generation_lock:
                     self.write_generation += 1

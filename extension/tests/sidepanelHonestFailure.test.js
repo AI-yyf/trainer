@@ -41,6 +41,11 @@ const TRAINING_LANES = new Map([
   ['trainer.trainingCard.markImportant', ['/training/cards', 'importance']],
   ['trainer.trainingCard.setPriority', ['/training/cards', 'priority']],
   ['trainer.trainingCard.merge', ['/training/cards', 'merge']],
+  ['trainer.evidence.enqueue', ['/training/attempts', 'evidence_enqueue']],
+  ['trainer.evidence.adopt', ['/training/attempts', 'evidence_adopt']],
+  ['trainer.evidence.reject', ['/training/attempts', 'evidence_reject']],
+  ['trainer.evidence.defer', ['/training/attempts', 'evidence_defer']],
+  ['trainer.evidence.refreshQueue', ['/state?kind=evidence_queue', undefined]],
 ]);
 
 // Commands `handleCommandExecute` implements itself; everything else in the
@@ -62,6 +67,7 @@ const SUPPORTED_COMMAND_IDS = new Set([
   'trainer.resource.delete',
   'trainer.resource.restore',
   'trainer.resource.refreshTrash',
+  'trainer.resource.markdownOnlyMigration',
   'trainer.library.folders.list',
   'trainer.library.folders.create',
   'trainer.library.folders.rename',
@@ -85,6 +91,7 @@ const SUPPORTED_COMMAND_IDS = new Set([
   'trainer.skills.generateDraft',
   'trainer.insights.refreshLocalUsage',
   'trainer.telemetry.refreshStatus',
+  'trainer.telemetry.setOptIn',
   'trainer.resource.open',
   'trainer.memory.refreshWorkspaceAuthority',
   'trainer.reviewQueue.action',
@@ -183,12 +190,17 @@ const settle = async () => {
 /** A bounded window in which an unexpected reply would have arrived. */
 const quiet = () => new Promise((resolve) => setTimeout(resolve, 20));
 
+const isTrainingLaneUrl = (url) =>
+  url.includes('/v1/learning/training/') ||
+  url.includes('/v1/learning/reviews/action') ||
+  url.includes('/v1/learning/state?kind=evidence_queue');
+
 const trainingLaneFetchesBefore = (harness, message) => {
   const replyAt = harness.events.findIndex((event) => event.message === message);
   assert.ok(replyAt >= 0, 'the reply must be in the event log');
   return harness.events
     .slice(0, replyAt)
-    .filter((event) => event.kind === 'fetch' && (event.url.includes('/v1/learning/training/') || event.url.includes('/v1/learning/reviews/action')));
+    .filter((event) => event.kind === 'fetch' && isTrainingLaneUrl(event.url));
 };
 
 const trainingFamilyCommandIds = (trainerCommands) =>
@@ -243,7 +255,7 @@ test('a training/evidence command with no browser lane is acknowledged ok:false 
     );
   }
 
-  assert.ok(unsupported >= 5, 'host-only training/evidence commands still have no browser lane');
+  assert.ok(unsupported >= 1, 'host-only training/evidence commands still have no browser lane');
   assert.equal(messages.size, 1, 'the failure message is stable across commands');
 });
 
@@ -289,13 +301,13 @@ test('ok:true is emitted for a training/evidence command only after the sidecar 
     {
       name: 'sidecar rejects',
       paired: true,
-      respond: (url) => ((url.includes('/v1/learning/training/') || url.includes('/v1/learning/reviews/action')) ? jsonResponse(500, { detail: 'rejected' }) : jsonResponse(200, {})),
+      respond: (url) => (isTrainingLaneUrl(url) ? jsonResponse(500, { detail: 'rejected' }) : jsonResponse(200, {})),
     },
     {
       name: 'request fails',
       paired: true,
       respond: (url) => {
-        if (url.includes('/v1/learning/training/') || url.includes('/v1/learning/reviews/action')) {
+        if (isTrainingLaneUrl(url)) {
           throw new Error('socket hang up');
         }
         return jsonResponse(200, {});
@@ -348,8 +360,9 @@ test('ok:true is emitted for a training/evidence command only after the sidecar 
       const laneCalls = trainingLaneFetchesBefore(harness, ack);
       assert.equal(laneCalls.length, 1, `${commandId}: ok:true must follow exactly one lane call`);
       const [lanePath, laneOp] = TRAINING_LANES.get(commandId);
+      const expectedTarget = `/v1/learning${lanePath}`;
       assert.ok(
-        laneCalls[0].url.endsWith(`/v1/learning${lanePath}`),
+        laneCalls[0].url.endsWith(expectedTarget) || laneCalls[0].url.includes(`${expectedTarget}&`),
         `${commandId}: the lane call must target its sidecar route`,
       );
       if (laneOp !== undefined) {

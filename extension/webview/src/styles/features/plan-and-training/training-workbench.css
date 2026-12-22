@@ -353,6 +353,14 @@
   line-height: 1.5;
 }
 
+.training-review-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
 :is(
   .training-details summary,
   .training-card-recovery button,

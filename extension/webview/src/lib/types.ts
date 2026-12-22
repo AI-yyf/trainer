@@ -289,6 +289,7 @@ type HostMessageBody =
         draft: string;
         source?: "commandPalette" | "recovery";
         submit?: boolean;
+        preserveExistingDraft?: boolean;
         closedBookAssessment?: boolean;
         attachments?: MessageAttachment[];
       };

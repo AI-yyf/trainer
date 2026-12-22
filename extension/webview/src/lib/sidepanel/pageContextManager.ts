@@ -1,9 +1,99 @@
 import { asRecord } from "../../../../../shared/src/snapshotMapper";
-import { nonEmptyString } from "../chromeSidePanelHelpers";
-import { classifyBrowserPageUrl, isDisplayableBrowserPageUrl, isReadableWebPageUrl } from "../sidePanelPagePolicy";
+import { nonEmptyString, resolveCurrentLanguage } from "../chromeSidePanelHelpers";
+import {
+  classifyBrowserPageUrl,
+  isDisplayableBrowserPageUrl,
+  isReadableWebPageUrl,
+  lookupInlinePdfBlobMeta,
+} from "../sidePanelPagePolicy";
 import type { BrowserTabLiveSummary } from "../sidecarSnapshotMapper";
-import { getChromeApi } from "./chromeStorage";
+import type { ComposerLanguage } from "../types";
+import { getChromeApi, settleChromeAsync } from "./chromeStorage";
 import type { SidePanelCoreServices, SidePanelMutableState } from "./types";
+
+interface ChromePermissionsApi {
+  contains?: (details: { origins: string[] }, callback?: (result: boolean) => void) => Promise<boolean> | void;
+  request?: (details: { origins: string[] }, callback?: (granted: boolean) => void) => Promise<boolean> | void;
+}
+
+const SCREENSHOT_PERMISSION_COPY: Record<ComposerLanguage, { prompt: string; denied: string }> = {
+  "zh-CN": {
+    prompt: "请点击一次“截图”按钮以授权访问 {origin} 并截取当前页面。",
+    denied: "未获得 {origin} 的截图权限。请再次点击“截图”并允许访问。",
+  },
+  "en-US": {
+    prompt: "Click Screenshot once to allow access to {origin} and capture this page.",
+    denied: "Screenshot access for {origin} was not granted. Click Screenshot again to allow it.",
+  },
+  "es-ES": {
+    prompt: "Pulsa Captura una vez para permitir acceso a {origin} y capturar esta página.",
+    denied: "No se concedió acceso de captura para {origin}. Pulsa Captura de nuevo para permitirlo.",
+  },
+  "fr-FR": {
+    prompt: "Cliquez une fois sur Capture pour autoriser l'accès à {origin} et capturer cette page.",
+    denied: "L'accès capture pour {origin} a été refusé. Cliquez à nouveau sur Capture pour l'autoriser.",
+  },
+  "de-DE": {
+    prompt: "Klicke einmal auf Screenshot, um den Zugriff auf {origin} zu erlauben und diese Seite aufzunehmen.",
+    denied: "Screenshot-Zugriff für {origin} wurde nicht erteilt. Klicke erneut auf Screenshot, um ihn zu erlauben.",
+  },
+  "ja-JP": {
+    prompt: "「スクリーンショット」を一度クリックして {origin} へのアクセスを許可し、このページを撮影してください。",
+    denied: "{origin} へのスクリーンショット権限が許可されませんでした。もう一度クリックして許可してください。",
+  },
+  "ko-KR": {
+    prompt: "스크린샷 버튼을 한 번 클릭해 {origin} 접근을 허용하고 현재 페이지를 캡처하세요.",
+    denied: "{origin}의 스크린샷 권한이 허용되지 않았습니다. 다시 클릭해 허용하세요.",
+  },
+  "pt-BR": {
+    prompt: "Clique em Captura uma vez para permitir acesso a {origin} e capturar esta página.",
+    denied: "O acesso de captura para {origin} não foi concedido. Clique novamente para permitir.",
+  },
+};
+
+export function extractOptionalOriginPattern(rawUrl: string | undefined): string | undefined {
+  const trimmed = nonEmptyString(rawUrl);
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    if (parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")) {
+      return undefined;
+    }
+    return `${parsed.protocol}//${parsed.hostname}/*`;
+  } catch {
+    return undefined;
+  }
+}
+
+function getPermissionsApi(): ChromePermissionsApi | undefined {
+  const chromeObj = getChromeApi() as unknown as { permissions?: ChromePermissionsApi } | undefined;
+  return chromeObj?.permissions;
+}
+
+function checkOriginPermission(api: ChromePermissionsApi, originPattern: string): Promise<boolean> {
+  if (typeof api.contains !== "function") return Promise.resolve(false);
+  return settleChromeAsync(
+    (finish) => api.contains!({ origins: [originPattern] }, finish),
+    () => false,
+    (value) => value === true,
+  );
+}
+
+function requestOriginPermission(api: ChromePermissionsApi, originPattern: string): Promise<boolean> {
+  if (typeof api.request !== "function") return Promise.resolve(false);
+  return settleChromeAsync(
+    (finish) => api.request!({ origins: [originPattern] }, finish),
+    () => false,
+    (value) => value === true,
+  );
+}
+
+function focusScreenshotButton(): void {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return;
+  const btn = document.querySelector('[data-testid="composer-capture-screenshot-btn"]') as HTMLElement | null;
+  btn?.focus?.();
+}
 
 function parseUrlPageFragment(rawUrl: string): number | undefined {
   try {
@@ -28,7 +118,7 @@ export interface SidePanelPageContextManager {
   emitPageContext: (extra?: { includePage?: boolean }) => void;
   urlWithoutHash: (raw: string | undefined | null) => string;
   takeStagedSelection: () => Promise<{ autoIncludePage: boolean; autoCaptureScreenshot?: boolean; url?: string }>;
-  captureVisibleScreenshot: () => Promise<void>;
+  captureVisibleScreenshot: (options?: { userGesture?: boolean }) => Promise<void>;
 }
 
 export function createSidePanelPageContextManager(
@@ -46,11 +136,12 @@ export function createSidePanelPageContextManager(
         state.activeTabMeta = null;
         return null;
       }
+      const inlineMeta = classifyBrowserPageUrl(tab.url).kind === "inline-pdf" ? lookupInlinePdfBlobMeta(tab.url) : undefined;
       state.activeTabMeta = {
         id: typeof tab.id === "number" ? tab.id : undefined,
         windowId: typeof tab.windowId === "number" ? tab.windowId : undefined,
         url: tab.url,
-        title: typeof tab.title === "string" ? tab.title : tab.url,
+        title: inlineMeta?.title || (typeof tab.title === "string" && tab.title ? tab.title : tab.url),
       };
       return state.activeTabMeta;
     } catch {
@@ -64,11 +155,15 @@ export function createSidePanelPageContextManager(
     if (!tab) return undefined;
     const pageClass = classifyBrowserPageUrl(tab.url);
     if (!pageClass.readable) return undefined;
-    const fallbackPage = pageClass.kind === "http-pdf" || pageClass.kind === "local-pdf" ? parseUrlPageFragment(tab.url) : undefined;
+    const fallbackPage =
+      pageClass.kind === "http-pdf" || pageClass.kind === "local-pdf" || pageClass.kind === "inline-pdf"
+        ? parseUrlPageFragment(tab.url)
+        : undefined;
     if (!pageClass.domReadable) {
+      const inlineMeta = pageClass.kind === "inline-pdf" ? lookupInlinePdfBlobMeta(tab.url) : undefined;
       return {
-        url: tab.url,
-        title: tab.title,
+        url: inlineMeta?.source && isReadableWebPageUrl(inlineMeta.source) ? inlineMeta.source : tab.url,
+        title: inlineMeta?.title || tab.title,
         kind: "pdf",
         ...(fallbackPage ? { page: fallbackPage } : {}),
       };
@@ -150,12 +245,53 @@ export function createSidePanelPageContextManager(
     }
   };
 
-  const captureVisibleScreenshot = async (): Promise<void> => {
+  const captureVisibleScreenshot = async (options?: { userGesture?: boolean }): Promise<void> => {
+    const permCopy =
+      SCREENSHOT_PERMISSION_COPY[resolveCurrentLanguage(state.persistedState)] ?? SCREENSHOT_PERMISSION_COPY["en-US"];
+    const permissions = getPermissionsApi();
+    let attemptedPermissionRequest = false;
     try {
-      const reply = (await services.sendToRuntime({
-        type: "trainer:capture-visible-screenshot",
-        ...(state.activeTabMeta?.id !== undefined ? { tabId: state.activeTabMeta.id } : {}),
-      })) as { ok?: boolean; dataUrl?: string; title?: string; url?: string; message?: string } | undefined;
+      const currentTab = state.activeTabMeta ?? (await readPassiveActiveTab());
+      const originPattern = extractOptionalOriginPattern(currentTab?.url);
+      if (options?.userGesture && originPattern && permissions?.request) {
+        const hasPerm = permissions.contains ? await checkOriginPermission(permissions, originPattern) : false;
+        if (!hasPerm) {
+          attemptedPermissionRequest = true;
+          const granted = await requestOriginPermission(permissions, originPattern);
+          if (!granted) {
+            focusScreenshotButton();
+            services.emitOperationStatus("error", permCopy.denied.replace("{origin}", originPattern));
+            return;
+          }
+        }
+      }
+      const sendCapture = () =>
+        services.sendToRuntime({
+          type: "trainer:capture-visible-screenshot",
+          ...(state.activeTabMeta?.id !== undefined ? { tabId: state.activeTabMeta.id } : {}),
+        }) as Promise<
+          { ok?: boolean; dataUrl?: string; title?: string; url?: string; message?: string; reason?: string; originPattern?: string } | undefined
+        >;
+      let reply = await sendCapture();
+      if (
+        reply?.ok !== true &&
+        reply?.reason === "origin_permission_required" &&
+        options?.userGesture &&
+        !attemptedPermissionRequest &&
+        permissions?.request
+      ) {
+        const neededOrigin = nonEmptyString(reply.originPattern) ?? originPattern;
+        if (neededOrigin) {
+          attemptedPermissionRequest = true;
+          const granted = await requestOriginPermission(permissions, neededOrigin);
+          if (!granted) {
+            focusScreenshotButton();
+            services.emitOperationStatus("error", permCopy.denied.replace("{origin}", neededOrigin));
+            return;
+          }
+          reply = await sendCapture();
+        }
+      }
       if (reply?.ok && typeof reply.dataUrl === "string" && reply.dataUrl.startsWith("data:image/")) {
         services.emitHostMessage({
           type: "ui/screenshotCaptured",
@@ -165,6 +301,12 @@ export function createSidePanelPageContextManager(
             ...(typeof reply.url === "string" ? { url: reply.url } : {}),
           },
         });
+        return;
+      }
+      if (reply?.reason === "origin_permission_required") {
+        const neededOrigin = nonEmptyString(reply.originPattern) ?? originPattern ?? "this site";
+        focusScreenshotButton();
+        services.emitOperationStatus("info", permCopy.prompt.replace("{origin}", neededOrigin));
         return;
       }
       services.emitOperationStatus("error", String(reply?.message || "Could not capture the current tab."));

@@ -181,3 +181,192 @@ test('ComposerPageContextTray and ScreenshotCropModal render screenshot controls
   assert.match(modalHtml, /Use full page/);
   assert.match(modalHtml, /Attach selection/);
 });
+
+test('VS Code PDF viewer bounds Retina canvases, awaits in-flight renders, cleans up search pages, and stitches cross-page crops', async () => {
+  const { buildPdfViewerClientScript } = loadWebviewModule(
+    path.join(repoRoot, 'extension', 'src', 'features', 'pdf', 'pdfjsViewerScript.ts'),
+  );
+  const { PDF_VIEWER_STYLES } = loadWebviewModule(
+    path.join(repoRoot, 'extension', 'src', 'features', 'pdf', 'pdfjsViewerStyles.ts'),
+  );
+  assert.match(PDF_VIEWER_STYLES, /\.viewport\s*\{[^}]*position:\s*relative/);
+  assert.match(PDF_VIEWER_STYLES, /\.snap-selection\s*\{[^}]*position:\s*absolute/);
+  assert.match(PDF_VIEWER_STYLES, /@media \(forced-colors: active\) \{ \.snap-selection \{ background: transparent; border: 2px solid Highlight; box-shadow: none; \} \}/);
+
+  const elements = new Map();
+  const makeEl = (id, tag = 'div') => {
+    const listeners = new Map();
+    const children = [];
+    const el = {
+      id, tagName: tag.toUpperCase(), value: '1', textContent: '', innerHTML: '', hidden: false, disabled: false,
+      style: {}, dataset: {}, scrollLeft: 0, scrollTop: 0, clientWidth: 800, clientHeight: 900,
+      offsetTop: 0, offsetHeight: 1000, width: 0, height: 0,
+      classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute() {}, focus() {}, select() {}, setPointerCapture() {},
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      dispatch(type, evt = {}) { return Promise.all((listeners.get(type) || []).map((fn) => fn(evt))); },
+      appendChild(child) { children.push(child); child.parentNode = el; return child; },
+      remove() { if (el.parentNode) { const idx = el.parentNode._children.indexOf(el); if (idx >= 0) el.parentNode._children.splice(idx, 1); } },
+      querySelectorAll() { return []; },
+      getBoundingClientRect() { return el._rect || { left: 0, top: 0, width: 600, height: 800, right: 600, bottom: 800 }; },
+      scrollIntoView() {},
+      getContext() { return { fillStyle: '', fillRect() {}, drawImage(...args) { drawCalls.push(args); } }; },
+      toDataURL() { return `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff]).toString('base64')}`; },
+      _children: children,
+    };
+    if (id) elements.set(id, el);
+    return el;
+  };
+  const drawCalls = [];
+  const posted = [];
+  const windowListeners = new Map();
+  const cleanedPages = [];
+  const deferreds = new Map();
+  for (const id of ['viewport', 'pagesContainer', 'statusBanner', 'prev', 'next', 'pageInput', 'pageTotal', 'zoomLabel', 'fitWidth', 'searchInput', 'searchCount', 'searchPrev', 'searchNext', 'askCoach', 'zoomOut', 'zoomIn', 'snapAsk']) {
+    makeEl(id);
+  }
+  const viewportEl = elements.get('viewport');
+  viewportEl._rect = { left: 10, top: 50, width: 800, height: 900, right: 810, bottom: 950 };
+  const fakePdfDoc = {
+    numPages: 30,
+    async getPage(p) {
+      return {
+        getViewport: () => ({ width: 600, height: 800, transform: [1, 0, 0, -1, 0, 800] }),
+        render: () => {
+          const d = deferreds.get(p);
+          return { promise: d ? d.promise : Promise.resolve(), cancel() {} };
+        },
+        getTextContent: async () => ({ items: [{ str: p === 25 ? 'needle' : 'text', transform: [12, 0, 0, 12, 10, 700] }] }),
+        cleanup: () => cleanedPages.push(p),
+      };
+    },
+  };
+  const script = buildPdfViewerClientScript(JSON.stringify({
+    fileName: 'big.pdf', pdfUri: '', pdfjsModuleUri: '', pdfjsWorkerUri: '', initialPage: 1,
+    copy: { captureHint: 'hint', captureFailed: 'fail', noMatches: 'none', assetsUnavailable: 'unavail', loadFailed: 'err' },
+  }));
+  const sandbox = {
+    acquireVsCodeApi: () => ({ postMessage: (msg) => posted.push(msg) }),
+    document: {
+      getElementById: (id) => elements.get(id) || null,
+      createElement: (tag) => makeEl('', tag),
+      createDocumentFragment: () => ({ appendChild() {} }),
+      activeElement: null,
+    },
+    window: {
+      devicePixelRatio: 2,
+      addEventListener(type, fn) { if (!windowListeners.has(type)) windowListeners.set(type, []); windowListeners.get(type).push(fn); },
+      getSelection: () => '',
+    },
+    requestAnimationFrame: (fn) => fn(),
+    setTimeout: () => 0,
+    clearTimeout() {},
+    Math, Number, String, Array, Set, Map, Promise, console,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(`${script}\nglobalThis.__test = { setPdfDoc(d) { pdfDoc = d; rebuildSlots(1); }, getSlots() { return pageSlots; }, getRendered() { return renderedPages; }, renderSlot, setCurrentPage, runSearch, setCaptureMode };`, sandbox);
+  const api = sandbox.__test;
+  api.setPdfDoc(fakePdfDoc);
+
+  // In-flight render separation: renderedPages must stay empty until task.promise resolves.
+  let resolveP1;
+  deferreds.set(1, { promise: new Promise((res) => { resolveP1 = res; }) });
+  const slot1 = api.getSlots()[0];
+  const p1a = api.renderSlot(slot1);
+  const p1b = api.renderSlot(slot1);
+  assert.equal(p1a, p1b, 'concurrent renderSlot must return the same in-flight promise');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(api.getRendered().has(1), false, 'page must not be marked rendered while task.promise is pending');
+  resolveP1();
+  await p1a;
+  assert.equal(api.getRendered().has(1), true);
+
+  // Scrolling across 30 pages must keep live rendered canvases bounded <= 14.
+  let maxLive = 0;
+  for (let p = 1; p <= 30; p += 1) {
+    api.setCurrentPage(p, false);
+    await api.renderSlot(api.getSlots()[p - 1]);
+    maxLive = Math.max(maxLive, api.getRendered().size);
+  }
+  assert.ok(maxLive <= 14, `expected <= 14 live canvases, saw ${maxLive}`);
+  assert.equal(api.getSlots()[0].canvas.width, 0, 'distant page 1 canvas must be evicted');
+
+  // Full-doc search calls page.cleanup() on unrendered pages.
+  await api.runSearch('needle');
+  assert.ok(cleanedPages.includes(1), 'unrendered page 1 must be cleaned up after search');
+  assert.equal(cleanedPages.includes(30), false, 'currently rendered page 30 must not be cleaned up');
+
+  // Scroll-content drag coordinates, pointercancel/blur cleanup, and 2-page vertical stitch.
+  for (let i = 0; i < api.getSlots().length; i += 1) {
+    const slot = api.getSlots()[i];
+    const baseTop = 50 + i * 820;
+    const rectFn = () => ({ left: 10, top: baseTop - viewportEl.scrollTop, width: 600, height: 800, right: 610, bottom: baseTop + 800 - viewportEl.scrollTop });
+    slot.shell.getBoundingClientRect = rectFn;
+    slot.canvas.getBoundingClientRect = rectFn;
+  }
+  api.setCaptureMode(true);
+  await viewportEl.dispatch('pointerdown', { button: 0, clientX: 60, clientY: 750, pointerId: 1, preventDefault() {} });
+  assert.equal(viewportEl._children.length, 1, 'snap-selection must mount inside viewportEl');
+  assert.equal(viewportEl._children[0].style.top, '700px');
+  await viewportEl.dispatch('pointercancel');
+  assert.equal(viewportEl._children.length, 0, 'pointercancel must remove dragBox');
+  await viewportEl.dispatch('pointerdown', { button: 0, clientX: 60, clientY: 750, pointerId: 2, preventDefault() {} });
+  for (const fn of windowListeners.get('blur') || []) fn();
+  assert.equal(viewportEl._children.length, 0, 'window blur must remove dragBox');
+
+  drawCalls.length = 0;
+  viewportEl.scrollTop = 100;
+  await viewportEl.dispatch('pointerdown', { button: 0, clientX: 60, clientY: 650, pointerId: 3, preventDefault() {} });
+  viewportEl.scrollTop = 200;
+  await viewportEl.dispatch('pointermove', { clientX: 260, clientY: 850 });
+  assert.equal(viewportEl._children[0].style.top, '700px');
+  assert.equal(viewportEl._children[0].style.height, '300px');
+  await viewportEl.dispatch('pointerup', { clientX: 260, clientY: 850 });
+  assert.equal(drawCalls.length, 2, 'cross-page vertical drag must stitch both page canvases');
+  assert.ok(posted.some((m) => m.type === 'pdf/askCoach' && m.imageDataUrl.startsWith('data:image/jpeg;base64,')));
+});
+
+test('buildActivePdfFilePayload includes page_number, cursor_line, and selection_text; pdf/askCoach preserves existing draft', async () => {
+  const { buildActivePdfFilePayload, PdfStudyEditorProvider } = loadWebviewModule(
+    path.join(repoRoot, 'extension', 'src', 'features', 'pdf', 'pdfjsViewer.ts'),
+    {
+      vscodeMock: {
+        Uri: { file: (fsPath) => ({ scheme: 'file', fsPath, path: fsPath, toString: () => `file://${fsPath}` }) },
+      },
+    },
+  );
+  const payload = buildActivePdfFilePayload({
+    filePath: '/docs/book.pdf', fileName: 'book.pdf', pageNumber: 7, totalPages: 40, selectionText: 'Theorem 2.1',
+  });
+  assert.equal(payload.page_number, 7);
+  assert.equal(payload.cursor_line, 7);
+  assert.equal(payload.selection_text, 'Theorem 2.1');
+
+  let receiveMessage;
+  const posted = [];
+  const provider = new PdfStudyEditorProvider({
+    extensionContext: { extensionPath: path.join(repoRoot, 'extension') },
+    workbench: {
+      revealActiveSurface: async () => {},
+      syncState: async () => {},
+      postMessage: async (msg) => posted.push(msg),
+    },
+  });
+  const doc = provider.openCustomDocument({ scheme: 'file', fsPath: '/docs/book.pdf', path: '/docs/book.pdf', toString: () => 'file:///docs/book.pdf' });
+  await provider.resolveCustomEditor(doc, {
+    active: true,
+    webview: {
+      cspSource: 'vscode-webview:',
+      options: {},
+      html: '',
+      asWebviewUri: (u) => u,
+      postMessage: async () => true,
+      onDidReceiveMessage: (fn) => { receiveMessage = fn; return { dispose() {} }; },
+    },
+    onDidDispose: () => {},
+  });
+  await receiveMessage({ type: 'pdf/askCoach', pageNumber: 5, selectedText: 'Lemma' });
+  assert.equal(posted[0].type, 'ui/coachPrompt');
+  assert.equal(posted[0].payload.submit, false);
+  assert.equal(posted[0].payload.preserveExistingDraft, true);
+});

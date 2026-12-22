@@ -1,8 +1,10 @@
 import { memo } from "react";
 
+import { trainerCommands } from "../../../../../shared/src/commands";
 import type { TrainerMessagePart, TrainerToolActivity } from "../../../../../shared/src/protocol";
 import { useTrainingStore, useWorkspaceStore } from "../../stores";
 import type { ComposerLanguage } from "../../lib/types";
+import { postMessage } from "../../lib/vscode";
 
 export interface CoachInlineCardSummary {
   cardId?: string;
@@ -303,27 +305,39 @@ export function cardIdFromToolActivity(activity: TrainerToolActivity): string | 
  */
 export function openCoachTrainingCard(cardId?: string): void {
   const store = useWorkspaceStore.getState();
+  store.closeLearningDrawer();
   if (cardId) {
+    const selectedCardId = useTrainingStore.getState().workspaceTrainingState?.selectedCardId;
     useTrainingStore.setState({ requestedTrainingCardId: cardId });
+    if (cardId !== selectedCardId && typeof window !== "undefined") {
+      postMessage({
+        type: "command/execute",
+        payload: { commandId: trainerCommands.trainingCardLibrary, payload: { cardId, action: "start" } },
+      });
+    }
   }
-  if (typeof document === "undefined") {
+  if (typeof document === "undefined") return;
+  const expandAndScroll = (slot: HTMLElement) => {
+    if (slot.dataset.inlinePracticeCollapsed === "true") {
+      slot.querySelector<HTMLButtonElement>('[data-inline-practice-toggle="true"]')?.click();
+    }
+    const scroll = () => document.querySelector('[data-inline-practice="true"]')?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(scroll);
+    else scroll();
+  };
+  const inlineSlot = document.querySelector<HTMLElement>('[data-inline-practice="true"]');
+  if (inlineSlot) { expandAndScroll(inlineSlot); return; }
+  if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
     store.openLearningDrawer("practice");
     return;
   }
-  const inlineSlot = document.querySelector<HTMLElement>('[data-inline-practice="true"]');
-  if (inlineSlot) {
-    store.closeLearningDrawer();
-    if (inlineSlot.dataset.inlinePracticeCollapsed === "true") {
-      inlineSlot.querySelector<HTMLButtonElement>('[data-inline-practice-toggle="true"]')?.click();
-    }
-    window.requestAnimationFrame(() => {
-      document
-        .querySelector('[data-inline-practice="true"]')
-        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    });
-    return;
-  }
-  store.openLearningDrawer("practice");
+  const waitForSlot = (framesLeft: number) => {
+    const nextSlot = document.querySelector<HTMLElement>('[data-inline-practice="true"]');
+    if (nextSlot) { expandAndScroll(nextSlot); return; }
+    if (framesLeft > 0) window.requestAnimationFrame(() => waitForSlot(framesLeft - 1));
+    else store.openLearningDrawer("practice");
+  };
+  window.requestAnimationFrame(() => waitForSlot(1));
 }
 
 export const CoachInlineCardStrip = memo(function CoachInlineCardStrip({

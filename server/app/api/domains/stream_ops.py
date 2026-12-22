@@ -176,6 +176,14 @@ def _summarize_message_tool_parts(metadata: dict[str, object] | None) -> str:
     return f"[Prior turn tool trace: {'; '.join(entries)}]"
 
 
+def _image_previews_note(metadata: dict[str, object] | None) -> str:
+    raw = metadata.get("image_previews") if isinstance(metadata, dict) else None
+    if not isinstance(raw, list) or not raw:
+        return ""
+    names = [str(p.get("name") or p.get("id") or "image").strip()[:48] for p in raw[:4] if isinstance(p, dict)]
+    return f"[Attached image(s): {', '.join(names)}]" if names else ""
+
+
 def build_conversation_history(
     messages: list[ChatMessage],
     *,
@@ -184,11 +192,7 @@ def build_conversation_history(
 ) -> list[dict[str, str]]:
     _ = active_view
     history_source = list(messages)
-    if (
-        drop_latest_user
-        and history_source
-        and history_source[-1].role == "user"
-    ):
+    if drop_latest_user and history_source and history_source[-1].role == "user":
         history_source = history_source[:-1]
 
     history: list[dict[str, str]] = []
@@ -196,10 +200,13 @@ def build_conversation_history(
         if item.role not in {"user", "assistant"}:
             continue
         content = str(item.content or "").strip()
-        if not content:
+        img_note = _image_previews_note(item.metadata)
+        if not content and not img_note:
             continue
         if item.role == "assistant" and looks_like_mojibake_text(content):
             continue
+        if img_note and img_note not in content:
+            content = f"{content}\n{img_note}".strip()
         if item.role == "assistant":
             tool_trace = _summarize_message_tool_parts(item.metadata)
             if tool_trace and tool_trace not in content:

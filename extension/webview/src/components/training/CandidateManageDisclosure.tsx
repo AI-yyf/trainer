@@ -4,8 +4,20 @@ import {
 } from "../../lib/i18n/segments/trainingInlineText";
 import type { ComposerLanguage, TrainingCardCandidate } from "../../lib/types";
 
+const PRIORITY_OPTIONS = [5, 4, 3, 2, 1, 0, -1, -2, -3, -4, -5] as const;
+
 function label(language: ComposerLanguage, key: TrainingWorkbenchTextKey): string {
   return trainingWorkbenchTextCopy[language]?.[key] ?? trainingWorkbenchTextCopy["en-US"][key];
+}
+
+function priorityOptionLabel(language: ComposerLanguage, value: number): string {
+  const base =
+    value > 0
+      ? label(language, "candidatePriorityHigh")
+      : value < 0
+        ? label(language, "candidatePriorityLow")
+        : label(language, "candidatePriorityNormal");
+  return value === 0 ? base : `${base} (${value > 0 ? `+${value}` : value})`;
 }
 
 export function CandidateManageDisclosure({
@@ -46,12 +58,14 @@ export function CandidateManageDisclosure({
           <label className="training-candidate-manage__priority" data-candidate-priority="true">
             <span>{label(language, "candidatePriorityLabel")}</span>
             <select
-              value={String(cardPriorityValue ?? 0)}
+              value={String(Math.max(-5, Math.min(5, Math.round(cardPriorityValue ?? 0))))}
               onChange={(event) => onSetPriority(cardId, Number(event.target.value))}
             >
-              <option value="2">{label(language, "candidatePriorityHigh")}</option>
-              <option value="0">{label(language, "candidatePriorityNormal")}</option>
-              <option value="-1">{label(language, "candidatePriorityLow")}</option>
+              {PRIORITY_OPTIONS.map((value) => (
+                <option key={value} value={String(value)}>
+                  {priorityOptionLabel(language, value)}
+                </option>
+              ))}
             </select>
           </label>
         ) : null}

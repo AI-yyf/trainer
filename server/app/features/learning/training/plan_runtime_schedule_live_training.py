@@ -269,6 +269,7 @@ class PlanRuntimeCoordinatorScheduleLiveTraining(PlanRuntimeCoordinatorEnqueueWa
         training_card_id: str,
         passed: bool,
         rating: str | None = None,
+        assistance_level: str = "independent",
         replace_last_review: bool = False,
     ) -> dict[str, Any] | None:
         return self.schedule_live_training_card_fsrs_after_verify(
@@ -277,6 +278,7 @@ class PlanRuntimeCoordinatorScheduleLiveTraining(PlanRuntimeCoordinatorEnqueueWa
             passed=passed,
             require_live=False,
             rating=rating,
+            assistance_level=assistance_level,
             replace_last_review=replace_last_review,
         )
 

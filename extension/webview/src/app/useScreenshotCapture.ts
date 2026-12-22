@@ -7,6 +7,7 @@ import {
   sanitizeImageAttachments,
 } from "../lib/imageAttachments";
 import type { MessageAttachment } from "../lib/types";
+import { useWorkspaceStore } from "../stores/workspaceStore";
 
 export const SCREENSHOT_CAPTURED_EVENT = "trainer:screenshot-captured";
 export const PROMPT_ATTACHMENTS_EVENT = "trainer:coach-prompt-attachments";
@@ -60,12 +61,17 @@ export function useScreenshotCapture({
     async (file: File) => {
       try {
         const added = await readImageAttachments([file], {
-          existing: attachments,
+          existing: activeView === "coach" ? attachments : pendingPromptFiles,
           compactBudget: isBrowserSidePanelSurface(),
         });
         if (added.length > 0) {
-          setAttachments([...attachments, ...added].slice(0, 4));
-          onAttached();
+          if (activeView !== "coach") {
+            setPendingPromptFiles((prev) => [...prev, ...added].slice(0, 4));
+            useWorkspaceStore.getState().setActiveView("coach");
+          } else {
+            setAttachments([...attachments, ...added].slice(0, 4));
+            onAttached();
+          }
         }
         setCaptured(null);
       } catch (err) {
@@ -73,7 +79,7 @@ export function useScreenshotCapture({
         onError(err instanceof Error ? err.message : String(err));
       }
     },
-    [attachments, onAttached, onError, setAttachments],
+    [activeView, attachments, onAttached, onError, pendingPromptFiles, setAttachments],
   );
 
   return {

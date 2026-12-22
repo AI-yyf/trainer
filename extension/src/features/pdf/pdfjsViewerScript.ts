@@ -11,23 +11,14 @@ export function buildPdfViewerClientScript(configJson: string): string {
     let scale = 1.25, fitWidthMode = true, basePageWidth = 612, basePageHeight = 792;
     let pageSlots = [], io = null;
     let searchToken = 0, searchQuery = '', searchHitPages = [], searchHitCursor = -1;
-    let pageNotifyTimer = null, wheelZoomTimer = null, layoutVersion = 0;
-    const pageTextCache = new Map(), renderTasks = new Map(), renderedPages = new Set();
+    let pageNotifyTimer = null, wheelZoomTimer = null, scrollSettleTimer = null, layoutVersion = 0;
+    const pageTextCache = new Map(), renderTasks = new Map(), renderPromises = new Map(), renderedPages = new Set(), pinnedPages = new Set();
 
     const $ = (id) => document.getElementById(id);
-    const viewportEl = $('viewport');
-    const pagesContainer = $('pagesContainer');
-    const statusBanner = $('statusBanner');
-    const prevBtn = $('prev');
-    const nextBtn = $('next');
-    const pageInput = $('pageInput');
-    const pageTotal = $('pageTotal');
-    const zoomLabel = $('zoomLabel');
-    const fitWidthBtn = $('fitWidth');
-    const searchInput = $('searchInput');
-    const searchCount = $('searchCount');
-    const searchPrevBtn = $('searchPrev');
-    const searchNextBtn = $('searchNext');
+    const viewportEl = $('viewport'), pagesContainer = $('pagesContainer'), statusBanner = $('statusBanner');
+    const prevBtn = $('prev'), nextBtn = $('next'), pageInput = $('pageInput'), pageTotal = $('pageTotal');
+    const zoomLabel = $('zoomLabel'), fitWidthBtn = $('fitWidth');
+    const searchInput = $('searchInput'), searchCount = $('searchCount'), searchPrevBtn = $('searchPrev'), searchNextBtn = $('searchNext');
 
     function showStatus(message, isError = false) {
       statusBanner.textContent = message;
@@ -62,6 +53,7 @@ export function buildPdfViewerClientScript(configJson: string): string {
         currentPage = clamped;
         pageInput.value = String(currentPage);
         updateControls();
+        evictDistantPages();
         if (shouldNotify) notifyHostPage();
       } else {
         pageInput.value = String(currentPage);
@@ -73,30 +65,18 @@ export function buildPdfViewerClientScript(configJson: string): string {
       return Math.max(0.5, Math.min(3.0, available / Math.max(100, basePageWidth)));
     }
 
-    function applyTextHighlights(textLayer) {
-      const needle = searchQuery.trim().toLowerCase().replace(/\\s+/g, ' ');
-      const spans = Array.from(textLayer.querySelectorAll('span'));
-      for (const span of spans) span.classList.remove('search-hit');
-      if (!needle || !spans.length) return;
-      const ranges = [];
-      let combined = '';
-      for (const span of spans) {
-        const piece = (span.textContent || '').toLowerCase();
-        if (combined && piece) combined += ' ';
-        ranges.push({ span, start: combined.length, end: (combined += piece).length });
-      }
-      for (let cursor = 0; cursor <= combined.length - needle.length; ) {
-        const hitStart = combined.indexOf(needle, cursor);
-        if (hitStart < 0) break;
-        const hitEnd = hitStart + needle.length;
-        for (const item of ranges) if (item.end > hitStart && item.start < hitEnd) item.span.classList.add('search-hit');
-        cursor = hitStart + Math.max(1, needle.length);
+    function evictDistantPages(keepPageNum) {
+      if (renderedPages.size <= 12) return;
+      for (const p of Array.from(renderedPages)) {
+        if (renderedPages.size <= 12) break;
+        if (p !== keepPageNum && !pinnedPages.has(p) && Math.abs(p - currentPage) > 6 && pageSlots[p - 1]) releaseSlot(pageSlots[p - 1]);
       }
     }
 
     function releaseSlot(slot) {
       const active = renderTasks.get(slot.pageNum);
       if (active) { renderTasks.delete(slot.pageNum); try { active.cancel(); } catch {} }
+      renderPromises.delete(slot.pageNum);
       slot.renderVersion += 1;
       slot.canvas.width = 0;
       slot.canvas.height = 0;
@@ -104,68 +84,77 @@ export function buildPdfViewerClientScript(configJson: string): string {
       renderedPages.delete(slot.pageNum);
     }
 
-    async function renderSlot(slot) {
-      if (!pdfDoc || renderedPages.has(slot.pageNum)) return;
+    function renderSlot(slot) {
+      if (!pdfDoc || renderedPages.has(slot.pageNum)) return Promise.resolve();
+      const inflight = renderPromises.get(slot.pageNum);
+      if (inflight) return inflight;
       const version = ++slot.renderVersion;
       const myLayout = layoutVersion;
-      renderedPages.add(slot.pageNum);
-      try {
-        const page = await pdfDoc.getPage(slot.pageNum);
-        if (version !== slot.renderVersion || myLayout !== layoutVersion) return;
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const vp = page.getViewport({ scale });
-        slot.shell.style.width = vp.width + 'px';
-        slot.shell.style.height = vp.height + 'px';
-        slot.canvas.width = Math.floor(vp.width * dpr);
-        slot.canvas.height = Math.floor(vp.height * dpr);
-        slot.canvas.style.width = vp.width + 'px';
-        slot.canvas.style.height = vp.height + 'px';
-        const ctx = slot.canvas.getContext('2d');
-        const transform = dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined;
-        const task = page.render({ canvas: slot.canvas, canvasContext: ctx, viewport: vp, transform });
-        renderTasks.set(slot.pageNum, task);
+      const promise = (async () => {
         try {
-          await task.promise;
-        } catch (err) {
-          if (err && err.name === 'RenderingCancelledException') return;
-          throw err;
+          const page = await pdfDoc.getPage(slot.pageNum);
+          if (version !== slot.renderVersion || myLayout !== layoutVersion) return;
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const vp = page.getViewport({ scale });
+          slot.shell.style.width = vp.width + 'px';
+          slot.shell.style.height = vp.height + 'px';
+          slot.canvas.width = Math.floor(vp.width * dpr);
+          slot.canvas.height = Math.floor(vp.height * dpr);
+          slot.canvas.style.width = vp.width + 'px';
+          slot.canvas.style.height = vp.height + 'px';
+          const ctx = slot.canvas.getContext('2d');
+          const transform = dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined;
+          const task = page.render({ canvas: slot.canvas, canvasContext: ctx, viewport: vp, transform });
+          renderTasks.set(slot.pageNum, task);
+          try {
+            await task.promise;
+          } catch (err) {
+            if (err && err.name === 'RenderingCancelledException') return;
+            throw err;
+          } finally {
+            if (renderTasks.get(slot.pageNum) === task) renderTasks.delete(slot.pageNum);
+          }
+          if (version !== slot.renderVersion || myLayout !== layoutVersion) return;
+          renderedPages.add(slot.pageNum);
+          evictDistantPages(slot.pageNum);
+          slot.textLayer.innerHTML = '';
+          slot.textLayer.style.width = vp.width + 'px';
+          slot.textLayer.style.height = vp.height + 'px';
+          const content = await page.getTextContent();
+          if (version !== slot.renderVersion || myLayout !== layoutVersion) return;
+          const util = pdfjs && pdfjs.Util;
+          const frag = document.createDocumentFragment();
+          for (const item of content.items) {
+            if (!item.str) continue;
+            const span = document.createElement('span');
+            span.textContent = item.str;
+            const tx = util && typeof util.transform === 'function'
+              ? util.transform(vp.transform, item.transform)
+              : [item.transform[0] * scale, item.transform[1] * scale, item.transform[2] * scale, item.transform[3] * scale, item.transform[4] * scale, vp.height - item.transform[5] * scale];
+            const fontHeight = Math.hypot(tx[2], tx[3]) || Math.abs(item.transform[3] || 12) * scale;
+            const angle = Math.atan2(tx[1], tx[0]);
+            span.style.left = tx[4] + 'px';
+            span.style.top = (tx[5] - fontHeight) + 'px';
+            span.style.fontSize = fontHeight + 'px';
+            if (Math.abs(angle) > 0.01) span.style.transform = 'rotate(' + angle + 'rad)';
+            frag.appendChild(span);
+          }
+          slot.textLayer.appendChild(frag);
+          applyTextHighlights(slot.textLayer);
+        } catch {
+          renderedPages.delete(slot.pageNum);
         } finally {
-          if (renderTasks.get(slot.pageNum) === task) renderTasks.delete(slot.pageNum);
+          if (renderPromises.get(slot.pageNum) === promise) renderPromises.delete(slot.pageNum);
         }
-        if (version !== slot.renderVersion || myLayout !== layoutVersion) return;
-
-        slot.textLayer.innerHTML = '';
-        slot.textLayer.style.width = vp.width + 'px';
-        slot.textLayer.style.height = vp.height + 'px';
-        const content = await page.getTextContent();
-        if (version !== slot.renderVersion || myLayout !== layoutVersion) return;
-        const util = pdfjs && pdfjs.Util;
-        const frag = document.createDocumentFragment();
-        for (const item of content.items) {
-          if (!item.str) continue;
-          const span = document.createElement('span');
-          span.textContent = item.str;
-          const tx = util && typeof util.transform === 'function'
-            ? util.transform(vp.transform, item.transform)
-            : [item.transform[0] * scale, item.transform[1] * scale, item.transform[2] * scale, item.transform[3] * scale, item.transform[4] * scale, vp.height - item.transform[5] * scale];
-          const fontHeight = Math.hypot(tx[2], tx[3]) || Math.abs(item.transform[3] || 12) * scale;
-          const angle = Math.atan2(tx[1], tx[0]);
-          span.style.left = tx[4] + 'px';
-          span.style.top = (tx[5] - fontHeight) + 'px';
-          span.style.fontSize = fontHeight + 'px';
-          if (Math.abs(angle) > 0.01) span.style.transform = 'rotate(' + angle + 'rad)';
-          frag.appendChild(span);
-        }
-        slot.textLayer.appendChild(frag);
-        applyTextHighlights(slot.textLayer);
-      } catch {
-        renderedPages.delete(slot.pageNum);
-      }
+      })();
+      renderPromises.set(slot.pageNum, promise);
+      return promise;
     }
 
     function cancelAllRenders() {
       for (const task of renderTasks.values()) { try { task.cancel(); } catch {} }
       renderTasks.clear();
+      renderPromises.clear();
       renderedPages.clear();
     }
 
@@ -202,7 +191,7 @@ export function buildPdfViewerClientScript(configJson: string): string {
             const slot = pageSlots[p - 1];
             if (!slot) continue;
             if (entry.isIntersecting) void renderSlot(slot);
-            else if (renderedPages.size > 16 && Math.abs(p - currentPage) > 8) releaseSlot(slot);
+            else if (renderedPages.size > 12 && Math.abs(p - currentPage) > 6) releaseSlot(slot);
           }
         }, { root: viewportEl, rootMargin: '600px 0px' });
         for (const slot of pageSlots) io.observe(slot.shell);
@@ -243,6 +232,8 @@ export function buildPdfViewerClientScript(configJson: string): string {
         }
         setCurrentPage(best, true);
       });
+      clearTimeout(scrollSettleTimer);
+      scrollSettleTimer = setTimeout(evictDistantPages, 150);
     }, { passive: true });
 
     async function runSearch(query) {
@@ -258,12 +249,19 @@ export function buildPdfViewerClientScript(configJson: string): string {
           if (token !== searchToken) return;
           let text = pageTextCache.get(p);
           if (text === undefined) {
-            const page = await pdfDoc.getPage(p);
-            if (token !== searchToken) return;
-            const content = await page.getTextContent();
-            if (token !== searchToken) return;
-            text = content.items.map((it) => it.str || '').join(' ').toLowerCase().replace(/\\s+/g, ' ');
-            pageTextCache.set(p, text);
+            let page = null;
+            try {
+              page = await pdfDoc.getPage(p);
+              if (token !== searchToken) return;
+              const content = await page.getTextContent();
+              if (token !== searchToken) return;
+              text = content.items.map((it) => it.str || '').join(' ').toLowerCase().replace(/\\s+/g, ' ');
+              pageTextCache.set(p, text);
+            } finally {
+              if (page && !renderedPages.has(p) && !renderPromises.has(p)) {
+                try { page.cleanup?.(); } catch {}
+              }
+            }
           }
           if (text.includes(needle)) searchHitPages.push(p);
         }

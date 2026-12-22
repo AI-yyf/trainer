@@ -701,23 +701,29 @@ def _snapshot_file_record(context: ToolContext, path_raw: str) -> dict[str, Any]
     suffix_candidate: dict[str, Any] | None = None
     if isinstance(contents, dict):
         for key, record in contents.items():
-            if not isinstance(record, dict) or not str(record.get("content") or ""):
+            if not isinstance(record, dict):
+                continue
+            content_str = str(record.get("content") or "")
+            b64_str = raw_b64 if isinstance(raw_b64 := record.get("content_base64"), str) else ""
+            if not content_str and not b64_str.strip():
                 continue
             relative = _normalize_workspace_relpath(str(key))
-            if relative == wanted_rel or relative == wanted:
-                return {
-                    "path": relative,
-                    "content": str(record.get("content") or ""),
-                    "language_id": record.get("language_id"),
-                }
-            if suffix_candidate is None and (
+            is_exact = relative == wanted_rel or relative == wanted
+            is_suffix = suffix_candidate is None and (
                 relative.endswith("/" + wanted_rel) or wanted_rel.endswith("/" + relative)
-            ):
-                suffix_candidate = {
-                    "path": relative,
-                    "content": str(record.get("content") or ""),
-                    "language_id": record.get("language_id"),
-                }
+            )
+            if not is_exact and not is_suffix:
+                continue
+            entry: dict[str, Any] = {"path": relative, "content": content_str, "language_id": record.get("language_id")}
+            if (enc := record.get("content_encoding") or record.get("contentEncoding")) is not None:
+                entry["content_encoding"] = enc
+            if b64_str.strip():
+                entry["content_base64"] = b64_str
+            if (bl := record.get("byte_length")) is not None:
+                entry["byte_length"] = bl
+            if is_exact:
+                return entry
+            suffix_candidate = entry
     if suffix_candidate is not None:
         return suffix_candidate
     current = extra_current_file(context)

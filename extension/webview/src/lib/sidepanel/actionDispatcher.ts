@@ -1,5 +1,6 @@
 import { handleSidePanelFetchBlob } from "../chromeSidePanelBlob";
 import { isHttpUrl, nonEmptyString, omitUndefined } from "../chromeSidePanelHelpers";
+import { registerInlinePdfBlobUrl } from "../sidePanelPagePolicy";
 import type {
   BootstrapData,
   CoachSettingsRequest,
@@ -79,7 +80,7 @@ export function createActionDispatcher(
         pageContext.emitPageContext();
         return;
       case "ui/captureScreenshot":
-        await pageContext.captureVisibleScreenshot();
+        await pageContext.captureVisibleScreenshot({ userGesture: true });
         return;
       case "ui/requestSidePanelProjects":
         await deps.refreshSidePanelProjects();
@@ -192,6 +193,11 @@ export function createActionDispatcher(
           if (resp?.ok) {
             const pdfBlob = await resp.blob();
             const blobUrl = URL.createObjectURL(pdfBlob);
+            registerInlinePdfBlobUrl(blobUrl, {
+              resourceId: openPayload.resourceId,
+              title: resource?.title || openPayload.resourceId,
+              source: resource?.canonicalSource ?? resource?.canonicalOriginalPath ?? resource?.source,
+            });
             const targetUrl = requestedPage !== undefined ? `${blobUrl}#page=${requestedPage}` : blobUrl;
             const tabs = getChromeApi()?.tabs;
             if (tabs?.create) void tabs.create({ url: targetUrl });

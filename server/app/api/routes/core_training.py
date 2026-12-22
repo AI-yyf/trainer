@@ -36,6 +36,7 @@ from ...features.learning.training.evidence import (
     resolve_recall_assistance_level,
     schedule_recall_reinforcement,
     try_adjust_answered_flashcard_rating,
+    try_handle_self_rated_again_flashcard,
 )
 from ...features.learning.training.reliability import busy_marker, should_replay
 from ...llm.provider_service import ProviderService, redact_provider_error
@@ -685,6 +686,15 @@ def _register_training_drill_and_artifact_routes(
         if adjusted is not None:
             refresh_workspace_sessions(runtime, request.workspace_id)
             return adjusted
+        self_again = try_handle_self_rated_again_flashcard(
+            runtime, workspace_id=request.workspace_id, card_id=request.card_id, explicit_rating=request.rating,
+            learner_answer=request.learner_answer, selected_option_index=request.selected_option_index,
+            selected_option_indices=request.selected_option_indices, fill_blank_answers=request.fill_blank_answers,
+            sort_order=request.sort_order, assistance_level=request.assistance_level,
+        )
+        if self_again is not None:
+            refresh_workspace_sessions(runtime, request.workspace_id)
+            return self_again
         attempt = runtime.memory_service.submit_flashcard_answer(
             request.workspace_id, request.card_id, learner_answer=request.learner_answer,
             selected_option_index=request.selected_option_index, selected_option_indices=request.selected_option_indices,

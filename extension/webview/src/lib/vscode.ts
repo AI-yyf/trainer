@@ -348,9 +348,9 @@ const hostMessageSchema = z.discriminatedUnion("type", [
     payload: z.object({
       draft: z.string(),
       source: z.enum(["commandPalette", "recovery"]).optional(),
-      // An editor selection is a question the learner already asked; it is
-      // sent at once rather than left waiting in the composer.
+      // An editor selection is sent at once rather than left in the composer.
       submit: z.boolean().optional(),
+      preserveExistingDraft: z.boolean().optional(),
       closedBookAssessment: z.boolean().optional(),
     }),
   }),
