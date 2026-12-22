@@ -16,6 +16,8 @@ import {
 } from "../../../../shared/src/skillCatalog";
 import { CoachHistoryDrawer } from "../components/coach/CoachHistoryDrawer";
 import { CoachComposer, COMPOSER_CLOSED_BOOK_COPY, type ComposerContextChipItem } from "../components/composer/CoachComposer";
+import { ScreenshotCropModal } from "../components/composer/ScreenshotCropModal";
+import { useScreenshotCapture } from "./useScreenshotCapture";
 import { ComposerModelSwitchButton } from "../components/composer/ComposerContextRing";
 import {
   CheckMarkIcon,
@@ -34,7 +36,7 @@ import {
   appUiCopy
 } from "../lib/i18n/appUiCopy";
 import { I18nProvider } from "../lib/i18n/context";
-import { composerAddCopy } from "../lib/i18n/segments/coachInlineText";
+import { composerAddCopy, composerLocaleCopy } from "../lib/i18n/segments/coachInlineText";
 import { recoverableFailureMessage } from "../lib/operationMessageGovernance";
 import {
   coachConversationMarkdown,
@@ -331,6 +333,13 @@ export function App() {
     learningSummary,
     handleSubmit,
   } = rt;
+  const { capturedScreenshot, cancelScreenshot, confirmScreenshot } = useScreenshotCapture({
+    activeView,
+    attachments: composerAttachments,
+    setAttachments: setComposerAttachments,
+    onError: (msg) => setOperationMessage({ tone: "error", message: msg }),
+    onAttached: requestCoachComposerFocus,
+  });
 
   const settingsProps = useMemo(
     () => ({
@@ -1007,6 +1016,8 @@ export function App() {
                         })),
                       onDismissSelection: () => useWorkspaceStore.getState().clearPageSelection(),
                       onCapturePdf: () => postMessage({ type: "command/execute", payload: { commandId: "trainer.browserCapture.captureActiveTab", payload: { url: pageContext?.url, title: pageContext?.title } } }),
+                      onCaptureScreenshot: () => postMessage({ type: "ui/captureScreenshot" }),
+                      screenshotDisabledReason: !providerImageInputState.supported ? (providerImageInputState.detail ?? composerLocaleCopy[layout.composerLanguage].imageUnavailable) : undefined,
                     }
                   : undefined
               }
@@ -1294,6 +1305,9 @@ export function App() {
         ) : (
           workbenchShell
         )}
+        {capturedScreenshot ? (
+          <ScreenshotCropModal language={layout.composerLanguage} screenshot={capturedScreenshot} onCancel={cancelScreenshot} onConfirm={confirmScreenshot} />
+        ) : null}
       </ProviderConnectionContext.Provider>
       </FileReferenceOpenContext.Provider>
     </I18nProvider>

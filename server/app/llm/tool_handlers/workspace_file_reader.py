@@ -87,6 +87,8 @@ async def _handle_read_workspace_file(context: ToolContext, args: dict[str, Any]
                 page=_opt_int(args.get("page")),
                 start_page=_opt_int(args.get("start_page")),
                 end_page=_opt_int(args.get("end_page")),
+                render_images=bool(args.get("render_images")),
+                vision_available=bool(context.extra.get("vision_enabled")),
             )
         except Exception as exc:
             logger.debug("Suppressed exception in workspace_file_reader: %s", exc)

@@ -102,6 +102,9 @@
     "file": "styles/features/coach/message-citations.css"
   },
   {
+    "file": "styles/features/coach/screenshot-crop.css"
+  },
+  {
     "file": "styles/features/coach/artifact-card.css"
   },
   {

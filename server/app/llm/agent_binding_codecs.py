@@ -39,6 +39,11 @@ from .tool_handlers.argument_parsing import (
 from .tool_handlers.argument_parsing import (
     extract_message_text_and_images as _extract_message_text_and_images,
 )
+from .tool_vision import (
+    anthropic_tool_result_content,
+    collect_active_tool_images,
+    expand_tool_image_messages,
+)
 from .vision_challenge import openai_responses_input_image_parts
 
 logger = logging.getLogger("trainer.llm.agent_binding")
@@ -62,11 +67,6 @@ OPENAI_VISIBLE_REPLY_RETRY_HINT = (
     "Do not leave the visible reply empty."
 )
 MAX_STREAM_REASONING_CHARS = 64_000
-
-
-# ---------------------------------------------------------------------------
-# Shared stream, field, protocol & reasoning helpers
-# ---------------------------------------------------------------------------
 
 
 async def _iterate_and_close_provider_stream(
@@ -211,7 +211,7 @@ def _get_field(value: Any, name: str, default: Any = None) -> Any:
 
 def _last_index_with_role(messages: list[dict[str, Any]], role: str) -> int:
     for index in range(len(messages) - 1, -1, -1):
-        if str(messages[index].get("role") or "") == role:
+        if str(messages[index].get("role") or "") == role and not messages[index].get("_tool_image_followup"):
             return index
     return -1
 
@@ -400,15 +400,11 @@ def _finalize_parsed_response(
     return parsed
 
 
-# ---------------------------------------------------------------------------
-# Protocol request formatters & response parsers
-# ---------------------------------------------------------------------------
-
-
 def _format_openai_messages(
     messages: list[dict[str, Any]], *, attachments: list[dict[str, Any]] | None = None, vision_enabled: bool = False, strict_single_system: bool = False,
 ) -> list[dict[str, Any]]:
     """Translate canonical OpenAI-format history to the OpenAI SDK shape."""
+    messages = expand_tool_image_messages(messages, vision_enabled=vision_enabled)
     formatted: list[dict[str, Any]] = []
     last_user_index = _last_index_with_role(messages, "user")
     image_parts = (
@@ -564,6 +560,7 @@ def _serialize_responses_reasoning_item(item: Any) -> dict[str, Any] | None:
 def _format_openai_responses_input(
     messages: list[dict[str, Any]], *, attachments: list[dict[str, Any]] | None = None, vision_enabled: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
+    messages = expand_tool_image_messages(messages, vision_enabled=vision_enabled)
     instructions: list[str] = []
     input_items: list[dict[str, Any]] = []
     last_user_index = _last_index_with_role(messages, "user")
@@ -649,6 +646,7 @@ def _format_gemini_payload(
     temperature: float = 0.7, max_tokens: int = 1024,
     attachments: list[dict[str, Any]] | None = None, vision_enabled: bool = False,
 ) -> dict[str, Any]:
+    messages = expand_tool_image_messages(messages, vision_enabled=vision_enabled)
     system_parts: list[str] = []
     contents: list[dict[str, Any]] = []
     last_user_index = _last_index_with_role(messages, "user")
@@ -774,6 +772,7 @@ def _split_anthropic_messages(
     converted: list[dict[str, Any]] = []
     last_user_index = _last_index_with_role(messages, "user")
     image_blocks = _anthropic_image_blocks(attachments) if vision_enabled else []
+    active_tool_imgs = collect_active_tool_images(messages) if vision_enabled else {}
     for index, msg in enumerate(messages):
         role = str(msg.get("role") or "")
         if role == "control":
@@ -783,7 +782,7 @@ def _split_anthropic_messages(
             system_parts.append(str(msg.get("content") or ""))
         elif role == "tool":
             _append_anthropic_user_blocks(
-                converted, [{"type": "tool_result", "tool_use_id": str(msg.get("tool_call_id") or msg.get("name") or ""), "content": str(msg.get("content") or "")}],
+                converted, [{"type": "tool_result", "tool_use_id": str(msg.get("tool_call_id") or msg.get("name") or ""), "content": anthropic_tool_result_content(str(msg.get("content") or ""), active_tool_imgs.get(index))}],
                 merge_tool_results=True,
             )
         elif role == "assistant":

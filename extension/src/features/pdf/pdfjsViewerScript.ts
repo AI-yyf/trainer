@@ -1,3 +1,5 @@
+import { buildPdfViewerCaptureScript } from './pdfjsViewerCaptureScript';
+
 /** Client-side continuous-scroll, lazy-rendered PDF.js script for the VS Code reader webview. */
 export function buildPdfViewerClientScript(configJson: string): string {
   return `
@@ -385,5 +387,6 @@ export function buildPdfViewerClientScript(configJson: string): string {
     } else {
       showStatus(config.copy.assetsUnavailable, true);
     }
+    ${buildPdfViewerCaptureScript()}
   `;
 }

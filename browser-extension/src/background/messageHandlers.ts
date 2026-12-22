@@ -28,6 +28,12 @@ import {
 } from "./pairingState";
 import { flushQueue } from "./queueFlush";
 import { rememberSidePanelTab } from "./relayAndCommands";
+import {
+  handleCaptureVisibleScreenshot,
+  isLocalPdfUrl,
+  isPdfRefUrl,
+  parseHashPage,
+} from "./screenshotCapture";
 import { bgState, getTC } from "./state";
 
 export type BackgroundMessageHandler = (
@@ -156,38 +162,6 @@ export const MESSAGE_HANDLERS: Record<string, BackgroundMessageHandler> = {
     const tabId = message?.tabId;
     const url = message?.url;
     const copy = dict();
-    const isLocalPdfUrl = (raw: string): boolean => {
-      try {
-        const parsed = new URL(raw);
-        return parsed.protocol === "file:" && parsed.pathname.toLowerCase().endsWith(".pdf");
-      } catch {
-        return false;
-      }
-    };
-    const isPdfRefUrl = (raw: string): boolean => {
-      try {
-        const parsed = new URL(raw);
-        const p = parsed.pathname.toLowerCase();
-        const h = parsed.hostname.toLowerCase();
-        return (
-          p.endsWith(".pdf") ||
-          (h.endsWith("arxiv.org") && p.startsWith("/pdf/")) ||
-          (h.endsWith("openreview.net") && (p.startsWith("/pdf") || p.startsWith("/attachment")))
-        );
-      } catch {
-        return false;
-      }
-    };
-    const parseHashPage = (raw: string): number | undefined => {
-      try {
-        const frag = new URL(raw).hash.replace(/^#/, "");
-        const m = /(?:^|&)(?:page|p)=(\d+)(?:&|$)/i.exec(frag) ?? /^(\d+)$/.exec(frag);
-        const n = m ? Number.parseInt(m[1], 10) : NaN;
-        return Number.isFinite(n) && n >= 1 ? n : undefined;
-      } catch {
-        return undefined;
-      }
-    };
     const isLocalPdf = typeof url === "string" && isLocalPdfUrl(url);
     if (
       typeof tabId !== "number" ||
@@ -296,19 +270,13 @@ export const MESSAGE_HANDLERS: Record<string, BackgroundMessageHandler> = {
               ? { tabId: requestedTabId }
               : { windowId: chrome.windows?.WINDOW_ID_CURRENT },
           );
-      const isLocalPdfUrl = (() => {
-        try {
-          const parsed = new URL(explicitUrl);
-          return parsed.protocol === "file:" && parsed.pathname.toLowerCase().endsWith(".pdf");
-        } catch {
-          return false;
-        }
-      })();
-      const canStageUrl = tc.httpUrlOnly(explicitUrl) || isLocalPdfUrl;
-      const stage = canStageUrl
+      const canStageUrl = tc.httpUrlOnly(explicitUrl) || isLocalPdfUrl(explicitUrl);
+      const wantsScreenshot = message?.captureScreenshot === true;
+      const stage = canStageUrl || wantsScreenshot
         ? chrome.storage!.local.set({
             [tc.pendingQuestionKey(requestedTabId)]: {
-              autoIncludePage: true,
+              autoIncludePage: canStageUrl,
+              ...(wantsScreenshot ? { autoCaptureScreenshot: true } : {}),
               url: explicitUrl,
               title: explicitTitle,
               sourceKind: tc.detectKind(explicitUrl),
@@ -368,6 +336,7 @@ export const MESSAGE_HANDLERS: Record<string, BackgroundMessageHandler> = {
     return { ok: true, question };
   },
   "trainer:open": async (message) => ({ ok: await openDeepLink(String(message?.url || "")) }),
+  "trainer:capture-visible-screenshot": handleCaptureVisibleScreenshot,
   "trainer:pdf-capture": async (message, sender) => {
     const tc = getTC();
     const runtimeId =

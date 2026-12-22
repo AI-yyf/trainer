@@ -392,6 +392,7 @@ def estimate_tokens(messages: list[dict[str, Any]] | None) -> int:
 _UI_ONLY_TOOL_RESULT_KEYS: frozenset[str] = frozenset(
     {
         "_llm_content",
+        "_llm_images",
         "undo_operations",
         "idempotent_key",
         "audit_recorded",
@@ -471,8 +472,8 @@ def format_tool_result_for_llm(name: str, result: Any) -> str:
 def split_tool_result_channels(name: str, raw_result: Any) -> tuple[str, Any]:
     """Split a raw tool result into (llm_content, ui_details) per Pi's AgentTool contract."""
     llm_content = format_tool_result_for_llm(name, raw_result)
-    if isinstance(raw_result, dict) and "_llm_content" in raw_result:
-        ui_details = {k: v for k, v in raw_result.items() if k != "_llm_content"}
+    if isinstance(raw_result, dict) and ("_llm_content" in raw_result or "_llm_images" in raw_result):
+        ui_details = {k: v for k, v in raw_result.items() if k not in {"_llm_content", "_llm_images"}}
         return llm_content, ui_details
     return llm_content, raw_result
 

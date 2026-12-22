@@ -18,6 +18,8 @@ export interface ComposerPageContextCapsule {
   onTogglePage: () => void;
   onDismissSelection: () => void;
   onCapturePdf?: () => void;
+  onCaptureScreenshot?: () => void;
+  screenshotDisabledReason?: string;
 }
 
 interface PageTrayCopy {
@@ -26,6 +28,7 @@ interface PageTrayCopy {
   dismiss: string;
   pdfLabel: string;
   savePdf: string;
+  screenshot: string;
   localPdfHint: string;
 }
 
@@ -36,6 +39,7 @@ const PAGE_TRAY_COPY: Record<ComposerLanguage, PageTrayCopy> = {
     dismiss: "取消引用选区",
     pdfLabel: "PDF",
     savePdf: "保存到资料库",
+    screenshot: "截图",
     localPdfHint: "本地 PDF 请在 VS Code 中导入后阅读",
   },
   "en-US": {
@@ -44,6 +48,7 @@ const PAGE_TRAY_COPY: Record<ComposerLanguage, PageTrayCopy> = {
     dismiss: "Drop the selected passage",
     pdfLabel: "PDF",
     savePdf: "Save PDF to library",
+    screenshot: "Screenshot",
     localPdfHint: "Import local PDFs in VS Code to read them with Trainer",
   },
   "es-ES": {
@@ -52,6 +57,7 @@ const PAGE_TRAY_COPY: Record<ComposerLanguage, PageTrayCopy> = {
     dismiss: "Quitar el pasaje seleccionado",
     pdfLabel: "PDF",
     savePdf: "Guardar PDF en la biblioteca",
+    screenshot: "Captura",
     localPdfHint: "Importa PDF locales en VS Code para leerlos con Trainer",
   },
   "fr-FR": {
@@ -60,6 +66,7 @@ const PAGE_TRAY_COPY: Record<ComposerLanguage, PageTrayCopy> = {
     dismiss: "Retirer le passage sélectionné",
     pdfLabel: "PDF",
     savePdf: "Enregistrer le PDF",
+    screenshot: "Capture",
     localPdfHint: "Importez les PDF locaux dans VS Code pour les lire avec Trainer",
   },
   "de-DE": {
@@ -68,6 +75,7 @@ const PAGE_TRAY_COPY: Record<ComposerLanguage, PageTrayCopy> = {
     dismiss: "Auswahl entfernen",
     pdfLabel: "PDF",
     savePdf: "PDF in Bibliothek speichern",
+    screenshot: "Screenshot",
     localPdfHint: "Lokale PDFs bitte in VS Code importieren",
   },
   "ja-JP": {
@@ -76,6 +84,7 @@ const PAGE_TRAY_COPY: Record<ComposerLanguage, PageTrayCopy> = {
     dismiss: "選択した文章を外す",
     pdfLabel: "PDF",
     savePdf: "ライブラリに保存",
+    screenshot: "スクショ",
     localPdfHint: "ローカル PDF は VS Code からインポートしてください",
   },
   "ko-KR": {
@@ -84,6 +93,7 @@ const PAGE_TRAY_COPY: Record<ComposerLanguage, PageTrayCopy> = {
     dismiss: "선택한 문단 제거",
     pdfLabel: "PDF",
     savePdf: "라이브러리에 PDF 저장",
+    screenshot: "캡처",
     localPdfHint: "로컬 PDF는 VS Code에서 가져와 읽어 보세요",
   },
   "pt-BR": {
@@ -92,6 +102,7 @@ const PAGE_TRAY_COPY: Record<ComposerLanguage, PageTrayCopy> = {
     dismiss: "Remover o trecho selecionado",
     pdfLabel: "PDF",
     savePdf: "Salvar PDF na biblioteca",
+    screenshot: "Captura",
     localPdfHint: "Importe PDFs locais no VS Code para lê-los com o Trainer",
   },
 };
@@ -295,6 +306,19 @@ export function ComposerPageContextTray({
         >
           <span>{copy.pdfLabel}</span>
           {shortPageTitle ? <span className="composer__page-context-title"> · {shortPageTitle}</span> : null}
+        </button>
+      ) : null}
+
+      {(showReadableToggle || showHttpPdfAffordance || showLocalPdfHint) && pageContextCapsule?.onCaptureScreenshot ? (
+        <button
+          type="button"
+          className="composer__page-context-action"
+          data-testid="composer-capture-screenshot-btn"
+          disabled={Boolean(pageContextCapsule.screenshotDisabledReason)}
+          title={pageContextCapsule.screenshotDisabledReason || copy.screenshot}
+          onClick={pageContextCapsule.onCaptureScreenshot}
+        >
+          {copy.screenshot}
         </button>
       ) : null}
 

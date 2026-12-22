@@ -363,7 +363,7 @@ test("browser extension content-selection redacts editable editors and pdf-float
     chrome: { runtime: { sendMessage: (_m, cb) => cb({ status: "failed" }) } },
   };
   vm.runInNewContext(pdfSrc, pdfCtx, { filename: "browser-extension/pdf-float.js" });
-  assert.equal(buttons.length, 2, "must preserve 2 button elements for Save PDF + Ask Coach");
+  assert.equal(buttons.length, 3, "must preserve 3 button elements for Save PDF + Ask Coach + Screenshot");
   assert.equal(spans.length, 1, "expected accessible dismiss control span");
   assert.equal(spans[0].attrs.role, "button");
   buttons[0].click();

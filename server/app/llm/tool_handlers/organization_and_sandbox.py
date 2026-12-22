@@ -1217,11 +1217,14 @@ async def _handle_read_sandbox_file(context: ToolContext, args: dict[str, Any]) 
     )
 
     is_doc_file = line_target.is_file() and line_target.suffix.lower() in EXTRACTABLE_DOCUMENT_SUFFIXES
-    if is_doc_file and (page_args or start_line_raw is not None or end_line_raw is not None):
+    wants_images = bool(args.get("render_images"))
+    if is_doc_file and (page_args or wants_images or start_line_raw is not None or end_line_raw is not None):
         payload = read_universal_file(
             line_target, max_chars=max_chars,
             start_line=int(s_val) if (s_val := str(start_line_raw or "")).isdigit() else None,
             end_line=int(e_val) if (e_val := str(end_line_raw or "")).isdigit() else None,
+            render_images=wants_images,
+            vision_available=bool(context.extra.get("vision_enabled")),
             **page_args,
         )
     elif start_line_raw is not None or end_line_raw is not None:

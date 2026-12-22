@@ -25,6 +25,7 @@ from ..library.resources.preview import (
     _is_archive_preview_candidate,
     get_structured_preview_markdown,
 )
+from .pdf_visual import apply_pdf_visual_mode
 
 logger = logging.getLogger("trainer.workspace.universal_reader")
 
@@ -35,12 +36,8 @@ EXTRACTABLE_DOCUMENT_SUFFIXES: frozenset[str] = frozenset(
         ".zip", ".tar", ".tgz", ".gz", ".bz2", ".xz",
     }
 )
-_PREVIEW_CONVERT_SUFFIXES: frozenset[str] = frozenset(
-    {".docx", ".docm", ".pptx", ".pptm", ".xlsx", ".xlsm", ".epub", ".eml"}
-)
-_IMAGE_SUFFIXES: frozenset[str] = frozenset(
-    {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico", ".tiff", ".tif", ".avif", ".heic"}
-)
+_PREVIEW_CONVERT_SUFFIXES: frozenset[str] = frozenset({".docx", ".docm", ".pptx", ".pptm", ".xlsx", ".xlsm", ".epub", ".eml"})
+_IMAGE_SUFFIXES: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico", ".tiff", ".tif", ".avif", ".heic"})
 _MAX_TEXT_READ_BYTES = 16 * 1024 * 1024
 _MAX_GREP_TEXT_BYTES = 2 * 1024 * 1024
 _MAX_GREP_DOC_BYTES = 10 * 1024 * 1024
@@ -151,6 +148,8 @@ def read_pdf_pages_readonly(
     start_page: int | None = None,
     end_page: int | None = None,
     max_chars: int = 12000,
+    render_images: bool = False,
+    vision_available: bool = False,
 ) -> dict[str, Any]:
     """Extract PDF page text (with optional page range and scanned-page OCR fallback)."""
     stat = path.stat()
@@ -190,14 +189,16 @@ def read_pdf_pages_readonly(
     scanned = False
     ocr_used = False
     if not sections and page_count > 0:
-        ocr_pages = list(range(actual_start, min(actual_end, actual_start + _MAX_OCR_FALLBACK_PAGES - 1) + 1))
-        ocr_sections, ocr_warnings = _ocr_pdf_pages(path, ocr_pages)
-        warnings.extend(ocr_warnings)
-        if ocr_sections:
-            sections = ocr_sections
-            ocr_used = True
-        else:
+        if vision_available:
             scanned = True
+        else:
+            ocr_pages = list(range(actual_start, min(actual_end, actual_start + _MAX_OCR_FALLBACK_PAGES - 1) + 1))
+            ocr_sections, ocr_warnings = _ocr_pdf_pages(path, ocr_pages)
+            warnings.extend(ocr_warnings)
+            if ocr_sections:
+                sections, ocr_used = ocr_sections, True
+            else:
+                scanned = True
     body = "\n\n".join(sections)
     truncated = len(body) > max_chars or (actual_end < page_count)
     clipped = body[:max_chars]
@@ -225,7 +226,10 @@ def read_pdf_pages_readonly(
         info["detail"] = f"Showing PDF pages {actual_start}-{actual_end} of {page_count}. Pass start_page/end_page or page to inspect other pages."
     if warnings:
         info["warnings"] = warnings
-    return info
+    return apply_pdf_visual_mode(
+        info, path, actual_start=actual_start, actual_end=actual_end, page_count=page_count,
+        scanned=scanned, render_images=render_images, vision_available=vision_available,
+    )
 
 
 def _read_image_readonly(path: Path, kind: str) -> dict[str, Any]:
@@ -314,20 +318,18 @@ def _extract_doc_markdown(path: Path) -> str | None:
 
 
 def read_universal_file(
-    path: Path,
-    *,
-    max_chars: int = 8000,
-    start_line: int | None = None,
-    end_line: int | None = None,
-    page: int | None = None,
-    start_page: int | None = None,
-    end_page: int | None = None,
+    path: Path, *, max_chars: int = 8000, start_line: int | None = None, end_line: int | None = None,
+    page: int | None = None, start_page: int | None = None, end_page: int | None = None,
+    render_images: bool = False, vision_available: bool = False,
 ) -> dict[str, Any]:
     """Read any project or library file safely and strictly read-only."""
     suffix = path.suffix.lower()
     kind = detect_binary_kind(path)
     if kind == "pdf" or suffix == ".pdf":
-        info = read_pdf_pages_readonly(path, page=page, start_page=start_page, end_page=end_page, max_chars=max_chars)
+        info = read_pdf_pages_readonly(
+            path, page=page, start_page=start_page, end_page=end_page,
+            max_chars=max_chars, render_images=render_images, vision_available=vision_available,
+        )
         if (start_line is not None or end_line is not None) and info.get("content"):
             info.update(_slice_lines(str(info["content"]), start_line=start_line, end_line=end_line, max_chars=max_chars))
         return info
@@ -353,13 +355,12 @@ def read_universal_file(
     if size > _MAX_TEXT_READ_BYTES:
         with path.open("rb") as handle:
             raw = handle.read(_MAX_TEXT_READ_BYTES)
-        text, encoding = decode_text_bytes(raw)
-        sliced = _slice_lines(text, start_line=start_line, end_line=end_line, max_chars=max_chars)
-        sliced["truncated"] = True
     else:
         raw = path.read_bytes()
-        text, encoding = decode_text_bytes(raw)
-        sliced = _slice_lines(text, start_line=start_line, end_line=end_line, max_chars=max_chars)
+    text, encoding = decode_text_bytes(raw)
+    sliced = _slice_lines(text, start_line=start_line, end_line=end_line, max_chars=max_chars)
+    if size > _MAX_TEXT_READ_BYTES:
+        sliced["truncated"] = True
     return {"is_binary": False, "byte_size": size, "encoding": encoding, **sliced}
 
 

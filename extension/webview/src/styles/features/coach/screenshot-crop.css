@@ -1,0 +1,119 @@
+.screenshot-crop-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(4px);
+}
+
+.screenshot-crop-modal__dialog {
+  width: min(760px, 100%);
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--vscode-panel-border, rgba(148, 163, 184, 0.28));
+  background: var(--vscode-editorWidget-background, #ffffff);
+  color: var(--vscode-editor-foreground, #0f172a);
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.28);
+}
+
+.screenshot-crop-modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.screenshot-crop-modal__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.screenshot-crop-modal__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground, #64748b);
+}
+
+.screenshot-crop-modal__stage {
+  position: relative;
+  align-self: center;
+  max-width: 100%;
+  max-height: min(62vh, 520px);
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid var(--vscode-panel-border, rgba(148, 163, 184, 0.25));
+  cursor: crosshair;
+  user-select: none;
+  touch-action: none;
+}
+
+.screenshot-crop-modal__img {
+  display: block;
+  max-width: 100%;
+  max-height: min(62vh, 520px);
+  width: auto;
+  height: auto;
+  pointer-events: none;
+}
+
+.screenshot-crop-modal__selection {
+  position: absolute;
+  border: 2px solid var(--vscode-focusBorder, #2563eb);
+  background: rgba(37, 99, 235, 0.16);
+  box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.34);
+  pointer-events: none;
+}
+
+.screenshot-crop-modal__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.screenshot-crop-modal__btn {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--vscode-panel-border, rgba(148, 163, 184, 0.32));
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.screenshot-crop-modal__btn--primary {
+  background: var(--vscode-button-background, #2563eb);
+  border-color: transparent;
+  color: var(--vscode-button-foreground, #ffffff);
+  font-weight: 500;
+}
+
+.screenshot-crop-modal__btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.screenshot-crop-modal__btn:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder, #2563eb);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screenshot-crop-modal { backdrop-filter: none; }
+}
+
+@media (forced-colors: active) {
+  .screenshot-crop-modal__dialog,
+  .screenshot-crop-modal__btn { border-color: CanvasText; }
+}

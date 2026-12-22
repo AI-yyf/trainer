@@ -543,7 +543,7 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
       },
       { filename: 'browser-extension/pdf-float.js' },
     );
-    assert.equal(buttons.length, 2, 'pdf-float must mount Save PDF + Ask Coach buttons');
+    assert.equal(buttons.length, 3, 'pdf-float must mount Save PDF + Ask Coach + Screenshot buttons');
     const [saveBtn, askBtn] = buttons;
     askBtn.click();
     assert.equal(askBtn.textContent, 'Click toolbar icon');

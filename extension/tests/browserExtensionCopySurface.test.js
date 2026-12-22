@@ -417,10 +417,11 @@ test('the PDF float bar renders the locale that matches the browser language', (
   for (const locale of SUPPORTED_LOCALES) {
     for (const tag of PDF_FLOAT_TAGS[locale]) {
       const mounted = mountPdfFloat(tag);
-      assert.equal(mounted.buttons.length, 2, `${tag} must mount both buttons`);
-      const [saveBtn, askBtn] = mounted.buttons;
+      assert.equal(mounted.buttons.length, 3, `${tag} must mount Save, Ask, and Screenshot buttons`);
+      const [saveBtn, askBtn, snapBtn] = mounted.buttons;
       assert.equal(saveBtn.textContent, PDF_FLOAT_PINNED[locale].idle, `${tag} idle label`);
       assert.equal(askBtn.textContent, PDF_FLOAT_PINNED[locale].ask, `${tag} ask label`);
+      assert.ok(snapBtn.textContent, `${tag} screenshot label`);
     }
   }
 });

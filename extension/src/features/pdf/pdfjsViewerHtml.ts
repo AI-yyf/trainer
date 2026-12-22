@@ -29,6 +29,7 @@ export function buildPdfViewerHtml(options: {
   const nonce = crypto.randomBytes(16).toString('hex');
   const copy = resolvePdfViewerCopy(options.language ?? 'en-US');
   const configJson = JSON.stringify({
+    fileName: options.fileName,
     pdfUri: options.pdfUri,
     pdfjsModuleUri: options.pdfjsModuleUri,
     pdfjsWorkerUri: options.pdfjsWorkerUri,
@@ -68,6 +69,7 @@ export function buildPdfViewerHtml(options: {
       <button id="searchNext" type="button" title="${escapeHtml(copy.nextMatch)}" aria-label="${escapeHtml(copy.nextMatch)}">↓</button>
     </div>
     <span class="spacer"></span>
+    <button id="snapAsk" type="button" title="${escapeHtml(copy.captureRegion)}" aria-label="${escapeHtml(copy.captureRegion)}" aria-pressed="false">${escapeHtml(copy.captureRegion)}</button>
     <button id="askCoach" class="primary" type="button">${escapeHtml(copy.askCoach)}</button>
   </div>
   <div class="viewport" id="viewport">

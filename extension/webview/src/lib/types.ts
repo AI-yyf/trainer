@@ -25,6 +25,7 @@ import type {
   CoachSessionSummary,
   CoachSettingsRequest,
   LocalUsageInsights,
+  MessageAttachment,
   SessionMessageRequest,
   StreamAgentStepEvent,
   StreamAgentToolCallEvent,
@@ -155,6 +156,7 @@ type WebviewActionBody =
   | { type: "session/cancelStreamMessage"; payload?: { messageId?: string } }
   | { type: "session/steerStreamMessage"; payload?: { text: string } }
   | { type: "ui/dismissPageSelection" }
+  | { type: "ui/captureScreenshot" }
   | { type: "ui/openInVsCode"; payload?: { target?: string } }
   | { type: "ui/requestSidePanelProjects" }
   | { type: "ui/pinSidePanelProject"; payload?: { workspaceId?: string } }
@@ -277,6 +279,7 @@ type HostMessageBody =
   | { type: "ui/restoreView"; payload: RestoreViewPayload }
   | { type: "ui/openReviewQueue" }
   | { type: "ui/pageContext"; payload: { selection?: string; title?: string; url?: string; includePage?: boolean } }
+  | { type: "ui/screenshotCaptured"; payload: { dataUrl: string; title?: string; url?: string } }
   | { type: "ui/sessionForked"; payload: { sessionId: string; parentSessionId: string; anchorMessageId?: string } }
   | { type: "ui/sidePanelProjects"; payload: SidePanelProjectsPayload }
   | { type: "stream/steerRejected"; payload: { text: string; reason?: string } }
@@ -287,6 +290,7 @@ type HostMessageBody =
         source?: "commandPalette" | "recovery";
         submit?: boolean;
         closedBookAssessment?: boolean;
+        attachments?: MessageAttachment[];
       };
     }
   | { type: "ui/openResource"; resourceId: string }

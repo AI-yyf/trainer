@@ -78,6 +78,9 @@ export function createActionDispatcher(
         state.liveSelection = null;
         pageContext.emitPageContext();
         return;
+      case "ui/captureScreenshot":
+        await pageContext.captureVisibleScreenshot();
+        return;
       case "ui/requestSidePanelProjects":
         await deps.refreshSidePanelProjects();
         return;

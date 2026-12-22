@@ -101,13 +101,11 @@ def _assistant_message(
     return message
 
 
-def _tool_message(call_id: str, name: str, result: Any) -> dict[str, Any]:
-    return {
-        "role": "tool",
-        "tool_call_id": call_id,
-        "name": name,
-        "content": format_tool_result_for_llm(name, result),
-    }
+def _tool_message(call_id: str, name: str, result: Any, *, tool_images: list[dict[str, str]] | None = None) -> dict[str, Any]:
+    msg: dict[str, Any] = {"role": "tool", "tool_call_id": call_id, "name": name, "content": format_tool_result_for_llm(name, result)}
+    if tool_images:
+        msg["_tool_images"] = tool_images
+    return msg
 
 
 def _shrink_older_tool_history(history: list[dict[str, Any]]) -> None:

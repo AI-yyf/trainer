@@ -18,6 +18,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from app.features.workspace.pdf_visual import (
+    prompt_requests_visual_inspection,
+    provider_vision_available,
+    render_pdf_page_image,
+)
 from app.features.workspace.universal_file_reader import read_pdf_pages_readonly
 from app.network_fetch import ControlledFetchError, fetch_url
 
@@ -197,15 +202,45 @@ def _fetch_http_pdf_cached(runtime: Any, url_base: str) -> Path | None:
         return None
 
 
-def _extract_excerpt(pdf_path: Path, req_page: int | None) -> str:
+def _extract_excerpt(pdf_path: Path, req_page: int | None) -> tuple[str, bool]:
     sp = max(1, req_page - 2) if req_page else 1
     ep = (req_page + 2) if req_page else 8
-    info = read_pdf_pages_readonly(pdf_path, start_page=sp, end_page=ep, max_chars=_MAX_PDF_CONTEXT_CHARS)
+    info = read_pdf_pages_readonly(
+        pdf_path, start_page=sp, end_page=ep, max_chars=_MAX_PDF_CONTEXT_CHARS, vision_available=False
+    )
     text = str(info.get("content") or "").strip()
+    scanned = bool(info.get("scanned_pdf"))
     if not text and info.get("detail"):
-        return str(info["detail"])
+        return str(info["detail"]), scanned
     header = f"[PDF: {info.get('page_count', '?')} pages, showing {info.get('start_page', sp)}-{info.get('end_page', ep)}]"
-    return f"{header}\n\n{text}".strip() if text else ""
+    return (f"{header}\n\n{text}".strip() if text else ""), scanned
+
+
+def _maybe_attach_browser_pdf_image(
+    sanitized_payload: dict[str, Any],
+    *,
+    pdf_path: Path,
+    target_page: int,
+    scanned: bool,
+    message: str,
+    req_page: int | None,
+    runtime: Any,
+    workspace_id: str,
+) -> bool:
+    existing = sanitized_payload.get("attachments")
+    att_list = list(existing) if isinstance(existing, list) else []
+    if len(att_list) >= 4:
+        return False
+    if not (scanned or req_page is not None or prompt_requests_visual_inspection(message)):
+        return False
+    if not provider_vision_available(runtime, workspace_id):
+        return False
+    rendered = render_pdf_page_image(pdf_path, max(1, target_page), max_edge=1280, max_bytes=165_000)
+    if rendered is None:
+        return False
+    att_list.append(rendered)
+    sanitized_payload["attachments"] = att_list
+    return True
 
 
 def enrich_browser_pdf_page_context(
@@ -215,7 +250,7 @@ def enrich_browser_pdf_page_context(
     workspace_id: str,
     runtime: Any,
 ) -> None:
-    """Populate ``sanitized_payload['browser_page_context']`` when a browser turn cites a PDF."""
+    """Populate ``sanitized_payload['browser_page_context']`` (and optional page image) for PDFs."""
     raw_ctx = raw_body.get("page_context") or raw_body.get("pageContext")
     if not isinstance(raw_ctx, dict):
         return
@@ -228,11 +263,15 @@ def enrich_browser_pdf_page_context(
     url_base = _strip_fragment(raw_url)
     title = str(raw_ctx.get("title") or "").strip()
     selection = str(raw_ctx.get("selection") or "").strip()
+    message = str(raw_body.get("message") or "").strip()
 
     extracted = ""
+    scanned = False
+    target_pdf: Path | None = None
     pdf_path, md_path = _match_library_pdf_or_md(runtime, workspace_id, url_base)
     if pdf_path is not None:
-        extracted = _extract_excerpt(pdf_path, req_page)
+        target_pdf = pdf_path
+        extracted, scanned = _extract_excerpt(pdf_path, req_page)
     elif md_path is not None:
         try:
             extracted = md_path.read_text(encoding="utf-8", errors="replace")[:_MAX_PDF_CONTEXT_CHARS].strip()
@@ -241,7 +280,8 @@ def enrich_browser_pdf_page_context(
     elif raw_url.lower().startswith("file://"):
         local_path = _file_url_to_path(raw_url)
         if local_path is not None and local_path.is_file() and _is_confined_local_pdf(local_path, runtime, workspace_id):
-            extracted = _extract_excerpt(local_path, req_page)
+            target_pdf = local_path
+            extracted, scanned = _extract_excerpt(local_path, req_page)
         else:
             extracted = (
                 "This local file:// PDF is outside the paired project and library folders, so Trainer cannot read it "
@@ -250,12 +290,30 @@ def enrich_browser_pdf_page_context(
     elif raw_url.lower().startswith(("http://", "https://")):
         cached_pdf = _fetch_http_pdf_cached(runtime, url_base)
         if cached_pdf is not None:
-            extracted = _extract_excerpt(cached_pdf, req_page)
+            target_pdf = cached_pdf
+            extracted, scanned = _extract_excerpt(cached_pdf, req_page)
         else:
             extracted = (
                 "Trainer could not download this PDF directly for inline reading. "
                 "Click Save PDF to add it to the library or upload the PDF file in the Side Panel."
             )
+
+    if target_pdf is not None:
+        page_num = req_page or 1
+        if _maybe_attach_browser_pdf_image(
+            sanitized_payload,
+            pdf_path=target_pdf,
+            target_page=page_num,
+            scanned=scanned,
+            message=message,
+            req_page=req_page,
+            runtime=runtime,
+            workspace_id=workspace_id,
+        ):
+            note = f"[Visual page {page_num} attached for vision model]"
+            extracted = f"{note}\n\n{extracted}".strip() if extracted else note
+        elif scanned and "vision" not in extracted.lower():
+            extracted = f"{extracted}\nSwitch to a vision-capable model or install Tesseract OCR to read scanned pages.".strip()
 
     if not extracted:
         return

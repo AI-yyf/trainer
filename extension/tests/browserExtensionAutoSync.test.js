@@ -814,12 +814,14 @@ test('pdf-float recovers cleanly if chrome.runtime.sendMessage throws Extension 
     { filename: 'browser-extension/pdf-float.js' },
   );
 
-  assert.equal(buttons.length, 2);
+  assert.equal(buttons.length, 3);
   buttons[0].click();
   assert.equal(buttons[0].textContent, 'Retry save', 'save button must not remain stuck on Saving… after reload');
   assert.equal(buttons[0].disabled, false);
   buttons[1].click();
   assert.equal(buttons[1].textContent, 'Click toolbar icon', 'ask button must surface toolbar fallback after reload');
+  buttons[2].click();
+  assert.equal(buttons[2].textContent, 'Click toolbar icon', 'screenshot button must surface toolbar fallback after reload');
 });
 
 test('popup connects trainer-popup port and renders calm offline/connected data-connection states', async () => {

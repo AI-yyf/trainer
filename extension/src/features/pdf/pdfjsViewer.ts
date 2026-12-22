@@ -15,6 +15,7 @@ import type { ComposerLanguage } from '../../../../shared/src/types';
 import type { CommandContext } from '../../core/commandContext';
 import { resolveHostCommandLanguage } from '../../commands/hostCommandCopy';
 import { resolvePdfViewerCopy } from './pdfjsViewerCopy';
+import { parsePdfScreenshotAttachment } from './pdfjsViewerCaptureScript';
 import { buildPdfViewerHtml } from './pdfjsViewerHtml';
 
 export const PDF_STUDY_VIEW_TYPE = 'trainer.pdfViewer';
@@ -328,13 +329,21 @@ export class PdfStudyEditorProvider
           return;
         }
         if (record.type === 'pdf/askCoach') {
-          const payload = buildPdfSelectionAskPayload({
-            filePath: document.uri.fsPath || document.uri.path,
-            pageNumber: Number(record.pageNumber ?? 1),
-            selectedText: String(record.selectedText ?? ''),
-            question: typeof record.question === 'string' ? record.question : undefined,
-            language: resolveHostCommandLanguage(this.context),
-          });
+          const lang = resolveHostCommandLanguage(this.context);
+          const attachment = parsePdfScreenshotAttachment(
+            record.imageDataUrl, record.imageName, `${fileName}-p${Math.max(1, Math.floor(Number(record.pageNumber ?? 1) || 1))}.jpg`,
+          );
+          const pageNum = Math.max(1, Math.floor(Number(record.pageNumber ?? 1) || 1));
+          const copy = resolvePdfViewerCopy(lang);
+          const promptDraft = attachment
+            ? copy.captureDefaultPrompt.replace('{file}', fileName).replace('{page}', String(pageNum))
+            : buildPdfSelectionAskPayload({
+                filePath: document.uri.fsPath || document.uri.path,
+                pageNumber: pageNum,
+                selectedText: String(record.selectedText ?? ''),
+                question: typeof record.question === 'string' ? record.question : undefined,
+                language: lang,
+              }).prompt;
           await (this.context.workbench.revealActiveSurface
             ? this.context.workbench.revealActiveSurface()
             : this.context.workbench.show());
@@ -342,9 +351,10 @@ export class PdfStudyEditorProvider
           await this.context.workbench.postMessage({
             type: 'ui/coachPrompt',
             payload: {
-              draft: payload.prompt,
+              draft: promptDraft,
               source: 'commandPalette',
               submit: false,
+              ...(attachment ? { attachments: [attachment] } : {}),
             },
           });
         }

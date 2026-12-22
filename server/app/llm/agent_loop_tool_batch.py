@@ -16,6 +16,7 @@ from .harness import (
     truncated_tool_failure,
 )
 from .tool_handlers.argument_parsing import deduplicate_tool_call_ids
+from .tool_vision import extract_tool_images
 from .tools import ToolContext
 
 if TYPE_CHECKING:
@@ -143,7 +144,7 @@ async def stream_tool_batch(
             asyncio.create_task(_run_indexed(pos, call))
             for pos, call in enumerate(tool_calls)
         ]
-        ordered_results: list[tuple[str, str, Any, Any, dict[str, Any], int] | None] = [
+        ordered_results: list[tuple[str, str, Any, Any, dict[str, Any], int, list[dict[str, str]]] | None] = [
             None
         ] * len(tool_calls)
         yielded_positions: set[int] = set()
@@ -151,6 +152,7 @@ async def stream_tool_batch(
         try:
             for completed_fut in asyncio.as_completed(tasks):
                 pos, tool_id, tool_name, arguments, tool_result, duration_ms = await completed_fut
+                tool_images = extract_tool_images(tool_result)
                 llm_content, ui_details = split_tool_result_channels(tool_name, tool_result)
                 ordered_results[pos] = (
                     tool_id,
@@ -159,6 +161,7 @@ async def stream_tool_batch(
                     llm_content,
                     ui_details,
                     duration_ms,
+                    tool_images,
                 )
                 yielded_positions.add(pos)
                 yield {
@@ -181,8 +184,9 @@ async def stream_tool_batch(
                             continue
                         if task.done() and not task.cancelled() and task.exception() is None:
                             _p, tid, tname, targs, tres, dur = task.result()
+                            t_imgs = extract_tool_images(tres)
                             t_llm, t_ui = split_tool_result_channels(tname, tres)
-                            ordered_results[idx_pos] = (tid, tname, targs, t_llm, t_ui, dur)
+                            ordered_results[idx_pos] = (tid, tname, targs, t_llm, t_ui, dur, t_imgs)
                             continue
                         call_item = tool_calls[idx_pos]
                         s_name = str(call_item.get("name") or "")
@@ -199,6 +203,7 @@ async def stream_tool_batch(
                             s_res,
                             s_res,
                             0,
+                            [],
                         )
                     break
         except BaseException as exc:
@@ -211,7 +216,7 @@ async def stream_tool_batch(
             pending_events = finalize_aborted_tool_batch(
                 tool_calls=tool_calls,
                 tasks=tasks,
-                ordered_results=ordered_results,
+                ordered_results=[entry[:6] if entry is not None else None for entry in ordered_results],
                 yielded_positions=yielded_positions,
                 step=step,
                 history=history,
@@ -226,7 +231,7 @@ async def stream_tool_batch(
         for idx_pos, entry in enumerate(ordered_results):
             if entry is None:
                 continue
-            tool_id, tool_name, arguments, llm_content, ui_details, duration_ms = entry
+            tool_id, tool_name, arguments, llm_content, ui_details, duration_ms, tool_images = entry
             if idx_pos not in yielded_positions:
                 yield {
                     "type": "tool_result",
@@ -246,7 +251,7 @@ async def stream_tool_batch(
                     "duration_ms": duration_ms,
                 }
             )
-            history.append(_tool_message(tool_id, tool_name, llm_content))
+            history.append(_tool_message(tool_id, tool_name, llm_content, tool_images=tool_images))
         if steered_mid:
             append_steering_messages(history, steered_mid)
         return
@@ -292,6 +297,7 @@ async def stream_tool_batch(
             )
             history.append(_tool_message(tool_id, tool_name, abort_result))
             raise
+        tool_images = extract_tool_images(tool_result)
         llm_content, ui_details = split_tool_result_channels(tool_name, tool_result)
         yield {
             "type": "tool_result",
@@ -311,7 +317,7 @@ async def stream_tool_batch(
                 "duration_ms": duration_ms,
             }
         )
-        history.append(_tool_message(tool_id, tool_name, llm_content))
+        history.append(_tool_message(tool_id, tool_name, llm_content, tool_images=tool_images))
         if tool_name == "coach_finalize" and isinstance(ui_details, dict) and ui_details.get("final"):
             if outcome is not None:
                 outcome["finalize_payload"] = ui_details

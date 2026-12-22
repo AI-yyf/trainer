@@ -124,6 +124,8 @@ interface CoachComposerProps {
     onTogglePage: () => void;
     onDismissSelection: () => void;
     onCapturePdf?: () => void;
+    onCaptureScreenshot?: () => void;
+    screenshotDisabledReason?: string;
   };
   busyLabel?: string;
   textareaId?: string;

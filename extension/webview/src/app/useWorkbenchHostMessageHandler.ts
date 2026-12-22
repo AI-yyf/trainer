@@ -268,26 +268,22 @@ export function useWorkbenchHostMessageHandler(ctx: FoundationStage) {
           { operationSurface: hostOperationSurface },
         );
       }
+      if (resolvedMessage.type === "ui/screenshotCaptured" && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("trainer:screenshot-captured", { detail: resolvedMessage.payload }));
+        return;
+      }
       if (resolvedMessage.type === "ui/coachPrompt" && typeof window !== "undefined") {
         requestCoachComposerFocus();
+        if (resolvedMessage.payload.attachments?.length && resolvedMessage.payload.submit !== true) {
+          window.dispatchEvent(new CustomEvent("trainer:coach-prompt-attachments", { detail: resolvedMessage.payload.attachments }));
+        }
         if (resolvedMessage.payload.submit === true) {
-          // A selection the learner asked about from the editor is a question
-          // already asked: send it as soon as the composer holds it, the way
-          // typing it and pressing Enter would.
-          submitPrefilledDraft(resolvedMessage.payload.draft, handleSubmitRef, {
-            closedBookAssessment: resolvedMessage.payload.closedBookAssessment,
-          });
+          submitPrefilledDraft(resolvedMessage.payload.draft, handleSubmitRef, { closedBookAssessment: resolvedMessage.payload.closedBookAssessment });
         } else if (typeof resolvedMessage.payload.closedBookAssessment === "boolean") {
           setClosedBookOverride(resolvedMessage.payload.closedBookAssessment);
         }
       }
-      // Browser-captured drafts land in the same composer (prefilled, not sent).
-      // Focus follows only when the user is not typing somewhere else.
-      if (
-        resolvedMessage.type === "ui/coachDraftPrefill" &&
-        typeof window !== "undefined" &&
-        !isEditingAnotherField()
-      ) {
+      if (resolvedMessage.type === "ui/coachDraftPrefill" && typeof window !== "undefined" && !isEditingAnotherField()) {
         requestCoachComposerFocus();
       }
     },

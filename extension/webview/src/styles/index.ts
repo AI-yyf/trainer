@@ -34,6 +34,7 @@ import "./features/coach/messages-3.css";
 import "./features/coach/messages-4.css";
 import "./features/coach/messages-5.css";
 import "./features/coach/message-citations.css";
+import "./features/coach/screenshot-crop.css";
 import "./features/coach/artifact-card.css";
 import "./features/coach/activity-strip.css";
 import "./features/coach/activity-strip-2.css";

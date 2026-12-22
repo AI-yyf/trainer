@@ -2,6 +2,10 @@ import type { ComposerLanguage } from '../../../../shared/src/types';
 
 export interface PdfViewerCopy {
   askCoach: string;
+  captureRegion: string;
+  captureHint: string;
+  captureFailed: string;
+  captureDefaultPrompt: string;
   searchPlaceholder: string;
   prevPage: string;
   nextPage: string;
@@ -21,6 +25,10 @@ export interface PdfViewerCopy {
 export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
   'zh-CN': {
     askCoach: '问教练',
+    captureRegion: '截图提问',
+    captureHint: '拖动框选区域发送截图；按 Enter 截取整页，按 Esc 取消。',
+    captureFailed: '未能截取页面图像，请确认页面已渲染后重试。',
+    captureDefaultPrompt: '请结合这张来自 {file} 第 {page} 页的截图讲解其中的重点。',
     searchPlaceholder: '搜索 PDF 正文…',
     prevPage: '上一页',
     nextPage: '下一页',
@@ -38,6 +46,10 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
   },
   'en-US': {
     askCoach: 'Ask Coach',
+    captureRegion: 'Capture region',
+    captureHint: 'Drag to select a region to send. Press Enter for the full page, or Esc to cancel.',
+    captureFailed: 'Could not capture this PDF page yet. Wait for it to render and try again.',
+    captureDefaultPrompt: 'Explain the key content in this screenshot from {file} (page {page}).',
     searchPlaceholder: 'Search PDF text…',
     prevPage: 'Previous page',
     nextPage: 'Next page',
@@ -55,6 +67,10 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
   },
   'es-ES': {
     askCoach: 'Preguntar al tutor',
+    captureRegion: 'Capturar área',
+    captureHint: 'Arrastra para seleccionar un área. Pulsa Enter para la página completa o Esc para cancelar.',
+    captureFailed: 'No se pudo capturar la página del PDF. Espera a que se renderice y reintenta.',
+    captureDefaultPrompt: 'Explica el contenido clave de esta captura de {file} (página {page}).',
     searchPlaceholder: 'Buscar texto en el PDF…',
     prevPage: 'Página anterior',
     nextPage: 'Página siguiente',
@@ -72,6 +88,10 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
   },
   'fr-FR': {
     askCoach: 'Demander au coach',
+    captureRegion: 'Capturer une zone',
+    captureHint: 'Faites glisser pour sélectionner une zone. Entrée pour la page entière, Échap pour annuler.',
+    captureFailed: 'Impossible de capturer cette page PDF. Attendez son rendu et réessayez.',
+    captureDefaultPrompt: 'Explique le contenu clé de cette capture de {file} (page {page}).',
     searchPlaceholder: 'Rechercher dans le PDF…',
     prevPage: 'Page précédente',
     nextPage: 'Page suivante',
@@ -89,6 +109,10 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
   },
   'de-DE': {
     askCoach: 'Coach fragen',
+    captureRegion: 'Bereich erfassen',
+    captureHint: 'Ziehen Sie einen Bereich auf. Enter für die ganze Seite, Esc zum Abbrechen.',
+    captureFailed: 'Diese PDF-Seite konnte noch nicht erfasst werden. Bitte erneut versuchen.',
+    captureDefaultPrompt: 'Erkläre den Inhalt dieses Screenshots aus {file} (Seite {page}).',
     searchPlaceholder: 'Im PDF suchen…',
     prevPage: 'Vorherige Seite',
     nextPage: 'Nächste Seite',
@@ -106,6 +130,10 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
   },
   'ja-JP': {
     askCoach: 'コーチに質問',
+    captureRegion: '範囲をスクショ',
+    captureHint: 'ドラッグで範囲を選択。Enter でページ全体、Esc でキャンセル。',
+    captureFailed: 'PDF ページをキャプチャできませんでした。表示後に再試行してください。',
+    captureDefaultPrompt: '{file} の {page} ページ目のスクリーンショットの要点を説明してください。',
     searchPlaceholder: 'PDF内を検索…',
     prevPage: '前のページ',
     nextPage: '次のページ',
@@ -123,6 +151,10 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
   },
   'ko-KR': {
     askCoach: '코치에게 질문',
+    captureRegion: '영역 캡처',
+    captureHint: '드래그하여 영역을 선택하세요. Enter는 전체 페이지, Esc는 취소입니다.',
+    captureFailed: 'PDF 페이지를 캡처하지 못했습니다. 렌더링 후 다시 시도하세요.',
+    captureDefaultPrompt: '{file} {page}페이지 스크린샷의 핵심 내용을 설명해 주세요.',
     searchPlaceholder: 'PDF 텍스트 검색…',
     prevPage: '이전 페이지',
     nextPage: '다음 페이지',
@@ -140,6 +172,10 @@ export const PDF_VIEWER_COPY: Record<ComposerLanguage, PdfViewerCopy> = {
   },
   'pt-BR': {
     askCoach: 'Perguntar ao coach',
+    captureRegion: 'Capturar área',
+    captureHint: 'Arraste para selecionar uma área. Enter para a página inteira ou Esc para cancelar.',
+    captureFailed: 'Não foi possível capturar esta página PDF. Aguarde a renderização e tente novamente.',
+    captureDefaultPrompt: 'Explique o conteúdo desta captura de {file} (página {page}).',
     searchPlaceholder: 'Buscar texto no PDF…',
     prevPage: 'Página anterior',
     nextPage: 'Próxima página',

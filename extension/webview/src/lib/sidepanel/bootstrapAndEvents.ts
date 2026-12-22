@@ -304,6 +304,9 @@ export function createBootstrapController(
       } else {
         pageContext.emitPageContext();
       }
+      if (takenMeta.autoCaptureScreenshot) {
+        void pageContext.captureVisibleScreenshot();
+      }
       deps.clearReconnect();
       deps.ensureWorkspaceEventStream(auth);
       if (versionMismatchDetail) {

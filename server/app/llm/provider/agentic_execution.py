@@ -231,11 +231,14 @@ async def _prepare_agentic_turn(
     history: list[dict[str, str]] | None,
 ) -> _PreparedAgenticTurn | dict[str, Any]:
     service.clear_last_reply_state()
-    attachment_delivery = service.describe_attachment_delivery(
+    initial_delivery = service.describe_attachment_delivery(
         attachments=attachments, protocol=protocol, use_agent_loop=True,
     )
-    provider_attachments = (
-        list(attachments or []) if bool(attachment_delivery.get("attachments_delivered_to_model")) else None
+    from ...features.workspace.pdf_visual import resolve_agentic_pdf_vision
+
+    vision_enabled, provider_attachments, attachment_delivery = resolve_agentic_pdf_vision(
+        service, current_file=current_file, message=message, coach_context=coach_context,
+        attachments=attachments, protocol=protocol, initial_delivery=initial_delivery,
     )
     if not service.has_usable_credential():
         return {
@@ -266,6 +269,7 @@ async def _prepare_agentic_turn(
         has_prior_turns=bool(history),
         tools_supported=tools_supported,
     )
+    tool_context_extra["vision_enabled"] = vision_enabled
     msg_builder = provider_service_attr("build_coaching_messages", _real_build_coaching_messages)
     messages = msg_builder(
         resolved_profile, message, current_file,

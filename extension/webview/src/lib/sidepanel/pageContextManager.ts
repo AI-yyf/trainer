@@ -27,7 +27,8 @@ export interface SidePanelPageContextManager {
   extractTabContextOnDemand: () => Promise<ExtractedBrowserTabSummary | undefined>;
   emitPageContext: (extra?: { includePage?: boolean }) => void;
   urlWithoutHash: (raw: string | undefined | null) => string;
-  takeStagedSelection: () => Promise<{ autoIncludePage: boolean; url?: string }>;
+  takeStagedSelection: () => Promise<{ autoIncludePage: boolean; autoCaptureScreenshot?: boolean; url?: string }>;
+  captureVisibleScreenshot: () => Promise<void>;
 }
 
 export function createSidePanelPageContextManager(
@@ -118,7 +119,7 @@ export function createSidePanelPageContextManager(
     return hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
   };
 
-  const takeStagedSelection = async (): Promise<{ autoIncludePage: boolean; url?: string }> => {
+  const takeStagedSelection = async (): Promise<{ autoIncludePage: boolean; autoCaptureScreenshot?: boolean; url?: string }> => {
     try {
       // The staged question belongs to this panel's tab: another window's
       // question must not land here.
@@ -126,7 +127,7 @@ export function createSidePanelPageContextManager(
         type: "trainer:take-pending-question",
         tabId: state.activeTabMeta?.id,
       })) as
-        | { question?: { selection?: unknown; url?: unknown; title?: unknown; autoIncludePage?: unknown } }
+        | { question?: { selection?: unknown; url?: unknown; title?: unknown; autoIncludePage?: unknown; autoCaptureScreenshot?: unknown } }
         | undefined;
       const questionObj = taken?.question && typeof taken.question === "object" ? taken.question : undefined;
       const selection = nonEmptyString(questionObj?.selection);
@@ -140,11 +141,35 @@ export function createSidePanelPageContextManager(
       }
       return {
         autoIncludePage: Boolean(questionObj && questionObj.autoIncludePage === true && !selection),
+        ...(questionObj?.autoCaptureScreenshot === true ? { autoCaptureScreenshot: true } : {}),
         ...(questionUrl ? { url: questionUrl } : {}),
       };
     } catch {
       // Without a runtime the panel reads the page on demand.
       return { autoIncludePage: false };
+    }
+  };
+
+  const captureVisibleScreenshot = async (): Promise<void> => {
+    try {
+      const reply = (await services.sendToRuntime({
+        type: "trainer:capture-visible-screenshot",
+        ...(state.activeTabMeta?.id !== undefined ? { tabId: state.activeTabMeta.id } : {}),
+      })) as { ok?: boolean; dataUrl?: string; title?: string; url?: string; message?: string } | undefined;
+      if (reply?.ok && typeof reply.dataUrl === "string" && reply.dataUrl.startsWith("data:image/")) {
+        services.emitHostMessage({
+          type: "ui/screenshotCaptured",
+          payload: {
+            dataUrl: reply.dataUrl,
+            ...(typeof reply.title === "string" ? { title: reply.title } : {}),
+            ...(typeof reply.url === "string" ? { url: reply.url } : {}),
+          },
+        });
+        return;
+      }
+      services.emitOperationStatus("error", String(reply?.message || "Could not capture the current tab."));
+    } catch (error) {
+      services.emitOperationStatus("error", String((error as Error)?.message || error || "Could not capture the current tab."));
     }
   };
 
@@ -155,5 +180,6 @@ export function createSidePanelPageContextManager(
     emitPageContext,
     urlWithoutHash,
     takeStagedSelection,
+    captureVisibleScreenshot,
   };
 }
