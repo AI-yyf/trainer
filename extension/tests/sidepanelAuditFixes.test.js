@@ -200,7 +200,7 @@ test("pageContextManager requests origin permission on user gesture and focuses 
     await mgr.captureVisibleScreenshot({ userGesture: true });
     assert.equal(focused, 2);
     assert.equal(emitted.at(-1).tone, "error");
-    assert.deepEqual(permCalls, [["contains", "https://arxiv.org/*"], ["request", "https://arxiv.org/*"]]);
+    assert.deepEqual(permCalls, [["request", "https://arxiv.org/*"]]);
 
     // With userGesture granted: requests origin permission then captures.
     grantPerm = true;

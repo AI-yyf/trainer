@@ -87,9 +87,10 @@ export async function handleCaptureVisibleScreenshot(
   }
   const requestedTabId =
     typeof message?.tabId === "number" && Number.isInteger(message.tabId) ? message.tabId : undefined;
-  const tab = requestedTabId !== undefined
+  const candidateTab = requestedTabId !== undefined
     ? await chrome.tabs!.get(requestedTabId).catch(() => undefined)
-    : await activeTab();
+    : undefined;
+  const tab = candidateTab?.active === true ? candidateTab : await activeTab();
   if (!tab || typeof tab.id !== "number") {
     return { ok: false, reason: "no_active_tab", message: "No active tab found to capture." };
   }
@@ -116,6 +117,16 @@ export async function handleCaptureVisibleScreenshot(
     };
   } catch (error) {
     const errMsg = String((error as Error)?.message || error || "Screenshot capture failed.");
+    if (PERMISSION_ERROR_RE.test(errMsg) && isLocalPdfUrl(tabUrl)) {
+      return {
+        ok: false,
+        reason: "file_access_required",
+        tabId: tab.id,
+        url: tabUrl,
+        title: String(tab.title || tabUrl),
+        message: "Allow access to file URLs for Trainer in chrome://extensions to capture local PDFs.",
+      };
+    }
     const originPattern = originPatternForUrl(tabUrl);
     if (PERMISSION_ERROR_RE.test(errMsg) && originPattern) {
       return {

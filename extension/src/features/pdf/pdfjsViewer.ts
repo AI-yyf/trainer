@@ -1,11 +1,4 @@
-/**
- * Local pdfjs-dist PDF Study Viewer (Phase 4 / Wave A Cutover).
- *
- * Replaces the legacy 1,694-line sidecar-rendered `pdfStudyEditorProvider.ts`
- * and backend `server/app/features/library/resources/pdf_viewer.py` with a pure-local, instant
- * `pdfjs-dist` custom editor that opens immediately (including in untrusted
- * workspaces) and supports lightweight selection-to-coach forwarding.
- */
+/** Local pdfjs-dist PDF Study Viewer custom editor. */
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -193,6 +186,14 @@ export class PdfStudyEditorProvider
     return PdfStudyEditorProvider.activePdfState
       ? { ...PdfStudyEditorProvider.activePdfState }
       : undefined;
+  }
+
+  static enterVisiblePdfCaptureMode(): boolean {
+    const panels = [...PdfStudyEditorProvider.panelStates.keys()].reverse();
+    const target = panels.find((p) => p.active) ?? panels.find((p) => p.visible !== false);
+    if (!target) return false;
+    void target.webview.postMessage({ type: 'pdf/enterCaptureMode' });
+    return true;
   }
 
   static requestOpenAtPage(uri: vscode.Uri, page: number): void {

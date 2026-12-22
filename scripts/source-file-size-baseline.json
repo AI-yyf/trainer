@@ -61,7 +61,7 @@
     "extension/webview/src/components/coach/CoachMessageParts.tsx": 803,
     "extension/webview/src/components/coach/MessageRichContent.tsx": 931,
     "extension/webview/src/components/coach/TurnProcessTimeline.tsx": 728,
-    "extension/webview/src/components/composer/CoachComposer.tsx": 1664,
+    "extension/webview/src/components/composer/CoachComposer.tsx": 1626,
     "extension/webview/src/components/composer/ComposerModelMenu.tsx": 535,
     "extension/webview/src/components/learning/LearningDrawer.tsx": 412,
     "extension/webview/src/components/plan/CoachPlanView.tsx": 1322,

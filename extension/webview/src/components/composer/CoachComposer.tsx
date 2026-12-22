@@ -1349,10 +1349,9 @@ export const CoachComposer = memo(function CoachComposer({
         )}
 
         <div className="composer__actions">
-          {hasPlusMenu || (attachmentsEnabled && Boolean(onCaptureScreenshot)) ? (
+          {hasPlusMenu ? (
             <div className="composer__leading-actions">
-              {hasPlusMenu ? (
-                <div className="composer__plus-control" ref={plusControlRef} onBlur={(event) => {
+              <div className="composer__plus-control" ref={plusControlRef} onBlur={(event) => {
                 if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closePlusMenu();
               }}>
                 <button
@@ -1421,24 +1420,7 @@ export const CoachComposer = memo(function CoachComposer({
                     })}
                   </div>
                 ) : null}
-                </div>
-              ) : null}
-              {attachmentsEnabled && onCaptureScreenshot ? (
-                <button
-                  aria-disabled={!attachmentsInteractive || undefined}
-                  aria-label={screenshotLabel}
-                  className="icon-button composer-screenshot-trigger"
-                  data-testid="composer-toolbar-screenshot-btn"
-                  disabled={areActionsDisabled}
-                  onClick={handleCaptureScreenshot}
-                  title={!attachmentsInteractive && attachmentCapabilityText ? attachmentCapabilityText : screenshotLabel}
-                  type="button"
-                >
-                  <span className="icon-button__glyph" aria-hidden="true">
-                    <ScreenshotIcon size={16} />
-                  </span>
-                </button>
-              ) : null}
+              </div>
             </div>
           ) : null}
 

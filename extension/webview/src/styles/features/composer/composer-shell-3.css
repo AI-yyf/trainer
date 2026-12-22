@@ -92,7 +92,6 @@
   gap: 4px;
 }
 
-.composer-screenshot-trigger[aria-disabled="true"],
 .composer__page-context-action[aria-disabled="true"] {
   opacity: 0.55;
 }

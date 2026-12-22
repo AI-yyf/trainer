@@ -230,6 +230,10 @@ export function buildPdfViewerCaptureScript(): string {
       if (event.key === 'Escape') { event.preventDefault(); setCaptureMode(false); }
       else if (event.key === 'Enter') { event.preventDefault(); void captureFullCurrentPage(); }
     });
+
+    window.addEventListener('message', (event) => {
+      if (event?.data?.type === 'pdf/enterCaptureMode') setCaptureMode(true);
+    });
   `;
 }
 

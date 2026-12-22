@@ -19,6 +19,16 @@ const COPY: Record<ComposerLanguage, { unreadable: string; limit: string; crop: 
   "pt-BR": { unreadable: "Não foi possível ler a imagem. Escolha um PNG, JPEG, GIF ou WebP válido.", limit: "Anexe até quatro imagens, de até 6 MB cada e 12 MB no total.", crop: "A imagem é grande demais. Recorte o código ou erro relevante e tente novamente." },
 };
 
+export function describeImageAttachmentError(failure: unknown, language: ComposerLanguage): string {
+  const copy = COPY[language] ?? COPY["en-US"];
+  const code = failure instanceof ImageAttachmentError ? failure.code : "decode";
+  return code === "dimensions" || code === "size"
+    ? copy.crop
+    : code === "count" || code === "total"
+      ? copy.limit
+      : copy.unreadable;
+}
+
 export function useImageAttachmentStaging(options: {
   scope: string;
   language: ComposerLanguage;
@@ -70,15 +80,7 @@ export function useImageAttachmentStaging(options: {
       latest.current.onChange?.(merged);
     } catch (failure) {
       if (controller.signal.aborted || latest.current.scope !== start.scope) return;
-      const copy = COPY[latest.current.language];
-      const code = failure instanceof ImageAttachmentError ? failure.code : "decode";
-      setError(
-        code === "dimensions" || code === "size"
-          ? copy.crop
-          : code === "count" || code === "total"
-            ? copy.limit
-            : copy.unreadable,
-      );
+      setError(describeImageAttachmentError(failure, latest.current.language));
     } finally {
       if (pending.current === controller) {
         pending.current = undefined;

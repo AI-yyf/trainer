@@ -108,14 +108,26 @@ async function exportRegionToFile(
   rect: CropRect | null,
   fileName: string,
 ): Promise<File | null> {
+  if (!imgEl.complete || !imgEl.naturalWidth) {
+    if (typeof imgEl.decode === "function") {
+      await imgEl.decode().catch(() => undefined);
+    }
+  }
   const natW = imgEl.naturalWidth;
   const natH = imgEl.naturalHeight;
-  const disp = imgEl.getBoundingClientRect();
-  if (!natW || !natH || !disp.width || !disp.height) return null;
-  const sx = rect ? Math.max(0, Math.floor((rect.x / disp.width) * natW)) : 0;
-  const sy = rect ? Math.max(0, Math.floor((rect.y / disp.height) * natH)) : 0;
-  const sw = rect ? Math.max(1, Math.min(natW - sx, Math.ceil((rect.w / disp.width) * natW))) : natW;
-  const sh = rect ? Math.max(1, Math.min(natH - sy, Math.ceil((rect.h / disp.height) * natH))) : natH;
+  if (!natW || !natH) return null;
+  let sx = 0;
+  let sy = 0;
+  let sw = natW;
+  let sh = natH;
+  if (rect) {
+    const disp = imgEl.getBoundingClientRect();
+    if (!disp.width || !disp.height) return null;
+    sx = Math.max(0, Math.floor((rect.x / disp.width) * natW));
+    sy = Math.max(0, Math.floor((rect.y / disp.height) * natH));
+    sw = Math.max(1, Math.min(natW - sx, Math.ceil((rect.w / disp.width) * natW)));
+    sh = Math.max(1, Math.min(natH - sy, Math.ceil((rect.h / disp.height) * natH)));
+  }
   const maxEdge = 1400;
   const scale = Math.min(1, maxEdge / Math.max(sw, sh));
   const canvas = document.createElement("canvas");

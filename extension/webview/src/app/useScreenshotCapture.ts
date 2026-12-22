@@ -8,6 +8,8 @@ import {
   stripImageDataUrlPrefix,
 } from "../lib/imageAttachments";
 import type { MessageAttachment } from "../lib/types";
+import { describeImageAttachmentError } from "../lib/useImageAttachmentStaging";
+import { useSettingsStore } from "../stores/settingsStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 
 export const SCREENSHOT_CAPTURED_EVENT = "trainer:screenshot-captured";
@@ -35,6 +37,35 @@ function dataUrlToFile(dataUrl: string, rawTitle?: string): File | null {
   }
 }
 
+async function normalizeDirectScreenshotToFile(dataUrl: string, rawTitle?: string): Promise<File | null> {
+  const rawFile = dataUrlToFile(dataUrl, rawTitle);
+  if (!rawFile) return null;
+  if (typeof Image !== "function" || typeof document === "undefined") return rawFile;
+  try {
+    const img = new Image();
+    img.src = dataUrl;
+    if (typeof img.decode === "function") await img.decode().catch(() => undefined);
+    const natW = img.naturalWidth;
+    const natH = img.naturalHeight;
+    if (!natW || !natH || (Math.max(natW, natH) <= 1600 && rawFile.type === "image/jpeg")) return rawFile;
+    const scale = Math.min(1, 1600 / Math.max(natW, natH));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(natW * scale));
+    canvas.height = Math.max(1, Math.round(natH * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return rawFile;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
+    if (!blob) return rawFile;
+    const stem = rawFile.name.replace(/\.[^.]+$/, "") || "screenshot";
+    return new File([blob], `${stem}.jpg`, { type: "image/jpeg" });
+  } catch {
+    return rawFile;
+  }
+}
+
 export function useScreenshotCapture({
   activeView,
   attachments,
@@ -58,8 +89,9 @@ export function useScreenshotCapture({
       const detail = (event as CustomEvent<CapturedScreenshotPayload | undefined>).detail;
       if (detail && typeof detail.dataUrl === "string" && detail.dataUrl.startsWith("data:image/")) {
         if (detail.directAttach === true) {
-          const file = dataUrlToFile(detail.dataUrl, detail.title);
-          if (file) void confirmRef.current(file);
+          void normalizeDirectScreenshotToFile(detail.dataUrl, detail.title).then((file) => {
+            if (file) void confirmRef.current(file);
+          });
           return;
         }
         setCaptured(detail);
@@ -105,7 +137,7 @@ export function useScreenshotCapture({
         setCaptured(null);
       } catch (err) {
         setCaptured(null);
-        onError(err instanceof Error ? err.message : String(err));
+        onError(describeImageAttachmentError(err, useSettingsStore.getState().composerLanguage));
       }
     },
     [activeView, attachments, onAttached, onError, pendingPromptFiles, setAttachments],
