@@ -1,20 +1,9 @@
-"""Any model works out of the box: a provider's or a model's *name* changes nothing.
+"""Any model works out of the box with zero unrequested reasoning toggles.
 
-What Trainer puts on the wire for a turn is the same for a reasoning model, a
-non-reasoning one, or a gateway whose name mentions a vendor: no ``thinking``
-field, no reasoning budget of Trainer's own, no effort level — unless the
-learner declared one. One generous output cap applies to every model alike,
-and a provider that refuses it is asked once more without it.
-
-A reply is never replayed on a guess. One that comes back cut off is delivered
-as it is; one that comes back with nothing visible is asked for again only when
-the retry would really get more room — and when it would not, the learner is
-told the reply fell short, not that the connection failed.
-
-Regular expressions do remain in the runtime, and these tests pin what they
-read: a *provider's answer* (a rejection message, response headers) or marker
-syntax in a reply — never a model's name.
-"""
+Trainer adds no reasoning intervention unless the learner declared one. Output
+caps and recommended sampling follow ``modelSpecs.json``; explicit choices win
+except for hard vendor constraints. Regular expressions read only provider
+responses or reply markers, never model names."""
 
 from __future__ import annotations
 
@@ -28,7 +17,10 @@ import pytest
 from app.core.models import ProviderConfig, ProviderTestResponse, UserProfile
 from app.llm.agent_binding import ProviderAgentBinding
 from app.llm.provider import text as provider_text
-from app.llm.provider.context_budget import DEFAULT_COACHING_MAX_OUTPUT_TOKENS
+from app.llm.provider.context_budget import (
+    DEFAULT_COACHING_MAX_OUTPUT_TOKENS,
+    known_output_token_limit,
+)
 from app.llm.provider.thinking import (
     reset_learned_policies,
     resolve_thinking_policy,
@@ -145,20 +137,23 @@ def _client_with(responses: list[MagicMock]) -> tuple[AsyncMock, AsyncMock]:
 
 
 def test_a_turn_carries_no_thinking_intervention_whatever_the_model_is_called() -> None:
-    shapes = set()
+    allowed = {"model", "messages", "temperature", "top_p"}
     for model, name, base_url in MODEL_IDENTITIES:
         wire = _wire_kwargs(_provider(model, name, base_url))
         assert _interventions(wire) == set(), (model, name, sorted(_interventions(wire)))
-        shapes.add(frozenset(wire))
-    # One shape for every model: the message, and nothing else added.
-    assert shapes == {frozenset({"model", "messages"})}
+        assert set(wire) <= allowed, (model, sorted(wire))
+        if model == "some-plain-model":
+            assert set(wire) == {"model", "messages"}
 
 
 def test_an_unrelated_default_does_not_sneak_thinking_in() -> None:
     # A profile that sets a temperature is not a licence to switch thinking off.
     for model, name, base_url in MODEL_IDENTITIES[:4]:
         wire = _wire_kwargs(_provider(model, name, base_url, requestDefaults={"temperature": 0.3}))
-        assert wire["temperature"] == 0.3
+        if model in {"deepseek-reasoner", "deepseek-r1-0528"}:
+            assert "temperature" not in wire
+        else:
+            assert wire["temperature"] == 0.3
         assert _interventions(wire) == set(), (model, wire)
 
 
@@ -170,9 +165,8 @@ def test_an_explicit_choice_reaches_every_model_equally() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_wire_of_a_real_turn_is_the_same_for_every_model_name() -> None:
+async def test_the_wire_of_a_real_turn_follows_the_official_output_cap() -> None:
     """Through the binding the coach actually uses, with the client captured."""
-    shapes = set()
     for model, name, base_url in MODEL_IDENTITIES:
         service = ProviderService(config=_provider(model, name, base_url), api_key="sk-test")
         binding = ProviderAgentBinding(provider_service=service)
@@ -187,10 +181,8 @@ async def test_the_wire_of_a_real_turn_is_the_same_for_every_model_name() -> Non
         assert first_call is not None and first_call.kwargs
         kwargs = first_call.kwargs
         assert _interventions(kwargs) == set(), (model, sorted(_interventions(kwargs)))
-        # One generous output cap for every model alike, never a vendor's budget.
-        assert kwargs["max_tokens"] == DEFAULT_COACHING_MAX_OUTPUT_TOKENS, (model, kwargs["max_tokens"])
-        shapes.add(frozenset(kwargs))
-    assert len(shapes) == 1, shapes
+        expected = min(DEFAULT_COACHING_MAX_OUTPUT_TOKENS, known_output_token_limit(model) or DEFAULT_COACHING_MAX_OUTPUT_TOKENS)
+        assert kwargs.get("max_tokens", kwargs.get("max_completion_tokens")) == expected, (model, kwargs)
 
 
 def test_a_binding_built_without_a_budget_gets_the_generous_cap() -> None:
@@ -204,7 +196,7 @@ async def test_a_provider_that_refuses_the_cap_is_asked_once_more_without_it() -
     """The cap is not worth a failure: a provider that names it as too large is
     answered once more with no cap at all, and that is remembered for the model."""
     reset_learned_policies()
-    provider = _provider("deepseek-chat", "DeepSeek", "https://api.deepseek.example/v1")
+    provider = _provider("some-plain-model", "Plain", "https://plain.example/v1")
     service = ProviderService(config=provider, api_key="sk-test")
     caps: list[int | None] = []
 
@@ -436,7 +428,6 @@ def test_the_remaining_text_regexes_read_markers_in_a_reply_not_its_origin() -> 
         ("claude-3-5-haiku-20241022", 8192),
         ("claude-3-haiku-20240307", 4096),
         ("anthropic/claude-3-opus-20240229", 4096),
-        ("claude-3-7-sonnet-latest", 8192),
     ],
 )
 def test_a_model_whose_maker_refuses_more_than_its_maximum_is_asked_for_no_more(

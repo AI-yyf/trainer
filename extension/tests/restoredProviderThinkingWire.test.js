@@ -290,14 +290,27 @@ test('OpenAI-compatible gateways preserve custom budgetTokens and reasoningEffor
     withBudget,
   );
   assert.deepEqual(normalizedMiniMax.extra_body, { thinking: { type: 'enabled', budget_tokens: 8192 } });
-  assert.equal(normalizedMiniMax.reasoning_effort, 'medium');
+  // Official MiniMax policy strips OpenAI-only reasoning_effort to prevent HTTP 400.
+  assert.equal(normalizedMiniMax.reasoning_effort, undefined);
 
   const descriptorMiniMax = describeProviderThinking(minimaxCtx, normalizedMiniMax);
   assert.equal(descriptorMiniMax.kind, 'reasoning_effort');
   assert.equal(descriptorMiniMax.config.mode, 'enabled');
-  assert.equal(descriptorMiniMax.config.reasoningEffort, 'medium');
   assert.equal(descriptorMiniMax.config.budgetTokens, 8192);
   assert.deepEqual(descriptorMiniMax.effortOptions, ['low', 'medium', 'high', 'xhigh']);
+
+  const genericNormalized = normalizeProviderRequestDefaults(
+    {
+      name: 'Generic',
+      baseUrl: 'https://gateway.example/v1',
+      model: 'custom-gateway-model',
+      protocol: 'openai_chat_completions_compatible',
+      thinkingSupported: true,
+    },
+    withBudget,
+  );
+  assert.equal(genericNormalized.reasoning_effort, 'medium');
+  assert.deepEqual(genericNormalized.extra_body, { thinking: { type: 'enabled', budget_tokens: 8192 } });
 
   // Enabled without a custom budget falls to the effort field every
   // OpenAI-compatible gateway understands; no vendor-specific shape exists.

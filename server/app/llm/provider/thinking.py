@@ -27,6 +27,8 @@ import re
 from threading import Lock
 from typing import Any, Literal
 
+from .model_specs import resolve_model_spec
+
 ThinkingPolicy = Literal["disabled", "omit", "enabled"]
 ReasoningEffortLevel = Literal["off", "low", "medium", "high", "xhigh"]
 
@@ -73,6 +75,7 @@ def apply_reasoning_effort_to_payload(
     *,
     max_output_tokens: int | None = None,
     clamp: bool = True,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Map a unified request-level ``reasoning_effort`` onto the wire protocol.
 
@@ -121,7 +124,12 @@ def apply_reasoning_effort_to_payload(
         gen_cfg = dict(out.get("generationConfig") or {}) if isinstance(out.get("generationConfig"), dict) else {}
         existing_tc = gen_cfg.get("thinkingConfig")
         next_tc = dict(existing_tc) if isinstance(existing_tc, dict) else {}
-        next_tc["thinkingBudget"] = REASONING_EFFORT_BUDGET_TOKENS[level]
+        budget_value = REASONING_EFFORT_BUDGET_TOKENS[level]
+        if level == "off":
+            spec = resolve_model_spec(model or str(out.get("model") or ""))
+            if spec is not None and not spec.thinking.can_disable:
+                budget_value = spec.thinking.budget_min if (spec.thinking.budget_min or 0) > 0 else -1
+        next_tc["thinkingBudget"] = budget_value
         if level != "off":
             next_tc.setdefault("includeThoughts", True)
         gen_cfg["thinkingConfig"] = next_tc
@@ -493,6 +501,14 @@ def clamp_wire_thinking_budget(
 ANTHROPIC_MIN_THINKING_BUDGET = 1024
 
 
+def _strip_incompatible_anthropic_sampling(out: dict[str, Any]) -> None:
+    if (temp := out.get("temperature")) is not None and temp != 1:
+        out.pop("temperature", None)
+    out.pop("top_k", None)
+    if isinstance(top_p := out.get("top_p"), (int, float)) and not isinstance(top_p, bool) and top_p < 0.95:
+        out.pop("top_p", None)
+
+
 def clamp_anthropic_thinking_budget(
     payload: dict[str, Any],
     *,
@@ -522,13 +538,7 @@ def clamp_anthropic_thinking_budget(
         ):
             out["max_tokens"] = clamped_budget + 1024
     out["thinking"] = next_thinking
-    temp = out.get("temperature")
-    if temp is not None and temp != 1:
-        out.pop("temperature", None)
-    out.pop("top_k", None)
-    top_p = out.get("top_p")
-    if isinstance(top_p, (int, float)) and not isinstance(top_p, bool) and top_p < 0.95:
-        out.pop("top_p", None)
+    _strip_incompatible_anthropic_sampling(out)
     return out
 
 
@@ -585,13 +595,7 @@ def anthropic_adaptive_thinking_payload(
     """Convert an enabled Anthropic thinking payload to ``{"type": "adaptive"}`` + optional ``output_config.effort``."""
     out = dict(payload)
     out["thinking"] = {"type": "adaptive"}
-    temp = out.get("temperature")
-    if temp is not None and temp != 1:
-        out.pop("temperature", None)
-    out.pop("top_k", None)
-    top_p = out.get("top_p")
-    if isinstance(top_p, (int, float)) and not isinstance(top_p, bool) and top_p < 0.95:
-        out.pop("top_p", None)
+    _strip_incompatible_anthropic_sampling(out)
     level = normalize_reasoning_effort(effort)
     if level is not None and level in _ANTHROPIC_ADAPTIVE_EFFORT_MAP:
         existing_output_cfg = out.get("output_config")

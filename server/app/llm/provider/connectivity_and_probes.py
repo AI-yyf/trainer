@@ -53,6 +53,7 @@ from .thinking import (
     response_requires_anthropic_adaptive_thinking,
     thinking_rejection_policy,
 )
+from .wire_policy import apply_official_wire_policy
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +152,7 @@ def apply_gemini_native_probe_defaults(
             if key in defaults and defaults[key] is not None:
                 gen_cfg[key] = defaults[key]
         merged["generationConfig"] = gen_cfg
+    merged = apply_official_wire_policy(merged, protocol="gemini_generate_content", model=provider.model, provider=provider, explicit_defaults=defaults)
     return clamp_wire_thinking_budget(merged)
 
 

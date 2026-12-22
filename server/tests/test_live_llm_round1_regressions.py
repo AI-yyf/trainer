@@ -532,7 +532,7 @@ def test_vision_probe_retries_responses_without_temperature_and_escalates_reason
         name="gpt56",
         baseUrl="https://example.invalid/v1",
         apiKeyRef="trainer.test",
-        model="gpt-5.6-luna",
+        model="custom-reasoning-model",
         protocol="openai_responses",
     )
     svc_resp = ProviderService(cfg_resp, api_key="sk-test-key")

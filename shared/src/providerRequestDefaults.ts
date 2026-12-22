@@ -1,4 +1,5 @@
 import type { ProviderProtocol } from './models';
+import { sanitizeRequestDefaultsForModel } from './modelSpecs';
 import { normalizeProviderThinking } from './providerThinking';
 
 interface ProviderRequestDefaultsIdentity {
@@ -71,7 +72,7 @@ export function normalizeProviderRequestDefaults(
   // for a vendor or model name, so an undeclared profile sends no thinking
   // field and the model's own default applies.
   if (!identity.protocol) {
-    return cloneRequestDefaults(normalized);
+    return sanitizeRequestDefaultsForModel(cloneRequestDefaults(normalized), identity.model);
   }
-  return thinking.requestDefaults;
+  return sanitizeRequestDefaultsForModel(thinking.requestDefaults, identity.model);
 }

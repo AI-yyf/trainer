@@ -79,6 +79,7 @@ from .provider.thinking import (
     response_rejects_responses_reasoning_summary,
     response_requires_anthropic_adaptive_thinking,
 )
+from .provider.wire_policy import apply_official_wire_policy
 from .provider_protocols import (
     _finish_reason_is_truncated,
     assess_provider_error,
@@ -1570,12 +1571,14 @@ class ProviderAgentBinding:
         explicit_temp = self._usable_default(self._first_default(defaults, "temperature")) if defaults else None
         if explicit_temp is None and isinstance(merged.get("reasoning"), dict) and merged["reasoning"]:
             merged.pop("temperature", None)
-        return merged
+        return apply_official_wire_policy(
+            merged, protocol="openai_responses", provider=provider_cfg, explicit_defaults=defaults
+        )
 
     def _apply_anthropic_request_defaults(self, payload: dict[str, Any]) -> dict[str, Any]:
         defaults = self._request_defaults()
         if not defaults:
-            return payload
+            return apply_official_wire_policy(payload, protocol="anthropic_messages", provider=getattr(self._provider_service, "_config", None), explicit_defaults={})
         merged = self._merge_record(dict(payload), defaults["extra_body"]) if isinstance(defaults.get("extra_body"), dict) else dict(payload)
         if isinstance(direct_thinking := defaults.get("thinking"), dict):
             merged["thinking"] = self._merge_record(dict(merged.get("thinking") or {}), direct_thinking)
@@ -1610,11 +1613,6 @@ class ProviderAgentBinding:
             merged = anthropic_adaptive_thinking_payload(merged, effort=self._anthropic_adaptive_effort())
             merged_thinking = merged.get("thinking")
         if isinstance(merged_thinking, dict) and merged_thinking.get("type") == "enabled":
-            if merged.get("temperature") not in (None, 1):
-                merged.pop("temperature", None)
-            merged.pop("top_k", None)
-            if isinstance(top_p := merged.get("top_p"), (int, float)) and top_p < 0.95:
-                merged.pop("top_p", None)
             bt = merged_thinking.get("budget_tokens", merged_thinking.get("budgetTokens"))
             merged_max = merged.get("max_tokens")
             cap = self._effective_output_cap()
@@ -1630,13 +1628,16 @@ class ProviderAgentBinding:
                         merged["max_tokens"] = min(cap, max(merged_max, clamped_bt + 1024))
                 elif isinstance(merged_max, int) and not isinstance(merged_max, bool) and merged_max <= bt:
                     merged = {**merged, "max_tokens": bt + 1024}
+        merged = apply_official_wire_policy(
+            merged, protocol="anthropic_messages", provider=provider_cfg, explicit_defaults=defaults
+        )
         base_url = str(getattr(getattr(self._provider_service, "_config", None), "base_url", "") or "").strip()
         return clamp_anthropic_thinking_budget(merged, enforce_min_budget=(urlsplit(base_url).hostname or "").lower().endswith("anthropic.com"))
 
     def _apply_gemini_request_defaults(self, payload: dict[str, Any]) -> dict[str, Any]:
         defaults = self._request_defaults()
         if not defaults:
-            return payload
+            return apply_official_wire_policy(payload, protocol="gemini_generate_content", provider=getattr(self._provider_service, "_config", None), explicit_defaults={})
         merged = dict(payload)
         allowed_root = {"safetySettings", "cachedContent", "labels", "toolConfig", "thinkingConfig"}
         if isinstance(defaults.get("extra_body"), dict):
@@ -1669,6 +1670,9 @@ class ProviderAgentBinding:
         cap = self._effective_output_cap()
         if isinstance(cap, int) and cap > 0:
             merged = clamp_wire_thinking_budget(merged, cap)
+        merged = apply_official_wire_policy(
+            merged, protocol="gemini_generate_content", provider=provider_cfg, explicit_defaults=defaults
+        )
         return clamp_wire_thinking_budget(merged)
 
     def _gemini_endpoint(self, model: str, *, stream: bool = False) -> str:

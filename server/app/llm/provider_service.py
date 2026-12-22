@@ -382,6 +382,7 @@ from .provider.thinking import (
     response_requires_anthropic_adaptive_thinking,
     thinking_rejection_policy,
 )
+from .provider.wire_policy import apply_official_wire_policy
 from .provider_protocols import (
     _finish_reason_is_truncated,
     assess_provider_capabilities,
@@ -969,26 +970,21 @@ class ProviderService(ProviderReplyStateMixin):
                 continue
             merged[normalized_key] = value
 
-        # Apply the negotiated thinking policy here, on the central chokepoint
-        # every chat request passes through. Without this the policy learned
-        # from a gateway rejection is never re-applied, so every later turn
-        # re-pays the same HTTP 400 round trip before succeeding. The chat wire
-        # cannot carry the profile's top-level ``thinking`` marker (the SDK
-        # rejects unknown kwargs, and the key filter above drops it), so the
-        # declared policy is also read from the defaults themselves: an explicit
-        # "off" still reaches the gateway, while an undeclared profile sends
-        # nothing and keeps the model's own default (the composer's "auto").
+        # Apply negotiated thinking policy and official vendor wire policy once.
         scope = self._thinking_scope(provider)
         declared = declared_thinking(merged) or declared_thinking(request_defaults)
         applied = apply_thinking_policy(
             merged,
             resolve_thinking_policy(merged, scope, declared=declared),
         )
-        known_repairs = learned_param_repairs(scope)
-        if known_repairs:
-            repaired = repair_chat_parameters(applied, known_repairs)
-            if repaired is not None:
-                applied = repaired
+        applied = apply_official_wire_policy(
+            applied,
+            protocol="openai_chat_completions_compatible",
+            model=str(applied.get("model") or getattr(provider, "model", "") or ""),
+            provider=provider or self._config, explicit_defaults=request_defaults, streaming=bool(applied.get("stream", False)),
+        )
+        if known_repairs := learned_param_repairs(scope):
+            applied = repair_chat_parameters(applied, known_repairs) or applied
         return clamp_wire_thinking_budget(applied)
 
 
@@ -1718,7 +1714,7 @@ class ProviderService(ProviderReplyStateMixin):
                     }
         if isinstance(merged.get("reasoning"), dict) and merged["reasoning"]:
             merged.pop("temperature", None)
-        return merged
+        return apply_official_wire_policy(merged, protocol="openai_responses", model=provider.model, provider=provider, explicit_defaults=defaults)
 
     @staticmethod
     def _close_sync_client(client: Any) -> None:
@@ -1760,6 +1756,7 @@ class ProviderService(ProviderReplyStateMixin):
             raw_extra = merged.pop("extra_body")
             if isinstance(raw_extra.get("thinking"), dict) and "thinking" not in merged:
                 merged["thinking"] = raw_extra["thinking"]
+        merged = apply_official_wire_policy(merged, protocol="anthropic_messages", model=provider.model, provider=provider, explicit_defaults=defaults)
         return clamp_anthropic_thinking_budget(merged)
 
     # --- thinking re-negotiation ------------------------------------------------

@@ -1311,7 +1311,7 @@ async def test_non_agent_coaching_stream_dispatches_to_configured_native_protoco
     assert captured["binding_kwargs"] == {
         "protocol": "gemini_generate_content",
         "temperature": 0.7,
-        "max_tokens": 16384,
+        "max_tokens": 8192,
     }
 
 

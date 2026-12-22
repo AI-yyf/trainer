@@ -171,7 +171,12 @@ def test_agent_binding_applies_reasoning_effort_to_anthropic_and_gemini_and_resp
     resp_xhigh_payload = _binding("openai_responses", "xhigh")._apply_openai_responses_request_defaults(
         {"model": "o3-mini"}
     )
-    assert resp_xhigh_payload["reasoning"] == {"effort": "xhigh", "summary": "auto"}
+    assert resp_xhigh_payload["reasoning"] == {"effort": "high", "summary": "auto"}
+
+    resp_gpt52_xhigh = _binding("openai_responses", "xhigh")._apply_openai_responses_request_defaults(
+        {"model": "gpt-5.2"}
+    )
+    assert resp_gpt52_xhigh["reasoning"] == {"effort": "xhigh", "summary": "auto"}
 
     chat_xhigh_payload = _binding("openai_chat_completions", "xhigh")._apply_effort(
         {"model": "o3-mini"},
