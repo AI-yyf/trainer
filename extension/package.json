@@ -368,6 +368,11 @@
           "type": "boolean",
           "default": true,
           "description": "Allow Trainer to fetch public web sources for learning-material research. Controlled fetch blocks private and local network targets. Restart the Trainer sidecar after changing this setting."
+        },
+        "trainer.browser.followVsCodeModel": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically mirror the active VS Code model configuration to the standalone browser service (~/.trainer/browser/provider.json). Set to false or use syncMode \"independent\" in provider.json to keep separate models."
         }
       }
     },

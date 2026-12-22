@@ -30,10 +30,12 @@ from pydantic import ValidationError
 from .core.config import Settings
 from .core.models import ProviderConfig
 from .main import create_app
-from .platform.keychain import load_standalone_api_key
 from .standalone_provider import (
     build_standalone_provider_config,
-    extract_standalone_provider_extras,
+)
+from .standalone_provider_file import (
+    load_personal_provider_file,
+    watch_personal_provider,
 )
 
 # How long the printed pairing code can be redeemed. The credential it buys is
@@ -205,35 +207,16 @@ def parse_args(argv: list[str] | None = None) -> StandaloneOptions:
     home = Path.home() / ".trainer" / "browser"
     root = Path(args.root).expanduser().resolve() if args.root else home / "study"
     private_config: dict[str, Any] = {}
-    config_path = home / "provider.json"
-    if personal and config_path.is_file():
-        if os.name != "nt" and config_path.stat().st_mode & 0o077:
-            parser.error(f"Use chmod 600 on {config_path} before starting the browser service")
+    private_extras: dict[str, Any] = {}
+    resolved_api_key = os.getenv("TRAINER_PROVIDER_API_KEY", "").strip()
+    if personal:
         try:
-            config = json.loads(config_path.read_text(encoding="utf-8"))
-        except (ValueError, OSError):
-            parser.error(f"Could not read the JSON model connection in {config_path}")
-        if (
-            not isinstance(config, dict)
-            or not all(isinstance(config.get(k, ""), str) for k in ("baseUrl", "model", "protocol", "apiKey"))
-            or not isinstance(config.get("ignoreSystemProxy", False), bool)
-        ):
-            parser.error(f"Invalid model connection in {config_path}")
-        try:
-            private_extras = extract_standalone_provider_extras(config)
+            private_config, private_extras, resolved_api_key = load_personal_provider_file(home)
         except ValueError as exc:
-            parser.error(f"Invalid model connection in {config_path}: {exc}")
-        private_config = config
-    else:
-        private_extras = {}
+            parser.error(str(exc))
     extension_dir = Path.home() / ".trainer" / "browser-capture" if personal else None
     if args.extension_dir:
         extension_dir = Path(args.extension_dir).expanduser().resolve()
-    resolved_api_key = (
-        os.getenv("TRAINER_PROVIDER_API_KEY", "").strip()
-        or private_config.get("apiKey", "").strip()
-        or (load_standalone_api_key(account=str(private_config.get("apiKeyAccount") or "default"), home=home) if private_config.get("apiKeyStorage") == "keychain" else "")
-    )
     return StandaloneOptions(
         root=root,
         name=(args.name or "").strip() or ("Trainer" if personal else root.name),
@@ -391,8 +374,11 @@ async def register_browser_pairing(
     return code, expires_at
 
 
-async def reconnect_personal_provider(app: Any, options: StandaloneOptions, token: str) -> None:
-    provider = _provider_config(options)
+async def reconnect_personal_provider(
+    app: Any, options: StandaloneOptions | list[StandaloneOptions], token: str
+) -> None:
+    options_holder = options if isinstance(options, list) else [options]
+    provider = _provider_config(options_holder[0])
     if provider is None:
         return
     async with httpx.AsyncClient(
@@ -404,7 +390,11 @@ async def reconnect_personal_provider(app: Any, options: StandaloneOptions, toke
             "network", "timeout", "upstream_unavailable", "unknown",
         }:
             await asyncio.sleep(delay)
-            outcome = await check_standalone_provider(client, provider, options.api_key, PERSONAL_WORKSPACE_ID)
+            current = options_holder[0]
+            current_provider = _provider_config(current)
+            if current_provider is None:
+                continue
+            outcome = await check_standalone_provider(client, current_provider, current.api_key, PERSONAL_WORKSPACE_ID)
             summary.update(
                 provider_state="ok" if outcome.get("ok") else "failed",
                 provider_error=outcome.get("error_category"),
@@ -456,17 +446,20 @@ def prepare_standalone(options: StandaloneOptions, instance_token: str | None = 
     if options.personal:
         original_lifespan = app.router.lifespan_context
 
+        options_holder = [options]
+
         @asynccontextmanager
         async def personal_lifespan(application: Any):
             async with original_lifespan(application) as state:
-                renew = asyncio.create_task(renew_personal_pairing(application, options, token, summary["session_id"]))
-                reconnect = asyncio.create_task(reconnect_personal_provider(application, options, token))
+                renew = asyncio.create_task(renew_personal_pairing(application, options_holder[0], token, summary["session_id"]))
+                reconnect = asyncio.create_task(reconnect_personal_provider(application, options_holder, token))
+                watcher = asyncio.create_task(watch_personal_provider(application, options_holder, token, workspace_id=PERSONAL_WORKSPACE_ID, check_provider_fn=check_standalone_provider))
                 try:
                     yield state
                 finally:
-                    renew.cancel()
-                    reconnect.cancel()
-                    await asyncio.gather(renew, reconnect, return_exceptions=True)
+                    for task in (renew, reconnect, watcher):
+                        task.cancel()
+                    await asyncio.gather(renew, reconnect, watcher, return_exceptions=True)
 
         app.router.lifespan_context = personal_lifespan
     app.state.standalone = {"token": token, **summary}

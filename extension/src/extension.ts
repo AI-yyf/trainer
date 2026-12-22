@@ -31,6 +31,7 @@ import { providerBaseUrlIsLocalService } from '../../shared/src/providerStatus';
 import { WorkspaceTrustGuard } from './core/workspaceTrust';
 import { TrainerWorkspaceService } from './core/trainerWorkspaceService';
 import { resolveTrainerWorkspaceAdmission, resolveTrainerProjectsList } from './core/trainerWorkspaceAdmission';
+import { createBrowserProviderMirror } from './provider/browserProviderMirror';
 import { ProviderConfigStore } from './provider/providerConfigStore';
 import { disposeTrialProviderServer } from './provider/trialProviderServer';
 import { TrainerTestController } from './testing/testController';
@@ -582,9 +583,11 @@ export async function activate(
     workbench,
     editorPanel,
     bootstrapCache,
-    providerStore.onDidChange(() => {
-      void syncExtensionState(commandContext);
-    }),
+    (() => {
+      const mirror = createBrowserProviderMirror({ getResolvedConfig: () => providerStore.getResolvedConfig(), getFollowEnabled: () => vscode.workspace.getConfiguration('trainer.browser').get('followVsCodeModel', true), log: (line) => outputChannel.appendLine(line) });
+      const sub = providerStore.onDidChange(() => { mirror.schedule(); void syncExtensionState(commandContext); });
+      return new vscode.Disposable(() => { sub.dispose(); mirror.dispose(); });
+    })(),
     (() => {
       const unexpectedExitRecovery = createUnexpectedSidecarExitRecovery({
         isTrusted: () => vscode.workspace.isTrusted,
