@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from app.features.verify import runner_process as rp
+from app.features.verify.sandbox_profiles import sbpl_escape
 from app.llm import tool_primitives as tp
 from app.platform import process as process_mod
 
@@ -72,7 +73,7 @@ def test_macos_seatbelt_denies_mach_ipc_helpers_and_extra_credentials(
         assert f'(deny process-exec (literal "{helper}"))' in profile
     home = Path.home().resolve()
     for rel in ("Library/Keychains", "Library/Cookies", ".npmrc", ".git-credentials", ".zsh_history"):
-        assert f'(deny file-read* file-write* (subpath "{home / rel}"))' in profile
+        assert f'(deny file-read* file-write* (subpath "{sbpl_escape(home / rel)}"))' in profile
 
 
 def test_library_exec_allows_trainer_tmp_cleanup_while_blocking_library_unlink(
@@ -83,7 +84,7 @@ def test_library_exec_allows_trainer_tmp_cleanup_while_blocking_library_unlink(
 
     from app.llm.tool_handlers.registry_core import ToolContext
 
-    if not (tp._macos_sandbox_exec_usable() or tp._linux_bwrap_bin()):
+    if not (tp._macos_sandbox_exec_usable() or tp._linux_bwrap_bin() or tp._windows_appcontainer_bin()):
         pytest.skip("kernel sandbox unavailable on host")
     lib = tmp_path / "lib"
     lib.mkdir()

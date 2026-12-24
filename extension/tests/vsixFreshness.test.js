@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 /**
  * VSIX freshness.
@@ -19,7 +20,7 @@ function readSource(relativePath) {
 
 let freshnessPromise = null;
 function loadFreshness() {
-  freshnessPromise ??= import(path.join(repoRoot, "scripts", "vsix-freshness.mjs"));
+  freshnessPromise ??= import(pathToFileURL(path.join(repoRoot, "scripts", "vsix-freshness.mjs")).href);
   return freshnessPromise;
 }
 

@@ -183,9 +183,17 @@ def linux_bwrap_diagnostics() -> tuple[str | None, str, str]:
             "Linux bubblewrap (bwrap) is not installed; install it with `sudo apt install bubblewrap` (or your distro package manager).",
         )
     true_bin = shutil.which("true") or "/bin/true"
+    probe_args = [bwrap, "--die-with-parent", "--unshare-net", "--unshare-pid", "--unshare-ipc"]
+    for sys_root in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32"):
+        if os.path.islink(sys_root):
+            with contextlib.suppress(OSError):
+                probe_args.extend(["--symlink", os.readlink(sys_root), sys_root])
+        elif os.path.isdir(sys_root):
+            probe_args.extend(["--ro-bind", sys_root, sys_root])
+    probe_args.extend(["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--", true_bin])
     try:
         probe = subprocess.run(
-            [bwrap, "--ro-bind", "/", "/", "--", true_bin],
+            probe_args,
             capture_output=True,
             text=True,
             encoding="utf-8",

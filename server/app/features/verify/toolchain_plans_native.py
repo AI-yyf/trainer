@@ -35,6 +35,7 @@ class CodeToolchainNativePlansMixin:
             "GOCACHE": str(gocache_dir),
             "GOMODCACHE": str(gomodcache_dir),
             "GOTMPDIR": str(gotmp_dir),
+            "GOENV": "off",
         }
         pkg_target = "./..." if go_mod is not None else target
         commands = [
@@ -148,6 +149,15 @@ class CodeToolchainNativePlansMixin:
         cmake_lists = _find_upward_in_sandbox(target_path, sandbox_root, "CMakeLists.txt")
         cmake_bin = shutil.which("cmake")
         if cmake_lists is None or not cmake_bin:
+            return None
+        try:
+            cmake_text = cmake_lists.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        if not (
+            re.search(r"(?im)^\s*project\s*\(", cmake_text)
+            and re.search(r"(?im)^\s*(?:add_executable|add_library|add_subdirectory|include)\s*\(", cmake_text)
+        ):
             return None
         build_dir = sandbox_root / ".cmake-build"
         return (

@@ -31,13 +31,13 @@ const SOURCE_ROOTS = [
 ];
 
 const SKIPPED_SEGMENTS = [
-  `${path.sep}dist${path.sep}`,
-  `${path.sep}assets${path.sep}`,
-  `${path.sep}sidepanel${path.sep}`,
-  `${path.sep}out${path.sep}`,
-  `${path.sep}build${path.sep}`,
-  `${path.sep}bundled${path.sep}`,
-  `${path.sep}node_modules${path.sep}`,
+  "/dist/",
+  "/assets/",
+  "/sidepanel/",
+  "/out/",
+  "/build/",
+  "/bundled/",
+  "/node_modules/",
 ];
 
 const SOURCE_EXTENSIONS = new Set([".css", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".html"]);
@@ -64,7 +64,7 @@ function collectSourceFiles(absoluteRoot) {
   const walk = (directory) => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       const absolute = path.join(directory, entry.name);
-      if (SKIPPED_SEGMENTS.some((segment) => absolute.includes(segment))) continue;
+      if (SKIPPED_SEGMENTS.some((segment) => absolute.replace(/\\/g, "/").includes(segment))) continue;
       if (entry.isDirectory()) walk(absolute);
       else if (SOURCE_EXTENSIONS.has(path.extname(entry.name))) files.push(absolute);
     }
@@ -90,7 +90,7 @@ function scanCustomProperties(absoluteRoots, labelRoot) {
     for (const file of collectSourceFiles(absoluteRoot)) {
       const lines = fs.readFileSync(file, "utf8").split("\n");
       lines.forEach((line, index) => {
-        const location = `${path.relative(labelRoot, file)}:${index + 1}`;
+        const location = `${path.relative(labelRoot, file).replace(/\\/g, "/")}:${index + 1}`;
         for (const pattern of [DECLARATION_PATTERN, SET_PROPERTY_PATTERN]) {
           pattern.lastIndex = 0;
           let match;

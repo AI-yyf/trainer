@@ -9,7 +9,7 @@
 *Ein KI-Lerncoach, der dein echtes Projekt liest, ohne jemals deinen Code zu verändern, Konzepte in praxisnahe Übungen mit echten Tests verwandelt und Wiederholungen so plant, dass Wissen wirklich bleibt.*
 
 <p>
-  <a href="https://github.com/AI-yyf/trainer/releases"><img src="https://img.shields.io/badge/source-v1.6.7-1f6feb?style=flat-square" alt="Version v1.6.7" /></a>
+  <a href="https://github.com/AI-yyf/trainer/releases"><img src="https://img.shields.io/badge/source-v1.6.8-1f6feb?style=flat-square" alt="Version v1.6.8" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea043?style=flat-square" alt="MIT-Lizenz" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555?style=flat-square" alt="macOS · Windows · Linux" />
   <img src="https://img.shields.io/badge/languages-8%20Native%20Sprachen-8957e5?style=flat-square" alt="8 native Sprachen" />
@@ -212,7 +212,7 @@ uv sync --project server --frozen --extra dev --python 3.12
 npm run build && npm run verify
 ```
 
-Details zur Architektur und allen automatisierten Tests (`v1.6.7`) findest du in [`AGENTS.md`](AGENTS.md).
+Details zur Architektur und allen automatisierten Tests (`v1.6.8`) findest du in [`AGENTS.md`](AGENTS.md).
 
 </details>
 

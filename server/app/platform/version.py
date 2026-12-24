@@ -6,4 +6,4 @@ string; keeping it here stops the three from drifting apart.
 
 from __future__ import annotations
 
-SIDECAR_VERSION = "1.6.7"
+SIDECAR_VERSION = "1.6.8"

@@ -9,7 +9,7 @@
 *내 실제 프로젝트를 읽되 코드는 단 한 줄도 건드리지 않고, 개념을 직접 작성하고 테스트로 검증하는 실습으로 바꾸며, 잊기 직전에 복습을 챙겨주는 AI 학습 코치.*
 
 <p>
-  <a href="https://github.com/AI-yyf/trainer/releases"><img src="https://img.shields.io/badge/source-v1.6.7-1f6feb?style=flat-square" alt="버전 v1.6.7" /></a>
+  <a href="https://github.com/AI-yyf/trainer/releases"><img src="https://img.shields.io/badge/source-v1.6.8-1f6feb?style=flat-square" alt="버전 v1.6.8" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea043?style=flat-square" alt="MIT 라이선스" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555?style=flat-square" alt="macOS · Windows · Linux" />
   <img src="https://img.shields.io/badge/languages-8개%20네이티브%20언어-8957e5?style=flat-square" alt="8개 네이티브 언어 지원" />
@@ -212,7 +212,7 @@ uv sync --project server --frozen --extra dev --python 3.12
 npm run build && npm run verify
 ```
 
-상세 아키텍처와 자동 검증 게이트(`v1.6.7`)는 [`AGENTS.md`](AGENTS.md)를 참고하세요.
+상세 아키텍처와 자동 검증 게이트(`v1.6.8`)는 [`AGENTS.md`](AGENTS.md)를 참고하세요.
 
 </details>
 

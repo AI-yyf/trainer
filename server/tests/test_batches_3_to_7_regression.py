@@ -464,6 +464,7 @@ def test_runner_process_windows_cmd_wrapping_and_sandbox_backend_metadata(
     project_dir.mkdir()
     monkeypatch.setattr(runner_process_mod, "_macos_seatbelt_bin", lambda: None)
     monkeypatch.setattr(runner_process_mod, "_linux_bwrap_bin", lambda: None)
+    monkeypatch.setattr(runner_process_mod, "_windows_appcontainer_bin", lambda: None)
     unwrapped, backend_none = runner_process_mod._wrap_readonly_project_sandbox_with_backend(
         ["pytest", "-q"],
         cwd=str(tmp_path),

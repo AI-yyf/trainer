@@ -519,6 +519,7 @@ _SYS_READ_ROOTS = tuple(
         "/sbin",
         "/lib",
         "/lib64",
+        "/lib32",
         "/opt",
         "/Library",
         "/System",
@@ -530,6 +531,7 @@ _SYS_READ_ROOTS = tuple(
         sys.prefix,
         sys.base_prefix,
         sys.exec_prefix,
+        str(Path(__file__).resolve().parent),
     )
     if os.path.exists(p)
 )
@@ -548,13 +550,19 @@ def _under(root: Path, target: Path) -> bool:
     except ValueError:
         return False
 
-def _resolve_arg(raw) -> Path | None:
+def _resolve_arg(raw, dir_fd=None) -> Path | None:
     if isinstance(raw, int) or raw is None:
         return None
     try:
         p = Path(os.fsdecode(raw))
         if not p.is_absolute():
-            p = Path(os.getcwd()) / p
+            base = Path(os.getcwd())
+            if isinstance(dir_fd, int) and dir_fd >= 0:
+                try:
+                    base = Path(os.readlink(f"/proc/self/fd/{dir_fd}"))
+                except OSError:
+                    return None
+            p = base / p
         return p.resolve()
     except Exception:
         return None
@@ -636,21 +644,25 @@ def _audit(event: str, args: tuple) -> None:
             _check_read(target, event)
     elif event in ("os.remove", "os.unlink", "os.rmdir", "shutil.rmtree", "os.chmod"):
         tmp_root = Path(os.path.realpath(str(_LIB_ROOT / ".trainer-tmp")))
-        target = _resolve_arg(args[0] if args else None)
+        dir_fd = args[1] if len(args) > 1 and isinstance(args[1], int) else None
+        target = _resolve_arg(args[0] if args else None, dir_fd)
         real_target = Path(os.path.realpath(str(target))) if target is not None else None
         if real_target is None or real_target == tmp_root or not _under(tmp_root, real_target):
             raise PermissionError(f"Sandbox blocked destructive {event}; use library_write(action='soft_delete').")
     elif event in ("os.symlink", "os.link", "os.chown"):
         raise PermissionError(f"Sandbox blocked destructive {event}; use library_write(action='soft_delete').")
     elif event in ("os.rename", "os.replace"):
-        src = _resolve_arg(args[0] if len(args) > 0 else None)
-        dst = _resolve_arg(args[1] if len(args) > 1 else None)
+        src_fd = args[2] if len(args) > 2 and isinstance(args[2], int) else None
+        dst_fd = args[3] if len(args) > 3 and isinstance(args[3], int) else None
+        src = _resolve_arg(args[0] if len(args) > 0 else None, src_fd)
+        dst = _resolve_arg(args[1] if len(args) > 1 else None, dst_fd)
         if src is not None:
             _check_write(src, event)
         if dst is not None:
             _check_write(dst, event)
     elif event in ("os.mkdir", "os.makedirs"):
-        target = _resolve_arg(args[0] if args else None)
+        dir_fd = args[2] if len(args) > 2 and isinstance(args[2], int) else None
+        target = _resolve_arg(args[0] if args else None, dir_fd)
         if target is not None:
             _check_write(target, event)
     elif event in (

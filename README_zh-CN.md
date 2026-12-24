@@ -9,7 +9,7 @@
 *一个住在编辑器与浏览器里的长期 AI 学习教练：读懂你的真实项目却绝不擅改一行代码，把抽象概念变成亲手敲下的可验证练习，并用科学复习曲线让知识真正留下来。*
 
 <p>
-  <a href="https://github.com/AI-yyf/trainer/releases"><img src="https://img.shields.io/badge/source-v1.6.7-1f6feb?style=flat-square" alt="版本 v1.6.7" /></a>
+  <a href="https://github.com/AI-yyf/trainer/releases"><img src="https://img.shields.io/badge/source-v1.6.8-1f6feb?style=flat-square" alt="版本 v1.6.8" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea043?style=flat-square" alt="MIT 开源协议" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555?style=flat-square" alt="macOS · Windows · Linux" />
   <img src="https://img.shields.io/badge/languages-8%20种原生语言-8957e5?style=flat-square" alt="支持 8 种原生语言" />
@@ -267,7 +267,7 @@ npm run build
 npm run verify
 ```
 
-### 质量门禁实测摘要（`v1.6.7`）
+### 质量门禁实测摘要（`v1.6.8`）
 
 - **后端测试（`pytest`）**：3,087 条自动化测试通过（仅 1 条 Linux 专属 `bwrap` 沙箱用例在 macOS 上跳过） · `ruff` 与 `pyright` 零报错
 - **扩展与共享层（`node:test`）**：1,889 条自动化测试全部通过 · TypeScript、源码行数棘轮与用词规范门禁零报错
@@ -294,7 +294,7 @@ npm run verify
   author = {AI-yyf and contributors},
   year   = {2026},
   url    = {https://github.com/AI-yyf/trainer},
-  note   = {v1.6.7}
+  note   = {v1.6.8}
 }
 ```
 

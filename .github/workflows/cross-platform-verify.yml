@@ -55,9 +55,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bubblewrap openssh-server
           sudo install -d -m 0755 /run/sshd
-          if ! bwrap --ro-bind / / -- true; then
+          BWRAP_PROBE="bwrap --die-with-parent --unshare-net --unshare-pid --unshare-ipc --ro-bind /usr /usr --symlink usr/bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --dev /dev --proc /proc --tmpfs /tmp -- /usr/bin/true"
+          if ! $BWRAP_PROBE; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-            bwrap --ro-bind / / -- true
+            $BWRAP_PROBE
           fi
       - name: Python source gates
         shell: bash
@@ -148,7 +149,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap
-          bwrap --ro-bind / / -- true
+          BWRAP_PROBE="bwrap --die-with-parent --unshare-net --unshare-pid --unshare-ipc --ro-bind /usr /usr --symlink usr/bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --dev /dev --proc /proc --tmpfs /tmp -- /usr/bin/true"
+          if ! $BWRAP_PROBE; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+            $BWRAP_PROBE
+          fi
       - run: npm run test:experience-sidecar
       - run: npx playwright install --with-deps chromium
       - run: npm run test:experience-matrix

@@ -51,7 +51,18 @@ function detectUsableLinuxBwrap(): string | null {
       continue;
     }
     const trueBin = fs.existsSync('/bin/true') ? '/bin/true' : '/usr/bin/true';
-    const probe = spawnSync(candidate, ['--ro-bind', '/', '/', '--', trueBin], {
+    const probeArgs = ['--die-with-parent', '--unshare-net', '--unshare-pid', '--unshare-ipc'];
+    for (const sysRoot of CORE_OS_DIRS) {
+      try {
+        const stat = fs.lstatSync(sysRoot);
+        if (stat.isSymbolicLink()) probeArgs.push('--symlink', fs.readlinkSync(sysRoot), sysRoot);
+        else if (stat.isDirectory()) probeArgs.push('--ro-bind', sysRoot, sysRoot);
+      } catch {
+        // ignore absent multilib directory
+      }
+    }
+    probeArgs.push('--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--', trueBin);
+    const probe = spawnSync(candidate, probeArgs, {
       stdio: 'ignore',
       timeout: 3000,
     });

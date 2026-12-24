@@ -44,6 +44,7 @@ from ..core.config import SIDECAR_SECRET_ENV_VARS
 from ..platform import process as _platform_process
 from ..platform.bwrap_sandbox import (
     append_minimal_bwrap_rootfs_args,
+    bind_empty_project_or_nested_venv_bwrap,
     default_bwrap_forbidden_roots,
 )
 from ..platform.bwrap_sandbox import (
@@ -666,7 +667,7 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
         # Only skip when <LibraryRoot> contains the system mount itself (e.g. "/");
         # when <LibraryRoot> sits inside /private/tmp or /tmp, emit the deny and let
         # the library allow rule right below re-open only <LibraryRoot> (last-rule-wins).
-        if _is_within_lexical(resolved_lib, cand_extra):
+        if _is_within_lexical(cand_extra, resolved_lib):
             continue
         _emit_rule(f'(deny file-read* (subpath "{_sbpl_escape_str(cand_extra)}"))')
 
@@ -677,7 +678,7 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
         if not runtime_root_raw:
             continue
         runtime_root = _lexical_norm_path(runtime_root_raw)
-        if any(_is_within_lexical(h, runtime_root) for h in _resolve_real_host_homes()):
+        if any(_is_within_lexical(runtime_root, h) for h in _resolve_real_host_homes()):
             _emit_rule(f'(allow file-read* (subpath "{_sbpl_escape_str(runtime_root)}"))')
 
     # Keep <ProjectRoot> denied LAST so last-rule-wins SBPL always isolates it.
@@ -706,7 +707,7 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
             runtime_root = _lexical_norm_path(runtime_root_raw)
             if (
                 runtime_root != resolved_proj
-                and _is_within_lexical(resolved_proj, runtime_root)
+                and _is_within_lexical(runtime_root, resolved_proj)
                 and (runtime_root / "pyvenv.cfg").is_file()
             ):
                 lines.append(f'(allow file-read* (subpath "{_sbpl_escape_str(runtime_root)}"))')
@@ -893,11 +894,10 @@ def _build_sandboxed_exec_argv(
             if not _is_within_root(resolved_proj, resolved_lib) and resolved_proj.exists():
                 mounted_targets.add(str(resolved_proj))
                 if resolved_proj.is_dir():
-                    empty_readonly_dir = resolved_lib / ".trainer-runtime" / "empty-readonly"
-                    empty_readonly_dir.mkdir(parents=True, exist_ok=True)
-                    with contextlib.suppress(OSError):
-                        os.chmod(empty_readonly_dir, 0o555)
-                    argv.extend(["--ro-bind", str(empty_readonly_dir), str(resolved_proj)])
+                    bind_empty_project_or_nested_venv_bwrap(
+                        argv, resolved_proj=resolved_proj, resolved_lib=resolved_lib,
+                        host_homes=host_homes, empty_readonly_dir=resolved_lib / ".trainer-runtime" / "empty-readonly",
+                    )
                 else:
                     argv.extend(["--ro-bind", "/dev/null", str(resolved_proj)])
         for read_deny_rel in _PROTECTED_LIBRARY_READ_DENY_SUBPATHS:

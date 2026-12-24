@@ -189,16 +189,16 @@ test('open() creates a full-width panel on the same webview bundle and focuses t
 
   await panel.open('resources');
 
-  assert.deepEqual(harness.created, {
-    viewType: 'trainer.workbench',
-    title: 'Trainer',
-    column: -1,
-    options: {
-      enableScripts: true,
-      localResourceRoots: [{ fsPath: extensionPath }],
-      retainContextWhenHidden: true,
-    },
-  });
+  const expectedRoots = process.platform === 'win32' ? [extensionPath, path.resolve('F:\\trainer')] : [extensionPath];
+  assert.equal(harness.created.viewType, 'trainer.workbench');
+  assert.equal(harness.created.title, 'Trainer');
+  assert.equal(harness.created.column, -1);
+  assert.equal(harness.created.options.enableScripts, true);
+  assert.equal(harness.created.options.retainContextWhenHidden, true);
+  assert.deepEqual(
+    harness.created.options.localResourceRoots.map((u) => u.fsPath),
+    expectedRoots,
+  );
   assert.match(harness.panel.webview.html, /window\.__TRAINER_BOOTSTRAP__/);
   assert.match(harness.panel.webview.html, /window\.__TRAINER_SURFACE__ = "editor"/);
 

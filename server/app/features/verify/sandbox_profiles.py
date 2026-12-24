@@ -13,6 +13,7 @@ from ...platform.bwrap_sandbox import (
     default_bwrap_forbidden_roots,
     is_within_lexical,
     lexical_norm_path,
+    pyvenv_base_dirs,
     resolve_real_host_homes,
 )
 from ...platform.process import SEATBELT_BRIDGING_HELPERS
@@ -203,10 +204,14 @@ def _executable_readonly_prefixes(argv: Sequence[str]) -> list[Path]:
     raw_exe = str(argv[0] or "").strip()
     if not raw_exe or not os.path.isabs(raw_exe):
         return []
-    exe_dir = lexical_norm_path(raw_exe).parent
-    if exe_dir.name == "bin" and exe_dir.parent != Path("/"):
-        return [exe_dir.parent, exe_dir]
-    return [exe_dir]
+    candidates: list[Path] = []
+    for exe_path in (raw_exe, os.path.realpath(raw_exe)):
+        exe_dir = lexical_norm_path(exe_path).parent
+        parent = exe_dir.parent if exe_dir.name == "bin" and exe_dir.parent != Path("/") else exe_dir
+        for item in (parent, exe_dir, *pyvenv_base_dirs(parent)):
+            if item not in candidates:
+                candidates.append(item)
+    return candidates
 
 
 def build_verify_bwrap_argv(

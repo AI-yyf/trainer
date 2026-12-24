@@ -103,15 +103,19 @@ def _process_is_gone(pid: int) -> bool:
 # ---------------------------------------------------------------- no kernel sandbox
 
 
+def _disable_kernel_sandboxes(mp: pytest.MonkeyPatch) -> None:
+    mp.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
+    mp.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: None)
+    mp.setattr(f"{PRIMITIVE_MODULE}._windows_appcontainer_bin", lambda: None)
+
+
 def test_without_kernel_sandbox_an_interpreter_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    library_root = tmp_path / "lib"
-    project_root = tmp_path / "proj"
+    library_root, project_root = tmp_path / "lib", tmp_path / "proj"
     library_root.mkdir()
     project_root.mkdir()
-    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
-    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: None)
+    _disable_kernel_sandboxes(monkeypatch)
 
     for interpreter_command in (
         'python3 -c "print(1)"',
@@ -133,8 +137,7 @@ async def test_without_kernel_sandbox_the_tool_fails_closed_with_an_honest_reaso
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _runtime, ctx, project_root, _library_root = _setup_ctx(tmp_path)
-    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
-    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: None)
+    _disable_kernel_sandboxes(monkeypatch)
     registry = build_default_tool_registry()
 
     result = await registry.invoke(ctx, "library_exec", {"command": 'python3 -c "print(1)"'})
@@ -152,8 +155,7 @@ def test_without_kernel_sandbox_only_a_bare_echo_is_built(
 ) -> None:
     library_root = tmp_path / "lib"
     library_root.mkdir()
-    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
-    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: None)
+    _disable_kernel_sandboxes(monkeypatch)
 
     argv, backend = _build_sandboxed_exec_argv("echo hello", library_root=library_root, project_root=None)
     assert argv == ["/bin/echo", "hello"]
@@ -891,8 +893,7 @@ def test_capability_reports_the_kernel_sandbox_that_bounds_exec(
 def test_capability_reports_no_kernel_sandbox_on_a_host_without_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
-    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: None)
+    _disable_kernel_sandboxes(monkeypatch)
 
     capability = library_exec_capability()
 
@@ -905,14 +906,13 @@ def test_capability_reports_no_kernel_sandbox_on_a_host_without_one(
 def test_tool_schema_states_the_limitation_before_the_model_plans_a_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
-    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: None)
+    _disable_kernel_sandboxes(monkeypatch)
 
     unavailable = next(
         tool for tool in build_orthogonal_primitive_tools() if tool.name == "library_exec"
     )
 
-    assert "Unavailable on this host" in unavailable.description
+    assert "Unavailable:" in unavailable.description
     assert "kernel sandbox" in unavailable.description
     assert "fails closed" in unavailable.description
 
@@ -930,8 +930,7 @@ def test_capability_summary_does_not_advertise_library_exec_without_a_kernel_san
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime, _ctx, _project_root, _library_root = _setup_ctx(tmp_path)
-    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
-    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: None)
+    _disable_kernel_sandboxes(monkeypatch)
 
     state = runtime.sandbox_service.list_state("ws-exec-hardening", [])
 

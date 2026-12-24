@@ -9,7 +9,7 @@
 *An AI learning coach that reads your real project without ever editing your code, turns concepts into hands-on exercises verified by real tests, and schedules reviews so what you learn actually sticks.*
 
 <p>
-  <a href="https://github.com/AI-yyf/trainer/releases"><img src="https://img.shields.io/badge/source-v1.6.7-1f6feb?style=flat-square" alt="Version v1.6.7" /></a>
+  <a href="https://github.com/AI-yyf/trainer/releases"><img src="https://img.shields.io/badge/source-v1.6.8-1f6feb?style=flat-square" alt="Version v1.6.8" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea043?style=flat-square" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555?style=flat-square" alt="macOS · Windows · Linux" />
   <img src="https://img.shields.io/badge/languages-8%20Native%20Locales-8957e5?style=flat-square" alt="8 Native Languages" />
@@ -267,7 +267,7 @@ npm run build
 npm run verify
 ```
 
-### Verification Snapshot (`v1.6.7`)
+### Verification Snapshot (`v1.6.8`)
 
 - **Backend (`pytest`)**: 3,087 automated tests passed (`1` Linux-only `bwrap` test skipped on macOS) · `ruff` & `pyright` clean (`0` errors)
 - **Extension & Shared (`node:test`)**: 1,889 automated tests (`0` failures) · full TypeScript, source-size ratchet, and copy-vocabulary checks clean
@@ -294,7 +294,7 @@ Released under the **[MIT License](LICENSE)**.
   author = {AI-yyf and contributors},
   year   = {2026},
   url    = {https://github.com/AI-yyf/trainer},
-  note   = {v1.6.7}
+  note   = {v1.6.8}
 }
 ```
 

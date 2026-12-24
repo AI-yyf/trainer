@@ -9,7 +9,7 @@
 *Um coach de aprendizado com IA que lê seu projeto real sem jamais editar seu código, transforma conceitos em prática verificada por testes reais e agenda revisões para o que você aprende realmente ficar.*
 
 <p>
-  <a href="https://github.com/AI-yyf/trainer/releases"><img src="https://img.shields.io/badge/source-v1.6.7-1f6feb?style=flat-square" alt="Versão v1.6.7" /></a>
+  <a href="https://github.com/AI-yyf/trainer/releases"><img src="https://img.shields.io/badge/source-v1.6.8-1f6feb?style=flat-square" alt="Versão v1.6.8" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea043?style=flat-square" alt="Licença MIT" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555?style=flat-square" alt="macOS · Windows · Linux" />
   <img src="https://img.shields.io/badge/languages-8%20Idiomas%20Nativos-8957e5?style=flat-square" alt="8 idiomas nativos" />
@@ -212,7 +212,7 @@ uv sync --project server --frozen --extra dev --python 3.12
 npm run build && npm run verify
 ```
 
-Veja [`AGENTS.md`](AGENTS.md) para detalhes completos da arquitetura e da suíte de verificação (`v1.6.7`).
+Veja [`AGENTS.md`](AGENTS.md) para detalhes completos da arquitetura e da suíte de verificação (`v1.6.8`).
 
 </details>
 

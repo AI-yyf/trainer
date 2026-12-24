@@ -9,7 +9,7 @@
 *実際のプロジェクトを読み取りつつコードは一切書き換えず、概念を「自分で書いてテストで検証する実践課題」に変え、忘れかけるタイミングで復習を届ける AI 学習コーチ。*
 
 <p>
-  <a href="https://github.com/AI-yyf/trainer/releases"><img src="https://img.shields.io/badge/source-v1.6.7-1f6feb?style=flat-square" alt="バージョン v1.6.7" /></a>
+  <a href="https://github.com/AI-yyf/trainer/releases"><img src="https://img.shields.io/badge/source-v1.6.8-1f6feb?style=flat-square" alt="バージョン v1.6.8" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea043?style=flat-square" alt="MIT ライセンス" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555?style=flat-square" alt="macOS · Windows · Linux" />
   <img src="https://img.shields.io/badge/languages-8%20言語ネイティブ対応-8957e5?style=flat-square" alt="8 言語ネイティブ対応" />
@@ -212,7 +212,7 @@ uv sync --project server --frozen --extra dev --python 3.12
 npm run build && npm run verify
 ```
 
-詳細な設計と自動検証ゲート（`v1.6.7`）は [`AGENTS.md`](AGENTS.md) をご覧ください。
+詳細な設計と自動検証ゲート（`v1.6.8`）は [`AGENTS.md`](AGENTS.md) をご覧ください。
 
 </details>
 

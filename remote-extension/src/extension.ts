@@ -22,7 +22,7 @@ import type {
 import { createVerificationSessionManager } from './verificationSessions';
 import { resolveVerificationWorkspaceRoots, wrapLinuxBwrapVerification } from './linuxBwrapSandbox';
 import { buildRedirectedVerificationCacheEnv } from './remoteVerificationCacheEnv';
-const COMPANION_VERSION: string = (() => { try { return String((require('../../../package.json') as { version?: string }).version || '1.6.7'); } catch { return '1.6.7'; } })();
+const COMPANION_VERSION: string = (() => { try { return String((require('../../../package.json') as { version?: string }).version || '1.6.8'); } catch { return '1.6.8'; } })();
 
 const MAX_READ_BYTES = 1_000_000;
 const MAX_SEARCH_RESULTS = 200;
@@ -892,12 +892,15 @@ async function buildSnapshot(value: unknown): Promise<RemoteSnapshotResult> {
   const resolvedEntries: Array<{ serialized: string; uri: vscode.Uri }> = [];
   const seenUris = new Set<string>();
 
+  const uriCompareKey = (uri: vscode.Uri): string =>
+    `${uri.scheme}://${uri.authority}${normalizeUriPathForComparison(uri.path)}`;
   const tryAddUri = async (raw: string): Promise<vscode.Uri | undefined> => {
     try {
       const resolved = await resolveUri(raw);
       const serialized = resolved.toString();
-      if (!seenUris.has(serialized)) {
-        seenUris.add(serialized);
+      const key = uriCompareKey(resolved);
+      if (!seenUris.has(key)) {
+        seenUris.add(key);
         resolvedEntries.push({ serialized, uri: resolved });
       }
       return resolved;
@@ -959,7 +962,7 @@ async function buildSnapshot(value: unknown): Promise<RemoteSnapshotResult> {
   }
 
   const prioritized: vscode.Uri[] = [...extraUris];
-  if (activeUri && !prioritized.some((u) => u.toString() === activeUri!.toString())) {
+  if (activeUri && !prioritized.some((u) => uriCompareKey(u) === uriCompareKey(activeUri!))) {
     prioritized.push(activeUri);
   }
   const ranked = [...resolvedEntries]
@@ -969,19 +972,19 @@ async function buildSnapshot(value: unknown): Promise<RemoteSnapshotResult> {
     if (prioritized.length >= contentFileLimit + extraUris.length) {
       break;
     }
-    const key = candidate.toString();
-    if (!prioritized.some((existing) => existing.toString() === key)) {
+    const key = uriCompareKey(candidate);
+    if (!prioritized.some((existing) => uriCompareKey(existing) === key)) {
       prioritized.push(candidate);
     }
   }
 
-  const explicitUriSet = new Set([...extraUris, ...(activeUri ? [activeUri] : [])].map((u) => u.toString()));
+  const explicitUriSet = new Set([...extraUris, ...(activeUri ? [activeUri] : [])].map((u) => uriCompareKey(u)));
   const contents: RemoteSnapshotResult['contents'] = [];
   let usedChars = 0;
   let usedBinaryBytes = 0;
   for (const targetUri of prioritized) {
     const uriKey = targetUri.toString();
-    const isExplicit = explicitUriSet.has(uriKey);
+    const isExplicit = explicitUriSet.has(uriCompareKey(targetUri));
     if (!isExplicit && usedChars >= contentCharLimit) {
       break;
     }

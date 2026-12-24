@@ -66,7 +66,14 @@ const workbenchDataModulePath = path.resolve(
 function makeUri(value) {
   const parsed = new URL(value);
   const decodedPath = decodeURIComponent(parsed.pathname);
-  const fsPath = parsed.protocol === 'file:' ? fileURLToPath(parsed.href) : decodedPath;
+  let fsPath = decodedPath;
+  if (parsed.protocol === 'file:') {
+    try {
+      fsPath = fileURLToPath(parsed.href);
+    } catch {
+      fsPath = decodedPath;
+    }
+  }
   const obj = {
     scheme: parsed.protocol.slice(0, -1),
     authority: decodeURIComponent(parsed.host),

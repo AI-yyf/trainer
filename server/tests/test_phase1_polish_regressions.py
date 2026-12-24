@@ -16,6 +16,7 @@ from app.core.config import Settings
 from app.features.learning.training.attest_match import artifact_matches_card_targets
 from app.features.library.resources.search_models import SearchFilters, SearchResponse
 from app.features.verify import runner_process as rp
+from app.features.verify.sandbox_profiles import sbpl_escape
 from app.llm import tool_primitives as tp
 from app.llm.agent_loop import CoachAgentLoop
 from app.llm.agent_loop_replies import unstreamed_suffix
@@ -48,11 +49,11 @@ def test_runner_process_seatbelt_denies_bridging_helpers_and_home_writes(
     profile = wrapped[2]
     assert '(deny process-exec (literal "/usr/bin/open"))' in profile
     assert '(deny process-exec (literal "/bin/launchctl"))' in profile
-    assert f'(deny file-write* (subpath "{Path.home().resolve()}"))' in profile
-    assert f'(allow file-read* file-write* (subpath "{sbx.resolve()}"))' in profile
-    assert f'(allow file-read* file-write* (subpath "{cache.resolve()}"))' in profile
-    assert profile.rfind(f'(deny file-write* (subpath "{proj.resolve()}"))') > profile.rfind(
-        f'(allow file-read* file-write* (subpath "{cache.resolve()}"))'
+    assert f'(deny file-write* (subpath "{sbpl_escape(Path.home().resolve())}"))' in profile
+    assert f'(allow file-read* file-write* (subpath "{sbpl_escape(sbx.resolve())}"))' in profile
+    assert f'(allow file-read* file-write* (subpath "{sbpl_escape(cache.resolve())}"))' in profile
+    assert profile.rfind(f'(deny file-write* (subpath "{sbpl_escape(proj.resolve())}"))') > profile.rfind(
+        f'(allow file-read* file-write* (subpath "{sbpl_escape(cache.resolve())}"))'
     )
 
 
@@ -82,10 +83,10 @@ def test_runner_process_rejects_ambient_tmpdir_overlapping_project_and_cred_cach
     )
     assert backend == "macos_seatbelt"
     profile = wrapped[2]
-    assert f'(allow file-read* file-write* (subpath "{ambient_tmp}"))' not in profile
-    assert f'(allow file-read* file-write* (subpath "{proj_cache.resolve()}"))' not in profile
-    assert f'(allow file-read* file-write* (subpath "{ssh_cache}"))' not in profile
-    assert profile.rstrip().endswith(f'(deny file-write* (subpath "{proj.resolve()}"))')
+    assert f'(allow file-read* file-write* (subpath "{sbpl_escape(ambient_tmp)}"))' not in profile
+    assert f'(allow file-read* file-write* (subpath "{sbpl_escape(proj_cache.resolve())}"))' not in profile
+    assert f'(allow file-read* file-write* (subpath "{sbpl_escape(ssh_cache)}"))' not in profile
+    assert profile.rstrip().endswith(f'(deny file-write* (subpath "{sbpl_escape(proj.resolve())}"))')
 
     # Snippet mode (project_root=None) must still run under OS kernel sandbox.
     monkeypatch.undo()
@@ -120,7 +121,7 @@ def test_library_exec_seatbelt_keeps_private_tmp_deny_when_lib_is_inside_tmp(
     assert argv is not None
     profile = argv[2]
     deny_idx = profile.find('(deny file-read* (subpath "/private/tmp"))')
-    allow_idx = profile.find(f'(allow file-read* (subpath "{lib.resolve()}"))')
+    allow_idx = profile.find(f'(allow file-read* (subpath "{sbpl_escape(lib.resolve())}"))')
     assert deny_idx != -1 and allow_idx != -1 and deny_idx < allow_idx
 
 

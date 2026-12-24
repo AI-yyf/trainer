@@ -43,7 +43,7 @@ function makeFixture(version) {
 test('verifyProductVersion verifies all JS/TS packages and Python sidecar version sources', async () => {
   const { verifyProductVersion } = await loadVerifyVersion();
   const report = verifyProductVersion();
-  assert.equal(report.version, '1.6.7');
+  assert.equal(report.version, '1.6.8');
   for (const target of [
     'extension/package.json',
     'extension/webview/package.json',
@@ -66,7 +66,7 @@ test('verifyProductVersion rejects drift in webview, pyproject.toml, or SIDECAR_
     ['pyproject', (f) => f.writeText('server/pyproject.toml', '[project]\nname = "trainer-sidecar"\nversion = "0.1.0"\n')],
     ['sidecar', (f) => f.writeText('server/app/platform/version.py', 'SIDECAR_VERSION = "0.9.9"\n')],
   ]) {
-    const fixture = makeFixture('1.6.7');
+    const fixture = makeFixture('1.6.8');
     try {
       mutate(fixture);
       assert.throws(
@@ -78,4 +78,12 @@ test('verifyProductVersion rejects drift in webview, pyproject.toml, or SIDECAR_
       fs.rmSync(fixture.dir, { recursive: true, force: true });
     }
   }
+});
+
+test('verifyProductVersion rejects a mismatched release tag ref', async () => {
+  const { verifyProductVersion } = await loadVerifyVersion();
+  assert.throws(
+    () => verifyProductVersion({ ref: 'refs/tags/v1.6.7' }),
+    /Tag v1\.6\.7 differs from product v1\.6\.8/,
+  );
 });

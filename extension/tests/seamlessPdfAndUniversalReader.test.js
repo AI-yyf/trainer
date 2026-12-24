@@ -3,13 +3,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { pathToFileURL } = require('node:url');
 
 const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 const repoRoot = path.resolve(__dirname, '..', '..');
 
 test('stage-runtime-assets stages CJK cmaps and standard_fonts alongside pdfjs worker', async () => {
   const { stageExtensionRuntimeAssets } = await import(
-    path.join(repoRoot, 'extension', 'scripts', 'stage-runtime-assets.mjs')
+    pathToFileURL(path.join(repoRoot, 'extension', 'scripts', 'stage-runtime-assets.mjs')).href
   );
   const tmpExt = fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-pdfjs-stage-'));
   try {

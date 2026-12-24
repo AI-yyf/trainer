@@ -25,6 +25,9 @@ export function normalizeFsPath(value: string | undefined): string {
   if (looksLikeWindowsAbsolutePath(raw)) {
     return path.win32.normalize(raw);
   }
+  if (process.platform === 'win32' && raw.startsWith('/') && !raw.startsWith('//')) {
+    return path.posix.normalize(raw);
+  }
   return path.resolve(raw);
 }
 

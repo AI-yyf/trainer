@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trainer-sidecar"
-version = "1.6.7"
+version = "1.6.8"
 description = "Local FastAPI sidecar for the Trainer VS Code extension."
 readme = "README.md"
 requires-python = ">=3.12"

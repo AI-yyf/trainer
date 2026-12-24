@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -113,6 +114,27 @@ export function verifyProductVersion({ repoRoot = root, ref = process.env.GITHUB
 
   if (ref.startsWith("refs/tags/") && ref !== `refs/tags/v${product.version}`) {
     errors.push(`Tag ${ref.slice("refs/tags/".length)} differs from product v${product.version}.`);
+  }
+  if (isRealRepo && !ref.startsWith("refs/tags/")) {
+    try {
+      const tagCommit = execFileSync(
+        "git",
+        ["rev-parse", "--verify", "--quiet", `refs/tags/v${product.version}^{commit}`],
+        { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      ).trim();
+      const headCommit = execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+      if (tagCommit && headCommit && tagCommit !== headCommit) {
+        errors.push(
+          `Product version ${product.version} matches already-released tag v${product.version}, but HEAD has diverged; bump candidate version.`,
+        );
+      }
+    } catch {
+      // Tag does not exist yet (expected for an unreleased candidate version).
+    }
   }
 
   if (errors.length) {

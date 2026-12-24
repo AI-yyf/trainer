@@ -1,6 +1,6 @@
 [package]
 name = "trainer-win-sandbox"
-version = "1.6.7"
+version = "1.6.8"
 edition = "2021"
 license = "MIT"
 description = "Native Windows AppContainer + Job Object ephemeral-sid-v2 kernel sandbox launcher for Trainer"
@@ -21,5 +21,4 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Console",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
-    "Win32_UI_Shell",
 ] }

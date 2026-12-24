@@ -3,7 +3,7 @@
   "displayName": "Trainer",
   "description": "A conversation-first universal learning coach for VS Code.",
   "icon": "media/trainer-icon.png",
-  "version": "1.6.7",
+  "version": "1.6.8",
   "publisher": "local",
   "repository": {
     "type": "git",
@@ -701,7 +701,7 @@
     "verify:package": "node ./scripts/verify-package.mjs",
     "verify:sidecar-runtime": "node ./scripts/verify-bundled-sidecar-runtime.mjs",
     "verify:webview-recovery": "node ./scripts/verify-webview-recovery.mjs",
-    "build:remote-companion": "node ./node_modules/typescript/bin/tsc -p ../remote-extension/tsconfig.json",
+    "build:remote-companion": "node -e \"require('fs').rmSync('../remote-extension/dist', { recursive: true, force: true })\" && node ./node_modules/typescript/bin/tsc -p ../remote-extension/tsconfig.json",
     "package:remote-companion": "npm run build:remote-companion && npm run package:vsix --prefix ../remote-extension && node ./scripts/copy-remote-companion.mjs",
     "vscode:prepublish": "node ./scripts/prepublish-vsix.mjs",
     "build": "npm run sync:server && npm run clean && tsc -p tsconfig.json && node ./scripts/stage-runtime-assets.mjs",

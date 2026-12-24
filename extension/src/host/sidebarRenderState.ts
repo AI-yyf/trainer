@@ -16,12 +16,25 @@ import * as vscode from 'vscode';
 import { buildWorkbenchHtml } from '../core/webviewContent';
 import type { TrainerHostState } from '../core/types';
 
+function isPosixAbsoluteOnWin32(value: string): boolean {
+  return process.platform === 'win32' && value.startsWith('/') && !value.startsWith('//');
+}
+
+function normalizeLocalRootPath(value: string): string {
+  return isPosixAbsoluteOnWin32(value) ? path.posix.normalize(value) : path.resolve(value);
+}
+
+function localRootKey(value: string): string {
+  const normalized = normalizeLocalRootPath(value);
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
 function addUniqueFileRoot(roots: vscode.Uri[], seen: Set<string>, candidate?: string): void {
   const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
   if (!trimmed || !path.isAbsolute(trimmed) || typeof vscode.Uri?.file !== 'function') {
     return;
   }
-  const normalized = path.resolve(trimmed);
+  const normalized = normalizeLocalRootPath(trimmed);
   const key = process.platform === 'win32' ? normalized.toLowerCase() : normalized;
   if (seen.has(key)) {
     return;
@@ -42,9 +55,7 @@ export function collectWebviewLocalResourceRoots(
 ): vscode.Uri[] {
   const roots: vscode.Uri[] = [];
   const seen = new Set<string>();
-  const extKey = extensionUri.fsPath
-    ? (process.platform === 'win32' ? path.resolve(extensionUri.fsPath).toLowerCase() : path.resolve(extensionUri.fsPath))
-    : extensionUri.toString();
+  const extKey = extensionUri.fsPath ? localRootKey(extensionUri.fsPath) : extensionUri.toString();
   seen.add(extKey);
   roots.push(extensionUri);
 
@@ -67,10 +78,12 @@ export function collectWebviewLocalResourceRoots(
   ];
   const previewPath = state.bootstrap?.memory?.sandboxPreview?.path;
   if (typeof previewPath === 'string' && path.isAbsolute(previewPath.trim())) {
-    candidates.push(path.dirname(previewPath.trim()));
+    const trimmed = previewPath.trim();
+    candidates.push(isPosixAbsoluteOnWin32(trimmed) ? path.posix.dirname(trimmed) : path.dirname(trimmed));
   }
   if (typeof extraFilePath === 'string' && path.isAbsolute(extraFilePath.trim())) {
-    candidates.push(path.dirname(extraFilePath.trim()));
+    const trimmed = extraFilePath.trim();
+    candidates.push(isPosixAbsoluteOnWin32(trimmed) ? path.posix.dirname(trimmed) : path.dirname(trimmed));
   }
   for (const folder of vscode.workspace?.workspaceFolders ?? []) {
     if (folder?.uri?.scheme === 'file' && folder.uri.fsPath) {
@@ -99,16 +112,10 @@ export function syncWebviewLocalResourceRoots(
       ? webview.options.localResourceRoots
       : [];
     const currentKeys = new Set(
-      currentRoots.map((uri) =>
-        uri.fsPath
-          ? (process.platform === 'win32' ? path.resolve(uri.fsPath).toLowerCase() : path.resolve(uri.fsPath))
-          : uri.toString(),
-      ),
+      currentRoots.map((uri) => (uri.fsPath ? localRootKey(uri.fsPath) : uri.toString())),
     );
     const needsUpdate = nextRoots.some((uri) => {
-      const key = uri.fsPath
-        ? (process.platform === 'win32' ? path.resolve(uri.fsPath).toLowerCase() : path.resolve(uri.fsPath))
-        : uri.toString();
+      const key = uri.fsPath ? localRootKey(uri.fsPath) : uri.toString();
       return !currentKeys.has(key);
     });
     if (!needsUpdate) {
@@ -116,9 +123,7 @@ export function syncWebviewLocalResourceRoots(
     }
     const merged = [...currentRoots];
     for (const uri of nextRoots) {
-      const key = uri.fsPath
-        ? (process.platform === 'win32' ? path.resolve(uri.fsPath).toLowerCase() : path.resolve(uri.fsPath))
-        : uri.toString();
+      const key = uri.fsPath ? localRootKey(uri.fsPath) : uri.toString();
       if (!currentKeys.has(key)) {
         currentKeys.add(key);
         merged.push(uri);

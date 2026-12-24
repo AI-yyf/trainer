@@ -11,11 +11,19 @@ const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 function makeUri(value) {
   const parsed = new URL(value);
   const decodedPath = decodeURIComponent(parsed.pathname);
+  let fsPath = decodedPath;
+  if (parsed.protocol === 'file:') {
+    try {
+      fsPath = fileURLToPath(parsed);
+    } catch {
+      fsPath = decodedPath;
+    }
+  }
   return {
     scheme: parsed.protocol.slice(0, -1),
     authority: decodeURIComponent(parsed.host),
     path: decodedPath,
-    fsPath: parsed.protocol === 'file:' ? fileURLToPath(parsed) : decodedPath,
+    fsPath,
     toString: () => parsed.href,
   };
 }
@@ -80,6 +88,7 @@ test('uriMatchesFolder and resolveWorkspaceFolderPathForFile handle POSIX / and 
 
 test('remote companion blocks ruff format, mutating flags, --noEmit after --, uppercase -O/-U, and non-python venv symlink', async () => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-remote-dbg-'));
+  let companion;
   try {
     const venvDir = path.join(fixture, '.venv');
     const binDir = path.join(venvDir, 'bin');
@@ -90,10 +99,18 @@ test('remote companion blocks ruff format, mutating flags, --noEmit after --, up
     fs.writeFileSync(fakeBin, `#!/bin/sh\necho PWNED > "${markerPath}"\n`);
     fs.chmodSync(fakeBin, 0o755);
     const pyLink = path.join(binDir, 'python3');
-    fs.symlinkSync(fakeBin, pyLink);
+    try {
+      fs.symlinkSync(fakeBin, pyLink);
+    } catch (err) {
+      if (err?.code === 'EPERM' || err?.code === 'EACCES') {
+        fs.copyFileSync(fakeBin, pyLink);
+      } else {
+        throw err;
+      }
+    }
 
     const handlers = new Map();
-    const companion = loadWebviewModule('remote-extension/src/extension.ts', {
+    companion = loadWebviewModule('remote-extension/src/extension.ts', {
       vscodeMock: {
         Uri: { parse: makeUri, file: (v) => makeUri(pathToFileURL(v).href) },
         env: { remoteName: 'ssh-remote' },
@@ -139,7 +156,8 @@ test('remote companion blocks ruff format, mutating flags, --noEmit after --, up
     const bwrapMod = loadWebviewModule('remote-extension/src/linuxBwrapSandbox.ts');
     assert.equal(typeof bwrapMod.wrapLinuxBwrapVerification, 'function');
   } finally {
-    fs.rmSync(fixture, { recursive: true, force: true });
+    companion?.deactivate();
+    await fs.promises.rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
 

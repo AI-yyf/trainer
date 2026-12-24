@@ -11,11 +11,19 @@ const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 function makeUri(value) {
   const parsed = new URL(value);
   const decodedPath = decodeURIComponent(parsed.pathname);
+  let fsPath = decodedPath;
+  if (parsed.protocol === 'file:') {
+    try {
+      fsPath = fileURLToPath(parsed);
+    } catch {
+      fsPath = decodedPath;
+    }
+  }
   return {
     scheme: parsed.protocol.slice(0, -1),
     authority: decodeURIComponent(parsed.host),
     path: decodedPath,
-    fsPath: parsed.protocol === 'file:' ? fileURLToPath(parsed) : decodedPath,
+    fsPath,
     toString: () => parsed.href,
   };
 }

@@ -332,6 +332,15 @@ function copyWindowsAppContainerHelper({ extensionDir, bundleRoot, platform }) {
     "release",
     "trainer-win-sandbox.exe",
   );
+  if (!fs.existsSync(candidate) && process.platform === "win32") {
+    const cargoDir = path.join(repoRoot, "tools", "trainer-win-sandbox");
+    if (fs.existsSync(path.join(cargoDir, "Cargo.toml"))) {
+      const built = spawnSync("cargo", ["build", "--release"], { cwd: cargoDir, stdio: "inherit" });
+      if (built.status !== 0) {
+        fail(`Failed to build trainer-win-sandbox.exe (exit=${built.status}).`);
+      }
+    }
+  }
   if (fs.existsSync(candidate)) {
     const probe = spawnSync(candidate, ["--probe"], { encoding: "utf8", timeout: 5000 });
     const stdout = String(probe.stdout ?? "").toLowerCase();

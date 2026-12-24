@@ -930,7 +930,9 @@ async def test_library_exec_seatbelt_denies_network_and_host_secrets_and_fails_c
     # Live runtime execution: outbound TCP socket and host secret reads are blocked,
     # while in-<LibraryRoot> Python work succeeds cleanly where a kernel sandbox exists.
     # Without one (Windows, Linux without bwrap) an interpreter is refused outright.
-    in_library_python_is_sandboxed = bool(_macos_sandbox_exec_usable()) or bool(_linux_bwrap_bin())
+    in_library_python_is_sandboxed = bool(_macos_sandbox_exec_usable()) or bool(_linux_bwrap_bin()) or bool(
+        __import__("app.llm.tool_primitives", fromlist=["_windows_appcontainer_bin"])._windows_appcontainer_bin()
+    )
     net_res = await registry.invoke(
         ctx,
         "library_exec",
@@ -1022,6 +1024,7 @@ async def test_library_exec_seatbelt_denies_network_and_host_secrets_and_fails_c
     # Verify fail-closed rejection of shell / non-audited commands (zero /bin/sh fallback!)
     # when neither macOS Seatbelt nor Linux bwrap is available.
     monkeypatch.setattr("app.llm.tool_primitives._linux_bwrap_bin", lambda: None)
+    monkeypatch.setattr("app.llm.tool_primitives._windows_appcontainer_bin", lambda: None)
     for unsandboxed_shell_cmd in (
         "ls -la",
         "cat seatbelt_ok.md",

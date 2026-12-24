@@ -103,6 +103,101 @@ def default_bwrap_forbidden_roots(host_homes: Sequence[Path]) -> set[Path]:
     }
 
 
+HOME_CREDENTIAL_SUBPATHS: tuple[str, ...] = (
+    ".trainer",
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".kube",
+    ".netrc",
+    ".config",
+    ".docker",
+    ".azure",
+    ".npmrc",
+    ".git-credentials",
+    ".pypirc",
+    ".zsh_history",
+    ".bash_history",
+    "Library/Keychains",
+    "Library/Cookies",
+)
+
+
+def _overlaps_home_credential(cand: Path, host_homes: Sequence[Path]) -> bool:
+    for home in host_homes:
+        for rel in HOME_CREDENTIAL_SUBPATHS:
+            cred = lexical_norm_path(home / rel)
+            if is_within_lexical(cand, cred) or is_within_lexical(cred, cand):
+                return True
+    return False
+
+
+def pyvenv_base_dirs(prefix: Path) -> list[Path]:
+    """Return base interpreter root directories referenced by ``pyvenv.cfg``."""
+    cfg = prefix / "pyvenv.cfg"
+    if not cfg.is_file():
+        return []
+    out: list[Path] = []
+    with contextlib.suppress(OSError):
+        for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.strip().lower().startswith("home") and "=" in line:
+                raw_home = line.split("=", 1)[1].strip()
+                if raw_home and os.path.isabs(raw_home):
+                    home_path = lexical_norm_path(raw_home)
+                    out.append(
+                        home_path.parent
+                        if home_path.name == "bin" and home_path.parent != Path("/")
+                        else home_path
+                    )
+    return out
+
+
+def _collect_nested_proj_venvs(
+    resolved_proj: Path | None,
+    resolved_lib: Path | None,
+    host_homes: Sequence[Path],
+) -> list[Path]:
+    if resolved_proj is None or (
+        resolved_lib is not None and is_within_lexical(resolved_lib, resolved_proj)
+    ):
+        return []
+    nested: list[Path] = []
+    for raw_root in (sys.prefix, sys.base_prefix):
+        if not raw_root:
+            continue
+        root = lexical_norm_path(raw_root)
+        if (
+            root != resolved_proj
+            and is_within_lexical(root, resolved_proj)
+            and (root / "pyvenv.cfg").is_file()
+            and not _overlaps_home_credential(root, host_homes)
+            and root not in nested
+        ):
+            nested.append(root)
+    return nested
+
+
+def bind_empty_project_or_nested_venv_bwrap(
+    argv: list[str],
+    *,
+    resolved_proj: Path,
+    resolved_lib: Path,
+    host_homes: Sequence[Path],
+    empty_readonly_dir: Path,
+) -> None:
+    """Mask ``resolved_proj`` read-only while exposing a nested venv prefix if needed."""
+    nested_venvs = _collect_nested_proj_venvs(resolved_proj, resolved_lib, host_homes)
+    if nested_venvs:
+        argv.extend(["--tmpfs", str(resolved_proj)])
+        for venv_root in nested_venvs:
+            argv.extend(["--ro-bind", str(venv_root), str(venv_root)])
+        return
+    empty_readonly_dir.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(empty_readonly_dir, 0o555)
+    argv.extend(["--ro-bind", str(empty_readonly_dir), str(resolved_proj)])
+
+
 def append_minimal_bwrap_rootfs_args(
     argv: list[str],
     *,
@@ -132,27 +227,42 @@ def append_minimal_bwrap_rootfs_args(
             mounted_targets.add(etc_entry)
 
     runtime_candidates: list[Path] = []
-    for raw_prefix in (sys.prefix, sys.base_prefix, "/opt/hostedtoolcache", "/nix/store"):
+    raw_candidates: list[str | Path] = [
+        sys.prefix,
+        sys.base_prefix,
+        *pyvenv_base_dirs(lexical_norm_path(sys.prefix)),
+    ]
+    if sys.executable:
+        with contextlib.suppress(OSError):
+            exe_dir = lexical_norm_path(os.path.realpath(sys.executable)).parent
+            raw_candidates.append(
+                exe_dir.parent if exe_dir.name == "bin" and exe_dir.parent != Path("/") else exe_dir
+            )
+            raw_candidates.append(exe_dir)
+    uv_python_dir = os.environ.get("UV_PYTHON_INSTALL_DIR", "").strip()
+    if uv_python_dir and os.path.isabs(uv_python_dir):
+        raw_candidates.append(uv_python_dir)
+    raw_candidates.extend(("/opt/hostedtoolcache", "/nix/store"))
+    raw_candidates.extend(extra_readonly_prefixes)
+
+    for raw_prefix in raw_candidates:
         if not raw_prefix:
             continue
         cand = lexical_norm_path(raw_prefix)
         if cand not in runtime_candidates:
             runtime_candidates.append(cand)
-    for extra in extra_readonly_prefixes:
-        cand = lexical_norm_path(extra)
-        if cand not in runtime_candidates:
-            runtime_candidates.append(cand)
 
     normalized_excludes = [lexical_norm_path(r) for r in exclude_roots]
+    home_set = {lexical_norm_path(h) for h in host_homes}
     for cand in runtime_candidates:
         cand_str = str(cand)
-        if cand_str in mounted_targets or cand in forbidden_roots:
+        if cand_str in mounted_targets or cand in forbidden_roots or cand in home_set:
             continue
         if cand_str == "/usr" or cand_str.startswith("/usr/"):
             continue
-        if any(is_within_lexical(cand, h) for h in host_homes):
-            continue
-        if any(is_within_lexical(h / ".trainer", cand) for h in host_homes):
+        # Never mount $HOME wholesale or any credential subpath; allow explicit runtime/venv
+        # prefixes (e.g. server/.venv, ~/.local/share/uv/python) strictly read-only.
+        if _overlaps_home_credential(cand, host_homes):
             continue
         if any(
             is_within_lexical(cand, excl) or is_within_lexical(excl, cand)
