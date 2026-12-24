@@ -118,7 +118,7 @@ class CodeToolchainWebPlansMixin:
                 return [python, "-m", "pytest", *args]
             return [tool, *args]
 
-        tool_env = {"PATH": search_path} if (is_frozen and search_path) else {}
+        tool_env: dict[str, str] = {"PATH": search_path} if (is_frozen and search_path) else {}
         commands = [
             CheckCommand(
                 name="ruff",

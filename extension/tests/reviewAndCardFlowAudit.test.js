@@ -89,7 +89,7 @@ test('trainingReviewQueueActionCommand normalizes legacy action=start to accept 
   const [, reqPath, body] = ctx.__postCalls[0];
   assert.equal(reqPath, '/v1/learning/reviews/action');
   assert.deepEqual(body, {
-    workspace_id: '/ws',
+    workspace_id: path.resolve('/ws'),
     concept: 'Python 装饰器',
     action: 'accept',
     scope: 'single',

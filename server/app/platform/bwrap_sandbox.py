@@ -64,7 +64,7 @@ def is_within_lexical(candidate: Path, root: Path) -> bool:
 def resolve_real_host_homes() -> list[Path]:
     """Return deduplicated host home directories, both lexical and realpath forms."""
     raw_candidates: list[str] = []
-    if hasattr(os, "getuid"):
+    if sys.platform != "win32":
         with contextlib.suppress(Exception):
             import pwd
 

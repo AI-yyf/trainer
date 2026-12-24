@@ -305,15 +305,16 @@ async def test_background_child_does_not_outlive_the_deadline(tmp_path: Path) ->
             await asyncio.sleep(0.1)
         assert _live_host_pids_with_token(timeout_token) == []
     finally:
-        if host_child_pid is not None and not _process_is_gone(host_child_pid):
-            with pytest.raises(ProcessLookupError):
-                os.kill(host_child_pid, signal.SIGKILL)
-        for token in (leader_exit_token, timeout_token):
-            for stray_pid in _live_host_pids_with_token(token):
-                try:
-                    os.kill(stray_pid, signal.SIGKILL)
-                except OSError:
-                    pass
+        if (kill_sig := getattr(signal, "SIGKILL", None)) is not None:
+            if host_child_pid is not None and not _process_is_gone(host_child_pid):
+                with pytest.raises(ProcessLookupError):
+                    os.kill(host_child_pid, kill_sig)
+            for token in (leader_exit_token, timeout_token):
+                for stray_pid in _live_host_pids_with_token(token):
+                    try:
+                        os.kill(stray_pid, kill_sig)
+                    except OSError:
+                        pass
 
 
 @pytest.mark.skipif(
@@ -334,7 +335,7 @@ def test_group_is_signalled_even_after_the_leader_exited(monkeypatch: pytest.Mon
 
     _terminate_process_group(cast(asyncio.subprocess.Process, _ExitedLeader()))
 
-    assert signals == [(4242, signal.SIGKILL)]
+    assert signals == [(4242, getattr(signal, "SIGKILL", 9))]
 
 
 def test_terminate_process_group_falls_back_to_proc_kill_without_killpg(
@@ -850,7 +851,7 @@ def test_audit_guard_dir_is_private_and_not_predictable(tmp_path: Path) -> None:
 
     assert _ensure_python_audit_guard_dir(library_root) == guard_dir
     assert guard_dir.name.startswith("trainer-exec-guard-")
-    legacy_name = f"trainer-exec-guard-{os.getuid()}"
+    legacy_name = f"trainer-exec-guard-{getattr(os, 'getuid', lambda: -1)()}"
     assert guard_dir != Path(tempfile.gettempdir()).resolve() / legacy_name
     assert guard_dir.stat().st_mode & 0o777 == 0o555
     site_file = guard_dir / "sitecustomize.py"

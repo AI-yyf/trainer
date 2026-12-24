@@ -750,15 +750,15 @@ def test_missing_project_root_cannot_be_copied(tmp_path: Path) -> None:
 
 
 def test_project_copy_skips_non_regular_files(tmp_path: Path) -> None:
-    import os
-
     project = tmp_path / "project"
     project.mkdir()
     (project / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
     fifo = project / "pipe"
+    if (mkfifo := getattr(os, "mkfifo", None)) is None:
+        return
     try:
-        os.mkfifo(fifo)
-    except (AttributeError, OSError):
+        mkfifo(fifo)
+    except OSError:
         return
     sandbox = tmp_path / "sandbox"
     sandbox.mkdir()

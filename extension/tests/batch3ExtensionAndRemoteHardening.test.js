@@ -1357,7 +1357,7 @@ test('Batch 3 #6c: RemoteWorkspaceGateway translates multi-root Remote-SSH URIs 
 
 test('Batch 3 L1 #2f: SidecarProcessManager handles completed switch during probeHealth, concurrent stop during ensureRunning, and dispose exit hook retention', async (t) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-b3-l1-races-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+  t.after(() => fs.promises.rm(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const { manager, SidecarStartInterruptedError } = createSidecarManager(tempRoot);
   t.after(() => manager.dispose());
 

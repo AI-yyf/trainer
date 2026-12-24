@@ -1365,7 +1365,7 @@ def test_main_hands_the_plist_it_replaced_to_the_registrar(
     assert plistlib.loads(plist.read_bytes()) == expected
     # launchd was asked to register exactly what this run wrote, in this user's domain.
     assert [plistlib.loads(job) for job in registered] == [expected]
-    assert launchctl.calls[-1] == ["/bin/launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist)]
+    assert launchctl.calls[-1] == ["/bin/launchctl", "bootstrap", f"gui/{getattr(os, 'getuid', lambda: -1)()}", str(plist)]
     # Nothing but the plist is left in the directory launchd reads.
     assert [path.name for path in agents.iterdir()] == [plist.name]
 
