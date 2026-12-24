@@ -403,9 +403,6 @@ def read_file_nofollow(
     return raw.decode(encoding, errors=errors)
 
 
-
-
-
 def terminate_process_group(proc: asyncio.subprocess.Process) -> None:
     # Signal the group even when the leader already exited: its background
     # children then still own the pgid, which keeps the id reserved and the
@@ -685,6 +682,14 @@ def _audit(event: str, args: tuple) -> None:
             raise PermissionError(f"Sandbox blocked sqlite3.connect outside <LibraryRoot>: {raw_db}")
         if _under_casefold_parts(_LIB_ROOT, target, _PROTECTED_WRITE_SUBPATH_PARTS) is not None:
             raise PermissionError(f"Sandbox blocked sqlite3.connect on protected library storage: {raw_db}")
+
+if os.name == "nt":
+    import nt as _nt
+    _orig_mkdir = _nt.mkdir
+    def _ac_mkdir(path, mode=0o777, *, dir_fd=None):
+        eff = 0o777 if mode == 0o700 else mode
+        return _orig_mkdir(path, eff) if dir_fd is None else _orig_mkdir(path, eff, dir_fd=dir_fd)
+    os.mkdir = _nt.mkdir = _ac_mkdir
 
 sys.addaudithook(_audit)
 '''
