@@ -29,8 +29,10 @@ use windows_sys::Win32::Security::Authorization::{
     TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
-    FreeSid, ACL, DACL_SECURITY_INFORMATION, PSID, PSECURITY_DESCRIPTOR, SECURITY_CAPABILITIES,
-    SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    FreeSid, GetSecurityDescriptorControl, InitializeSecurityDescriptor, SetFileSecurityW,
+    SetSecurityDescriptorControl, SetSecurityDescriptorDacl, ACL, DACL_SECURITY_INFORMATION, PSID,
+    PSECURITY_DESCRIPTOR, SECURITY_CAPABILITIES, SECURITY_DESCRIPTOR, SECURITY_DESCRIPTOR_CONTROL,
+    SE_DACL_PROTECTED, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
@@ -44,10 +46,10 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcessId, GetExitCodeProcess,
-    InitializeProcThreadAttributeList, ResumeThread, UpdateProcThreadAttribute, WaitForSingleObject,
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+    CreateMutexW, CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcessId,
+    GetExitCodeProcess, InitializeProcThreadAttributeList, ReleaseMutex, ResumeThread,
+    UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED,
+    EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
 
@@ -97,10 +99,41 @@ fn delete_ephemeral_profile(profile_name: &str) {
     }
 }
 
+struct DaclMutexGuard {
+    handle: HANDLE,
+    locked: bool,
+}
+
+impl DaclMutexGuard {
+    fn acquire() -> Self {
+        let name = to_wide("Local\\TrainerWinSandboxDaclLock");
+        let handle = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            return Self { handle: null_mut(), locked: false };
+        }
+        let rc = unsafe { WaitForSingleObject(handle, 15_000) };
+        Self { handle, locked: rc == 0 || rc == 0x0000_0080 }
+    }
+}
+
+impl Drop for DaclMutexGuard {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe {
+                if self.locked {
+                    ReleaseMutex(self.handle);
+                }
+                CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
 fn apply_path_ace(path: &str, sid: PSID, access_mask: u32, mode: i32, inherit: bool) -> Result<(), String> {
     if !Path::new(path).exists() {
         return Ok(());
     }
+    let _dacl_lock = DaclMutexGuard::acquire();
     let mut wide = to_wide(path);
     let mut old_dacl: *mut ACL = null_mut();
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
@@ -142,16 +175,57 @@ fn apply_path_ace(path: &str, sid: PSID, access_mask: u32, mode: i32, inherit: b
         return Err(format!("SetEntriesInAclW({path}) failed: {set_status}"));
     }
 
-    let apply_status = unsafe {
-        SetNamedSecurityInfoW(
-            wide.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            null_mut(),
-            null_mut(),
-            new_dacl,
-            null_mut(),
-        )
+    if inherit {
+        let apply_status = unsafe {
+            SetNamedSecurityInfoW(
+                wide.as_mut_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                new_dacl,
+                null_mut(),
+            )
+        };
+        unsafe {
+            if !new_dacl.is_null() {
+                LocalFree(new_dacl as HLOCAL);
+            }
+            if !sd.is_null() {
+                LocalFree(sd as HLOCAL);
+            }
+        }
+        if apply_status != ERROR_SUCCESS {
+            return Err(format!("SetNamedSecurityInfoW({path}) failed: {apply_status}"));
+        }
+        return Ok(());
+    }
+
+    let mut sec_desc: SECURITY_DESCRIPTOR = unsafe { core::mem::zeroed() };
+    let sd_ptr = &mut sec_desc as *mut SECURITY_DESCRIPTOR as PSECURITY_DESCRIPTOR;
+    let ok_init = unsafe { InitializeSecurityDescriptor(sd_ptr, 1) };
+    let ok_dacl = if ok_init != 0 {
+        unsafe { SetSecurityDescriptorDacl(sd_ptr, 1, new_dacl, 0) }
+    } else {
+        0
+    };
+    if ok_dacl != 0 && !sd.is_null() {
+        let mut old_ctrl: SECURITY_DESCRIPTOR_CONTROL = 0;
+        let mut rev: u32 = 0;
+        if unsafe { GetSecurityDescriptorControl(sd, &mut old_ctrl, &mut rev) } != 0 {
+            let mask: SECURITY_DESCRIPTOR_CONTROL = SE_DACL_PROTECTED | 0x0400;
+            unsafe { SetSecurityDescriptorControl(sd_ptr, mask, old_ctrl & mask) };
+        }
+    }
+    let ok_set = if ok_dacl != 0 {
+        unsafe { SetFileSecurityW(wide.as_ptr(), DACL_SECURITY_INFORMATION, sd_ptr) }
+    } else {
+        0
+    };
+    let err = if ok_set == 0 {
+        Some(std::io::Error::last_os_error())
+    } else {
+        None
     };
     unsafe {
         if !new_dacl.is_null() {
@@ -161,8 +235,8 @@ fn apply_path_ace(path: &str, sid: PSID, access_mask: u32, mode: i32, inherit: b
             LocalFree(sd as HLOCAL);
         }
     }
-    if apply_status != ERROR_SUCCESS {
-        return Err(format!("SetNamedSecurityInfoW({path}) failed: {apply_status}"));
+    if let Some(e) = err {
+        return Err(format!("SetFileSecurityW({path}) failed: {e}"));
     }
     Ok(())
 }
@@ -188,6 +262,7 @@ struct AclGuard {
     profile_name: String,
     sid: PSID,
     touched_paths: Vec<String>,
+    touched_ancestors: Vec<String>,
     created_deny_dirs: Vec<String>,
 }
 
@@ -220,7 +295,7 @@ impl AclGuard {
         Ok(())
     }
 
-    fn grant_ancestors_metadata(&mut self, leaf_path: &str, skip_lower: &[String]) {
+    fn grant_ancestors_metadata(&mut self, leaf_path: &str, skip_lower: &[String], deny_lower: &[String]) {
         let mut current = Path::new(leaf_path).parent();
         while let Some(anc) = current {
             if anc.parent().is_none() {
@@ -228,15 +303,22 @@ impl AclGuard {
             }
             let anc_str = anc.to_string_lossy();
             let key = anc_str.trim_end_matches(['\\', '/']).to_ascii_lowercase();
+            let under_deny = deny_lower
+                .iter()
+                .any(|d| !d.is_empty() && (key == *d || key.starts_with(&format!("{d}\\"))));
             if !key.is_empty()
+                && !under_deny
                 && !skip_lower.iter().any(|s| s == &key)
+                && !self.touched_ancestors.iter().any(|t| {
+                    t.trim_end_matches(['\\', '/']).to_ascii_lowercase() == key
+                })
                 && !self.touched_paths.iter().any(|t| {
                     t.trim_end_matches(['\\', '/']).to_ascii_lowercase() == key
                 })
                 && anc.exists()
                 && apply_path_ace(&anc_str, self.sid, FILE_GENERIC_EXECUTE, GRANT_ACCESS, false).is_ok()
             {
-                self.touched_paths.push(anc_str.into_owned());
+                self.touched_ancestors.push(anc_str.into_owned());
             }
             current = anc.parent();
         }
@@ -245,8 +327,11 @@ impl AclGuard {
 
 impl Drop for AclGuard {
     fn drop(&mut self) {
+        for anc in self.touched_ancestors.iter().rev() {
+            let _ = apply_path_ace(anc, self.sid, FILE_ALL_ACCESS, REVOKE_ACCESS, false);
+        }
         for path in self.touched_paths.iter().rev() {
-            let _ = apply_path_ace(path, self.sid, FILE_ALL_ACCESS, REVOKE_ACCESS, false);
+            let _ = apply_path_ace(path, self.sid, FILE_ALL_ACCESS, REVOKE_ACCESS, true);
         }
         for dir in self.created_deny_dirs.iter().rev() {
             let _ = fs::remove_dir(dir);
@@ -296,6 +381,7 @@ pub fn run(args: CliArgs) -> Result<u8, String> {
         profile_name,
         sid,
         touched_paths: Vec::new(),
+        touched_ancestors: Vec::new(),
         created_deny_dirs: Vec::new(),
     };
     if args.probe {
@@ -316,6 +402,11 @@ pub fn run(args: CliArgs) -> Result<u8, String> {
     for deny in &args.deny_paths {
         guard.deny_all(deny)?;
     }
+    let deny_lower: Vec<String> = args
+        .deny_paths
+        .iter()
+        .map(|p| p.trim_end_matches(['\\', '/']).to_ascii_lowercase())
+        .collect();
     let skip_lower: Vec<String> = args
         .ro_paths
         .iter()
@@ -324,17 +415,24 @@ pub fn run(args: CliArgs) -> Result<u8, String> {
         .map(|p| p.trim_end_matches(['\\', '/']).to_ascii_lowercase())
         .collect();
     for ro in &args.ro_paths {
-        guard.grant_ancestors_metadata(ro, &skip_lower);
+        guard.grant_ancestors_metadata(ro, &skip_lower, &deny_lower);
     }
     for rw in &args.rw_paths {
-        guard.grant_ancestors_metadata(rw, &skip_lower);
+        guard.grant_ancestors_metadata(rw, &skip_lower, &deny_lower);
     }
     if let Some(cwd) = args.cwd.as_deref() {
-        guard.grant_ancestors_metadata(cwd, &skip_lower);
+        guard.grant_ancestors_metadata(cwd, &skip_lower, &deny_lower);
     }
     if let Some(cmd0) = args.command.first() {
         if Path::new(cmd0).is_absolute() {
-            guard.grant_ancestors_metadata(cmd0, &skip_lower);
+            guard.grant_ancestors_metadata(cmd0, &skip_lower, &deny_lower);
+        }
+    }
+    if let Some(path_os) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_os) {
+            if dir.exists() {
+                guard.grant_ancestors_metadata(&dir.to_string_lossy(), &skip_lower, &deny_lower);
+            }
         }
     }
 

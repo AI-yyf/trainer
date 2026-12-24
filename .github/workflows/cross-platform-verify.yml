@@ -68,7 +68,6 @@ jobs:
                 MSYS2_ARG_CONV_EXCL="*" icacls "$REAL_NODE_DIR_WIN" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q
               fi
             fi
-            "$VENV_WIN\\Scripts\\python.exe" -c "import pathlib, subprocess, sys; [subprocess.run(['icacls', str(anc), '/grant', '*S-1-15-2-1:(RX)', '/Q'], check=False) for raw in sys.argv[1:] if raw for anc in pathlib.Path(raw).parents if anc.parent != anc]" "$PY_BASE_WIN" "$REAL_NODE_DIR_WIN"
             MSYS2_ARG_CONV_EXCL="*" tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode library-exec --scope ci-py --rw "$TMP_SBX_WIN\\rw" --cwd "$TMP_SBX_WIN\\rw" -- "$VENV_WIN\\Scripts\\python.exe" -c "from pathlib import Path; Path('py_ok.txt').write_text('ok')"
             test -f "$TMP_SBX/rw/py_ok.txt"
             MSYS2_ARG_CONV_EXCL="*" tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode library-exec --scope ci-out --rw "$TMP_SBX_WIN\\rw" --cwd "$TMP_SBX_WIN\\rw" -- "$VENV_WIN\\Scripts\\python.exe" -c "print('STDIO_PIPE_OK')" | grep -q "STDIO_PIPE_OK"
