@@ -126,6 +126,7 @@ try {
       // 文件存储必须随实例隔离:否则 E2E 会读写开发者真实的 ~/.trainer,
       // 既污染用户环境,又让"干净实例"测试不再干净。
       TRAINER_FILE_STORE_ROOT: path.join(tempRoot, "trainer-file-store"),
+      TRAINER_HOME_DIR: path.join(tempRoot, "trainer-file-store"),
       TRAINER_E2E_WORKSPACE_DIR: workspaceDir,
       TRAINER_E2E_TRAINER_WORKSPACE_DIR: trainerWorkspaceDir,
     },

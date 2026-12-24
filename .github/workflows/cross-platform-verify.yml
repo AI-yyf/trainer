@@ -49,20 +49,30 @@ jobs:
             ! MSYS2_ARG_CONV_EXCL="*" tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode project-verify --scope ci-smoke --ro "$TMP_SBX_WIN\\ro" --deny "$TMP_SBX_WIN\\rw\\.trash" -- cmd.exe /d /c "echo bad > \"$TMP_SBX_WIN\\ro\\nope.txt\""
             ! MSYS2_ARG_CONV_EXCL="*" icacls "$TMP_SBX_WIN\\rw" | grep -i "Trainer\."
             VENV_WIN="$(cygpath -w "$PWD/server/.venv")"
+            PY_BASE_WIN="$(server/.venv/Scripts/python.exe -c 'import sys; print(sys.base_prefix)')"
+            PY_BASE_POSIX="$(cygpath -u "$PY_BASE_WIN")"
+            if [ ! -f "$PY_BASE_POSIX/python3.exe" ] && [ -f "$PY_BASE_POSIX/python.exe" ]; then
+              cp "$PY_BASE_POSIX/python.exe" "$PY_BASE_POSIX/python3.exe"
+            fi
             if [ ! -f "$PWD/server/.venv/Scripts/python3.exe" ] && [ -f "$PWD/server/.venv/Scripts/python.exe" ]; then
               cp "$PWD/server/.venv/Scripts/python.exe" "$PWD/server/.venv/Scripts/python3.exe"
             fi
-            PY_BASE_WIN="$(server/.venv/Scripts/python.exe -c 'import sys; print(sys.base_prefix)')"
             MSYS2_ARG_CONV_EXCL="*" icacls "$VENV_WIN" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q
             MSYS2_ARG_CONV_EXCL="*" icacls "$PY_BASE_WIN" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q
+            REAL_NODE_DIR_WIN=""
             if command -v node >/dev/null 2>&1; then
               NODE_DIR_WIN="$(cygpath -w "$(dirname "$(command -v node)")")"
+              REAL_NODE_DIR_WIN="$(node -e "const fs=require('fs'),p=require('path');process.stdout.write(p.dirname(fs.realpathSync(process.execPath)))")"
               MSYS2_ARG_CONV_EXCL="*" icacls "$NODE_DIR_WIN" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q
+              if [ "$REAL_NODE_DIR_WIN" != "$NODE_DIR_WIN" ]; then
+                MSYS2_ARG_CONV_EXCL="*" icacls "$REAL_NODE_DIR_WIN" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q
+              fi
             fi
+            "$VENV_WIN\\Scripts\\python.exe" -c "import pathlib, subprocess, sys; [subprocess.run(['icacls', str(anc), '/grant', '*S-1-15-2-1:(RX)', '/Q'], check=False) for raw in sys.argv[1:] if raw for anc in pathlib.Path(raw).parents if anc.parent != anc]" "$PY_BASE_WIN" "$REAL_NODE_DIR_WIN"
             MSYS2_ARG_CONV_EXCL="*" tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode library-exec --scope ci-py --rw "$TMP_SBX_WIN\\rw" --cwd "$TMP_SBX_WIN\\rw" -- "$VENV_WIN\\Scripts\\python.exe" -c "from pathlib import Path; Path('py_ok.txt').write_text('ok')"
             test -f "$TMP_SBX/rw/py_ok.txt"
             MSYS2_ARG_CONV_EXCL="*" tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode library-exec --scope ci-out --rw "$TMP_SBX_WIN\\rw" --cwd "$TMP_SBX_WIN\\rw" -- "$VENV_WIN\\Scripts\\python.exe" -c "print('STDIO_PIPE_OK')" | grep -q "STDIO_PIPE_OK"
-            PYTHONPATH="$(cygpath -w "$PWD/server")" "$VENV_WIN\\Scripts\\python.exe" -c "import asyncio, pathlib; from types import SimpleNamespace; from app.llm import tool_primitives as tp; from app.llm.tool_handlers.registry_core import ToolContext; lib = pathlib.Path(r'$TMP_SBX_WIN\\rw'); ctx = ToolContext(runtime=SimpleNamespace(sandbox_service=SimpleNamespace(ensure_operation_root=lambda _w: str(lib))), workspace_id='ci', extra={'library_sandbox_work': True}); r = asyncio.run(tp._handle_library_exec(ctx, {'command': 'echo win_lib_exec_ok', 'auto_index': False})); assert r.get('ok') is True and 'win_lib_exec_ok' in r.get('stdout', ''), r"
+            PYTHONPATH="$(cygpath -w "$PWD/server")" "$VENV_WIN\\Scripts\\python.exe" -c "import asyncio, pathlib; from types import SimpleNamespace; from app.llm import tool_primitives as tp; from app.llm.tool_handlers.registry_core import ToolContext; from app.features.learning.training.specs import TaskSpec; from app.features.verify.models import CheckStatus, EvaluationRequest; from app.features.verify.service import EvaluationPipeline, SubprocessCommandRunner; lib = pathlib.Path(r'$TMP_SBX_WIN\\rw'); (lib / 'check_tmp.py').write_text(\"import os, pathlib, tempfile\nwith tempfile.NamedTemporaryFile(dir=os.environ['TMPDIR'], delete=True) as f:\n    f.write(b'ok')\n    name = f.name\nassert not pathlib.Path(name).exists()\nwith tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as td:\n    (pathlib.Path(td) / 'scratch.txt').write_text('x', encoding='utf-8')\nprint('TMP_CLEAN_OK')\n\", encoding='utf-8'); ctx = ToolContext(runtime=SimpleNamespace(sandbox_service=SimpleNamespace(ensure_operation_root=lambda _w: str(lib))), workspace_id='ci', extra={'library_sandbox_work': True}); r = asyncio.run(tp._handle_library_exec(ctx, {'command': 'python3 check_tmp.py', 'auto_index': False})); assert r.get('ok') is True and 'TMP_CLEAN_OK' in r.get('stdout', ''), r; proj = pathlib.Path(r'$TMP_SBX_WIN\\proj'); proj.mkdir(exist_ok=True); mjs = proj / 'ok.test.mjs'; mjs.write_text(\"import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('adds', () => assert.equal(1 + 2, 3));\n\", encoding='utf-8'); pyf = proj / 'calc.py'; pyf.write_text('def add(a: int, b: int) -> int:\n    return a + b\n', encoding='utf-8'); ev = EvaluationPipeline(runner=SubprocessCommandRunner()); spec = TaskSpec(id='ci-smoke', title='CI', objective='smoke'); r_js = ev.evaluate(EvaluationRequest(spec=spec, target_path=str(mjs), project_root=str(proj))); assert r_js.overall_status is CheckStatus.PASSED, r_js.checks; r_py = ev.evaluate(EvaluationRequest(spec=spec, target_path=str(pyf), project_root=str(proj), code=pyf.read_text(encoding='utf-8'))); assert r_py.overall_status is CheckStatus.PASSED, r_py.checks"
             rm -rf "$TMP_SBX"
           fi
       - name: Install Linux sandbox and transport

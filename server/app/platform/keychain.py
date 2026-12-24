@@ -19,7 +19,7 @@ DEFAULT_ACCOUNT = "default"
 
 
 def _default_browser_home() -> Path:
-    configured = os.getenv("TRAINER_HOME_DIR", "").strip()
+    configured = os.getenv("TRAINER_HOME_DIR", "").strip() or os.getenv("TRAINER_FILE_STORE_ROOT", "").strip()
     base = Path(configured).expanduser().resolve(strict=False) if configured else (Path.home() / ".trainer")
     return base / "browser"
 

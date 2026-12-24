@@ -10,7 +10,12 @@ from app.llm.tool_primitives import library_exec_capability
 from app.llm.tools import ToolContext, build_default_tool_registry
 from app.main import create_app
 
-CREATE_RUN_PY = "mkdir -p demo && printf 'print(1)\\n' > demo/run.py && echo done"
+CREATE_RUN_PY = (
+    'python3 -c "from pathlib import Path; '
+    "Path('demo').mkdir(exist_ok=True); "
+    "Path('demo/run.py').write_text('print(1)\\n', encoding='utf-8'); "
+    'print(\'done\')"'
+)
 
 
 def _setup_ctx(tmp_path: Path) -> tuple[Any, ToolContext, Path, Path]:

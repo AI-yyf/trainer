@@ -25,7 +25,7 @@ class LibraryRootBinding:
 
 def resolve_trainer_home_dir() -> Path:
     """Resolve ``~/.trainer`` honoring ``TRAINER_HOME_DIR`` for isolated runs."""
-    configured = os.getenv("TRAINER_HOME_DIR", "").strip()
+    configured = os.getenv("TRAINER_HOME_DIR", "").strip() or os.getenv("TRAINER_FILE_STORE_ROOT", "").strip()
     if configured:
         return Path(configured).expanduser().resolve(strict=False)
     return (Path.home() / ".trainer").resolve(strict=False)

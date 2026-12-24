@@ -634,10 +634,14 @@ def _audit(event: str, args: tuple) -> None:
         if target is not None:
             _check_read(target, event)
     elif event in ("os.remove", "os.unlink", "os.rmdir", "shutil.rmtree", "os.chmod"):
-        tmp_root = Path(os.path.realpath(str(_LIB_ROOT / ".trainer-tmp")))
-        dir_fd = args[1] if len(args) > 1 and isinstance(args[1], int) else None
+        def _real(p: Path) -> Path:
+            s = os.path.realpath(str(p))
+            return Path(s[4:] if s.startswith("\\\\\\\\?\\\\") else s)
+        tmp_root = _real(_LIB_ROOT / ".trainer-tmp")
+        fd_idx = 2 if event == "os.chmod" else 1
+        dir_fd = args[fd_idx] if len(args) > fd_idx and isinstance(args[fd_idx], int) else None
         target = _resolve_arg(args[0] if args else None, dir_fd)
-        real_target = Path(os.path.realpath(str(target))) if target is not None else None
+        real_target = _real(target) if target is not None else None
         if real_target is None or real_target == tmp_root or not _under(tmp_root, real_target):
             raise PermissionError(f"Sandbox blocked destructive {event}; use library_write(action='soft_delete').")
     elif event in ("os.symlink", "os.link", "os.chown"):

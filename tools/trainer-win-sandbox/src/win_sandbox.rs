@@ -97,7 +97,7 @@ fn delete_ephemeral_profile(profile_name: &str) {
     }
 }
 
-fn apply_path_ace(path: &str, sid: PSID, access_mask: u32, mode: i32) -> Result<(), String> {
+fn apply_path_ace(path: &str, sid: PSID, access_mask: u32, mode: i32, inherit: bool) -> Result<(), String> {
     if !Path::new(path).exists() {
         return Ok(());
     }
@@ -123,7 +123,7 @@ fn apply_path_ace(path: &str, sid: PSID, access_mask: u32, mode: i32) -> Result<
     let ea = EXPLICIT_ACCESS_W {
         grfAccessPermissions: access_mask,
         grfAccessMode: mode,
-        grfInheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+        grfInheritance: if inherit { SUB_CONTAINERS_AND_OBJECTS_INHERIT } else { 0 },
         Trustee: TRUSTEE_W {
             pMultipleTrustee: null_mut(),
             MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
@@ -194,7 +194,7 @@ struct AclGuard {
 impl AclGuard {
     fn grant_ro(&mut self, path: &str) -> Result<(), String> {
         if Path::new(path).exists() {
-            apply_path_ace(path, self.sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, GRANT_ACCESS)?;
+            apply_path_ace(path, self.sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, GRANT_ACCESS, true)?;
             self.touched_paths.push(path.to_string());
         }
         Ok(())
@@ -202,7 +202,7 @@ impl AclGuard {
 
     fn grant_rw(&mut self, path: &str) -> Result<(), String> {
         if Path::new(path).exists() {
-            apply_path_ace(path, self.sid, FILE_ALL_ACCESS, GRANT_ACCESS)?;
+            apply_path_ace(path, self.sid, FILE_ALL_ACCESS, GRANT_ACCESS, true)?;
             self.touched_paths.push(path.to_string());
         }
         Ok(())
@@ -214,17 +214,39 @@ impl AclGuard {
             self.created_deny_dirs.push(path.to_string());
         }
         if Path::new(path).exists() {
-            apply_path_ace(path, self.sid, FILE_ALL_ACCESS, DENY_ACCESS)?;
+            apply_path_ace(path, self.sid, FILE_ALL_ACCESS, DENY_ACCESS, true)?;
             self.touched_paths.push(path.to_string());
         }
         Ok(())
+    }
+
+    fn grant_ancestors_metadata(&mut self, leaf_path: &str, skip_lower: &[String]) {
+        let mut current = Path::new(leaf_path).parent();
+        while let Some(anc) = current {
+            if anc.parent().is_none() {
+                break;
+            }
+            let anc_str = anc.to_string_lossy();
+            let key = anc_str.trim_end_matches(['\\', '/']).to_ascii_lowercase();
+            if !key.is_empty()
+                && !skip_lower.iter().any(|s| s == &key)
+                && !self.touched_paths.iter().any(|t| {
+                    t.trim_end_matches(['\\', '/']).to_ascii_lowercase() == key
+                })
+                && anc.exists()
+                && apply_path_ace(&anc_str, self.sid, FILE_GENERIC_EXECUTE, GRANT_ACCESS, false).is_ok()
+            {
+                self.touched_paths.push(anc_str.into_owned());
+            }
+            current = anc.parent();
+        }
     }
 }
 
 impl Drop for AclGuard {
     fn drop(&mut self) {
         for path in self.touched_paths.iter().rev() {
-            let _ = apply_path_ace(path, self.sid, FILE_ALL_ACCESS, REVOKE_ACCESS);
+            let _ = apply_path_ace(path, self.sid, FILE_ALL_ACCESS, REVOKE_ACCESS, false);
         }
         for dir in self.created_deny_dirs.iter().rev() {
             let _ = fs::remove_dir(dir);
@@ -293,6 +315,27 @@ pub fn run(args: CliArgs) -> Result<u8, String> {
     }
     for deny in &args.deny_paths {
         guard.deny_all(deny)?;
+    }
+    let skip_lower: Vec<String> = args
+        .ro_paths
+        .iter()
+        .chain(args.rw_paths.iter())
+        .chain(args.deny_paths.iter())
+        .map(|p| p.trim_end_matches(['\\', '/']).to_ascii_lowercase())
+        .collect();
+    for ro in &args.ro_paths {
+        guard.grant_ancestors_metadata(ro, &skip_lower);
+    }
+    for rw in &args.rw_paths {
+        guard.grant_ancestors_metadata(rw, &skip_lower);
+    }
+    if let Some(cwd) = args.cwd.as_deref() {
+        guard.grant_ancestors_metadata(cwd, &skip_lower);
+    }
+    if let Some(cmd0) = args.command.first() {
+        if Path::new(cmd0).is_absolute() {
+            guard.grant_ancestors_metadata(cmd0, &skip_lower);
+        }
     }
 
     let job = create_kill_on_close_job()?;
