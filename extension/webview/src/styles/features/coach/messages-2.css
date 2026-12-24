@@ -100,7 +100,7 @@
   font-weight: 400;
 }
 
-.message-bubble__agent-status .agent-activity-strip {
+.message-bubble__agent-status :is(.agent-activity-strip, .turn-timeline) {
   margin: 0;
 }
 

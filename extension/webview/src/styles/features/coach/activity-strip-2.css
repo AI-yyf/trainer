@@ -143,7 +143,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-activity-strip, .agent-activity-strip__summary, .agent-activity-strip__chevron, .agent-timeline__collapse, .agent-timeline__step, .agent-timeline__target--link, .turn-timeline__detail-chevron, .turn-timeline__detail-collapse {
+  .turn-timeline, .agent-activity-strip, .agent-activity-strip__summary, .agent-activity-strip__chevron, .agent-timeline__collapse, .agent-timeline__step, .agent-timeline__target--link, .turn-timeline__detail-chevron, .turn-timeline__detail-collapse {
     animation: none;
     transition: none;
   }
@@ -154,7 +154,7 @@
     color: var(--fg-1);
     animation: none;
   }
-  .agent-activity-strip.is-expanded .agent-timeline__collapse {
+  .agent-activity-strip.is-expanded .agent-timeline__collapse, .turn-timeline.is-expanded .agent-timeline__collapse {
     transition: none;
     animation: none;
   }

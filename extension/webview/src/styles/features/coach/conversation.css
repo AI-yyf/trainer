@@ -92,7 +92,7 @@
   margin-bottom: 0;
 }
 
-.coach-conversation-view .message-bubble__assistant-rail .agent-activity-strip {
+.coach-conversation-view .message-bubble__assistant-rail :is(.agent-activity-strip, .turn-timeline) {
   margin: 0;
   min-width: 0;
 }

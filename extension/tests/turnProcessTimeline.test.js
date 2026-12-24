@@ -253,7 +253,9 @@ test('TurnProcessTimeline Option A expands live steps, auto-folds on reply/settl
     assert.ok(settledHtml.includes('data-testid="turn-process-timeline"'), settledHtml);
     assert.ok(settledHtml.includes('data-open="false"'), settledHtml);
     assert.ok(settledHtml.includes('data-testid="coach-work-trail-summary"'), settledHtml);
-    assert.ok(settledHtml.includes('已完成 2 步'), settledHtml);
+    assert.ok(settledHtml.includes('turn-timeline--settled'), settledHtml);
+    assert.ok(!settledHtml.includes('class="turn-timeline agent-activity-strip'), settledHtml);
+    assert.ok(settledHtml.includes('已完成 2 项操作'), settledHtml);
     assert.ok(settledHtml.includes('验证通过'), settledHtml);
     // Interleaved chronological contents live inside the expandable region.
     assert.ok(settledHtml.includes('先检查 app.py 的实现。'), settledHtml);

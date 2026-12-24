@@ -417,10 +417,11 @@ export function useWorkbenchTurnSenderAndHistory(ctx: AfterSettingsStage) {
   };
 
   const sendTrainingFeedback = (input: TrainingFeedbackPromptInput) => {
+    useWorkspaceStore.getState().closeLearningDrawer();
     sendTurn({
       text: buildTrainingFeedbackPrompt(layout.composerLanguage, input),
       intent: "coach",
-      activeView: "training",
+      activeView: activeView === "resources" ? "resources" : "coach",
       stream: true,
       includeCurrentFile: false,
       includeDiagnostics: false,
@@ -1517,6 +1518,7 @@ export function createWorkbenchSubmitHandler(ctx: AfterSurfacesStage) {
           return;
         }
 
+        useWorkspaceStore.getState().closeLearningDrawer();
         sendTurn({
           text: buildScratchPaperVerificationPrompt(layout.composerLanguage, {
             cardTitle: visibleTrainingCardTitle ?? liveTrainingTitle,
@@ -1524,7 +1526,7 @@ export function createWorkbenchSubmitHandler(ctx: AfterSurfacesStage) {
             verificationItems: authoritativeVerifyItems,
           }),
           intent: "coach",
-          activeView: "training",
+          activeView: activeView === "resources" ? "resources" : "coach",
           stream: true,
           includeCurrentFile: false,
           includeDiagnostics: false,

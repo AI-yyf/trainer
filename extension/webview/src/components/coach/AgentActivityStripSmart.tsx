@@ -314,10 +314,6 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
   const summary = summarizeActivitySet(visibleActivities, language);
   const stage = currentTrainerStage(visibleActivities, language);
   const hint = stripHint(visibleActivities, language);
-  const stepBadgeText =
-    typeof step === "number" && Number.isFinite(step) && step >= 2
-      ? agentActivityStripCopy(language, "第 {n} 步").replace("{n}", String(Math.floor(step)))
-      : undefined;
   const progressCount =
     hasRunning && visibleActivities.length > 0
       ? `${completedCount}/${visibleActivities.length}`
@@ -343,9 +339,6 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
           <span className={`agent-activity-strip__lead${hasRunning ? " agent-activity-strip__lead--shimmer" : ""}`}>
             {summary}
           </span>
-          {stepBadgeText ? (
-            <span className="agent-activity-strip__step coach-meta-nums">{stepBadgeText}</span>
-          ) : null}
           <span className="agent-activity-strip__count coach-meta-nums">
             {progressCount}
           </span>

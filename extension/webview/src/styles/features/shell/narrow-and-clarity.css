@@ -19,7 +19,7 @@
   text-align: start;
 }
 
-.trainer-shell[dir="rtl"] .agent-activity-strip {
+.trainer-shell[dir="rtl"] :is(.agent-activity-strip, .turn-timeline) {
   border: 0;
   padding-inline-start: 0;
 }

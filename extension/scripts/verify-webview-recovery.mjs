@@ -445,8 +445,13 @@ async function verifyInteractiveCoachLoopProgression(page, previewUrl) {
   assertEqual(notice.text, null, "Completion is already visible in the conversation.");
   assertEqual(notice.kind, null, "Completion has no global status.");
   const leftoverStrip = await page.evaluate(() => {
+    const settled = Array.from(document.querySelectorAll(".turn-timeline--settled"));
+    const composer = document.querySelector("textarea");
     return {
       stripCount: document.querySelectorAll(".agent-activity-strip").length,
+      settledCount: settled.length,
+      settledAllCollapsed: settled.every((el) => el.getAttribute("data-open") === "false"),
+      composerEnabled: composer ? !composer.disabled : true,
       stepNumbers: Array.from(
         document.querySelectorAll(".agent-activity-strip, .coach-working"),
       ).filter((element) => /step/i.test(element.textContent || "")).length,
@@ -456,6 +461,16 @@ async function verifyInteractiveCoachLoopProgression(page, previewUrl) {
     leftoverStrip.stripCount,
     0,
     "Completing the coach loop should remove the live stage line.",
+  );
+  assertEqual(
+    leftoverStrip.settledAllCollapsed,
+    true,
+    "Settled process timelines should stay collapsed after completion.",
+  );
+  assertEqual(
+    leftoverStrip.composerEnabled,
+    true,
+    "Composer textarea must be enabled after completion.",
   );
   assertEqual(
     leftoverStrip.stepNumbers,

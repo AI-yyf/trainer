@@ -131,6 +131,9 @@ export function useCoachAutoScroll({
     const observedTarget = container.firstElementChild;
     if (typeof ResizeObserver === "function" && observedTarget) {
       resizeObserver = new ResizeObserver(() => {
+        if (container.scrollHeight < lastScrollHeight - 4) {
+          lastScrollHeight = container.scrollHeight;
+        }
         if (restoringSavedPosition.current || activeViewRef.current !== "coach") return;
         if (!coachAutoScrollPinnedRef.current) {
           syncScrolledUp();

@@ -111,7 +111,7 @@
   animation: trainer-strip-shimmer 2.2s linear infinite;
 }
 
-.agent-activity-strip--failed .agent-activity-strip__lead {
+.agent-activity-strip--failed .agent-activity-strip__lead, .turn-timeline--failed .agent-activity-strip__lead {
   color: var(--danger);
 }
 
@@ -129,7 +129,7 @@
   transition: transform 200ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
-.agent-activity-strip.is-expanded .agent-activity-strip__chevron {
+.agent-activity-strip.is-expanded .agent-activity-strip__chevron, .turn-timeline.is-expanded .agent-activity-strip__chevron {
   transform: rotate(90deg);
 }
 
@@ -152,7 +152,7 @@
     visibility 0s linear 220ms;
 }
 
-.agent-activity-strip.is-expanded .agent-timeline__collapse {
+.agent-activity-strip.is-expanded .agent-timeline__collapse, .turn-timeline.is-expanded .agent-timeline__collapse {
   grid-template-rows: 1fr;
   opacity: 1;
   visibility: visible;

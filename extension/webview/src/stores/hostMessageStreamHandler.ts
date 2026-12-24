@@ -261,6 +261,7 @@ export function handleStreamHostMessage(message: HostMessage): boolean {
       ...streaming,
       ...completedContent,
       isStreaming: false,
+      agentActivity: streaming.agentActivity.map((item) => item.status === "running" ? { ...item, status: "skipped" } : item),
       reasoningDurationMs: completeReasoningDurationMs,
       latestMemoryUpdates: completeMemoryUpdates,
       latestMemoryUpdatesMessageId: completeMemoryUpdates ? resolvedCompleteMessageId : undefined,
@@ -313,6 +314,7 @@ export function handleStreamHostMessage(message: HostMessage): boolean {
     const nextStreaming: StreamingState = {
       ...streaming,
       isStreaming: false,
+      agentActivity: streaming.agentActivity.map((item) => item.status === "running" ? { ...item, status: "skipped" } : item),
       pendingVisibleContent: undefined,
       streamError: sanitizeErrorSurfaceText(
         sanitizeVisibleText(message.payload.error, unreadableVisibleText(language)),
@@ -349,6 +351,7 @@ export function handleStreamHostMessage(message: HostMessage): boolean {
         ...flushedContent,
         streamedContent: preservedContent,
         isStreaming: false,
+        agentActivity: streaming.agentActivity.map((item) => item.status === "running" ? { ...item, status: "skipped" } : item),
         pendingVisibleContent: undefined,
         streamError: undefined,
         completionStopReason: "cancelled",

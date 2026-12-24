@@ -463,9 +463,7 @@ function buildOptionASummary(params: {
     return currentTrainerStage(allActivities, language).label;
   }
   if (live && isActivelyReasoning) {
-    return steps.length > 1
-      ? copy.workingStep.replace("{n}", String(steps.length))
-      : trainerStageLabel("reason", language);
+    return trainerStageLabel("reason", language);
   }
 
   const summaryParts: string[] = [];
@@ -483,16 +481,12 @@ function buildOptionASummary(params: {
   });
   const failedCount = allActivities.filter(activityFailed).length;
 
-  if (stepCount > 1) {
-    summaryParts.push(formatLocalizedCountTemplate(copy.completedSteps, stepCount, language));
-  } else if (readCount > 0 && readCount === allActivities.length) {
+  if (readCount > 0 && readCount === allActivities.length) {
     summaryParts.push(formatLocalizedCountTemplate(copy.readFiles, readCount, language));
   } else if (allActivities.length > 0) {
     summaryParts.push(
       formatLocalizedCountTemplate(copy.completedActions, allActivities.length, language),
     );
-  } else if (stepCount === 1) {
-    summaryParts.push(formatLocalizedCountTemplate(copy.completedSteps, 1, language));
   }
 
   const reasoningDurationSum = steps.reduce(
@@ -618,7 +612,11 @@ export const TurnProcessTimeline = memo(function TurnProcessTimeline({
 
   return (
     <div
-      className={`turn-timeline agent-activity-strip${isLiveActive ? " agent-activity-strip--running" : ""}${hasFailure ? " agent-activity-strip--failed" : ""}${isExpanded ? " is-expanded" : ""}${!live ? " turn-timeline--settled" : ""}`}
+      className={
+        live
+          ? `turn-timeline agent-activity-strip${isLiveActive ? " agent-activity-strip--running" : ""}${hasFailure ? " agent-activity-strip--failed" : ""}${isExpanded ? " is-expanded" : ""}`
+          : `turn-timeline turn-timeline--settled${hasFailure ? " turn-timeline--failed" : ""}${isExpanded ? " is-expanded" : ""}`
+      }
       role={live ? "status" : undefined}
       data-testid={live ? "agent-activity-strip" : "turn-process-timeline"}
       data-turn-timeline-state={live ? "live" : "settled"}
