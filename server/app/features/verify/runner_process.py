@@ -11,6 +11,7 @@ import contextlib
 import functools
 import os
 import subprocess
+import sys
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -185,19 +186,33 @@ def _wrap_readonly_project_sandbox_with_backend(
         for secret_path in isolated_dirs:
             win_wrapped.extend(["--deny", str(secret_path)])
         effective_argv = list(argv)
-        if effective_argv and Path(effective_argv[0]).stem.lower() == "node":
-            if resolved_cwd is not None:
-                for idx in range(1, len(effective_argv)):
-                    arg = effective_argv[idx]
-                    if not arg.startswith("-") and os.path.isabs(arg):
-                        with contextlib.suppress(OSError, ValueError):
-                            effective_argv[idx] = str(Path(arg).resolve().relative_to(resolved_cwd))
-            if "--test" in effective_argv and not any(
-                a.startswith(("--test-isolation", "--experimental-test-isolation")) for a in effective_argv
+        if effective_argv:
+            exe_stem = Path(effective_argv[0]).stem.lower()
+            if (
+                not getattr(sys, "frozen", False)
+                and exe_stem in {"pyright", "pytest"}
+                and os.path.isabs(effective_argv[0])
             ):
-                iso_flag = _windows_node_inprocess_test_flag(effective_argv[0])
-                if iso_flag:
-                    effective_argv.insert(effective_argv.index("--test") + 1, iso_flag)
+                with contextlib.suppress(OSError):
+                    if Path(effective_argv[0]).resolve().parent == Path(sys.executable).resolve().parent:
+                        effective_argv = [sys.executable, "-m", exe_stem, *effective_argv[1:]]
+                        exe_stem = Path(effective_argv[0]).stem.lower()
+            is_pytest = exe_stem == "pytest" or effective_argv[1:3] == ["-m", "pytest"]
+            if is_pytest and not any(a == "-s" or a.startswith("--capture") for a in effective_argv[1:]):
+                effective_argv.append("--capture=sys")
+            if exe_stem == "node":
+                if resolved_cwd is not None:
+                    for idx in range(1, len(effective_argv)):
+                        arg = effective_argv[idx]
+                        if not arg.startswith("-") and os.path.isabs(arg):
+                            with contextlib.suppress(OSError, ValueError):
+                                effective_argv[idx] = str(Path(arg).resolve().relative_to(resolved_cwd))
+                if "--test" in effective_argv and not any(
+                    a.startswith(("--test-isolation", "--experimental-test-isolation")) for a in effective_argv
+                ):
+                    iso_flag = _windows_node_inprocess_test_flag(effective_argv[0])
+                    if iso_flag:
+                        effective_argv.insert(effective_argv.index("--test") + 1, iso_flag)
         win_wrapped.extend(["--", *effective_argv])
         return win_wrapped, "windows_appcontainer"
 
