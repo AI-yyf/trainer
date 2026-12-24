@@ -8,6 +8,7 @@ for ``<ProjectRoot>`` when macOS ``sandbox-exec`` or Linux ``bwrap`` is usable.
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import subprocess
 import threading
@@ -94,6 +95,24 @@ def _sensitive_host_dirs_to_isolate(
     return isolated
 
 
+@functools.lru_cache(maxsize=4)
+def _windows_node_inprocess_test_flag(node_bin: str) -> str | None:
+    """Avoid libuv < 1.53 CreateNamedPipeW(\\\\?\\pipe\\uv\\...) spin-hang inside Windows AppContainer."""
+    for flag in ("--test-isolation=none", "--experimental-test-isolation=none"):
+        try:
+            probe = subprocess.run(
+                [node_bin, flag, "-e", ""],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if probe.returncode == 0:
+            return flag
+    return None
+
+
 def _wrap_readonly_project_sandbox_with_backend(
     argv: list[str],
     *,
@@ -166,12 +185,19 @@ def _wrap_readonly_project_sandbox_with_backend(
         for secret_path in isolated_dirs:
             win_wrapped.extend(["--deny", str(secret_path)])
         effective_argv = list(argv)
-        if resolved_cwd is not None and effective_argv and Path(effective_argv[0]).stem.lower() == "node":
-            for idx in range(1, len(effective_argv)):
-                arg = effective_argv[idx]
-                if not arg.startswith("-") and os.path.isabs(arg):
-                    with contextlib.suppress(OSError, ValueError):
-                        effective_argv[idx] = str(Path(arg).resolve().relative_to(resolved_cwd))
+        if effective_argv and Path(effective_argv[0]).stem.lower() == "node":
+            if resolved_cwd is not None:
+                for idx in range(1, len(effective_argv)):
+                    arg = effective_argv[idx]
+                    if not arg.startswith("-") and os.path.isabs(arg):
+                        with contextlib.suppress(OSError, ValueError):
+                            effective_argv[idx] = str(Path(arg).resolve().relative_to(resolved_cwd))
+            if "--test" in effective_argv and not any(
+                a.startswith(("--test-isolation", "--experimental-test-isolation")) for a in effective_argv
+            ):
+                iso_flag = _windows_node_inprocess_test_flag(effective_argv[0])
+                if iso_flag:
+                    effective_argv.insert(effective_argv.index("--test") + 1, iso_flag)
         win_wrapped.extend(["--", *effective_argv])
         return win_wrapped, "windows_appcontainer"
 
