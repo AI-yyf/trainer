@@ -909,11 +909,8 @@ def _anthropic_visible_retry_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _openai_visible_retry_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     retry_messages = [dict(message) for message in messages]
-    for index in range(len(retry_messages) - 1, -1, -1):
-        message = retry_messages[index]
-        if str(message.get("role") or "") != "system" or not isinstance(content := message.get("content"), str):
-            continue
-        if OPENAI_VISIBLE_REPLY_RETRY_HINT not in content:
-            retry_messages[index] = {**message, "content": f"{content}\n\n{OPENAI_VISIBLE_REPLY_RETRY_HINT}" if content.strip() else OPENAI_VISIBLE_REPLY_RETRY_HINT}
+    if any(OPENAI_VISIBLE_REPLY_RETRY_HINT in str(m.get("content") or "") for m in retry_messages):
         return retry_messages
-    return [{"role": "system", "content": OPENAI_VISIBLE_REPLY_RETRY_HINT}, *retry_messages]
+    # Append a trailing reminder instead of mutating messages[0] so byte-0 KV cache stays warm.
+    retry_messages.append({"role": "user", "content": OPENAI_VISIBLE_REPLY_RETRY_HINT})
+    return retry_messages

@@ -1863,20 +1863,8 @@ export class ProviderConfigStore implements vscode.Disposable {
     }
 
     const partial: Partial<CapabilityFlags> = {};
-    for (const key of [
-      'chat',
-      'responses',
-      'vision',
-      'embeddings',
-      'tools',
-      'jsonSchema',
-      'structuredOutput',
-      'streaming',
-      'thinking',
-    ] as const) {
-      if (typeof record[key] === 'boolean') {
-        partial[key] = record[key];
-      }
+    for (const key of ['chat', 'responses', 'vision', 'embeddings', 'tools', 'jsonSchema', 'structuredOutput', 'streaming', 'thinking'] as const) {
+      if (typeof record[key] === 'boolean') partial[key] = record[key];
     }
     if (typeof record.json_schema === 'boolean') {
       partial.jsonSchema = record.json_schema;
@@ -1889,11 +1877,15 @@ export class ProviderConfigStore implements vscode.Disposable {
 
   private readRequestDefaults(value: unknown): Record<string, unknown> | undefined {
     const record = this.asRecord(value);
-    if (!record) {
-      return undefined;
+    if (!record) return undefined;
+    const cloned = { ...record };
+    for (const k of ['extra_headers', 'extraHeaders'] as const) {
+      const h = this.asRecord(cloned[k]);
+      if (!h) continue;
+      const clean = Object.fromEntries(Object.entries(h).filter(([name]) => !/(?:auth|token|secret|cookie|api[-_]?key|credential)/i.test(name)));
+      if (Object.keys(clean).length) cloned[k] = clean; else delete cloned[k];
     }
-
-    return { ...record };
+    return cloned;
   }
 
   private readModelCapabilities(

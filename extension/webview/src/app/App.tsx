@@ -741,17 +741,18 @@ export function App() {
         hasDraft={Boolean(draft.trim())}
         streamError={streaming.streamError}
         providerConfigured={Boolean(data.providerConfig.configured)}
-        canRetry={Boolean(rt.streamResumeDraftRef.current.trim() || data.conversation.some((m) => m.role === "user" && m.body.trim()))}
+        canRetry={Boolean(rt.streamResumeDraftRef.current.trim() || rt.streamResumeAttachmentsRef.current.length > 0 || data.conversation.some((m) => m.role === "user" && m.body.trim()))}
         operationMessage={operationMessage}
         operationMessageVisible={operationMessageVisible}
         operationMessageSurface={operationMessageSurface}
         onDismiss={dismissOperationMessage}
         onRetryStream={() => {
           const text = rt.streamResumeDraftRef.current.trim() || [...data.conversation].reverse().find((m) => m.role === "user" && m.body.trim())?.body.trim() || "";
-          if (!text) return;
+          const attachments = rt.streamResumeAttachmentsRef.current.length > 0 ? rt.streamResumeAttachmentsRef.current : undefined;
+          if (!text && !attachments) return;
           dismissOperationMessage();
           setActiveView("coach");
-          void handleSubmit(undefined, { text });
+          void handleSubmit(undefined, { text, ...(attachments ? { attachments } : {}) });
         }}
         onSwitchModel={() => { dismissOperationMessage(); closeLearningDrawer(); setActiveView("coach"); setOpenMenu("model"); }}
         onOpenConnectionSettings={() => { dismissOperationMessage(); closeLearningDrawer(); rt.openProviderSetup(); }}

@@ -229,10 +229,8 @@ export function useAppFoundation() {
     setActiveView,
   });
   const composerDeckRef = useRef<HTMLDivElement | null>(null);
-  const streamResumeDraftRef = useRef("");
-  const sendRecoveredPlanResumeRef = useRef<
-    (action: "continue_step" | "clear_blocker") => void
-  >(() => undefined);
+  const streamResumeDraftRef = useRef(""); const streamResumeAttachmentsRef = useRef<MessageAttachment[]>([]);
+  const sendRecoveredPlanResumeRef = useRef<(action: "continue_step" | "clear_blocker") => void>(() => undefined);
   // Goal mode: one small goal; the learner attempts first, the coach corrects.
   // Store-backed so a pane remount never drops the mode mid-conversation.
   const goalModeCopy = GOAL_MODE_COPY[layout.composerLanguage] ?? GOAL_MODE_COPY["en-US"];
@@ -855,7 +853,7 @@ export function useAppFoundation() {
     activeView,
     t,
     composerDeckRef,
-    streamResumeDraftRef,
+    streamResumeDraftRef, streamResumeAttachmentsRef,
     sendRecoveredPlanResumeRef,
     goalMode,
     goalText,

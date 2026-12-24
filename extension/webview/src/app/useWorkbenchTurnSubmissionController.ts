@@ -109,7 +109,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: AfterSettingsStage) {
     setOpenMenu,
     isBrowserPreview,
     activeView,
-    streamResumeDraftRef,
+    streamResumeDraftRef, streamResumeAttachmentsRef,
     sendRecoveredPlanResumeRef,
     goalText,
     composerSessionKey,
@@ -313,7 +313,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: AfterSettingsStage) {
       requestId: `coach-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
     };
     setLastTurnView(turnActiveView);
-    streamResumeDraftRef.current = text;
+    streamResumeDraftRef.current = text; streamResumeAttachmentsRef.current = payload.attachments ?? [];
     // Local echo: the user's turn shows up instantly; the server-confirmed
     // copy lands at the same list position when the snapshot merges.
     // Every reply belongs to the one conversation: the surface only decides

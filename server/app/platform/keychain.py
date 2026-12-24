@@ -87,24 +87,39 @@ def store_standalone_api_key(
     if not cleaned:
         return False
     if sys.platform == "darwin":
+        if "\r" in cleaned or "\n" in cleaned:
+            return False
         sec = shutil.which("security") or "/usr/bin/security"
         if not os.path.exists(sec):
             return False
+        esc_s = SERVICE_NAME.replace("\\", "\\\\").replace('"', '\\"')
+        esc_a = account.replace("\\", "\\\\").replace('"', '\\"')
+        esc_k = cleaned.replace("\\", "\\\\").replace('"', '\\"')
         res = subprocess.run(
-            [sec, "add-generic-password", "-U", "-s", SERVICE_NAME, "-a", account, "-w", cleaned],
+            [sec, "-i"],
+            input=f'add-generic-password -U -s "{esc_s}" -a "{esc_a}" -w "{esc_k}"\n',
             capture_output=True,
             text=True,
             timeout=10,
             check=False,
         )
-        return res.returncode == 0
+        return res.returncode == 0 and load_standalone_api_key(account=account, home=home) == cleaned
     if os.name == "nt":
+        import tempfile
+
         encrypted = _dpapi_protect(cleaned)
         if not encrypted:
             return False
         target = _dpapi_path(home)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(base64.b64encode(encrypted).decode("ascii"), encoding="utf-8")
+        fd, temp_name = tempfile.mkstemp(dir=target.parent, prefix=".provider-key-", suffix=".tmp")
+        temp_path = Path(temp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(base64.b64encode(encrypted).decode("ascii"))
+            os.replace(temp_path, target)
+        finally:
+            temp_path.unlink(missing_ok=True)
         return True
     secret_tool = shutil.which("secret-tool")
     if secret_tool:

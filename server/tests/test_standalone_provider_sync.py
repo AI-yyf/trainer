@@ -22,7 +22,18 @@ def _write_0600(path: Path, text: str) -> None:
         os.chmod(path, 0o600)
 
 
-def test_load_personal_provider_file_parses_and_enforces_mode(tmp_path: Path) -> None:
+def test_load_personal_provider_file_migrates_plaintext_fail_closed_and_enforces_mode(
+    tmp_path: Path, monkeypatch
+) -> None:
+    vault: dict[str, str] = {}
+    monkeypatch.setattr(
+        "app.standalone_provider_file.store_standalone_api_key",
+        lambda secret, account="default", home=None: vault.__setitem__(account, secret) or True,
+    )
+    monkeypatch.setattr(
+        "app.standalone_provider_file.load_standalone_api_key",
+        lambda account="default", home=None: vault.get(account, ""),
+    )
     cfg_path = tmp_path / "provider.json"
     _write_0600(
         cfg_path,
@@ -31,14 +42,39 @@ def test_load_personal_provider_file_parses_and_enforces_mode(tmp_path: Path) ->
                 "baseUrl": "https://api.example/v1",
                 "model": "gpt-4o",
                 "protocol": "openai_chat_completions_compatible",
-                "apiKey": "sk-inline",
+                "apiKey": "sk-test-inline-migrate",
             }
         ),
     )
     raw, extras, key = load_personal_provider_file(tmp_path)
     assert raw["model"] == "gpt-4o"
-    assert key == "sk-inline"
+    assert key == "sk-test-inline-migrate"
     assert isinstance(extras, dict)
+    # Plaintext apiKey must be scrubbed from JSON after verified readback.
+    persisted = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert persisted["apiKey"] == ""
+    assert persisted["apiKeyStorage"] == "keychain"
+    assert vault["default"] == "sk-test-inline-migrate"
+
+    # Fail-closed when OS secure storage fails: refuse plaintext key without echoing it.
+    monkeypatch.setattr(
+        "app.standalone_provider_file.store_standalone_api_key",
+        lambda *_args, **_kwargs: False,
+    )
+    _write_0600(
+        cfg_path,
+        json.dumps(
+            {
+                "baseUrl": "https://api.example/v1",
+                "model": "gpt-4o",
+                "protocol": "openai_chat_completions_compatible",
+                "apiKey": "sk-test-refused-inline",
+            }
+        ),
+    )
+    with pytest.raises(ValueError, match="could not be migrated") as exc_info:
+        load_personal_provider_file(tmp_path)
+    assert "sk-test-refused-inline" not in str(exc_info.value)
 
     if os.name != "nt":
         os.chmod(cfg_path, 0o644)
@@ -47,7 +83,18 @@ def test_load_personal_provider_file_parses_and_enforces_mode(tmp_path: Path) ->
 
 
 @pytest.mark.asyncio
-async def test_apply_personal_provider_reload_swaps_and_preserves_on_invalid_json(tmp_path: Path) -> None:
+async def test_apply_personal_provider_reload_swaps_and_preserves_on_invalid_json(
+    tmp_path: Path, monkeypatch
+) -> None:
+    vault: dict[str, str] = {}
+    monkeypatch.setattr(
+        "app.standalone_provider_file.store_standalone_api_key",
+        lambda secret, account="default", home=None: vault.__setitem__(account, secret) or True,
+    )
+    monkeypatch.setattr(
+        "app.standalone_provider_file.load_standalone_api_key",
+        lambda account="default", home=None: vault.get(account, ""),
+    )
     cfg_path = tmp_path / "provider.json"
     _write_0600(
         cfg_path,
@@ -56,7 +103,7 @@ async def test_apply_personal_provider_reload_swaps_and_preserves_on_invalid_jso
                 "baseUrl": "https://api.example/v1",
                 "model": "deepseek-chat",
                 "protocol": "openai_chat_completions_compatible",
-                "apiKey": "sk-new",
+                "apiKey": "sk-test-new-key",
                 "syncMode": "vscode-mirror",
             }
         ),
@@ -93,7 +140,7 @@ async def test_apply_personal_provider_reload_swaps_and_preserves_on_invalid_jso
     )
     assert ok is True
     assert holder[0].provider_model == "deepseek-chat"
-    assert remembered == [("ws-personal", "deepseek-chat", "sk-new")]
+    assert remembered == [("ws-personal", "deepseek-chat", "sk-test-new-key")]
     assert app.state.standalone["provider_model"] == "deepseek-chat"
     assert app.state.standalone["provider_state"] == "ok"
 

@@ -43,18 +43,25 @@ test('mirrorProviderOnce backs up legacy file, strips sensitive headers, and use
         }),
         spawnFn: (cmd, args, opts) => {
           calls.push({ cmd, args, opts });
+          if (args[0] === 'find-generic-password') {
+            return { status: 0, stdout: 'sk-secret-"quoted"\n' };
+          }
           return { status: 0 };
         },
       },
       lastFp,
     );
     assert.equal(result, 'written');
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
     assert.equal(calls[0].cmd, '/usr/bin/security');
     assert.deepEqual(calls[0].args, ['-i']);
     assert.ok(calls[0].opts.input.includes('sk-secret-\\"quoted\\"'));
+    assert.equal(calls[1].cmd, '/usr/bin/security');
+    assert.equal(calls[1].args[0], 'find-generic-password');
     assert.ok(fs.existsSync(backupPath));
-    assert.equal(fs.readFileSync(backupPath, 'utf8'), legacyRaw);
+    const backupParsed = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
+    assert.equal(backupParsed.apiKey, '');
+    assert.equal(backupParsed.apiKeyStorage, 'redacted-backup');
 
     const written = JSON.parse(fs.readFileSync(providerPath, 'utf8'));
     assert.equal(written.syncMode, 'vscode-mirror');
@@ -140,8 +147,46 @@ test('mirrorProviderOnce respects independent opt-out, followVsCodeModel false, 
       );
       assert.equal(r3, 'written');
       const written = JSON.parse(fs.readFileSync(path.join(dir2, 'provider.json'), 'utf8'));
-      assert.equal(written.apiKey, 'sk-fallback');
-      assert.equal(written.apiKeyStorage, undefined);
+      // Fail-closed: NEVER fall back to plaintext apiKey in provider.json.
+      assert.equal(written.apiKey, '');
+      assert.equal(written.apiKeyStorage, 'unavailable');
+      assert.equal(written.apiKeyUnavailableReason, 'keychain_store_failed');
+
+      const winCalls = [];
+      const r4 = await mirrorProviderOnce(
+        {
+          browserHome: dir2,
+          platform: 'win32',
+          getResolvedConfig: async () => ({ name: 'A', baseUrl: 'https://a/v1', apiKeyRef: 'r', apiKey: 'sk-win-dummy', model: 'gpt-4o-mini', capabilities: { chat: true, responses: false, vision: true, embeddings: false, tools: true, jsonSchema: true, structuredOutput: true, streaming: true } }),
+          spawnFn: (cmd, args, opts) => {
+            winCalls.push({ cmd, args, opts });
+            return { status: 0 };
+          },
+        },
+        { value: '' },
+      );
+      assert.equal(r4, 'written');
+      assert.equal(winCalls[0].cmd, 'powershell.exe');
+      assert.equal(winCalls[0].opts.input, 'sk-win-dummy');
+      const writtenWin = JSON.parse(fs.readFileSync(path.join(dir2, 'provider.json'), 'utf8'));
+      assert.equal(writtenWin.apiKey, '');
+      assert.equal(writtenWin.apiKeyStorage, 'keychain');
+
+      // Failed subsequent vault write preserves the existing valid keychain pointer.
+      const r5 = await mirrorProviderOnce(
+        {
+          browserHome: dir2,
+          platform: 'darwin',
+          getResolvedConfig: async () => ({ name: 'A', baseUrl: 'https://a/v1', apiKeyRef: 'r', apiKey: 'sk-new-dummy', model: 'gpt-4.1', capabilities: { chat: true, responses: false, vision: true, embeddings: false, tools: true, jsonSchema: true, structuredOutput: true, streaming: true } }),
+          spawnFn: () => ({ status: 1 }),
+        },
+        { value: '' },
+      );
+      assert.equal(r5, 'written');
+      const preserved = JSON.parse(fs.readFileSync(path.join(dir2, 'provider.json'), 'utf8'));
+      assert.equal(preserved.apiKey, '');
+      assert.equal(preserved.apiKeyStorage, 'keychain');
+      assert.equal(preserved.apiKeyUnavailableReason, 'keychain_store_failed');
     } finally {
       fs.rmSync(dir2, { recursive: true, force: true });
     }

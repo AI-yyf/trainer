@@ -80,6 +80,7 @@ export function useTrainingAttemptAndComposerModes(ctx: AfterTurnSenderStage) {
     t,
     composerDeckRef,
     streamResumeDraftRef,
+    streamResumeAttachmentsRef,
     composerModelSearchRef,
     uploadFilesInputRef,
     uploadFolderInputRef,
@@ -636,6 +637,7 @@ export function useTrainingAttemptAndComposerModes(ctx: AfterTurnSenderStage) {
     streamWasActiveRef.current = streaming.isStreaming;
     if (wasActive && !streaming.isStreaming && streaming.completionStopReason !== "cancelled" && !streaming.streamError) {
       streamResumeDraftRef.current = "";
+      streamResumeAttachmentsRef.current = [];
     }
   }, [streaming.completionStopReason, streaming.isStreaming, streaming.streamError]);
 

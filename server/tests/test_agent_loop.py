@@ -3377,7 +3377,8 @@ async def test_gemini_compatible_gateway_retries_openai_chat_when_visible_reply_
     assert result["tool_calls"] == []
     assert fake_openai_client.chat.completions.create.await_count == 2
     _, retry_kwargs = fake_openai_client.chat.completions.create.await_args_list[1]
-    assert OPENAI_VISIBLE_REPLY_RETRY_HINT in retry_kwargs["messages"][0]["content"]
+    assert retry_kwargs["messages"][0] == {"role": "user", "content": "teach remote ssh"}
+    assert OPENAI_VISIBLE_REPLY_RETRY_HINT in retry_kwargs["messages"][-1]["content"]
 
 
 async def test_gemini_compatible_gateway_stream_retries_openai_chat_when_visible_reply_is_empty() -> (

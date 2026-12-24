@@ -19,7 +19,9 @@ import type {
   RemoteSnapshotOptions,
   RemoteSnapshotResult,
 } from '../../shared/src/remoteProtocol';
-import { createVerificationSessionManager } from './verificationSessions'; import { resolveVerificationWorkspaceRoots, wrapLinuxBwrapVerification } from './linuxBwrapSandbox';
+import { createVerificationSessionManager } from './verificationSessions';
+import { resolveVerificationWorkspaceRoots, wrapLinuxBwrapVerification } from './linuxBwrapSandbox';
+import { buildRedirectedVerificationCacheEnv } from './remoteVerificationCacheEnv';
 const COMPANION_VERSION: string = (() => { try { return String((require('../../../package.json') as { version?: string }).version || '1.6.7'); } catch { return '1.6.7'; } })();
 
 const MAX_READ_BYTES = 1_000_000;
@@ -62,10 +64,10 @@ function spawnVerificationProcess(
   const roots = resolveVerificationWorkspaceRoots(vscode.workspace.workspaceFolders, cwd);
   const wrapped = wrapLinuxBwrapVerification(spec.executable, spec.args, cwd, roots);
   const baseEnv = spec.env ? { ...process.env, ...spec.env } : process.env;
-  const childEnv = wrapped.executable !== spec.executable ? { ...baseEnv, TMPDIR: '/tmp' } : baseEnv;
-  const child = spawn(wrapped.executable, wrapped.args, {
-    cwd, env: childEnv, shell: false, stdio: ['ignore', 'pipe', 'pipe'], detached,
-  });
+  const cacheEnv = buildRedirectedVerificationCacheEnv(baseEnv, wrapped.executable !== spec.executable);
+  let child: ReturnType<typeof spawn>;
+  try { child = spawn(wrapped.executable, wrapped.args, { cwd, env: cacheEnv.env, shell: false, stdio: ['ignore', 'pipe', 'pipe'], detached }); }
+  catch (err) { cacheEnv.cleanup(); throw err; }
   const stdoutChunks: Array<(chunk: string) => void> = [];
   const stderrChunks: Array<(chunk: string) => void> = [];
   child.stdout?.setEncoding('utf8');
@@ -82,6 +84,7 @@ function spawnVerificationProcess(
   });
   let sigkillTimer: ReturnType<typeof setTimeout> | undefined;
   child.once('close', () => {
+    cacheEnv.cleanup();
     if (sigkillTimer !== undefined) {
       clearTimeout(sigkillTimer);
       sigkillTimer = undefined;

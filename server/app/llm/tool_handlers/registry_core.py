@@ -603,14 +603,11 @@ def _coerce_arguments(arguments: dict[str, Any] | str | None) -> dict[str, Any]:
 
 
 def _string(prop_description: str, *, default: Any = None) -> JsonSchema:
-    schema: JsonSchema = {"type": "string", "description": prop_description}
-    if default is not None:
-        schema["default"] = default
-    return schema
+    return {"type": "string", **({"description": prop_description} if prop_description else {}), **({"default": default} if default is not None else {})}
 
 
 def _enum(prop_description: str, values: list[str]) -> JsonSchema:
-    return {"type": "string", "description": prop_description, "enum": values}
+    return {"type": "string", **({"description": prop_description} if prop_description else {}), "enum": values}
 
 
 def _resolve_workspace_root(context: ToolContext) -> Path | None:

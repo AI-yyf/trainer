@@ -1077,25 +1077,21 @@ def describe_request_attachment_delivery(
     )
 
 
-def normalize_attachment_delivery_payload(
-    value: dict[str, object] | None,
-) -> dict[str, object] | None:
+def normalize_attachment_delivery_payload(value: dict[str, object] | None) -> dict[str, object] | None:
     if not isinstance(value, dict):
         return None
-    attachments_present = bool(value.get("attachments_present"))
-    raw_image_count = value.get("image_attachment_count")
-    image_attachment_count = raw_image_count if isinstance(raw_image_count, int) else 0
-    attachments_delivered_to_model = bool(value.get("attachments_delivered_to_model"))
-    attachments_delivery_path = str(value.get("attachments_delivery_path") or "").strip() or "not_sent"
-    attachments_delivery_reason = str(value.get("attachments_delivery_reason") or "").strip()
-    if not attachments_present or image_attachment_count <= 0:
+    present = bool(value.get("attachments_present"))
+    raw_count = value.get("image_attachment_count")
+    count = raw_count if isinstance(raw_count, int) else 0
+    reason = str(value.get("attachments_delivery_reason") or "").strip()
+    if not present or (count <= 0 and reason != "non_image_attachments_not_supported"):
         return None
     return {
-        "attachments_present": attachments_present,
-        "image_attachment_count": image_attachment_count,
-        "attachments_delivered_to_model": attachments_delivered_to_model,
-        "attachments_delivery_path": attachments_delivery_path,
-        "attachments_delivery_reason": attachments_delivery_reason,
+        "attachments_present": present,
+        "image_attachment_count": count,
+        "attachments_delivered_to_model": bool(value.get("attachments_delivered_to_model")),
+        "attachments_delivery_path": str(value.get("attachments_delivery_path") or "").strip() or "not_sent",
+        "attachments_delivery_reason": reason,
     }
 
 
@@ -1109,24 +1105,18 @@ def apply_attachment_delivery_metadata(
     metadata.update(normalized)
 
 
-def attachment_delivery_line(
-    attachment_delivery: dict[str, object] | None,
-    *,
-    response_language: str | None,
-) -> str | None:
+def attachment_delivery_line(attachment_delivery: dict[str, object] | None, *, response_language: str | None) -> str | None:
     normalized = normalize_attachment_delivery_payload(attachment_delivery)
     if not normalized:
         return None
-    raw_image_attachment_count = normalized.get("image_attachment_count")
-    image_attachment_count = (
-        raw_image_attachment_count
-        if isinstance(raw_image_attachment_count, int)
-        else 0
-    )
-    if image_attachment_count <= 0:
-        return None
+    raw_count = normalized.get("image_attachment_count")
+    image_attachment_count = raw_count if isinstance(raw_count, int) else 0
     attachments_delivered_to_model = bool(normalized.get("attachments_delivered_to_model"))
     attachments_delivery_reason = str(normalized.get("attachments_delivery_reason") or "").strip()
+    if image_attachment_count <= 0:
+        if attachments_delivery_reason == "non_image_attachments_not_supported":
+            return localized_text("Attached file was not forwarded to the model in this turn (non-image files are not sent inline). Add it to the library to ground the reply.", "本轮附件为非图片文件，未直接发送给模型。可先导入资料库后再基于资料回答。", response_language)
+        return None
     count_label = localized_text(
         f"{image_attachment_count} image attachment{'s' if image_attachment_count != 1 else ''}",
         f"{image_attachment_count} \u5f20\u56fe\u7247\u9644\u4ef6",

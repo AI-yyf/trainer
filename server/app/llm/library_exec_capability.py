@@ -90,14 +90,10 @@ def library_exec_tool_description() -> str:
     """
     if library_exec_capability().kernel_sandbox:
         return (
-            "Run a bounded command strictly inside cwd=<LibraryRoot> under the OS kernel "
-            "sandbox (blocks rm/escapes and network; auto-indexes new files in SQLite FTS5 "
-            "while keeping original source files intact on disk)."
+            "Run a bounded command in cwd=<LibraryRoot> under OS kernel sandbox "
+            "(Seatbelt/bwrap/AppContainer; blocks rm/escapes/network; FTS5 indexes new files)."
         )
     return (
-        "Unavailable on this host: library_exec needs an OS kernel sandbox (macOS Seatbelt "
-        "sandbox-exec / Linux bubblewrap) and this host has neither, so every call fails "
-        "closed (only a bare echo can run). Do not plan steps that depend on running "
-        "commands; use project_read/project_verify (read-only) and library_read/library_write "
-        "instead, and tell the learner why."
+        "Unavailable: no OS kernel sandbox (Seatbelt/bwrap/AppContainer); fails closed "
+        "(only bare echo runs). Use project_read/verify and library_read/write instead."
     )

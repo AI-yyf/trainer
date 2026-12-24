@@ -7,7 +7,17 @@ from app.llm.prompt_domains.messages_and_turn_signals import build_static_coachi
 from app.llm.tool_primitives import build_orthogonal_primitive_tools
 
 
-def test_tool_schemas_are_compact_deduplicated_and_validated() -> None:
+def test_tool_schemas_are_compact_deduplicated_and_validated(monkeypatch) -> None:
+    from app.llm import library_exec_capability as exec_cap
+    from app.llm.library_exec_capability import LibraryExecCapability
+
+    def _schema_chars(tools_list: list) -> int:
+        return sum(
+            len(json.dumps({"name": t.name, "description": t.description, "parameters": t.parameters}, ensure_ascii=False))
+            for t in tools_list
+        )
+
+    monkeypatch.setattr(exec_cap, "library_exec_capability", lambda: LibraryExecCapability(True, "macos_seatbelt", False, "", "ok"))
     tools = build_orthogonal_primitive_tools()
     assert len(tools) == 15
     by_name = {tool.name: tool for tool in tools}
@@ -43,21 +53,12 @@ def test_tool_schemas_are_compact_deduplicated_and_validated() -> None:
     assert "goal" not in by_name["manage_learning_task"].parameters["properties"]
     assert "skill_name" not in by_name["invoke_skill"].parameters["properties"]
 
-    # Schema JSON payload stays compact across all 15 focused tools
-    total_chars = sum(
-        len(
-            json.dumps(
-                {
-                    "name": tool.name,
-                    "description": tool.description,
-                    "parameters": tool.parameters,
-                },
-                ensure_ascii=False,
-            )
-        )
-        for tool in tools
-    )
-    assert total_chars <= 12000, f"Tool schemas bloated again: {total_chars} chars"
+    # Schema JSON payload stays compact under BOTH kernel-sandbox states (hard cap 12000)
+    active_chars = _schema_chars(tools)
+    assert active_chars <= 11500, f"Tool schemas bloated (sandbox active): {active_chars} chars"
+    monkeypatch.setattr(exec_cap, "library_exec_capability", lambda: LibraryExecCapability(False, "none", True, "kernel_sandbox_unavailable", "none"))
+    unavail_chars = _schema_chars(build_orthogonal_primitive_tools())
+    assert unavail_chars <= 11500, f"Tool schemas bloated (sandbox unavailable): {unavail_chars} chars"
 
 
 def test_static_coaching_prefix_stays_lean_and_cache_invariant() -> None:

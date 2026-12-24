@@ -50,6 +50,18 @@ export function stripProviderSnapshotSecrets<T>(value: T): T {
     return value;
   }
   const cleaned = stripHostLastTestSecrets({ ...(value as Record<string, unknown>) });
+  const reqDefaults = asRecord(cleaned.requestDefaults ?? cleaned.request_defaults);
+  if (reqDefaults) {
+    const nextDefaults = { ...reqDefaults };
+    for (const hk of ["extra_headers", "extraHeaders"] as const) {
+      const hdrs = asRecord(nextDefaults[hk]);
+      if (!hdrs) continue;
+      const kept = Object.fromEntries(Object.entries(hdrs).filter(([n]) => !/(?:auth|token|secret|cookie|api[-_]?key|credential)/i.test(n)));
+      if (Object.keys(kept).length) nextDefaults[hk] = kept; else delete nextDefaults[hk];
+    }
+    if ("requestDefaults" in cleaned) cleaned.requestDefaults = nextDefaults;
+    if ("request_defaults" in cleaned) cleaned.request_defaults = nextDefaults;
+  }
   const lastTest = cleaned.lastTestResult ?? cleaned.last_test_result;
   if (lastTest && typeof lastTest === "object" && !Array.isArray(lastTest)) {
     const strippedLastTest = stripHostLastTestSecrets({

@@ -1,4 +1,4 @@
-"""Standalone ``provider.json`` loader and hot-reload watcher."""
+"""Standalone ``provider.json`` loader, legacy plaintext migration, and hot-reload watcher."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import dataclasses
 import json
 import logging
 import os
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from typing import Any
 import httpx
 
 from .core.library_root_registry import resolve_browser_home_dir
-from .platform.keychain import load_standalone_api_key
+from .platform.keychain import load_standalone_api_key, store_standalone_api_key
 from .standalone_provider import (
     build_standalone_provider_config,
     extract_standalone_provider_extras,
@@ -23,8 +24,55 @@ from .standalone_provider import (
 logger = logging.getLogger(__name__)
 
 
+def _write_json_0600_atomic(target: Path, payload: dict[str, Any]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(dir=target.parent, prefix=".provider-", suffix=".tmp")
+    temp_path = Path(temp_name)
+    try:
+        if os.name != "nt":
+            try:
+                os.chmod(temp_path, 0o600)
+            except OSError:
+                pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+        os.replace(temp_path, target)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def _migrate_plaintext_key_fail_closed(
+    config_path: Path,
+    config: dict[str, Any],
+    plaintext_key: str,
+    *,
+    home: Path,
+) -> tuple[dict[str, Any], str]:
+    """Migrate a legacy plaintext ``apiKey`` into OS secure storage and scrub JSON only after readback."""
+    account = str(config.get("apiKeyAccount") or "default").strip() or "default"
+    if not store_standalone_api_key(plaintext_key, account=account, home=home):
+        raise ValueError(
+            f"Plaintext apiKey in {config_path} could not be migrated into OS secure storage. "
+            "Configure OS keychain/DPAPI or pass TRAINER_PROVIDER_API_KEY via environment."
+        )
+    if load_standalone_api_key(account=account, home=home) != plaintext_key:
+        raise ValueError(
+            f"OS secure storage readback verification failed while migrating {config_path}; "
+            "refusing to use or rewrite plaintext apiKey."
+        )
+    scrubbed = {
+        **config,
+        "apiKey": "",
+        "apiKeyStorage": "keychain",
+        "apiKeyAccount": account,
+    }
+    _write_json_0600_atomic(config_path, scrubbed)
+    return scrubbed, plaintext_key
+
+
 def load_personal_provider_file(home: Path) -> tuple[dict[str, Any], dict[str, Any], str]:
-    """Read and validate ``home/provider.json``; returns ``(raw_config, extras, api_key)``."""
+    """Read and validate ``home/provider.json``; migrates legacy plaintext keys fail-closed."""
     config_path = home / "provider.json"
     if not config_path.is_file():
         return {}, {}, os.getenv("TRAINER_PROVIDER_API_KEY", "").strip()
@@ -44,15 +92,18 @@ def load_personal_provider_file(home: Path) -> tuple[dict[str, Any], dict[str, A
         extras = extract_standalone_provider_extras(config)
     except ValueError as exc:
         raise ValueError(f"Invalid model connection in {config_path}: {exc}") from exc
-    api_key = (
-        os.getenv("TRAINER_PROVIDER_API_KEY", "").strip()
-        or str(config.get("apiKey") or "").strip()
-        or (
+    legacy_inline_key = str(config.get("apiKey") or "").strip()
+    if legacy_inline_key:
+        config, migrated_key = _migrate_plaintext_key_fail_closed(
+            config_path, config, legacy_inline_key, home=home
+        )
+        api_key = os.getenv("TRAINER_PROVIDER_API_KEY", "").strip() or migrated_key
+    else:
+        api_key = os.getenv("TRAINER_PROVIDER_API_KEY", "").strip() or (
             load_standalone_api_key(account=str(config.get("apiKeyAccount") or "default"), home=home)
             if config.get("apiKeyStorage") == "keychain"
             else ""
         )
-    )
     return config, extras, api_key
 
 

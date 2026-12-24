@@ -213,6 +213,12 @@ for (const { full, relative } of walk(repoRoot)) {
     if (line.length > 20000) continue;
     const findings = [];
     lineViolations(line, index + 1, findings);
+    if (
+      (relative === "extension/src/provider/browserProviderMirror.ts" && (/\bapiKey\s*:\s*(?!(?:""|''))\S/.test(line) || /\{\s*\.\.\.payloadBase,\s*apiKey\s*\}/.test(line)))
+      || (relative === "server/app/standalone_provider_file.py" && /["']apiKey["']\s*:\s*(?!(?:""|''))\S/.test(line))
+    ) {
+      findings.push({ lineNumber: index + 1, rule: "plaintext-provider-json-fallback" });
+    }
     for (const finding of findings) {
       violations.push(`${relative}:${finding.lineNumber} [${finding.rule}]`);
     }
