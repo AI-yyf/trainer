@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from typing import TYPE_CHECKING, Any, Callable
+
+import psutil
 
 if TYPE_CHECKING:
     from ....features.learning.memory.service import MemoryService
@@ -143,12 +146,18 @@ class TrainingReliabilityCoordinator:
         return self._save_training_reliability(resolved, structured, record)
 
     def expire_in_flight_training_reliability_at_startup(self) -> list[str]:
-        """Expire in-flight training saves orphaned by a previous process."""
+        """Expire in-flight training saves orphaned by a dead process (keep live siblings)."""
         expired: list[str] = []
+        current_pid = os.getpid()
         for workspace_id, structured in list(self._memory._iter_structured_workspaces()):
             record = self._load_training_reliability(structured)
             if record is None or not is_in_flight(str(record.get("phase") or "")):
                 continue
+            raw_pid = record.get("owner_pid")
+            if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) and raw_pid > 0 and raw_pid != current_pid:
+                checked = expire_if_needed(record)
+                if checked is not None and is_in_flight(str(checked.get("phase") or "")) and psutil.pid_exists(raw_pid):
+                    continue
             live_structured = self._memory._structured_for(workspace_id)
             live_record = self._load_training_reliability(live_structured) or record
             failed = mark_failed(
@@ -247,6 +256,7 @@ class TrainingReliabilityCoordinator:
                 )
 
             record = mark_executing(record)
+            record["owner_pid"] = os.getpid()
             self._save_training_reliability(resolved, structured, record)
 
             try:

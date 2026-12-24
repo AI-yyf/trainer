@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { readBoundLibraryRoot, writeBoundLibraryRoot } from './libraryRootRegistryMirror';
 
 export const TRAINER_WORKSPACE_ROOT_STORAGE_KEY = 'trainer.workspace.root.v1';
 export const TRAINER_WORKSPACE_PROJECTS_STORAGE_KEY = 'trainer.workspace.projects.v1';
@@ -462,9 +463,8 @@ export class TrainerWorkspaceService {
   constructor(private readonly extensionContext: vscode.ExtensionContext) {}
 
   getWorkspaceRoot(): string | undefined {
-    return normalizeOptionalDirectoryPath(
-      this.extensionContext.globalState.get<unknown>(TRAINER_WORKSPACE_ROOT_STORAGE_KEY),
-    );
+    const stored = normalizeOptionalDirectoryPath(this.extensionContext.globalState.get<unknown>(TRAINER_WORKSPACE_ROOT_STORAGE_KEY));
+    return stored ?? normalizeOptionalDirectoryPath(readBoundLibraryRoot());
   }
 
   getRoot(): string | undefined {
@@ -499,6 +499,7 @@ export class TrainerWorkspaceService {
 
     await this.writeManifestAt(normalizedRoot, manifest);
     await this.extensionContext.globalState.update(TRAINER_WORKSPACE_ROOT_STORAGE_KEY, normalizedRoot);
+    writeBoundLibraryRoot(normalizedRoot, { updatedBy: 'vscode' });
     return manifest;
   }
 
@@ -523,6 +524,7 @@ export class TrainerWorkspaceService {
     };
     await this.writeManifestAt(rootPath, updated);
     await this.extensionContext.globalState.update(TRAINER_WORKSPACE_ROOT_STORAGE_KEY, rootPath);
+    writeBoundLibraryRoot(rootPath, { updatedBy: 'vscode' });
     return updated;
   }
 
@@ -1564,20 +1566,10 @@ export class TrainerWorkspaceService {
     try {
       await this.extensionContext.globalState.update(TRAINER_WORKSPACE_PROJECTS_STORAGE_KEY, registry);
       await this.extensionContext.globalState.update(TRAINER_WORKSPACE_ROOT_STORAGE_KEY, targetRoot);
+      writeBoundLibraryRoot(targetRoot, { updatedBy: 'vscode' });
     } catch (error) {
-      try {
-        await this.extensionContext.globalState.update(
-          TRAINER_WORKSPACE_PROJECTS_STORAGE_KEY,
-          previousRegistry,
-        );
-      } catch {
-        // The original persistence failure remains the actionable error.
-      }
-      try {
-        await this.extensionContext.globalState.update(TRAINER_WORKSPACE_ROOT_STORAGE_KEY, previousRoot);
-      } catch {
-        // The original persistence failure remains the actionable error.
-      }
+      try { await this.extensionContext.globalState.update(TRAINER_WORKSPACE_PROJECTS_STORAGE_KEY, previousRegistry); } catch {}
+      try { await this.extensionContext.globalState.update(TRAINER_WORKSPACE_ROOT_STORAGE_KEY, previousRoot); if (previousRoot) writeBoundLibraryRoot(previousRoot, { updatedBy: 'vscode' }); } catch {}
       throw error;
     }
 

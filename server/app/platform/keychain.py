@@ -18,8 +18,14 @@ SERVICE_NAME = "trainer.standalone.provider"
 DEFAULT_ACCOUNT = "default"
 
 
+def _default_browser_home() -> Path:
+    configured = os.getenv("TRAINER_HOME_DIR", "").strip()
+    base = Path(configured).expanduser().resolve(strict=False) if configured else (Path.home() / ".trainer")
+    return base / "browser"
+
+
 def _dpapi_path(home: Path | None = None) -> Path:
-    root = home if home is not None else (Path.home() / ".trainer" / "browser")
+    root = home if home is not None else _default_browser_home()
     return root / "provider.key.dpapi"
 
 

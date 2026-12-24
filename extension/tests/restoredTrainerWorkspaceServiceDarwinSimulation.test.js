@@ -122,6 +122,9 @@ function loadTrainerWorkspaceService(modulePath) {
     if (request === './workspaceRoots') {
       return loadTrainerWorkspaceService(hostPath.resolve(__dirname, '..', 'dist', 'extension', 'src', 'core', 'workspaceRoots.js'));
     }
+    if (request === './libraryRootRegistryMirror') {
+      return { readBoundLibraryRoot: () => undefined, writeBoundLibraryRoot: () => '' };
+    }
     if (request === 'node:fs/promises') {
       return simulationFs;
     }

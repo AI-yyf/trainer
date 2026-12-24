@@ -28,15 +28,21 @@ import httpx
 from pydantic import ValidationError
 
 from .core.config import Settings
+from .core.library_root_registry import (
+    resolve_browser_home_dir,
+    resolve_browser_study_root,
+    resolve_library_root_binding,
+    resolve_trainer_home_dir,
+)
 from .core.models import ProviderConfig
 from .main import create_app
-from .standalone_provider import (
-    build_standalone_provider_config,
+from .standalone_personal_root import (
+    build_unavailable_shell_app,
+    resolve_personal_root_for_launch,
+    unavailable_lock_dir,
 )
-from .standalone_provider_file import (
-    load_personal_provider_file,
-    watch_personal_provider,
-)
+from .standalone_provider import build_standalone_provider_config
+from .standalone_provider_file import load_personal_provider_file, watch_personal_provider
 
 # How long the printed pairing code can be redeemed. The credential it buys is
 # long-lived and remembers the browser, so this only matters the first time.
@@ -99,10 +105,7 @@ def resolve_port(host: str, preferred: int) -> tuple[int, int | None]:
     for candidate in range(MANAGED_PORT_START, MANAGED_PORT_END + 1):
         if candidate != preferred and port_is_free(host, candidate):
             return candidate, preferred
-    raise SystemExit(
-        f"Port {preferred} is already in use and no port from {MANAGED_PORT_START} "
-        f"to {MANAGED_PORT_END} is free. Close the other Trainer sidecar or pass --port."
-    )
+    raise SystemExit(f"Port {preferred} is already in use and no port from {MANAGED_PORT_START} to {MANAGED_PORT_END} is free. Close the other Trainer sidecar or pass --port.")
 
 
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost", "localhost.localdomain")
@@ -173,39 +176,19 @@ def parse_args(argv: list[str] | None = None) -> StandaloneOptions:
         "are then reachable from that network",
     )
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
-    parser.add_argument(
-        "--provider-base-url",
-        default=os.getenv("TRAINER_PROVIDER_BASE_URL", ""),
-        help="model endpoint; TRAINER_PROVIDER_BASE_URL when omitted",
-    )
-    parser.add_argument(
-        "--provider-model",
-        default=os.getenv("TRAINER_PROVIDER_MODEL", ""),
-        help="model name; TRAINER_PROVIDER_MODEL when omitted",
-    )
-    parser.add_argument(
-        "--provider-protocol",
-        default=os.getenv("TRAINER_PROVIDER_PROTOCOL", ""),
-        help="provider protocol; the OpenAI-compatible default when omitted",
-    )
-    parser.add_argument(
-        "--provider-extra-headers",
-        default=os.getenv("TRAINER_PROVIDER_EXTRA_HEADERS", ""),
-        help='a JSON object of headers every model request carries; '
-        "TRAINER_PROVIDER_EXTRA_HEADERS when omitted",
-    )
-    parser.add_argument(
-        "--extension-dir",
-        default="",
-        help="an unpacked Trainer browser extension folder: pairing then needs no code",
-    )
+    parser.add_argument("--provider-base-url", default=os.getenv("TRAINER_PROVIDER_BASE_URL", ""), help="model endpoint; TRAINER_PROVIDER_BASE_URL when omitted")
+    parser.add_argument("--provider-model", default=os.getenv("TRAINER_PROVIDER_MODEL", ""), help="model name; TRAINER_PROVIDER_MODEL when omitted")
+    parser.add_argument("--provider-protocol", default=os.getenv("TRAINER_PROVIDER_PROTOCOL", ""), help="provider protocol; the OpenAI-compatible default when omitted")
+    parser.add_argument("--provider-extra-headers", default=os.getenv("TRAINER_PROVIDER_EXTRA_HEADERS", ""), help="JSON object of headers every model request carries")
+    parser.add_argument("--extension-dir", default="", help="unpacked Trainer browser extension folder")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         # 0 would bind an ephemeral port while the banner still says ":0".
         parser.error("--port must be between 1 and 65535")
     personal = args.root is None
-    home = Path.home() / ".trainer" / "browser"
-    root = Path(args.root).expanduser().resolve() if args.root else home / "study"
+    home = resolve_browser_home_dir()
+    binding = resolve_library_root_binding() if personal else None
+    root = Path(args.root).expanduser().resolve() if args.root else ((binding.library_root if binding and binding.status == "bound_ok" and binding.library_root else None) or resolve_browser_study_root())
     private_config: dict[str, Any] = {}
     private_extras: dict[str, Any] = {}
     resolved_api_key = os.getenv("TRAINER_PROVIDER_API_KEY", "").strip()
@@ -214,7 +197,7 @@ def parse_args(argv: list[str] | None = None) -> StandaloneOptions:
             private_config, private_extras, resolved_api_key = load_personal_provider_file(home)
         except ValueError as exc:
             parser.error(str(exc))
-    extension_dir = Path.home() / ".trainer" / "browser-capture" if personal else None
+    extension_dir = resolve_trainer_home_dir() / "browser-capture" if personal else None
     if args.extension_dir:
         extension_dir = Path(args.extension_dir).expanduser().resolve()
     return StandaloneOptions(
@@ -436,11 +419,18 @@ def write_bootstrap_seed(extension_dir: Path, seed: dict[str, Any], *, personal:
 
 def prepare_standalone(options: StandaloneOptions, instance_token: str | None = None) -> Any:
     """The sidecar with its study folder already open: what ``main`` runs."""
-    options.root.mkdir(parents=True, exist_ok=True)
-    standalone_data_dir(options.root).mkdir(parents=True, exist_ok=True)
-    # Per-instance host token enforced on non-browser `/v1/*` routes.
     token = instance_token or secrets.token_urlsafe(24)
     os.environ["TRAINER_SIDECAR_TOKEN"] = token
+    if options.personal:
+        binding = resolve_library_root_binding()
+        roots = {resolve_browser_study_root().resolve(strict=False), *([binding.library_root.resolve(strict=False)] if binding.library_root else [])}
+        if options.root.resolve(strict=False) in roots:
+            resolution = resolve_personal_root_for_launch(create_if_unbound=True)
+            if resolution.effective_root is None:
+                return build_unavailable_shell_app(resolution.binding, options, token, prepare_standalone)
+            options = replace(options, root=resolution.effective_root)
+    options.root.mkdir(parents=True, exist_ok=True)
+    standalone_data_dir(options.root).mkdir(parents=True, exist_ok=True)
     app = build_standalone_app(options, token)
     summary = asyncio.run(bind_standalone_workspace(app, options, token))
     if options.personal:
@@ -570,7 +560,8 @@ def main(argv: list[str] | None = None) -> int:
     import uvicorn
 
     options = parse_args(argv)
-    lock_handle = acquire_standalone_lock(standalone_data_dir(options.root))
+    lock_dir = unavailable_lock_dir() if (options.personal and resolve_library_root_binding().status == "bound_unavailable") else standalone_data_dir(options.root)
+    lock_handle = acquire_standalone_lock(lock_dir)
     try:
         port, displaced_from = resolve_port(options.host, options.port)
         options = replace(options, port=port)

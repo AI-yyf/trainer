@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -33,9 +34,24 @@ if (testFiles.length === 0) {
   process.exit(1);
 }
 
-const result = spawnSync(process.execPath, ["--test", ...testFiles], {
-  cwd: path.resolve(extensionDir, ".."),
-  stdio: "inherit",
-});
+const ownsTempHome = !process.env.TRAINER_HOME_DIR?.trim();
+const tempTrainerHome = ownsTempHome
+  ? fs.mkdtempSync(path.join(os.tmpdir(), "trainer-ext-test-home-"))
+  : "";
+let result;
+try {
+  result = spawnSync(process.execPath, ["--test", ...testFiles], {
+    cwd: path.resolve(extensionDir, ".."),
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      TRAINER_HOME_DIR: ownsTempHome ? tempTrainerHome : process.env.TRAINER_HOME_DIR,
+    },
+  });
+} finally {
+  if (ownsTempHome && tempTrainerHome) {
+    fs.rmSync(tempTrainerHome, { recursive: true, force: true });
+  }
+}
 
-process.exit(result.status ?? 1);
+process.exit(result?.status ?? 1);

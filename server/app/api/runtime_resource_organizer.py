@@ -178,22 +178,10 @@ def _invalidate_stale_resource_artifacts(
         return
     attempt_store = getattr(runtime, "attempt_store", None)
     if attempt_store is not None:
-        attempt_store.mark_evidence_resource_version_stale(
-            workspace_id=workspace_id,
-            resource_id=indexed.id,
-            current_content_hash=content_hash,
-        )
+        attempt_store.mark_evidence_resource_version_stale(workspace_id=workspace_id, resource_id=indexed.id, current_content_hash=content_hash)
         if not indexed.quality_flags:
-            attempt_store.clear_evidence_source_deleted(
-                workspace_id=workspace_id,
-                content_hash=content_hash,
-                resource_id=indexed.id,
-            )
-            attempt_store.clear_evidence_resource_version_stale(
-                workspace_id=workspace_id,
-                resource_id=indexed.id,
-                current_content_hash=content_hash,
-            )
+            attempt_store.clear_evidence_source_deleted(workspace_id=workspace_id, content_hash=content_hash, resource_id=indexed.id)
+            attempt_store.clear_evidence_resource_version_stale(workspace_id=workspace_id, resource_id=indexed.id, current_content_hash=content_hash)
     from ..features.providers.skills.runtime import runtime_skill_registry
 
     registry = runtime_skill_registry(runtime)
@@ -206,16 +194,18 @@ def _invalidate_stale_resource_artifacts(
 
 
 async def run_background_resource_organizer(runtime: Any) -> None:
-    """One bounded startup sweep, then the organizer goes quiet."""
-    logger.info(
-        "[resources] background organizer armed (startup sweep in %.0fs)",
-        BACKGROUND_ORGANIZER_STARTUP_DELAY_SECONDS,
-    )
+    """One bounded startup sweep guarded by ``organizer.lock``."""
+    from .runtime_session_sync import organizer_sweep_lock
+
+    logger.info("[resources] background organizer armed (%.0fs)", BACKGROUND_ORGANIZER_STARTUP_DELAY_SECONDS)
     await asyncio.sleep(BACKGROUND_ORGANIZER_STARTUP_DELAY_SECONDS)
     try:
-        organized = await runtime.organize_pending_resources_once()
-        if organized:
-            logger.info("[resources] startup organizer indexed %d pending resource(s)", organized)
+        with organizer_sweep_lock(runtime) as acquired:
+            if not acquired:
+                return
+            organized = await runtime.organize_pending_resources_once()
+            if organized:
+                logger.info("[resources] startup organizer indexed %d pending resource(s)", organized)
     except asyncio.CancelledError:
         raise
     except Exception:  # noqa: BLE001 - a failed sweep must not kill shutdown

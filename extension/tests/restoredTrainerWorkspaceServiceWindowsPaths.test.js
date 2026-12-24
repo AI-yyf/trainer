@@ -75,6 +75,7 @@ async function fixture(t, { unc = false } = {}) {
       if (request === 'node:fs') return sync;
       if (request === 'vscode') return vscode;
       if (request === './workspaceRoots') return load(hostPath.join(hostPath.dirname(filename), 'workspaceRoots.js'));
+      if (request === './libraryRootRegistryMirror') return { readBoundLibraryRoot: () => undefined, writeBoundLibraryRoot: () => '' };
       return require(request);
     };
     vm.compileFunction(fsSync.readFileSync(filename, 'utf8'), ['exports', 'require', 'module'], { parsingContext: context })

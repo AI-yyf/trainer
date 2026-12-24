@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 
+from .core.library_root_registry import resolve_browser_home_dir
 from .platform.keychain import load_standalone_api_key
 from .standalone_provider import (
     build_standalone_provider_config,
@@ -133,7 +134,7 @@ async def watch_personal_provider(
     interval_seconds: float = 3.0,
 ) -> None:
     """Poll ``provider.json`` mtime/size and hot-reload model configuration."""
-    target_home = home if home is not None else (Path.home() / ".trainer" / "browser")
+    target_home = home if home is not None else resolve_browser_home_dir()
     config_path = target_home / "provider.json"
     last_stamp = _file_stamp(config_path)
     while True:

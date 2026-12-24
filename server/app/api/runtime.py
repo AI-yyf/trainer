@@ -737,11 +737,8 @@ class TrainerRuntime:
             payload["title"] = state.title.strip()
         if state.summary.strip():
             payload["summary"] = state.summary.strip()
-        self.repository.save_session(
-            state.session_id,
-            state.workspace_id,
-            payload,
-        )
+        from .runtime_session_sync import persist_session_synced
+        persist_session_synced(self, state, payload)
 
     def _restore_session(self, payload: dict[str, Any]) -> SessionState | None:
         session_id = str(payload.get("session_id") or "").strip()
@@ -1381,20 +1378,17 @@ class TrainerRuntime:
         workspace_id: str | None = None,
         workspace_name: str = DEFAULT_WORKSPACE_NAME,
     ) -> SessionState:
-        explicit_workspace_id = (
-            self.repository.resolve_context_id(workspace_id) or (workspace_id or "").strip()
-        )
+        from .runtime_session_sync import reload_session_if_stale, restore_and_stamp_session
+        explicit_workspace_id = self.repository.resolve_context_id(workspace_id) or (workspace_id or "").strip()
         if session_id and session_id in self.sessions:
-            state = self.sessions[session_id]
+            state = reload_session_if_stale(self, self.sessions[session_id])
             if not explicit_workspace_id or state.workspace_id == explicit_workspace_id:
                 return state
         if session_id:
             restored_payload = self.repository.load_session(session_id)
             if restored_payload:
-                restored = self._restore_session(restored_payload)
-                if restored is not None and (
-                    not explicit_workspace_id or restored.workspace_id == explicit_workspace_id
-                ):
+                restored = restore_and_stamp_session(self, session_id, restored_payload)
+                if restored is not None and (not explicit_workspace_id or restored.workspace_id == explicit_workspace_id):
                     self.sessions[session_id] = restored
                     return restored
         return self.start_session(explicit_workspace_id or DEFAULT_WORKSPACE_ID, workspace_name)

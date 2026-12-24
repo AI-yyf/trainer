@@ -119,7 +119,7 @@ class CoachRepository:
             if prune_idempotency_cache(connection, workspace_id=ws, max_per_workspace=max_per_workspace, max_bytes_per_workspace=max_bytes_per_workspace, ttl_days=ttl_days) > 0:
                 gc_orphan_turn_blobs(connection, vacuum_pages=16)
 
-    def save_session(self, session_id: str, workspace_id: str, payload: dict[str, Any]) -> None:
+    def save_session(self, session_id: str, workspace_id: str, payload: dict[str, Any]) -> str:
         updated_at = utc_now_iso()
         with self._connect(immediate=True) as connection:
             ext_payload = externalize_heavy_fields(connection, payload, workspace_id=workspace_id, session_id=session_id)
@@ -139,6 +139,12 @@ class CoachRepository:
                 gc_orphan_turn_blobs(connection, vacuum_pages=16)
             else:
                 self._saves_since_gc = saves
+        return updated_at
+
+    def get_session_updated_at(self, session_id: str) -> str:
+        with self._connect() as connection:
+            row = connection.execute("SELECT updated_at FROM sessions WHERE session_id = ? LIMIT 1", (session_id,)).fetchone()
+        return str(row["updated_at"] or "") if row is not None else ""
 
     def load_session(self, session_id: str) -> dict[str, Any] | None:
         with self._connect() as connection:

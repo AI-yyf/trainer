@@ -1,6 +1,7 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+
+import { resolveTrainerHomeDir } from './trainerHomeDir';
 
 /**
  * TrainerFileStore — Codex/pi-agent 式的用户目录文件存储。
@@ -29,8 +30,15 @@ export class TrainerFileStore {
       ? path.resolve(rootOverride)
       : envRoot
         ? path.resolve(envRoot)
-        : path.join(os.homedir(), TRAINER_FILE_STORE_ROOT);
-    fs.mkdirSync(this.root, { recursive: true });
+        : resolveTrainerHomeDir();
+    fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') {
+      try {
+        fs.chmodSync(this.root, 0o700);
+      } catch {
+        // best-effort on virtual/read-only fs
+      }
+    }
   }
 
   readJSON<T>(file: string, fallback: T): T {
@@ -43,8 +51,16 @@ export class TrainerFileStore {
 
   writeJSON(file: string, value: unknown, mode?: number): void {
     const target = path.join(this.root, file);
-    const temp = `${target}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(value, null, 2), { encoding: 'utf8', mode: mode ?? 0o644 });
+    const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    const fileMode = mode ?? 0o600;
+    fs.writeFileSync(temp, JSON.stringify(value, null, 2), { encoding: 'utf8', mode: fileMode });
+    if (process.platform !== 'win32') {
+      try {
+        fs.chmodSync(temp, fileMode);
+      } catch {
+        // best-effort
+      }
+    }
     fs.renameSync(temp, target);
   }
 
