@@ -109,6 +109,41 @@ pub fn quote_windows_arg(arg: &str) -> String {
     out
 }
 
+/// Build the Windows command line string for `CreateProcessW`.
+///
+/// For `cmd.exe /c` (or `/k`) invocations, add `/s` and wrap the raw tail in
+/// a single outer quote pair so `cmd.exe` executes inner quotes verbatim
+/// instead of misparsing CRT-style backslash escapes (`\"`).
+pub fn build_windows_command_line(command: &[String]) -> String {
+    if command.len() >= 3 {
+        let bin = &command[0];
+        let base = bin.rsplit(['\\', '/']).next().unwrap_or(bin);
+        let is_cmd = base.eq_ignore_ascii_case("cmd") || base.eq_ignore_ascii_case("cmd.exe");
+        let flag = &command[command.len() - 2];
+        let is_exec_flag = flag.eq_ignore_ascii_case("/c") || flag.eq_ignore_ascii_case("/k");
+        let switches = &command[1..command.len() - 2];
+        if is_cmd && is_exec_flag && switches.iter().all(|s| s.starts_with('/')) {
+            let mut merged: Vec<&str> = switches.iter().map(String::as_str).collect();
+            if !merged.iter().any(|s| s.eq_ignore_ascii_case("/s")) {
+                merged.push("/s");
+            }
+            let raw_cmd = &command[command.len() - 1];
+            return format!(
+                "{} {} {} \"{}\"",
+                quote_windows_arg(bin),
+                merged.join(" "),
+                flag,
+                raw_cmd
+            );
+        }
+    }
+    command
+        .iter()
+        .map(|a| quote_windows_arg(a))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +187,19 @@ mod tests {
         assert_eq!(quote_windows_arg("plain"), "plain");
         assert_eq!(quote_windows_arg("a b"), "\"a b\"");
         assert_eq!(quote_windows_arg("a\\\"b"), "\"a\\\\\\\"b\"");
+    }
+
+    #[test]
+    fn build_windows_command_line_preserves_cmd_c_inner_quotes() {
+        let cmd = vec![
+            "cmd.exe".into(),
+            "/d".into(),
+            "/c".into(),
+            "echo ok > \"C:\\tmp\\rw\\out.txt\"".into(),
+        ];
+        assert_eq!(
+            build_windows_command_line(&cmd),
+            "cmd.exe /d /s /c \"echo ok > \"C:\\tmp\\rw\\out.txt\"\""
+        );
     }
 }

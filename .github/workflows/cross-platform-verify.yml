@@ -43,10 +43,17 @@ jobs:
             TMP_SBX="$(mktemp -d)"
             mkdir -p "$TMP_SBX/rw" "$TMP_SBX/ro"
             echo "ro-seed" > "$TMP_SBX/ro/seed.txt"
-            tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode library-exec --scope ci-smoke --rw "$TMP_SBX/rw" --ro "$TMP_SBX/ro" --deny "$TMP_SBX/rw/.trash" -- cmd.exe /d /c "echo ok > \"$TMP_SBX/rw/out.txt\""
+            TMP_SBX_WIN="$(cygpath -w "$TMP_SBX")"
+            MSYS2_ARG_CONV_EXCL="*" tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode library-exec --scope ci-smoke --rw "$TMP_SBX_WIN\\rw" --ro "$TMP_SBX_WIN\\ro" --deny "$TMP_SBX_WIN\\rw\\.trash" -- cmd.exe /d /c "echo ok > \"$TMP_SBX_WIN\\rw\\out.txt\""
             test -f "$TMP_SBX/rw/out.txt"
-            ! tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode project-verify --scope ci-smoke --ro "$TMP_SBX/ro" --deny "$TMP_SBX/rw/.trash" -- cmd.exe /d /c "echo bad > \"$TMP_SBX/ro/nope.txt\""
-            ! icacls "$TMP_SBX/rw" | grep -i "Trainer\."
+            ! MSYS2_ARG_CONV_EXCL="*" tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode project-verify --scope ci-smoke --ro "$TMP_SBX_WIN\\ro" --deny "$TMP_SBX_WIN\\rw\\.trash" -- cmd.exe /d /c "echo bad > \"$TMP_SBX_WIN\\ro\\nope.txt\""
+            ! MSYS2_ARG_CONV_EXCL="*" icacls "$TMP_SBX_WIN\\rw" | grep -i "Trainer\."
+            VENV_WIN="$(cygpath -w "$PWD/server/.venv")"
+            PY_BASE_WIN="$(server/.venv/Scripts/python.exe -c 'import sys; print(sys.base_prefix)')"
+            MSYS2_ARG_CONV_EXCL="*" icacls "$VENV_WIN" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q
+            MSYS2_ARG_CONV_EXCL="*" icacls "$PY_BASE_WIN" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q
+            MSYS2_ARG_CONV_EXCL="*" tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode library-exec --scope ci-py --rw "$TMP_SBX_WIN\\rw" --cwd "$TMP_SBX_WIN\\rw" -- "$VENV_WIN\\Scripts\\python.exe" -c "from pathlib import Path; Path('py_ok.txt').write_text('ok')"
+            test -f "$TMP_SBX/rw/py_ok.txt"
             rm -rf "$TMP_SBX"
           fi
       - name: Install Linux sandbox and transport
@@ -76,7 +83,11 @@ jobs:
         run: uv run --no-sync python -m pytest tests -q
       - name: Linux SSH transport
         if: runner.os == 'Linux'
-        run: npm run test:remote-ssh-e2e
+        run: |
+          npm ci --prefix extension --ignore-scripts
+          node ./extension/node_modules/typescript/bin/tsc -p extension/tsconfig.json
+          npm run build:remote-companion --prefix extension
+          npm run test:remote-ssh-e2e
 
   workbench-cross-platform:
     name: host-and-extension (${{ matrix.os }})

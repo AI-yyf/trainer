@@ -299,7 +299,10 @@ def prepare_sandbox_temp_env(
     sandbox_tmp = resolved_cwd / ".trainer-tmp"
     with contextlib.suppress(OSError):
         sandbox_tmp.mkdir(parents=True, exist_ok=True)
-        child_env["TMPDIR"] = str(sandbox_tmp)
+        tmp_str = str(sandbox_tmp)
+        child_env["TMPDIR"] = tmp_str
+        child_env["TEMP"] = tmp_str
+        child_env["TMP"] = tmp_str
     return child_env
 
 

@@ -9,7 +9,10 @@
 //!   `REVOKE_ACCESS`, deletes the AppContainer profile, and frees the SID on
 //!   every exit path (normal exit, spawn error, or console ctrl signal).
 
-use crate::cli::{build_ephemeral_profile_name, next_nonce, quote_windows_arg, CliArgs, SANDBOX_PROTOCOL_MARKER};
+use crate::cli::{
+    build_ephemeral_profile_name, build_windows_command_line, next_nonce, CliArgs,
+    SANDBOX_PROTOCOL_MARKER,
+};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::windows::ffi::OsStrExt;
@@ -328,7 +331,7 @@ pub fn run(args: CliArgs) -> Result<u8, String> {
     si.StartupInfo.cb = core::mem::size_of::<STARTUPINFOEXW>() as u32;
     si.lpAttributeList = attr_list;
 
-    let cmdline_str = args.command.iter().map(|a| quote_windows_arg(a)).collect::<Vec<_>>().join(" ");
+    let cmdline_str = build_windows_command_line(&args.command);
     let mut cmdline = to_wide(&cmdline_str);
     let cwd_wide = args.cwd.as_deref().map(to_wide);
     let cwd_ptr = cwd_wide.as_ref().map_or(null(), |v| v.as_ptr());
