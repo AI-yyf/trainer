@@ -298,9 +298,6 @@ impl AclGuard {
     fn grant_ancestors_metadata(&mut self, leaf_path: &str, skip_lower: &[String], deny_lower: &[String]) {
         let mut current = Path::new(leaf_path).parent();
         while let Some(anc) = current {
-            if anc.parent().is_none() {
-                break;
-            }
             let anc_str = anc.to_string_lossy();
             let key = anc_str.trim_end_matches(['\\', '/']).to_ascii_lowercase();
             let under_deny = deny_lower

@@ -165,7 +165,14 @@ def _wrap_readonly_project_sandbox_with_backend(
             win_wrapped.extend(["--rw", str(cache_path)])
         for secret_path in isolated_dirs:
             win_wrapped.extend(["--deny", str(secret_path)])
-        win_wrapped.extend(["--", *argv])
+        effective_argv = list(argv)
+        if resolved_cwd is not None and effective_argv and Path(effective_argv[0]).stem.lower() == "node":
+            for idx in range(1, len(effective_argv)):
+                arg = effective_argv[idx]
+                if not arg.startswith("-") and os.path.isabs(arg):
+                    with contextlib.suppress(OSError, ValueError):
+                        effective_argv[idx] = str(Path(arg).resolve().relative_to(resolved_cwd))
+        win_wrapped.extend(["--", *effective_argv])
         return win_wrapped, "windows_appcontainer"
 
     return argv, "none"

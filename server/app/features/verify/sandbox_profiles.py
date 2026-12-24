@@ -303,6 +303,12 @@ def prepare_sandbox_temp_env(
         child_env["TMPDIR"] = tmp_str
         child_env["TEMP"] = tmp_str
         child_env["TMP"] = tmp_str
+    if sandbox_backend == "windows_appcontainer":
+        cur_opts = str(child_env.get("NODE_OPTIONS") or "").strip()
+        for flag in ("--preserve-symlinks", "--preserve-symlinks-main"):
+            if flag not in cur_opts.split():
+                cur_opts = f"{cur_opts} {flag}".strip()
+        child_env["NODE_OPTIONS"] = cur_opts
     return child_env
 
 
