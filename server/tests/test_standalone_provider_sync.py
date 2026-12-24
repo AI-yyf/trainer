@@ -157,3 +157,17 @@ async def test_apply_personal_provider_reload_swaps_and_preserves_on_invalid_jso
     assert bad is False
     assert holder[0].provider_model == "deepseek-chat"
     assert app.state.standalone["provider_model"] == "deepseek-chat"
+
+
+@pytest.mark.real_keychain_probe
+def test_keychain_helpers_fail_fast_when_os_vault_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.platform.keychain as keychain_mod
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(keychain_mod.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(keychain_mod, "_dpapi_protect", lambda _secret: None)
+    monkeypatch.setattr(keychain_mod, "_dpapi_unprotect", lambda _cipher: None)
+    assert keychain_mod.store_standalone_api_key("sk-test-no-vault", home=tmp_path) is False
+    assert keychain_mod.load_standalone_api_key(home=tmp_path) == ""

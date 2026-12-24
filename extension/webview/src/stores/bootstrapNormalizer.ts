@@ -339,7 +339,12 @@ export function computeLayoutFromBootstrap(
 export function composerSessionKeyFor(data: Pick<WorkbenchBootstrapState, "memory" | "sessionLabel" | "workspaceName">, sessionId?: string): string {
   const workspace = data.memory.workspace;
   const session = String(data.sessionLabel ?? "").trim() || String(sessionId ?? "").trim();
-  return `${workspace?.workspaceId || workspace?.resourceSandbox?.effectivePath || data.workspaceName}\u0000${session}`;
+  const workspaceId = workspace?.workspaceId ?? "";
+  const dataRoot = workspace?.resourceSandbox?.effectivePath ?? "";
+  const identity = workspaceId && dataRoot
+    ? `${workspaceId}\u0000${dataRoot}`
+    : workspaceId || dataRoot || data.workspaceName;
+  return `${identity}\u0000${session}`;
 }
 
 export function switchComposerScope(

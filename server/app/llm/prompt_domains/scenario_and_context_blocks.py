@@ -897,6 +897,7 @@ def build_turn_dynamic_tail(
     answer_mode: str | None = None,
     coach_context: dict[str, Any] | None = None,
     agent_loop_enabled: bool = False,
+    response_language: str | None = None,
     _coaching_context: dict[str, Any] | None = None,
     _hydrated_context: dict[str, Any] | None = None,
 ) -> str:
@@ -915,7 +916,8 @@ def build_turn_dynamic_tail(
     ).strip()
     raw_answer_policy = answer_mode or baseline_answer_policy
     response_language = str(
-        ctx.get("response_language")
+        response_language
+        or ctx.get("response_language")
         or _read_attr_or_key(global_profile, "preferred_language", "preferredLanguage")
         or ""
     ).strip()
@@ -1500,6 +1502,7 @@ def build_coaching_messages(
         answer_mode=answer_mode,
         coach_context=coach_context,
         agent_loop_enabled=agent_loop_enabled,
+        response_language=response_language,
         _coaching_context=coaching_context,
         _hydrated_context=resolved_runtime[2],
     )

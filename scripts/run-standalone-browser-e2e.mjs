@@ -25,6 +25,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { chromium } from "playwright";
+import { runPersonalContinuityScenario } from "./standalone-personal-continuity-e2e.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -227,6 +228,7 @@ function cryptoExtensionId(directory) {
 
 try {
   await main();
+  await runPersonalContinuityScenario({ serverDir, python, freePort, ok });
   console.log(`\nstandalone browser acceptance: ${checks.length} checks passed`);
   process.exit(0);
 } catch (error) {

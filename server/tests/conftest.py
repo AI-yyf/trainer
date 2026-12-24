@@ -54,6 +54,13 @@ _TEST_DATA_DIR.mkdir(parents=True, exist_ok=True)
 os.environ["TRAINER_DATA_DIR"] = str(_TEST_DATA_DIR)
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers",
+        "real_keychain_probe: exercise OS keychain availability guard without test vault stub",
+    )
+
+
 def pytest_sessionfinish(session, exitstatus) -> None:
     """Clean up per-process test data directory unless explicitly retained for debugging."""
     if os.environ.get("TRAINER_KEEP_TEST_DATA") != "1":
@@ -204,6 +211,36 @@ def _isolate_external_check_cache():
     CHECK_RESULT_CACHE.clear()
     yield
     CHECK_RESULT_CACHE.clear()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_sidecar_env_and_keychain(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    """Prevent sidecar tokens and OS keychain state from leaking across tests."""
+    os.environ.pop("TRAINER_SIDECAR_TOKEN", None)
+    if request.node.get_closest_marker("real_keychain_probe") is None:
+        import app.platform.keychain as keychain_mod
+        import app.standalone_provider_file as provider_file_mod
+
+        vault: dict[tuple[str, str], str] = {}
+
+        def _fake_store(secret: str, *, account: str = "default", home: Path | None = None) -> bool:
+            cleaned = str(secret or "").strip()
+            if not cleaned or "\r" in cleaned or "\n" in cleaned:
+                return False
+            vault[(str(home or ""), account)] = cleaned
+            return True
+
+        def _fake_load(*, account: str = "default", home: Path | None = None) -> str:
+            return vault.get((str(home or ""), account), "")
+
+        monkeypatch.setattr(keychain_mod, "store_standalone_api_key", _fake_store)
+        monkeypatch.setattr(keychain_mod, "load_standalone_api_key", _fake_load)
+        monkeypatch.setattr(provider_file_mod, "store_standalone_api_key", _fake_store)
+        monkeypatch.setattr(provider_file_mod, "load_standalone_api_key", _fake_load)
+    try:
+        yield
+    finally:
+        os.environ.pop("TRAINER_SIDECAR_TOKEN", None)
 
 
 # Registered after conftest's own fixtures so it can see `real_tools`. This is

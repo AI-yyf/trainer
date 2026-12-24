@@ -89,6 +89,8 @@ def store_standalone_api_key(
     if sys.platform == "darwin":
         if "\r" in cleaned or "\n" in cleaned:
             return False
+        if not (Path.home() / "Library" / "Keychains").is_dir():
+            return False
         sec = shutil.which("security") or "/usr/bin/security"
         if not os.path.exists(sec):
             return False
@@ -142,6 +144,8 @@ def load_standalone_api_key(
 ) -> str:
     """Load the standalone API key from the host OS credential vault, or ``""``."""
     if sys.platform == "darwin":
+        if not (Path.home() / "Library" / "Keychains").is_dir():
+            return ""
         sec = shutil.which("security") or "/usr/bin/security"
         if not os.path.exists(sec):
             return ""
