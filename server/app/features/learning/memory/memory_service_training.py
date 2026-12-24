@@ -207,6 +207,7 @@ class MemoryServiceTraining(MemoryServiceTurn):
         selected_option_indices: list[int] | None = None,
         fill_blank_answers: dict[str, str] | None = None,
         sort_order: list[int] | None = None,
+        assistance_level: str | None = None,
     ) -> FlashcardAttempt:
         return self._drills.submit_flashcard_answer(
             workspace_id,
@@ -216,6 +217,7 @@ class MemoryServiceTraining(MemoryServiceTurn):
             selected_option_indices=selected_option_indices,
             fill_blank_answers=fill_blank_answers,
             sort_order=sort_order,
+            assistance_level=assistance_level,
         )
 
     def apply_review_queue_action(
@@ -231,6 +233,8 @@ class MemoryServiceTraining(MemoryServiceTurn):
         batch_limit: int = 4,
         verified_recall: bool = False,
         rating: str | None = None,
+        skip_card_fsrs: bool = False,
+        idempotency_key: str = "",
     ) -> list[ReviewQueueAction]:
         return self._drills.apply_review_queue_action(
             workspace_id,
@@ -243,6 +247,8 @@ class MemoryServiceTraining(MemoryServiceTurn):
             batch_limit=batch_limit,
             verified_recall=verified_recall,
             rating=rating,
+            skip_card_fsrs=skip_card_fsrs,
+            idempotency_key=idempotency_key,
         )
 
     def record_training_handoff_reflection(self, **kwargs: Any) -> dict[str, Any]:

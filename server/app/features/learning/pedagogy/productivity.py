@@ -8,6 +8,7 @@ into endless explanation. Explicit ``direct_answer`` requests are exempt.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -15,16 +16,64 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# Only explicit learner-authored practice/attempt outcomes reset the explanation streak.
+# System-generated metadata (training_card_id, attempt_id, review_scheduled, scenario,
+# finalize artifacts) never counts as learner learning output.
 _PRODUCTIVE_METADATA_KEYS = (
     "completed_training_return_feedback",
     "practice_return",
-    "attempt_id",
-    "training_card_id",
-    "review_scheduled",
+    "practice_submitted",
+    "verified_practice",
+    "flashcard_answered",
+    "learner_attempt_recorded",
+    "closed_book_attempt_judged",
     "review_completed",
-    "evidence",
 )
-_PRODUCTIVE_SCENARIOS = frozenset({"review", "task", "next_task"})
+
+_DIRECT_INTENT_RE = re.compile(
+    r"(?:直接告诉我|直接给(?:我)?(?:答案|代码|结论)|不用(?:问我|出题|引导)|"
+    r"give me the (?:direct )?answer|just tell me|show (?:me )?the (?:full )?(?:answer|code)|"
+    r"skip the quiz|no hints?[, ]+just)",
+    re.IGNORECASE,
+)
+_RESEARCH_OR_READING_RE = re.compile(
+    r"(?:帮我调研|搜索|查一下|总结这篇|读一下这篇|文献综述|论文(?:解读|总结)|"
+    r"research |summarize (?:this |the )?(?:paper|article|doc)|literature review)",
+    re.IGNORECASE,
+)
+_DEFER_OR_REFUSE_PRACTICE_RE = re.compile(
+    r"(?:先不(?:练|做|考|测)|暂时不(?:练|做|考|测)|不用出题|别出题|别问我|先讲完|"
+    r"等会再练|skip practice|no quiz|not right now|just explain for now|"
+    r"don'?t quiz me|defer practice|let me finish reading)",
+    re.IGNORECASE,
+)
+
+
+def is_direct_or_research_intent(message: str) -> bool:
+    """Return True when the learner explicitly requests a direct answer or reading/research."""
+    text = str(message or "").strip()
+    if not text:
+        return False
+    return bool(_DIRECT_INTENT_RE.search(text) or _RESEARCH_OR_READING_RE.search(text))
+
+
+def is_explicit_practice_deferral(message: str) -> bool:
+    """Return True when the learner explicitly defers or declines practice in this turn."""
+    text = str(message or "").strip()
+    if not text:
+        return False
+    return bool(_DEFER_OR_REFUSE_PRACTICE_RE.search(text))
+
+
+def _latest_user_message_text(messages: Sequence[Any]) -> str:
+    for message in reversed(messages):
+        role = str(_message_field(message, "role", "") or "").strip().lower()
+        if role == "user":
+            content = _message_field(message, "content", None)
+            if content is None:
+                content = _message_field(message, "text", "")
+            return str(content or "").strip()
+    return ""
 
 
 @dataclass(slots=True)
@@ -80,13 +129,6 @@ def _is_productive_message(message: object) -> bool:
     turn_mode = str(raw_metadata.get("turn_mode") or "").strip().lower()
     if turn_mode in {"direct", "direct_answer"}:
         return True
-    coach_turn = raw_metadata.get("coach_turn")
-    if isinstance(coach_turn, Mapping):
-        scenario = str(coach_turn.get("scenario") or "").strip().lower()
-        if scenario in _PRODUCTIVE_SCENARIOS:
-            return True
-        if coach_turn.get("artifacts"):
-            return True
     return False
 
 
@@ -143,9 +185,21 @@ def recent_ledger_learning_output(
             occurred_at = _parse_iso(getattr(entry, "occurred_at", None))
             if occurred_at is not None and occurred_at < since:
                 continue
+        payload_ref = getattr(entry, "payload_ref", None)
+        payload = payload_ref if isinstance(payload_ref, Mapping) else {}
+        actor = str(getattr(entry, "actor", "") or "").strip().lower()
         if event_type == "review_scheduled":
+            # Auto-scheduled concept reviews from AI explanations are NOT learner practice/review output.
+            if (
+                actor == "system"
+                or str(payload.get("source") or "").strip().lower() == "chat_demonstrated"
+                or str(payload.get("actor_kind") or "").strip().lower() == "system_auto"
+                or str(payload.get("assistance_level") or "").strip().lower() == "demonstrated"
+            ):
+                continue
             has_review = True
         else:
+            # A genuine learner attempt (even if wrong or self-reported reflection) counts as activity.
             has_attempt_or_evidence = True
     return (has_attempt_or_evidence, has_review)
 
@@ -154,6 +208,10 @@ def assess_conversation_productivity(
     *,
     messages: Sequence[Any],
     turn_mode: str = "teach",
+    direct_answer_override: bool = False,
+    closed_book_assessment: bool = False,
+    is_resource_reading: bool = False,
+    topic_switched: bool = False,
     has_recent_attempt_or_evidence: bool = False,
     has_recent_review_action: bool = False,
     threshold: int = 4,
@@ -161,12 +219,48 @@ def assess_conversation_productivity(
     """Decide whether a conversation should converge to a concrete micro-attempt or review."""
     normalized_threshold = max(1, int(threshold))
     normalized_mode = str(turn_mode or "").strip().lower()
-    if normalized_mode in {"direct", "direct_answer"}:
+    if closed_book_assessment:
+        return ProductivityAssessment(
+            should_converge=False,
+            consecutive_unproductive_turns=0,
+            threshold=normalized_threshold,
+            reason="closed_book_active",
+        )
+    if direct_answer_override or normalized_mode in {"direct", "direct_answer", "chat", "clarify"}:
         return ProductivityAssessment(
             should_converge=False,
             consecutive_unproductive_turns=0,
             threshold=normalized_threshold,
             reason="direct_answer_exempt",
+        )
+    if is_resource_reading:
+        return ProductivityAssessment(
+            should_converge=False,
+            consecutive_unproductive_turns=0,
+            threshold=normalized_threshold,
+            reason="resource_reading",
+        )
+    if topic_switched:
+        return ProductivityAssessment(
+            should_converge=False,
+            consecutive_unproductive_turns=0,
+            threshold=normalized_threshold,
+            reason="topic_switched",
+        )
+    last_user_text = _latest_user_message_text(messages)
+    if is_direct_or_research_intent(last_user_text):
+        return ProductivityAssessment(
+            should_converge=False,
+            consecutive_unproductive_turns=0,
+            threshold=normalized_threshold,
+            reason="direct_or_research_intent",
+        )
+    if is_explicit_practice_deferral(last_user_text):
+        return ProductivityAssessment(
+            should_converge=False,
+            consecutive_unproductive_turns=0,
+            threshold=normalized_threshold,
+            reason="learner_deferred_practice",
         )
     if has_recent_attempt_or_evidence or has_recent_review_action:
         return ProductivityAssessment(

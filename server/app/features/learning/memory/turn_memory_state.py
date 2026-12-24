@@ -92,13 +92,29 @@ class TurnMemoryState:
                     if str(lib or "").strip()
                 )
             )
+            # Never clobber customized global preferences with default session-bootstrap UserProfile values.
+            next_weekly = (
+                profile.weekly_hours
+                if profile.weekly_hours != 4 or current_global.weekly_hours == 4
+                else current_global.weekly_hours
+            )
+            next_style = (
+                profile.teaching_style
+                if profile.teaching_style not in {"", "auto"} or current_global.teaching_style in {"", "auto"}
+                else current_global.teaching_style
+            )
+            next_policy = (
+                profile.answer_policy
+                if profile.answer_policy not in {"", "auto"} or current_global.answer_policy in {"", "auto"}
+                else current_global.answer_policy
+            )
             personal_service.update_profile(
                 workspace_id=workspace_id,
                 background=profile.background or current_global.background,
                 long_term_goals=merged_goals,
-                weekly_hours=profile.weekly_hours,
-                teaching_style=profile.teaching_style,
-                answer_policy=profile.answer_policy,
+                weekly_hours=next_weekly,
+                teaching_style=next_style,
+                answer_policy=next_policy,
                 preferred_libraries=merged_libraries,
             )
             if profile.target_project:

@@ -39,8 +39,6 @@ from ...features.learning.training.card_identity import (
     prepare_training_file_evaluation,
     training_card_is_live_for_verify,
 )
-from ...features.learning.training.reliability import busy_marker
-from ...features.learning.training.skill_evidence import record_executed_training_evidence
 from ...features.verify.rubric_eval_bridge import (
     resolve_practice_verification,
     snippet_training_context,
@@ -329,54 +327,54 @@ def record_training_practice_evaluation(
         str(getattr(training_card, "focus_area", "") or "").strip() or "practice verification"
     )
     failed_checks, _, missing_requirements = report_learning_payload(report)
-    assistance_level = _resolve_active_assistance_level(runtime, workspace_id, training_card_id)
     verified_exec_pass, persisted_evidence_source = resolve_practice_verification(
         report, evidence_source, has_executed_pass=report_has_executed_pass(report)
     )
-    evaluation_workspace = runtime.memory_service.record_training_practice_evaluation_result(
-        workspace_id=workspace_id,
-        card_id=training_card_id,
-        card_title=live_request_title,
-        passed=bool(report.passed),
-        summary=str(report.summary or ""),
-        next_step=str(report.next_step or ""),
-        focus_area=focus_area,
-        failed_checks=failed_checks,
-        missing_requirements=missing_requirements,
-        evidence_source=persisted_evidence_source,
-        verified_by_evaluator=verified_exec_pass,
-        assistance_level=assistance_level,
+    from ...features.learning.training.evaluation_outcome_persistence import (
+        persist_training_practice_outcome_batched,
     )
-    if busy_marker(evaluation_workspace) is not None:
-        return
-    if isinstance(request, EvaluateCurrentFileRequest):
-        record_executed_training_evidence(
-            runtime,
-            workspace_id=workspace_id,
-            request=request,
-            report=report,
-            returned_card=return_context,
+
+    def _persist_card_note(
+        rt: TrainerRuntime,
+        ws_id: str,
+        card: Any,
+        rep: EvaluationReport,
+        *,
+        focus_area: str,
+        failed_checks: list[str],
+        missing_requirements: list[str],
+        evidence_source: str,
+    ) -> None:
+        persist_training_card_to_sandbox(rt, ws_id, card, mark_current=True)
+        persist_training_evaluation_note_to_sandbox(
+            rt,
+            workspace_id=ws_id,
+            card=card,
+            passed=bool(rep.passed),
+            summary=str(rep.summary or ""),
+            next_step=str(rep.next_step or ""),
+            focus_area=focus_area,
+            failed_checks=failed_checks,
+            missing_requirements=missing_requirements,
+            evidence_source=evidence_source,
         )
-    phase = str(getattr(request, "training_phase", "") or "").strip().lower()
-    if phase == "verify" or (not phase and verified_exec_pass):
-        runtime.memory_service.schedule_live_training_card_fsrs_after_verify(
-            workspace_id,
-            training_card_id=training_card_id,
-            passed=verified_exec_pass,
-            assistance_level=assistance_level,
-        )
-    persist_training_card_to_sandbox(runtime, workspace_id, training_card, mark_current=True)
-    persist_training_evaluation_note_to_sandbox(
+
+    persist_training_practice_outcome_batched(
         runtime,
         workspace_id=workspace_id,
-        card=training_card,
-        passed=bool(report.passed),
-        summary=str(report.summary or ""),
-        next_step=str(report.next_step or ""),
+        training_card=training_card,
+        training_card_id=training_card_id,
+        live_request_title=live_request_title,
         focus_area=focus_area,
+        request=request,
+        report=report,
         failed_checks=failed_checks,
         missing_requirements=missing_requirements,
         evidence_source=evidence_source,
+        persisted_evidence_source=persisted_evidence_source,
+        verified_exec_pass=verified_exec_pass,
+        return_context=return_context,
+        persist_card_note_cb=_persist_card_note,
     )
 
 

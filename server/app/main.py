@@ -212,11 +212,11 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
             workspace_id=workspace,
             source_chain=["attempt_store"],
             payload_ref={
-                "evidence_id": evidence_id,
-                "attempt_id": str(evidence.get("attempt_id") or ""),
+                "evidence_id": evidence_id, "attempt_id": str(evidence.get("attempt_id") or ""),
                 "card_id": str(evidence.get("card_id") or ""),
                 "result": str(evidence.get("result") or ""),
                 "trust_level": str(evidence.get("trust_level") or ""),
+                "assistance_level": str(evidence.get("assistance_level") or ""),
                 "dimension": str(evidence.get("dimension") or ""),
                 "evidence_kind": str(evidence.get("evidence_kind") or ""),
                 "resource_id": str(evidence.get("resource_id") or ""),

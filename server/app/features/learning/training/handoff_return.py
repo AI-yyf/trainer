@@ -53,6 +53,13 @@ class HandoffReturnCoordinator(HandoffReturnCoordinatorPersistTrainingHandoff):
             )
         verified_summary, verification_source = self._verified_training_handoff_evidence(handoff)
         handoff_assistance = "independent"
+        attempt_store = getattr(self._memory, "_attempt_store", None)
+        if attempt_store is not None and callable(getattr(attempt_store, "latest_active_attempt", None)):
+            active_attempt = attempt_store.latest_active_attempt(resolved_workspace_id, card.card_id)
+            if isinstance(active_attempt, dict) and active_attempt.get("assistance_level"):
+                handoff_assistance = merge_assistance_level(
+                    handoff_assistance, str(active_attempt["assistance_level"])
+                )
         for rec in handoff.evidence:
             rec_level = getattr(rec, "assistance_level", None)
             if rec_level:
@@ -210,6 +217,7 @@ class HandoffReturnCoordinator(HandoffReturnCoordinatorPersistTrainingHandoff):
                             created_at=now,
                             verified=bool(item.verified),
                             verification_source=str(item.verification_source or ""),
+                            assistance_level=str(getattr(item, "assistance_level", "") or "unknown"),
                         )
                     )
                 generator._advance_phase(

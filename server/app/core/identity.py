@@ -371,23 +371,20 @@ class IdentityService:
                 detail = f" — {skill.detail}" if skill.detail else ""
                 lines.append(f"- `{trigger}`: **{title}**{detail}")
         if override is not None:
-            lines.extend(
-                [
-                    "",
-                    f"## Active Workspace Override (`{override.workspace_id}`)",
-                    f"- **Target Project**: {override.target_project or '—'}",
-                    f"- **Goal Focus**: {override.long_term_goal or '—'}",
-                ]
-            )
-            if override.background_note:
-                lines.append(f"- **Context Note**: {override.background_note}")
+            _ = override
         lines.append("")
         return "\n".join(lines)
 
     @staticmethod
     def render_memory_markdown(items: list[PersonalMemoryItem]) -> str:
+        # Global Identity projections never materialize project-local memories so
+        # Project A context cannot bleed into Project B via disk files.
         non_insight_items = [
-            item for item in items if item.status == "active" and item.kind != "teaching_insight"
+            item
+            for item in items
+            if item.status == "active"
+            and item.kind != "teaching_insight"
+            and (item.scope == "global" or item.scope.startswith("domain:"))
         ]
         sections: list[tuple[str, str]] = [
             ("preference", "Preferences"),
@@ -435,7 +432,9 @@ class IdentityService:
         active_insights = [
             item
             for item in insights
-            if item.status == "active" and item.kind == "teaching_insight"
+            if item.status == "active"
+            and item.kind == "teaching_insight"
+            and (item.scope == "global" or item.scope.startswith("domain:"))
         ]
         if active_insights:
             lines.extend(["## Pedagogical Insights", ""])

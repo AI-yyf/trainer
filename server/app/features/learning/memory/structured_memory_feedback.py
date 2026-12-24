@@ -102,7 +102,7 @@ class StructuredMemoryFeedback(StructuredMemoryPreferences):
         )
         self.remember_learning_outcome(
             record.focus_area or normalized_kind,
-            "repeated_error" if normalized_kind in {"too_hard", "misunderstood", "card_unrealistic", "resource_incorrect"} else "concept_answered_correctly" if normalized_kind == "too_simple" else "evaluation",
+            "repeated_error" if normalized_kind in {"too_hard", "misunderstood", "card_unrealistic", "resource_incorrect"} else "user_feedback_too_simple" if normalized_kind == "too_simple" else "evaluation",
             summary=record.message,
             action_type="user_feedback",
             repetition_count=2 if normalized_kind in {"too_hard", "misunderstood"} else 1,

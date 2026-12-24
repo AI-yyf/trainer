@@ -52,7 +52,9 @@ class PlanRuntimeCoordinatorScheduleLiveTraining(PlanRuntimeCoordinatorEnqueueWa
         if card is None:
             return None
         canonical_assistance = normalize_assistance_level(assistance_level)
-        if passed and canonical_assistance in {"demonstrated", "unknown"}:
+        requested_rating = str(rating or "").strip().lower()
+        explicit_again = requested_rating == "again"
+        if passed and not explicit_again and canonical_assistance in {"demonstrated", "unknown"}:
             return {
                 "card_id": cleaned_card_id,
                 "rating": None,
@@ -106,8 +108,6 @@ class PlanRuntimeCoordinatorScheduleLiveTraining(PlanRuntimeCoordinatorEnqueueWa
             "good": TrainingRating.GOOD,
             "easy": TrainingRating.EASY,
         }
-        requested_rating = str(rating or "").strip().lower()
-        explicit_again = requested_rating == "again"
         independent_pass = bool(
             passed and not explicit_again and is_independent_mastery_eligible(canonical_assistance)
         )

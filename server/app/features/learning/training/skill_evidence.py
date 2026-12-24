@@ -13,7 +13,11 @@ from .skill_projection import (
 )
 
 if TYPE_CHECKING:
-    from ....core.models import EvaluateCurrentFileRequest, EvaluationReport
+    from ....core.models import (
+        EvaluateCurrentFileRequest,
+        EvaluateSnippetRequest,
+        EvaluationReport,
+    )
 
 
 def _card_subject_family(card: Any) -> str:
@@ -140,23 +144,24 @@ def record_executed_training_evidence(
     runtime: Any,
     *,
     workspace_id: str,
-    request: EvaluateCurrentFileRequest,
+    request: EvaluateCurrentFileRequest | EvaluateSnippetRequest,
     report: EvaluationReport,
     returned_card: bool | None = None,
 ) -> None:
     """Called only after server evaluation and live-card/file identity checks.
 
-    Bind the evidence to the exact evaluated content, never a success flag or
-    the text of a summary. A static-only report cannot verify implementation.
-    ``returned_card`` is captured before the evaluation body advances the
-    card's phase; it identifies the same capability applied in a new context.
+    Bind the evidence to the exact evaluated content (current file or snippet/rubric
+    submission), never a success flag or the text of a summary.
     """
     store = runtime.attempt_store
     if store is None:
         return
     dynamic_passed = any(check.status == "passed" for check in report.dynamic_checks)
     dynamic_failed = any(check.status == "failed" for check in report.dynamic_checks)
-    artifact_hash = content_hash(request.content)
+    is_snippet = hasattr(request, "code") and not hasattr(request, "content")
+    submitted_text = str(getattr(request, "code", None) if is_snippet else getattr(request, "content", "") or "")
+    submitted_path = str(getattr(request, "file_path", None) or "snippet")
+    artifact_hash = content_hash(submitted_text)
     card_id = str(request.training_card_id)
     card = runtime.memory_service.get_card(workspace_id, card_id)
     is_return_context = (
@@ -166,20 +171,17 @@ def record_executed_training_evidence(
     )
     attempt = store.find_active_attempt(workspace_id, card_id)
     if attempt is None:
-        # Never reuse a closed prior practice attempt on return/transfer
-        # verification: a fresh verification context starts clean and only
-        # tracks assistance received during this attempt itself.
         attempt = store.start_attempt(
             workspace_id=workspace_id,
             card_id=card_id,
-            file_path=request.file_path,
+            file_path=submitted_path,
             file_hash=artifact_hash,
             assistance_level="independent",
         )
     else:
         store.update_attempt_for_workspace(
             attempt["attempt_id"], workspace_id=workspace_id,
-            file_path=request.file_path, file_hash=artifact_hash,
+            file_path=submitted_path, file_hash=artifact_hash,
         )
     controlled = dynamic_passed or dynamic_failed
     result = "passed" if report.passed and dynamic_passed else "failed"

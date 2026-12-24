@@ -345,25 +345,27 @@ async def _handle_schedule_review(context: ToolContext, args: dict[str, Any]) ->
     review_action = _REVIEW_ACTION_ALIASES.get(str(args.get("review_action") or "accept").strip().lower(), "accept")
     raw_rating = str(args.get("rating") or "").strip().lower()
     rating, verified_recall = (raw_rating if raw_rating in _VALID_RATINGS else None), bool(args.get("verified_recall"))
-    fsrs_map = (getattr(memory_service._structured_for(context.workspace_id), "_workspace", {}) or {}).get("latest_training_fsrs_states") if (card_id and callable(getattr(memory_service, "_structured_for", None))) else None
-    before_reps = dict(fsrs_map[card_id]).get("reps") if isinstance(fsrs_map, dict) and isinstance(fsrs_map.get(card_id), dict) else None
-    created = memory_service.apply_review_queue_action(
-        context.workspace_id, concept, review_action, focus_area=focus_area or concept,
-        task_hint=str(args.get("task_hint") or "").strip(), note=str(args.get("note") or "").strip(),
-        verified_recall=verified_recall, rating=rating,
+    from .review_attempt_persistence import (
+        persist_chat_review_outcome,
+        resolve_chat_review_assistance,
     )
-    after_reps = dict(fsrs_map[card_id]).get("reps") if isinstance(fsrs_map, dict) and isinstance(fsrs_map.get(card_id), dict) else None
-    already_advanced = before_reps is not None and after_reps != before_reps
-    card_fsrs: dict[str, Any] | None = None
-    if not already_advanced and card_id and verified_recall and rating is not None and callable(getattr(memory_service, "schedule_training_card_recall", None)):
-        try:
-            card_fsrs = memory_service.schedule_training_card_recall(context.workspace_id, training_card_id=card_id, passed=rating != "again", rating=rating)
-        except Exception as exc:
-            logger.debug("schedule_training_card_recall skipped: %s", exc)
+
+    eff_assistance = resolve_chat_review_assistance(
+        context.runtime, memory_service, context.workspace_id,
+        card_id=card_id, concept=concept, requested_assistance=args.get("assistance_level"),
+        revealed_answer=bool(context.extra.get("assessment_revealed_answer")),
+        turn_key=str(context.extra.get("turn_key") or ""),
+    )
+    created, card_fsrs = persist_chat_review_outcome(
+        runtime=context.runtime, memory_service=memory_service, workspace_id=context.workspace_id,
+        card_id=card_id, concept=concept, focus_area=focus_area, review_action=review_action,
+        rating=rating, verified_recall=verified_recall, effective_assistance=eff_assistance,
+        task_hint=str(args.get("task_hint") or "").strip(), note=str(args.get("note") or "").strip(),
+    )
     entries = [_dump_model(item) for item in (created or [])]
     next_review_at = str((entries[0].get("next_review_at") if entries else "") or (card_fsrs.get("next_review_at") if isinstance(card_fsrs, dict) else "") or "")
     rating_part, due_part = (f", rating={rating}" if rating else ""), (f", next_review_at={next_review_at}" if next_review_at else "")
-    return {"ok": True, "domain": "learning_state", "action": "schedule_review", "concept": concept, "review_action": review_action, "rating": rating, "next_review_at": next_review_at, "entries": entries, "card_id": card_id or None, "sessions_refreshed": _refresh_sessions_safe(context.runtime, context.workspace_id), "_llm_content": f"Updated review schedule for '{concept}' (review_action={review_action}{rating_part}{due_part})."}
+    return {"ok": True, "domain": "learning_state", "action": "schedule_review", "concept": concept, "review_action": review_action, "rating": rating, "assistance_level": eff_assistance, "next_review_at": next_review_at, "entries": entries, "card_id": card_id or None, "sessions_refreshed": _refresh_sessions_safe(context.runtime, context.workspace_id), "_llm_content": f"Updated review schedule for '{concept}' (review_action={review_action}, assistance={eff_assistance}{rating_part}{due_part})."}
 
 
 async def _handle_inspect_review_state(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:

@@ -256,6 +256,7 @@ class HandoffReturnCoordinatorPersistTrainingHandoff(HandoffReturnCoordinatorCor
             card,
             EVENT_PRACTICE_SUBMISSION_RECORDED,
             reflected.handoff_id,
+            verification_state=str(reflected.verification_state or ""),
         )
         return persisted
 

@@ -234,17 +234,20 @@ class LearningOutcomesCoordinatorOutcomeRecord(LearningOutcomesCoordinatorPracti
             if existing_transfer and existing_transfer.get("state") == "transferable":
                 structured.update_workspace(latest_transfer_state=existing_transfer)
         if should_promote_to_global and (verified_result or "").strip():
-            primary_scenes = (
-                self._memory._transfer._verified_scenes_for_concept(normalized_concepts[0])
-                if normalized_concepts
-                else []
-            )
-            self._memory._transfer._record_global_verified_outcome(
-                normalized_concepts,
-                normalized_outcome,
-                workspace_id=resolved_workspace_id,
-                scene_count=len(primary_scenes),
-            )
+            per_concept_scenes = {
+                concept: len(self._memory._transfer._verified_scenes_for_concept(concept))
+                for concept in normalized_concepts
+            }
+            eligible_concepts = [
+                concept for concept in normalized_concepts if per_concept_scenes.get(concept, 0) >= 2
+            ]
+            if eligible_concepts:
+                self._memory._transfer._record_global_verified_outcome(
+                    eligible_concepts,
+                    normalized_outcome,
+                    workspace_id=resolved_workspace_id,
+                    scene_count=0,
+                )
         state.is_independent_success = is_independent_success
         state.is_success = is_success
         state.record = record

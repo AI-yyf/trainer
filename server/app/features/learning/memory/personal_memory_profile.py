@@ -43,6 +43,14 @@ class PersonalMemoryProfile:
         self.identity_service = identity_service
         self.default_owner_id = owner_id
         self._write_lock = threading.RLock()
+        self._on_mutated_hook: Any = None
+
+    def set_on_mutated_hook(self, hook: Any) -> None:
+        self._on_mutated_hook = hook
+
+    def _notify_mutated(self, scope: str = "global", workspace_id: str = "", deleted_text: str = "") -> None:
+        if callable(self._on_mutated_hook):
+            self._on_mutated_hook(scope=scope, workspace_id=workspace_id, deleted_text=deleted_text)
 
     def _resolve_owner(self, owner_id: str | None) -> str:
         cleaned = str(owner_id or self.default_owner_id).strip()

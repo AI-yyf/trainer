@@ -224,9 +224,18 @@ class TransferSkillsCoordinator(TransferSkillsPromotion):
         recorded_at = utc_now().isoformat()
         capability_profile = dict(current.capability_profile)
         for concept in normalized_concepts:
-            key = concept.casefold()
-            existing = capability_profile.get(key)
+            key = normalize_transfer_concept_key(concept)
+            if not key:
+                continue
+            verified_scenes = self._verified_scenes_for_concept(concept)
+            if len(verified_scenes) < 2:
+                continue
+            existing = capability_profile.get(key) or capability_profile.get(concept.casefold())
             workspace_ids = list(existing.workspace_ids) if existing else []
+            for scene in verified_scenes:
+                sws = str(scene.get("workspace_id") or "").strip()
+                if sws and sws not in workspace_ids:
+                    workspace_ids.append(sws)
             if workspace_id and workspace_id not in workspace_ids:
                 workspace_ids.append(workspace_id)
             capability_profile[key] = GlobalMemoryCapability(
@@ -237,6 +246,7 @@ class TransferSkillsCoordinator(TransferSkillsPromotion):
                 workspaceIds=workspace_ids,
                 sceneCount=max(
                     existing.scene_count if existing else 0,
+                    len(verified_scenes),
                     scene_count,
                     len(workspace_ids),
                 ),

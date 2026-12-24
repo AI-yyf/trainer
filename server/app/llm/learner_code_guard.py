@@ -21,8 +21,11 @@ from dataclasses import dataclass
 MAX_GUARDED_BLOCK_CHARS = 6000
 
 _DECLARATION_PATTERN = re.compile(
-    r"\b(?:def|class|function)\s+([A-Za-z_]\w*)"
+    r"\b(?:def|class|function|func|fn)\s+([A-Za-z_]\w*)"
     r"|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function\b|\()"
+    r"|^\s*(?:static\s+|inline\s+|virtual\s+|constexpr\s+)*(?:unsigned\s+|signed\s+|const\s+)?"
+    r"(?:void|bool|char|short|int|long|float|double|auto|size_t|std::[\w:]+)\s*\*?\s*([A-Za-z_]\w*)\s*\([^;]*\)\s*(?:const\s*)?\{",
+    re.MULTILINE,
 )
 _OPENING_FENCE_PATTERN = re.compile(r"(?m)^[ \t]*(`{3,}|~{3,})")
 _CLOSING_FENCE_LINE_PATTERN = re.compile(r"[ \t]*[`~]{3,}[ \t]*")
@@ -48,7 +51,11 @@ def learner_code_note(*, chinese: bool) -> str:
 
 
 def _declarations(code: str) -> set[str]:
-    return {match.group(1) or match.group(2) for match in _DECLARATION_PATTERN.finditer(code)}
+    return {
+        name
+        for match in _DECLARATION_PATTERN.finditer(code)
+        if (name := match.group(1) or match.group(2) or match.group(3))
+    }
 
 
 def _without_comments(text: str) -> str:

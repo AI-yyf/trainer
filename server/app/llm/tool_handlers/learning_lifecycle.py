@@ -216,9 +216,10 @@ def _archive_or_skip_card(runtime: Any, workspace_id: str, context: ToolContext,
 def _forget_personal_memory(runtime: Any, workspace_id: str, context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     memory_scope, allowed_project_scopes = _resolve_personal_memory_scope_policy(context)
     read_only = _is_read_only_workspace(context)
+    domain_scopes = [item.scope for item in runtime.memory_service.list_personal_memories(status="active", limit=200) if str(getattr(item, "scope", "") or "").startswith("domain:")]
     allowed_scopes = (
         ["global"] if read_only
-        else (sorted(allowed_project_scopes) if memory_scope == "project" else ["global", *sorted(allowed_project_scopes)])
+        else (sorted(allowed_project_scopes) if memory_scope == "project" else list(dict.fromkeys(["global", *sorted(allowed_project_scopes), *domain_scopes])))
     )
     memory_id = str(args.get("memory_id") or "").strip()
     query = str(args.get("query") or args.get("title") or args.get("concept") or "").strip()
@@ -251,7 +252,13 @@ def _forget_personal_memory(runtime: Any, workspace_id: str, context: ToolContex
     deleted = runtime.memory_service.delete_personal_memory(
         target.id, reason=reason, workspace_id=workspace_id, session_id=context.session_id, actor="coach",
     )
-    _sync_after_mutation(runtime, workspace_id, action="forget_memory", session_id=context.session_id)
+    if deleted.scope == "global" or deleted.scope.startswith("domain:"):
+        for sid, st in list(getattr(runtime, "sessions", {}).items()):
+            ws = str(getattr(st, "workspace_id", "") or "")
+            if ws:
+                _sync_after_mutation(runtime, ws, action="forget_memory", session_id=sid)
+    else:
+        _sync_after_mutation(runtime, workspace_id, action="forget_memory", session_id=context.session_id)
     label = (deleted.title or deleted.content or deleted.id).strip()[:80]
     return {
         "ok": True,

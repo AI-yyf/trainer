@@ -695,10 +695,14 @@ def _register_training_drill_and_artifact_routes(
         if self_again is not None:
             refresh_workspace_sessions(runtime, request.workspace_id)
             return self_again
+        resolved_assistance = resolve_recall_assistance_level(
+            runtime, request.workspace_id, request.card_id, request.assistance_level
+        )
         attempt = runtime.memory_service.submit_flashcard_answer(
             request.workspace_id, request.card_id, learner_answer=request.learner_answer,
             selected_option_index=request.selected_option_index, selected_option_indices=request.selected_option_indices,
             fill_blank_answers=request.fill_blank_answers, sort_order=request.sort_order,
+            assistance_level=resolved_assistance,
         )
         card = runtime.memory_service.get_card(request.workspace_id, request.card_id)
         if attempt.correct and attempt.keyword_fallback:
@@ -709,7 +713,7 @@ def _register_training_drill_and_artifact_routes(
                 runtime, workspace_id=request.workspace_id, card_id=request.card_id, correct=attempt.correct,
                 source="flashcard", answer_mode=attempt.answer_mode, detail=attempt.detail,
                 immediate_dimension="delayed_recall", explicit_rating=request.rating,
-                assistance_level=resolve_recall_assistance_level(runtime, request.workspace_id, request.card_id, request.assistance_level),
+                assistance_level=resolved_assistance,
             )
         refresh_workspace_sessions(runtime, request.workspace_id)
         card = runtime.memory_service.get_card(request.workspace_id, request.card_id) or card

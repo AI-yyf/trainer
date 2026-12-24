@@ -36,7 +36,18 @@ def _load_snapshot_inputs(state: Any, service: Any, workspace_id: str) -> None:
         profile = service.effective_profile(workspace_id)
         user_relationship_maturity = service.user_relationship_maturity()
     global_memory = service.global_memory()
-    personal_memory_items = service.list_personal_memories(limit=60)
+    allowed_project_scopes = {
+        f"project:{ws}"
+        for ws in (workspace_id, context_id or "")
+        if ws and ws.strip()
+    }
+    try:
+        personal_memory_items = service.list_personal_memories(
+            allowed_project_scopes=sorted(allowed_project_scopes),
+            limit=60,
+        )
+    except TypeError:
+        personal_memory_items = service.list_personal_memories(limit=60)
     identity_files = service.identity_files(workspace_id, include_content=False)
     canonical_workspace_id = context_id or workspace_id
     plan = service.repository.get_latest_plan(canonical_workspace_id)
@@ -52,11 +63,6 @@ def _load_snapshot_inputs(state: Any, service: Any, workspace_id: str) -> None:
     coach_defaults = service._coach_defaults_from_workspace(workspace)
     toggles = service._workspace_memory_toggles(workspace)
     memory_scope = service._memory_scope(workspace)
-    allowed_project_scopes = {
-        f"project:{ws}"
-        for ws in (workspace_id, context_id or "")
-        if ws and ws.strip()
-    }
     state.allowed_project_scopes = allowed_project_scopes
     state.asset_catalog = asset_catalog
     state.coach_defaults = coach_defaults

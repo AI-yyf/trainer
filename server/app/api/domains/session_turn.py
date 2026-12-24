@@ -37,6 +37,7 @@ from ...core.workspace_snapshot_overlay import (
     live_task_picked_copy,
 )
 from ...features.learning.memory import collect_turn_memory_updates, current_turn_memory_updates
+from ...features.learning.pedagogy.convergence_context import attach_productivity_convergence
 from ...llm.harness import build_latest_token_usage
 from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
 from ...platform.text import (
@@ -191,16 +192,9 @@ def _refresh_coach_context_for_response(
         message=request.message,
         resource_composer_intent=request.resource_composer_intent,
     )
-    ctx = build_coach_context(
-        domain.runtime,
-        snapshot_for_response,
-        refreshed_resource_context,
-        message=request.message,
-        active_view=request.active_view,
-        current_file=getattr(request, "current_file", None),
-        response_language=request.response_language,
-        plan_runtime_recovery=getattr(request, "plan_runtime_recovery", None),
-    )
+    from ...features.learning.pedagogy.convergence_context import attach_productivity_convergence
+    ctx = build_coach_context(domain.runtime, snapshot_for_response, refreshed_resource_context, message=request.message, active_view=request.active_view, current_file=getattr(request, "current_file", None), response_language=request.response_language, plan_runtime_recovery=getattr(request, "plan_runtime_recovery", None))
+    attach_productivity_convergence(ctx, messages=snapshot_for_response.messages, event_ledger=getattr(domain.runtime, "event_ledger", None), workspace_id=state.workspace_id, answer_mode=str(getattr(request, "answer_mode", "") or ""))
     if pressure_without_live_object_blocks_mint(
         domain.runtime,
         state.workspace_id,
@@ -1943,16 +1937,8 @@ async def _execute_turn_scoped(
             message=request.message,
             resource_composer_intent=request.resource_composer_intent,
         )
-        request_coach_context = build_coach_context(
-            domain.runtime,
-            state.snapshot,
-            final_resource_context,
-            message=request.message,
-            active_view=request.active_view,
-            current_file=request.current_file,
-            response_language=request.response_language,
-            plan_runtime_recovery=getattr(request, "plan_runtime_recovery", None),
-        )
+        request_coach_context = build_coach_context(domain.runtime, state.snapshot, final_resource_context, message=request.message, active_view=request.active_view, current_file=request.current_file, response_language=request.response_language, plan_runtime_recovery=getattr(request, "plan_runtime_recovery", None))
+        attach_productivity_convergence(request_coach_context, messages=state.snapshot.messages, event_ledger=getattr(domain.runtime, "event_ledger", None), workspace_id=state.workspace_id, answer_mode=str(getattr(request, "answer_mode", "") or ""))
     if getattr(request, "goal_mode", False):
         request_coach_context["goal_mode"] = True
     if request.intent == "plan" and not stream and provider_live_usable:

@@ -59,10 +59,20 @@ class PersonalMemoryWrite(PersonalMemoryItems):
             # Consolidate exact or near-duplicate active items and supersede stale
             # inferred memories when explicit/correction guidance updates the same topic.
             if not supersede_id:
+                compat_kinds: tuple[PersonalMemoryKind, ...] = (
+                    ("preference", "cognitive_habit", "teaching_insight", "coach_correction")
+                    if kind in {"preference", "cognitive_habit", "teaching_insight", "coach_correction"}
+                    else (kind,)
+                )
+                query_scopes = (
+                    ["global", cleaned_scope]
+                    if cleaned_scope != "global"
+                    else ["global"]
+                )
                 existing_items = self.repository.list_personal_memory_items(
                     resolved_owner,
-                    kind=kind,
-                    scope=cleaned_scope,
+                    kinds=compat_kinds,
+                    allowed_scopes=query_scopes,
                     status="active",
                     limit=5000,
                 )
@@ -70,11 +80,13 @@ class PersonalMemoryWrite(PersonalMemoryItems):
                 norm_incoming_title = _normalize_memory_text(cleaned_title)
                 incoming_rank = _PROVENANCE_RANK.get(provenance, 1)
                 for existing in existing_items:
+                    existing_rank = _PROVENANCE_RANK.get(existing.provenance, 1)
                     norm_existing_content = _normalize_memory_text(existing.content)
                     norm_existing_title = _normalize_memory_text(existing.title)
                     exact_match = norm_existing_content == norm_incoming_content
                     similarity = 1.0 if exact_match else _memory_jaccard(cleaned_content, existing.content)
                     same_title = bool(norm_incoming_title and norm_incoming_title == norm_existing_title)
+                    same_scope = existing.scope == cleaned_scope
                     distinct_explicit_titles = bool(
                         provenance == "explicit_user"
                         and norm_incoming_title
@@ -89,23 +101,32 @@ class PersonalMemoryWrite(PersonalMemoryItems):
                     incoming_negated = any(m in norm_incoming_content for m in negation_markers)
                     existing_negated = any(m in norm_existing_content for m in negation_markers)
                     polarity_conflict = incoming_negated != existing_negated
+                    # Never let a model_inferred guess contradict an explicit/confirmed rule.
+                    if (
+                        provenance == "model_inferred"
+                        and existing_rank >= 2
+                        and polarity_conflict
+                        and (same_title or similarity >= 0.35)
+                    ):
+                        return existing
                     containment = (
                         not polarity_conflict
                         and (norm_existing_content in norm_incoming_content or norm_incoming_content in norm_existing_content)
                         and min(len(norm_existing_content), len(norm_incoming_content))
                         >= 0.6 * max(len(norm_existing_content), len(norm_incoming_content), 1)
                     )
-                    if exact_match or (
-                        not distinct_explicit_titles
-                        and not polarity_conflict
-                        and (
-                            similarity >= 0.65
-                            or (same_title and similarity >= 0.40)
-                            or containment
-                            or _is_bilingual_near_duplicate(cleaned_content, existing.content)
+                    if same_scope and existing.kind == kind and (
+                        exact_match or (
+                            not distinct_explicit_titles
+                            and not polarity_conflict
+                            and (
+                                similarity >= 0.65
+                                or (same_title and similarity >= 0.40)
+                                or containment
+                                or _is_bilingual_near_duplicate(cleaned_content, existing.content)
+                            )
                         )
                     ):
-                        existing_rank = _PROVENANCE_RANK.get(existing.provenance, 1)
                         merged_provenance: PersonalMemoryProvenance = (
                             provenance if incoming_rank > existing_rank else existing.provenance
                         )
@@ -143,10 +164,10 @@ class PersonalMemoryWrite(PersonalMemoryItems):
                             actor=actor,
                         )
                     # Conflict superseding: explicit/verified guidance or a coach correction
-                    # with the same topic title replaces an older model-inferred guess.
+                    # supersedes conflicting model-inferred entries across preference/habit/insight kinds.
                     if (
-                        same_title
-                        and existing.provenance == "model_inferred"
+                        existing.provenance == "model_inferred"
+                        and (same_title or (polarity_conflict and similarity >= 0.35))
                         and (incoming_rank >= 2 or kind == "coach_correction")
                     ):
                         supersede_id = existing.id
@@ -169,8 +190,10 @@ class PersonalMemoryWrite(PersonalMemoryItems):
                 updatedAt=now,
             )
 
+            superseded_text = ""
             if supersede_id:
                 prior = self._require_active_item(supersede_id, owner_id=resolved_owner)
+                superseded_text = prior.content or prior.title
                 superseded_prior = prior.model_copy(
                     update={
                         "status": "superseded",
@@ -203,6 +226,7 @@ class PersonalMemoryWrite(PersonalMemoryItems):
                 transaction=connection,
             )
             self._materialize(owner_id=resolved_owner, workspace_id=source_workspace_id)
+            self._notify_mutated(scope=saved.scope, workspace_id=source_workspace_id, deleted_text=superseded_text)
             _record_turn_memory_update(saved, "updated" if supersede_id else "added")
             return saved
 
@@ -234,7 +258,15 @@ class PersonalMemoryWrite(PersonalMemoryItems):
                         if evidence_summary is not None and evidence_summary.strip()
                         else current.evidence_summary
                     ),
-                    "provenance": provenance or current.provenance,
+                    "provenance": (
+                        provenance
+                        if (
+                            provenance is not None
+                            and _PROVENANCE_RANK.get(provenance, 1)
+                            >= _PROVENANCE_RANK.get(current.provenance, 1)
+                        )
+                        else current.provenance
+                    ),
                     "updated_at": utc_now_iso(),
                 }
             )
@@ -254,6 +286,7 @@ class PersonalMemoryWrite(PersonalMemoryItems):
                 owner_id=resolved_owner,
                 workspace_id=workspace_id or saved.source_workspace_id,
             )
+            self._notify_mutated(scope=saved.scope, workspace_id=workspace_id or saved.source_workspace_id)
             _record_turn_memory_update(saved, "updated")
             return saved
 
@@ -311,5 +344,6 @@ class PersonalMemoryWrite(PersonalMemoryItems):
                 owner_id=resolved_owner,
                 workspace_id=workspace_id or saved.source_workspace_id,
             )
+            self._notify_mutated(scope=saved.scope, workspace_id=workspace_id or saved.source_workspace_id)
             _record_turn_memory_update(saved, "updated")
             return saved

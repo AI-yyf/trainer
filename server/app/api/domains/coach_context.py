@@ -29,11 +29,6 @@ from ...features.learning.memory.turn_memory import (
     message_requests_explicit_learning_note,
     message_requests_lecture_note_save,
 )
-from ...features.learning.pedagogy.productivity import (
-    assess_conversation_productivity,
-    recent_ledger_learning_output,
-    trailing_unproductive_streak_start,
-)
 from ...features.learning.training.card_identity import completed_return_feedback
 from ...features.learning.training.card_request import message_requests_explicit_training_card
 from ...llm.provider_service import (
@@ -296,15 +291,11 @@ def resolve_continuity_prompt_inputs(
             dumped = _dump_model_or_dict(item)
             if not dumped or not _item_allowed_for_scope(dumped):
                 continue
-            kind = str(dumped.get("kind") or "").strip()
-            provenance = str(dumped.get("provenance") or "").strip()
-            confidence = float(dumped.get("confidence") or 0.0)
-            if kind in {"cognitive_habit", "teaching_insight"} and (
-                provenance in {"explicit_user", "verified_outcome"} or confidence >= 0.7
-            ):
+            kind, provenance = str(dumped.get("kind") or "").strip(), str(dumped.get("provenance") or "").strip()
+            # Keep model_inferred entries recallable in Tier 3 instead of black-holing them in Tier 2.
+            if kind in {"cognitive_habit", "teaching_insight"} and provenance in {"explicit_user", "verified_outcome"}:
                 confirmed_habits.append(dumped)
-                item_id = str(dumped.get("id") or "").strip()
-                if item_id:
+                if item_id := str(dumped.get("id") or "").strip():
                     seen_ids.add(item_id)
                 if len(confirmed_habits) >= 8:
                     break
@@ -1010,7 +1001,8 @@ def build_coach_context(runtime: TrainerRuntime,
         if workspace_understanding
         else [],
         "learner_name": language_aligned_context_text(
-            memory.workspace.get("learner_name") if isinstance(memory.workspace, dict) else "",
+            (memory.workspace.get("learner_name") if isinstance(memory.workspace, dict) else "")
+            or (memory.global_user_profile.name if memory.global_user_profile is not None else ""),
             response_language,
         ),
         "target_project": language_aligned_context_text(
@@ -1642,28 +1634,19 @@ def resolve_coach_turn(domain: DomainState,
 
     apply_formal_plan_mutation_policy(coach_context, request, domain.runtime, state.workspace_id)
     _stamp_library_sandbox_work(coach_context, request)
-    streak_start = trailing_unproductive_streak_start(state.snapshot.messages)
-    ledger_attempt, ledger_review = recent_ledger_learning_output(
-        getattr(domain.runtime, "event_ledger", None),
-        workspace_id=state.workspace_id,
-        since=streak_start,
-    )
+    from ...features.learning.pedagogy.convergence_context import attach_productivity_convergence
+
     effective_answer_mode = str(
         request.answer_mode or (profile.answer_policy if profile else "") or ""
     ).strip().lower()
-    decision_mode = (
-        "direct_answer"
-        if effective_answer_mode == "direct"
-        else str(getattr(pedagogy_decision_raw, "mode", "") or "teach")
-    )
-    productivity = assess_conversation_productivity(
+    attach_productivity_convergence(
+        coach_context,
         messages=state.snapshot.messages,
-        turn_mode=decision_mode,
-        has_recent_attempt_or_evidence=bool(completed_return) or ledger_attempt,
-        has_recent_review_action=ledger_review or scenario == "review",
+        event_ledger=getattr(domain.runtime, "event_ledger", None),
+        workspace_id=state.workspace_id,
+        answer_mode=effective_answer_mode,
+        has_completed_return=bool(completed_return),
     )
-    if productivity.should_converge:
-        coach_context["productivity_convergence"] = productivity.to_payload()
     # The Weakness Recall Cue (contract §7) is a few hundred characters and is computed in
     # every context tier. The minimal tier is a prompt and IO reduction for short questions,
     # never a behavior gate: a learner with a live error in the editor who types "and now?"

@@ -213,7 +213,7 @@ def _derive_snapshot_focus(state: Any, service: Any, workspace_id: str) -> None:
             and item.kind in {"teaching_insight", "coach_correction", "cognitive_habit"}
             and (
                 item.scope == "global"
-                or item.scope == f"project:{workspace_id}"
+                or item.scope in allowed_project_scopes
                 or item.scope.startswith("domain:")
             )
             and item.content

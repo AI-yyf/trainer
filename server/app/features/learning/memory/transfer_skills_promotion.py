@@ -66,6 +66,18 @@ class TransferSkillsPromotion:
             self._memory.repository.exclude_workspace_from_transfer_promotion(cleaned)
             excluded.append(cleaned)
         self._refresh_transfer_states_after_exclusion_change(mode="exclude", changed_ids=excluded)
+        if excluded:
+            current = self._memory.global_memory()
+            pruned_profile = {}
+            excluded_fold = {item.casefold() for item in excluded}
+            for key, cap in current.capability_profile.items():
+                kept_ws = [ws for ws in cap.workspace_ids if ws.casefold() not in excluded_fold]
+                if len(kept_ws) >= 2:
+                    pruned_profile[key] = cap.model_copy(update={"workspace_ids": kept_ws, "scene_count": min(cap.scene_count, len(kept_ws))})
+            if pruned_profile != current.capability_profile:
+                self._memory.repository.save_global_memory(
+                    current.model_copy(update={"capability_profile": pruned_profile})
+                )
         return excluded
 
     def include_workspaces_in_transfer_promotion(self, workspace_ids: list[str]) -> list[str]:

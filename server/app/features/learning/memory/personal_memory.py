@@ -100,6 +100,11 @@ class PersonalMemoryService(PersonalMemoryWrite):
                 owner_id=resolved_owner,
                 workspace_id=workspace_id or saved.source_workspace_id,
             )
+            self._notify_mutated(
+                scope=saved.scope,
+                workspace_id=workspace_id or saved.source_workspace_id,
+                deleted_text=saved.content,
+            )
             return saved
 
     def relationship_maturity(

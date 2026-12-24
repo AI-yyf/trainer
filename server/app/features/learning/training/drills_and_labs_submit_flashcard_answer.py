@@ -11,6 +11,7 @@ from ....core.event_ledger import EVENT_PRACTICE_SUBMISSION_RECORDED
 from ....core.models import (
     FlashcardAttempt,
 )
+from .assistance import is_independent_mastery_eligible, normalize_assistance_level
 from .card_lifecycle import _normalize_dependency_key, _record_persisted_card_activity
 from .drills_and_labs_core import DrillsAndLabsCoordinatorCore
 from .drills_and_labs_flash_layer_prompts import (
@@ -33,6 +34,7 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
         selected_option_indices: list[int] | None = None,
         fill_blank_answers: dict[str, str] | None = None,
         sort_order: list[int] | None = None,
+        assistance_level: str | None = None,
     ) -> FlashcardAttempt:
         structured = self._memory._structured_for(workspace_id)
         if structured._dependency_mastery and structured._flash_deck is None:
@@ -285,14 +287,34 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
             )
         card = updated_card
 
+        effective_assistance = normalize_assistance_level(
+            assistance_level if assistance_level is not None else "independent"
+        )
+        independent_eligible = is_independent_mastery_eligible(effective_assistance)
         credited_correct = correct and not keyword_fallback
+        independent_pass = credited_correct and independent_eligible
         if card.focus_area and not keyword_fallback:
-            structured.update_mastery(
-                card.focus_area,
-                delta=0.08 if credited_correct else -0.02,
-                confidence=0.72 if credited_correct else 0.55,
-                review_after_days=2 if credited_correct else 1,
-            )
+            if not credited_correct:
+                structured.update_mastery(
+                    card.focus_area,
+                    delta=-0.02,
+                    confidence=0.55,
+                    review_after_days=1,
+                )
+                structured.record_weakness(
+                    card.focus_area or card.target_skill or card.title,
+                    f"Flashcard recall miss: {(card.question or card.problem_statement or card.title)[:120]}",
+                    severity=1,
+                    review_after_days=1,
+                    context=card.card_id,
+                )
+            elif independent_pass:
+                structured.update_mastery(
+                    card.focus_area,
+                    delta=0.08,
+                    confidence=0.72,
+                    review_after_days=2,
+                )
 
         if card.dependency_key:
             dependency_key = _normalize_dependency_key(card.dependency_key)
@@ -300,12 +322,18 @@ class DrillsAndLabsCoordinatorSubmitFlashcardAnswer(DrillsAndLabsCoordinatorCore
             current_stage = str(current.get("mastery_stage") or "understood")
             dep_norm = dependency_key.replace("-", "")
             ans_compact = answer_text.lower().replace(" ", "")
-            substantive_dep_pass = credited_correct or (
-                not conflicts
-                and dep_norm in ans_compact
-                and len(answer_text.split()) >= 5
-                and bool(card.target_skill and card.target_skill.lower() in answer_text.lower())
-            ) if answer_mode == "text" and card.answer_mode == "text" else credited_correct
+            substantive_dep_pass = (
+                independent_pass
+                or (
+                    independent_eligible
+                    and not conflicts
+                    and dep_norm in ans_compact
+                    and len(answer_text.split()) >= 5
+                    and bool(card.target_skill and card.target_skill.lower() in answer_text.lower())
+                )
+                if answer_mode == "text" and card.answer_mode == "text"
+                else independent_pass
+            )
             next_stage = self._preserve_highest_mastery_stage(current_stage, "recalled") if substantive_dep_pass else current_stage
             if substantive_dep_pass:
                 structured.upsert_dependency_mastery(

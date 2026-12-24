@@ -29,7 +29,7 @@ from .templates_and_system import (
 )
 
 
-def _build_learner_context_block(context: dict[str, Any]) -> str:
+def _build_learner_context_block(context: dict[str, Any], *, closed_book_active: bool = False) -> str:
     lines: list[str] = []
     active_view = _compact_text(context.get("active_view"), 24)
     if active_view:
@@ -82,11 +82,11 @@ def _build_learner_context_block(context: dict[str, Any]) -> str:
         memory_clauses.append(f"Do not repeat: {'; '.join(weak_spots)}.")
     if review_rhythm:
         memory_clauses.append(f"Review rhythm to keep alive: {review_rhythm}.")
-    if teaching_observations:
+    if teaching_observations and not closed_book_active:
         memory_clauses.append(f"Teaching observation: {teaching_observations[0]}.")
-    if recalled_memory_summary:
+    if recalled_memory_summary and not closed_book_active:
         memory_clauses.append(f"Relevant recalled memory: {recalled_memory_summary}.")
-    if teaching_asset_summary:
+    if teaching_asset_summary and not closed_book_active:
         memory_clauses.append(f"Preferred teaching asset: {teaching_asset_summary}.")
     if strategy_preference_summary:
         memory_clauses.append(f"Strategy preference: {strategy_preference_summary}.")
@@ -99,19 +99,19 @@ def _build_learner_context_block(context: dict[str, Any]) -> str:
     if failing_checks:
         grounding_clauses.append(f"Reduce these checks first: {'; '.join(failing_checks)}.")
     requested_resource_summary = _compact_text(context.get("requested_resource_summary"), 120)
-    if requested_resource_summary:
+    if requested_resource_summary and not closed_book_active:
         grounding_clauses.append(f"Requested grounding: {requested_resource_summary}.")
     background_reference_summary = _compact_text(context.get("background_reference_summary"), 120)
-    if background_reference_summary:
+    if background_reference_summary and not closed_book_active:
         grounding_clauses.append(f"Background summary: {background_reference_summary}.")
-    reference_summary = _first_external_reference_summary(context)
+    reference_summary = "" if closed_book_active else _first_external_reference_summary(context)
     if reference_summary:
         grounding_clauses.append(f"One useful reference: {reference_summary}.")
     project_idea_summary = _first_project_idea_summary(context)
-    if project_idea_summary:
+    if project_idea_summary and not closed_book_active:
         grounding_clauses.append(f"Project idea anchor: {project_idea_summary}.")
     project_source_summary = _first_project_source_summary(context)
-    if project_source_summary:
+    if project_source_summary and not closed_book_active:
         grounding_clauses.append(f"Source angle: {project_source_summary}.")
     principle_notes = context.get("principle_notes") or context.get("principle_note")
     if isinstance(principle_notes, dict):
@@ -448,6 +448,10 @@ def _library_analysis_system_prompt(
         )
     if response_language:
         lines.append(_language_instruction(response_language))
+    global_prof = context.get("global_user_profile") or context.get("globalUserProfile")
+    learner_name = _compact_text(_read_attr_or_key(global_prof, "name") or context.get("learner_name"), 60)
+    learner_instructions = _compact_text(_read_attr_or_key(global_prof, "learner_instructions", "learnerInstructions"), 260)
+    lines.extend([x for x in (f"Learner name: {learner_name}" if learner_name else "", f"Standing coaching preferences: {learner_instructions}" if learner_instructions else "") if x])
     if profile.long_term_goal:
         lines.append(f"Learner goal: {_compact_text(profile.long_term_goal, 240)}")
     if profile.background:

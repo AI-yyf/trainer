@@ -375,6 +375,10 @@ def try_adjust_answered_flashcard_rating(
         assistance_level=canonical_assistance,
         replace_last_review=True,
     )
+    if clamped_rating == "again" and passed:
+        from .evaluation_outcome_persistence import sync_rerated_again_evidence
+
+        sync_rerated_again_evidence(runtime, memory, workspace_id=workspace_id, card_id=card_id, card=card)
     score_raw = last_feedback.get("score")
     score = float(score_raw) if isinstance(score_raw, (int, float)) else (1.0 if passed else 0.0)
     detail = str(last_feedback.get("detail") or "Flashcard recall rating updated.")

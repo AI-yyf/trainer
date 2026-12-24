@@ -343,6 +343,8 @@ def record_chat_demonstrated_concepts(
                     "concept": entry["concept"],
                     "concept_key": ck,
                     "assistance_level": "demonstrated",
+                    "source": "chat_demonstrated",
+                    "actor_kind": "system_auto",
                     "next_due": entry["next_review_at"],
                 },
                 transaction=tx,

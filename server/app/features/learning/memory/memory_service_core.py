@@ -105,6 +105,7 @@ class MemoryServiceCore:
             ledger=event_ledger,
             identity_service=self.identity_service,
         )
+        self.personal_memory_service.set_on_mutated_hook(self._on_personal_memory_mutated)
         self._structured_by_workspace: dict[str, StructuredMemoryService] = {}
         self._structured_revisions: dict[str, int] = {}
         self._structured_baselines: dict[str, dict[str, Any]] = {}
@@ -170,3 +171,44 @@ class MemoryServiceCore:
     def _invalidate_snapshot_cache(self) -> None:
         self._persist_generation += 1
         self._snapshot_cache.clear()
+
+    def _on_personal_memory_mutated(
+        self, *, scope: str = "global", workspace_id: str = "", deleted_text: str = ""
+    ) -> None:
+        """Invalidate caches and scrub matching legacy preference mirrors on forget/delete."""
+        self._invalidate_snapshot_cache()
+        norm_deleted = " ".join(str(deleted_text or "").casefold().split())
+        if not norm_deleted:
+            return
+        if scope == "global":
+            gm = self.repository.ensure_default_global_memory()
+            kept_prefs = {
+                k: v for k, v in gm.preferences.items()
+                if " ".join(str(v or "").casefold().split()) != norm_deleted
+                and " ".join(str(k or "").casefold().split()) != norm_deleted
+            }
+            if len(kept_prefs) != len(gm.preferences):
+                self.repository.save_global_memory(
+                    gm.model_copy(update={"preferences": kept_prefs, "updated_at": utc_now().isoformat()})
+                )
+        target_workspaces = (
+            list(self._structured_by_workspace.keys())
+            if (scope == "global" or scope.startswith("domain:"))
+            else ([workspace_id] if workspace_id else [])
+        )
+        for ws in target_workspaces:
+            structured = self._structured_by_workspace.get(ws)
+            if structured is None:
+                continue
+            prefs = getattr(structured, "_preferences", None)
+            if isinstance(prefs, dict):
+                stale_keys = [
+                    k for k, v in prefs.items()
+                    if norm_deleted in " ".join(str(getattr(v, "note", "") or getattr(v, "value", "") or "").casefold().split())
+                ]
+                for sk in stale_keys:
+                    prefs.pop(sk, None)
+                if stale_keys:
+                    persist_fn = getattr(self, "_persist_structured", None)
+                    if callable(persist_fn):
+                        persist_fn(ws)

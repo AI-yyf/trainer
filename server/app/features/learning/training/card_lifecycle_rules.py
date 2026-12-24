@@ -95,6 +95,8 @@ def _record_persisted_card_activity(
     event_key: str,
     result: str = "",
     *,
+    verification_state: str = "",
+    assistance_level: str = "",
     transaction: sqlite3.Connection | None = None,
 ) -> None:
     if memory._event_ledger is None:
@@ -102,6 +104,21 @@ def _record_persisted_card_activity(
     binding = card.plan_binding
     try:
         canonical_ws = memory._canonical_workspace_id(workspace_id)
+        payload_ref: dict[str, Any] = {
+            "card_id": card.card_id,
+            "title": card.title,
+            "status": card.status,
+            "result": result,
+            "plan_id": binding.plan_id if binding else "",
+            "stage_id": binding.stage_id if binding else "",
+            "resource_id": card.resource_id,
+            "resource_version_id": card.resource_version_id,
+            "resource_content_hash": card.resource_content_hash,
+        }
+        if verification_state:
+            payload_ref["verification_state"] = verification_state
+        if assistance_level:
+            payload_ref["assistance_level"] = assistance_level
         memory._event_ledger.record_event(
             event_type,
             project_id=canonical_ws,
@@ -109,17 +126,7 @@ def _record_persisted_card_activity(
             scope="training",
             actor="system" if event_type == EVENT_EVALUATION_FEEDBACK_RECORDED else "learner",
             idempotency_key=f"{event_type}:{card.card_id}:{event_key}",
-            payload_ref={
-                "card_id": card.card_id,
-                "title": card.title,
-                "status": card.status,
-                "result": result,
-                "plan_id": binding.plan_id if binding else "",
-                "stage_id": binding.stage_id if binding else "",
-                "resource_id": card.resource_id,
-                "resource_version_id": card.resource_version_id,
-                "resource_content_hash": card.resource_content_hash,
-            },
+            payload_ref=payload_ref,
             transaction=transaction,
         )
     except Exception:

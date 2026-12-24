@@ -43,8 +43,16 @@ class DrillsAndLabsCoordinator(DrillsAndLabsCoordinatorSubmitFlashcardAnswer):
         batch_limit: int = 4,
         verified_recall: bool = False,
         rating: str | None = None,
+        skip_card_fsrs: bool = False,
+        idempotency_key: str = "",
     ) -> list[ReviewQueueAction]:
         structured = self._memory._structured_for(workspace_id)
+        cleaned_idem = str(idempotency_key or "").strip()
+        if cleaned_idem:
+            seen_idem = structured._workspace.get("review_queue_idempotency")
+            if isinstance(seen_idem, dict) and cleaned_idem in seen_idem:
+                existing_ids = set(seen_idem[cleaned_idem])
+                return [item for item in structured._review_queue_actions if item.entry_id in existing_ids]
         concept = concept.strip()
         concepts = [concept]
         if scope == "focus_area" and focus_area:
@@ -143,7 +151,7 @@ class DrillsAndLabsCoordinator(DrillsAndLabsCoordinatorSubmitFlashcardAnswer):
                         weakness, next_review_at=deadline, updated_at=now,
                     )
                 raw_card_fsrs = structured._workspace.get("latest_training_fsrs_states")
-                if isinstance(raw_card_fsrs, dict):
+                if isinstance(raw_card_fsrs, dict) and not skip_card_fsrs:
                     for cid, card_state in list(raw_card_fsrs.items()):
                         if not isinstance(card_state, dict):
                             continue
@@ -259,6 +267,13 @@ class DrillsAndLabsCoordinator(DrillsAndLabsCoordinatorSubmitFlashcardAnswer):
                 materialized_card = True
         if action == "reset" or (action == "accept" and not materialized_card):
             structured.update_workspace(latest_training_submode="review_queue")
+        if cleaned_idem:
+            seen_idem = dict(structured._workspace.get("review_queue_idempotency") or {})
+            seen_idem[cleaned_idem] = [item.entry_id for item in created]
+            if len(seen_idem) > 100:
+                for old_key in list(seen_idem.keys())[:-100]:
+                    seen_idem.pop(old_key, None)
+            structured.update_workspace(review_queue_idempotency=seen_idem)
         self._memory._apply_review_queue_intervention(structured, action=action, now=now)
         self._memory._persist_structured(workspace_id)
         return created

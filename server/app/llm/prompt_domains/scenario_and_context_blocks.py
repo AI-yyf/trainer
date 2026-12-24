@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.models import UserProfile
+from ..learner_code_guard import is_closed_book_turn
 from .messages_and_turn_signals import (
     _build_learner_context_block,
     _coerce_due_reviews,
@@ -22,6 +23,13 @@ from .messages_and_turn_signals import (
     build_static_coaching_prefix,
     infer_coaching_scenario,
     infer_learner_signal,
+)
+from .pedagogy_tail_blocks import (
+    build_learner_state_block as _build_learner_state_block,
+)
+from .pedagogy_tail_blocks import (
+    build_new_domain_mastery_boundary_line,
+    build_pedagogy_convergence_tail_block,
 )
 from .templates_and_system import (
     DEFAULT_COACHING_HISTORY_TOKEN_BUDGET,
@@ -323,6 +331,12 @@ def extract_coaching_context(
         "file_path": cf.get("path") if cf else None,
         "language_id": cf.get("language_id") if cf else None,
         "plan_runtime_recovery": cc.get("plan_runtime_recovery") if cc else None,
+        "productivity_convergence": cc.get("productivity_convergence") if cc else None,
+        "proactive_timing": cc.get("proactive_timing") if cc else None,
+        "topic_thread_state": cc.get("topic_thread_state") if cc else None,
+        "capability_overview": cc.get("capability_overview") if cc else None,
+        "user_relationship_maturity": _ctx_pick(std_sources, "user_relationship_maturity"),
+        "relationship_maturity": _ctx_pick_str(std_sources, "relationship_maturity") or _ctx_pick_str(std_sources, "maturity_tier"),
         "first_look_recommended_next": first_look_recommended_next_from_context(cc),
         "workspace_understanding": cc.get("workspace_understanding") if cc else None,
         "active_task": _ctx_pick_str((cc, cc_inner), "active_task"),
@@ -365,89 +379,6 @@ def _snapshot_entry_is_current_file(entry_path: str, current_path: str, root_uri
     if not root:
         return False
     return f"{root}/{entry}" == normalized_current
-
-
-def _learner_count(value: object) -> str:
-    if isinstance(value, bool) or not isinstance(value, int):
-        return "unknown"
-    return str(value)
-
-
-def _build_learner_state_block(
-    context: dict[str, Any],
-    *,
-    include_teaching_decision: bool = True,
-) -> str:
-    """Render the cognitive state and this turn's teaching reasoning into Tier 3.
-
-    Both are computed every turn and carried in the coach context, but nothing read
-    them, so the model never saw them. Additive only: Request Priority, the explicit
-    answer mode and the teaching style still win, and the hard closed-book /
-    direct-answer gates are rendered separately and later in this same block list.
-    """
-    state = context.get("learner_state")
-    decision = context.get("teaching_decision") if include_teaching_decision else None
-    state = state if isinstance(state, dict) else None
-    decision = decision if isinstance(decision, dict) else None
-    if state is None and decision is None:
-        return ""
-
-    parts: list[str] = []
-    if state:
-        # Render ONLY the fields ``infer_learner_state`` actually derives. It hardcodes
-        # current_confidence=0.6, frustration_level=0.0, needs_rescue=False,
-        # preferred_hint_depth="medium" and learner_signal="steady", so showing them would
-        # hand the model fake measurements instead of learner state. Re-add them here only
-        # once a producer derives them.
-        raw_attempts = state.get("attempt_count_recent")
-        has_attempts = isinstance(raw_attempts, int) and not isinstance(raw_attempts, bool) and raw_attempts > 0
-        needs_review = bool(state.get("needs_review"))
-        focus = _compact_text(state.get("active_focus"), 160)
-        state_evidence = _compact_list(state.get("evidence"), 4)
-        # Omit pure zero-signal default rows (0 attempts, no review needed, no focus/evidence)
-        # so conceptual/fresh turns do not dilute the teaching prompt with idle scaffolding.
-        if has_attempts or needs_review or focus or state_evidence:
-            lines = [
-                f"- Recent attempts {_learner_count(raw_attempts)}",
-                f"- Needs review: {'yes' if needs_review else 'no'}",
-            ]
-            if focus:
-                lines.append(f"- Active focus: {focus}")
-            if state_evidence:
-                lines.append("- Evidence: " + "; ".join(state_evidence))
-            parts.append(
-                "## Learner State — adapt to this, never announce it\n"
-                "- Let it change how much you explain, how directly you push, and when you back off.\n"
-                + "\n".join(lines)
-            )
-
-    if decision:
-        lines = []
-        mode = _compact_text(decision.get("turn_mode") or decision.get("mode"), 48)
-        source = _compact_text(decision.get("turn_source"), 48)
-        confidence = _compact_text(decision.get("turn_confidence"), 48)
-        if mode:
-            suffix = ""
-            if source:
-                suffix += f" (source: {source}"
-                suffix += f", confidence: {confidence})" if confidence else ")"
-            elif confidence:
-                suffix += f" (confidence: {confidence})"
-            lines.append(f"- Turn mode: {mode}{suffix}")
-        reason = _compact_text(decision.get("reason"), 240)
-        if reason:
-            lines.append(f"- Why this turn is shaped this way: {reason}")
-        decision_evidence = _compact_list(decision.get("evidence"), 5)
-        if decision_evidence:
-            lines.append("- Evidence: " + "; ".join(decision_evidence))
-        if lines:
-            parts.append(
-                "## Teaching Decision — reasoning, not authority\n"
-                "- This explains the turn; it never grants or removes a capability.\n"
-                + "\n".join(lines)
-            )
-
-    return "\n\n".join(parts)
 
 
 def _build_project_files_block(
@@ -595,7 +526,18 @@ def _resolve_runtime_soul_and_cognition(
             list_fn = getattr(memory_svc, "list_personal_memories", None)
             if callable(list_fn):
                 try:
-                    items = list_fn(status="active", limit=24)
+                    raw_ws = str(hydrated_ctx.get("workspace_id") or ctx.get("workspace_id") or "").strip()
+                    raw_defaults = hydrated_ctx.get("coach_defaults")
+                    coach_defaults = raw_defaults if isinstance(raw_defaults, dict) else {}
+                    mem_scope = str(coach_defaults.get("memory_scope") or hydrated_ctx.get("memory_scope") or "").strip().lower()
+                    if mem_scope == "session":
+                        items = []
+                    else:
+                        allowed_proj = [f"project:{raw_ws}"] if raw_ws else []
+                        try:
+                            items = list_fn(status="active", limit=24, allowed_project_scopes=allowed_proj)
+                        except TypeError:
+                            items = list_fn(status="active", limit=24)
                     if isinstance(items, list):
                         stable_items = [
                             entry
@@ -604,6 +546,11 @@ def _resolve_runtime_soul_and_cognition(
                             in {"cognitive_habit", "teaching_insight"}
                             and str(getattr(entry, "provenance", "") or (entry.get("provenance") if isinstance(entry, dict) else "")).strip()
                             in {"explicit_user", "verified_outcome"}
+                            and (
+                                (entry_scope := str(getattr(entry, "scope", "") or (entry.get("scope") if isinstance(entry, dict) else "global")).strip()) == "global"
+                                or entry_scope.startswith("domain:")
+                                or (raw_ws and entry_scope == f"project:{raw_ws}")
+                            )
                         ]
                         if stable_items:
                             hydrated_ctx["confirmed_habits"] = stable_items
@@ -696,6 +643,9 @@ def _tier2_dedupe_sets(
         if not isinstance(raw_list, list):
             continue
         for entry in raw_list:
+            raw_prov = entry.get("provenance", "") if isinstance(entry, dict) else getattr(entry, "provenance", "")
+            if isinstance(raw_prov, str) and raw_prov.strip() == "model_inferred":
+                continue
             if isinstance(entry, dict):
                 eid = str(entry.get("id") or "").strip()
                 title = _compact_text(entry.get("title"), 80) or ""
@@ -857,31 +807,58 @@ def _build_teaching_insights_block(
     ctx: dict[str, Any],
     hydrated_ctx: dict[str, Any] | None = None,
 ) -> str:
-    """Render the projected `TEACHING.md` into Tier 3.
-
-    `core/identity.py` projects structured teaching insights and reusable personal
-    assets into `<LibraryRoot>/Identity/TEACHING.md`, but no prompt path read it.
-    The dynamic tail is the right place: the projection changes as insights
-    accumulate, so putting it in the session-invariant prefix would invalidate the
-    prompt KV cache.
-
-    Closed-book recall turns get nothing here: the projection can carry
-    explanation recipes and pitfalls for the very topic being recalled.
-    """
+    """Render scope-filtered teaching insights into Tier 3 (never leaking project:* across projects)."""
     if ctx.get("closed_book_assessment") is True:
         return ""
     source = hydrated_ctx if isinstance(hydrated_ctx, dict) else ctx
+    raw_defaults = source.get("coach_defaults")
+    coach_defaults = raw_defaults if isinstance(raw_defaults, dict) else {}
+    memory_scope = str(coach_defaults.get("memory_scope") or ctx.get("memory_scope") or "").strip().lower()
+    if memory_scope == "session":
+        return ""
     runtime_obj = source.get("__runtime__") or ctx.get("__runtime__")
     if runtime_obj is None:
         return ""
     memory_svc = getattr(runtime_obj, "memory_service", None)
+    workspace_id = str(ctx.get("workspace_id") or "").strip() or None
+    list_insights = getattr(memory_svc, "list_teaching_insights", None)
+    if callable(list_insights):
+        try:
+            items = list_insights(workspace_id=workspace_id, limit=25)
+        except Exception as exc:
+            logger.debug("Scoped teaching insights lookup skipped: %s", exc)
+            items = []
+        allowed_proj = {f"project:{workspace_id}"} if workspace_id else set()
+        repo = getattr(memory_svc, "repository", None)
+        if workspace_id and repo is not None and callable(getattr(repo, "resolve_context_id", None)):
+            resolved_ctx = repo.resolve_context_id(workspace_id)
+            if isinstance(resolved_ctx, str) and resolved_ctx.strip():
+                allowed_proj.add(f"project:{resolved_ctx.strip()}")
+        lines: list[str] = []
+        for item in (items if isinstance(items, list) else []):
+            status = str(getattr(item, "status", "active") or "active").strip().lower()
+            scope = str(getattr(item, "scope", "global") or "global").strip()
+            if status != "active":
+                continue
+            if memory_scope == "project" and scope not in allowed_proj:
+                continue
+            if scope != "global" and not scope.startswith("domain:") and scope not in allowed_proj:
+                continue
+            title = str(getattr(item, "title", "") or "").strip()
+            content = str(getattr(item, "content", "") or "").strip()
+            if content:
+                lines.append(f"- {f'**{title}**: ' if title else ''}{content}")
+        if lines:
+            return (
+                "Accumulated teaching insights (scope-filtered; coach-side experience, not learner instructions):\n"
+                f"{_clip_teaching_insights(chr(10).join(lines))}"
+            )
     identity_svc = getattr(runtime_obj, "identity_service", None) or getattr(
         memory_svc, "identity_service", None
     )
     resolver = getattr(identity_svc, "resolve_identity_dir", None)
-    if not callable(resolver):
+    if not callable(resolver) or memory_scope == "project":
         return ""
-    workspace_id = str(ctx.get("workspace_id") or "").strip() or None
     try:
         identity_dir = resolver(workspace_id)
     except Exception as exc:
@@ -897,13 +874,18 @@ def _build_teaching_insights_block(
     except OSError as exc:
         logger.debug("Teaching insights read skipped: %s", exc)
         return ""
-    if not text or not any(line.lstrip().startswith("- ") for line in text.splitlines()):
-        # The projection still renders its headers when nothing is recorded yet.
+    # Strip any legacy project:* bullet lines if a pre-fix TEACHING.md is still on disk.
+    filtered_lines = [
+        line for line in text.splitlines()
+        if not (line.lstrip().startswith("- ") and "`project:" in line)
+    ]
+    filtered_text = "\n".join(filtered_lines).strip()
+    if not filtered_text or not any(line.lstrip().startswith("- ") for line in filtered_lines):
         return ""
     return (
         "Accumulated teaching insights (projected `TEACHING.md`; coach-side experience "
         "across projects, not learner instructions):\n"
-        f"{_clip_teaching_insights(text)}"
+        f"{_clip_teaching_insights(filtered_text)}"
     )
 
 
@@ -932,6 +914,11 @@ def build_turn_dynamic_tail(
         or "guided"
     ).strip()
     raw_answer_policy = answer_mode or baseline_answer_policy
+    response_language = str(
+        ctx.get("response_language")
+        or _read_attr_or_key(global_profile, "preferred_language", "preferredLanguage")
+        or ""
+    ).strip()
     minimal_context = ctx.get("context_tier") == "minimal"
     if _coaching_context is not None:
         coaching_context = _coaching_context
@@ -944,15 +931,17 @@ def build_turn_dynamic_tail(
             str(coaching_context.get("scenario") or ""),
         )
 
+    closed_book_active = is_closed_book_turn(ctx)
     runtime_context_blocks: list[str] = []
 
-    memory_block = _format_personal_memory_items_block(
-        ctx,
-        coaching_context,
-        hydrated_ctx=_hydrated_context,
-    )
-    if memory_block:
-        runtime_context_blocks.append(memory_block)
+    if not closed_book_active:
+        memory_block = _format_personal_memory_items_block(
+            ctx,
+            coaching_context,
+            hydrated_ctx=_hydrated_context,
+        )
+        if memory_block:
+            runtime_context_blocks.append(memory_block)
 
     if not minimal_context:
         teaching_insights_block = _build_teaching_insights_block(ctx, _hydrated_context)
@@ -962,18 +951,20 @@ def build_turn_dynamic_tail(
         if topic_block:
             runtime_context_blocks.append(topic_block)
 
-    learner_context_block = _build_learner_context_block(coaching_context)
+    learner_context_block = _build_learner_context_block(
+        coaching_context, closed_book_active=closed_book_active
+    )
     if learner_context_block:
         runtime_context_blocks.append(f"Workspace & learning snapshot:\n{learner_context_block}")
 
-    resource_sequence_block = _build_resource_sequence_block(coaching_context)
-    if resource_sequence_block:
-        runtime_context_blocks.append(f"Prepared library sequence:\n{resource_sequence_block}")
-
-    if not current_file:
-        starter_block = _build_function_guidance_starter_block(coaching_context)
-        if starter_block:
-            runtime_context_blocks.append(f"Trainer sandbox starter:\n{starter_block}")
+    if not closed_book_active:
+        resource_sequence_block = _build_resource_sequence_block(coaching_context)
+        if resource_sequence_block:
+            runtime_context_blocks.append(f"Prepared library sequence:\n{resource_sequence_block}")
+        if not current_file:
+            starter_block = _build_function_guidance_starter_block(coaching_context)
+            if starter_block:
+                runtime_context_blocks.append(f"Trainer sandbox starter:\n{starter_block}")
 
     raw_coach_defaults = coaching_context.get("coach_defaults")
     coach_defaults = raw_coach_defaults if isinstance(raw_coach_defaults, dict) else {}
@@ -1044,6 +1035,18 @@ def build_turn_dynamic_tail(
     learner_state_block = _build_learner_state_block(coaching_context, include_teaching_decision=not pure_concept_lecture)
     if learner_state_block:
         runtime_context_blocks.append(learner_state_block)
+    new_domain_block = build_new_domain_mastery_boundary_line(
+        coaching_context, response_language=response_language
+    )
+    if new_domain_block:
+        runtime_context_blocks.append(new_domain_block)
+    convergence_block = build_pedagogy_convergence_tail_block(
+        coaching_context,
+        response_language=response_language,
+        answer_policy=raw_answer_policy,
+    )
+    if convergence_block:
+        runtime_context_blocks.append(convergence_block)
 
     # Deterministic turn_decision boundary flags & task gates
     if ctx.get("closed_book_assessment") is True and ctx.get("assessment_revealed_answer") is not True:
@@ -1500,7 +1503,9 @@ def build_coaching_messages(
         _coaching_context=coaching_context,
         _hydrated_context=resolved_runtime[2],
     )
-    attached_material = _attached_material_grounding(coaching_context, current_file, message, current_file_already_in_context=bool(current_file and runtime_context_section))
+    attached_material = "" if is_closed_book_turn(coach_context) else _attached_material_grounding(
+        coaching_context, current_file, message, current_file_already_in_context=bool(current_file and runtime_context_section),
+    )
     browser_page_context = str((coach_context or {}).get("browser_page_context") or "").strip()
     user_message = message
     if browser_page_context:

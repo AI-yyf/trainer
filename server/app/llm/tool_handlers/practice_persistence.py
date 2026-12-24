@@ -67,20 +67,85 @@ def _persist_practice_verification_result(
         )
     )
     try:
-        workspace_update = memory_service.record_training_practice_evaluation_result(
-            workspace_id=workspace_id,
-            card_id=card_id,
-            card_title=card_title,
-            passed=bool(payload.get("passed")),
-            summary=str(payload.get("summary") or ""),
-            next_step=str(payload.get("next_step") or ""),
-            focus_area=focus_area or str(current_file.get("path") or "practice verification"),
-            failed_checks=failed_checks,
-            missing_requirements=missing_requirements,
-            evidence_source=str(payload.get("evidence_source") or "ide_current_file"),
-            verified_by_evaluator=verified_by_evaluator,
-            assistance_level=assistance_level,
+        from ...features.learning.training.attempt_store import content_hash
+        from ...features.learning.training.skill_evidence import persist_skill_projection
+
+        passed = bool(payload.get("passed"))
+        batch_ctx = (
+            memory_service.structured_write_batch(workspace_id)
+            if callable(getattr(memory_service, "structured_write_batch", None))
+            else None
         )
+
+        def _commit_practice_outcome() -> dict[str, Any]:
+            update = memory_service.record_training_practice_evaluation_result(
+                workspace_id=workspace_id,
+                card_id=card_id,
+                card_title=card_title,
+                passed=passed,
+                summary=str(payload.get("summary") or ""),
+                next_step=str(payload.get("next_step") or ""),
+                focus_area=focus_area or str(current_file.get("path") or "practice verification"),
+                failed_checks=failed_checks,
+                missing_requirements=missing_requirements,
+                evidence_source=str(payload.get("evidence_source") or "ide_current_file"),
+                verified_by_evaluator=verified_by_evaluator,
+                assistance_level=assistance_level,
+            )
+            if hasattr(memory_service, "record_evaluation_feedback") and not passed:
+                memory_service.record_evaluation_feedback(
+                    workspace_id=workspace_id,
+                    concepts=[focus_area or card_title],
+                    failed_checks=failed_checks,
+                    missing_requirements=missing_requirements,
+                )
+            if hasattr(memory_service, "record_learning_outcome"):
+                memory_service.record_learning_outcome(
+                    workspace_id=workspace_id,
+                    concepts=[focus_area or card_title],
+                    outcome="verified_pass" if (passed and verified_by_evaluator) else "practice_failed" if not passed else "verification_pending",
+                    summary=str(payload.get("summary") or ""),
+                    checks=[],
+                    missing_requirements=missing_requirements,
+                    action_type="project_verify_practice",
+                    focus_area=focus_area or card_title,
+                    verified_by_evaluator=bool(passed and verified_by_evaluator),
+                    assistance_level=assistance_level or "independent",
+                )
+            return update
+
+        if batch_ctx is not None:
+            with batch_ctx:
+                workspace_update = _commit_practice_outcome()
+        else:
+            workspace_update = _commit_practice_outcome()
+        store = getattr(runtime, "attempt_store", None) if runtime is not None else None
+        if store is not None and card_id:
+            file_text = str(current_file.get("content") or payload.get("summary") or "")
+            file_path = str(current_file.get("path") or "practice")
+            artifact_hash = content_hash(file_text)
+            attempt = store.find_active_attempt(workspace_id, card_id)
+            if attempt is None:
+                attempt = store.start_attempt(
+                    workspace_id=workspace_id,
+                    card_id=card_id,
+                    file_path=file_path,
+                    file_hash=artifact_hash,
+                    assistance_level=assistance_level or "independent",
+                )
+            store.record_evidence(
+                attempt_id=attempt["attempt_id"],
+                caller_workspace_id=workspace_id,
+                artifact_hash=artifact_hash,
+                result="passed" if (passed and verified_by_evaluator) else "failed" if not passed else "partial",
+                trust_level="controlled_check" if (verified_by_evaluator or not passed) else "static_analysis",
+                runner_version="trainer-project-verify-tool",
+                execution_location="workspace",
+                dimension="implementation",
+                evidence_kind="controlled_evaluation",
+                failure_reason=None if passed else (str(payload.get("summary") or "") or "Practice verification failed."),
+            )
+            persist_skill_projection(runtime, workspace_id, attempt["attempt_id"])
     except Exception as exc:
         logger.debug("Suppressed exception in practice_persistence: %s", exc)
         return {
