@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -217,9 +218,10 @@ def test_frozen_sidecar_python_plan_prefers_standalone_cli_tools_when_no_venv(
     project.mkdir()
     sandbox.mkdir()
     bin_dir.mkdir()
+    ext = ".cmd" if os.name == "nt" else ""
     for tool in ("ruff", "pyright", "pytest", "python3"):
-        p = bin_dir / tool
-        p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        p = bin_dir / f"{tool}{ext}"
+        p.write_text("@echo off\r\nexit /b 0\r\n" if os.name == "nt" else "#!/bin/sh\nexit 0\n", encoding="utf-8")
         p.chmod(0o755)
     target = project / "calc.py"
     target.write_text("x = 1\n", encoding="utf-8")
@@ -235,9 +237,9 @@ def test_frozen_sidecar_python_plan_prefers_standalone_cli_tools_when_no_venv(
         )
     )
     by_name = {c.name: c.argv for c in commands}
-    assert by_name["ruff"][0] == str(bin_dir / "ruff")
-    assert by_name["pyright"][0] == str(bin_dir / "pyright")
-    assert by_name["pytest"][0] == str(bin_dir / "pytest")
+    assert Path(by_name["ruff"][0]).resolve() == (bin_dir / f"ruff{ext}").resolve()
+    assert Path(by_name["pyright"][0]).resolve() == (bin_dir / f"pyright{ext}").resolve()
+    assert Path(by_name["pytest"][0]).resolve() == (bin_dir / f"pytest{ext}").resolve()
 
 
 def test_redact_provider_error_preserves_http_status_across_wrapped_exceptions() -> None:

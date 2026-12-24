@@ -210,7 +210,7 @@ _ALLOWED_SUBPROCESS_ENV_KEYS: frozenset[str] = frozenset(
         "LC_CTYPE",
         "TERM",
         "TZ",
-        "SYSTEMROOT",
+        "SYSTEMROOT", "SYSTEMDRIVE",
         "WINDIR",
         "COMSPEC",
         "PATHEXT",
@@ -669,7 +669,7 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
         # the library allow rule right below re-open only <LibraryRoot> (last-rule-wins).
         if _is_within_lexical(cand_extra, resolved_lib):
             continue
-        _emit_rule(f'(deny file-read* (subpath "{_sbpl_escape_str(cand_extra)}"))')
+        _emit_rule(f'(deny file-read* (subpath "{extra_deny}"))')
 
     _emit_rule(f'(allow file-read* (subpath "{lib_escaped}"))')
     guard_dir = _ensure_python_audit_guard_dir(resolved_lib)
@@ -965,10 +965,11 @@ def _build_library_exec_env(
         for part in raw_path_parts
         if "_MEI" not in part and "PyInstaller" not in part
     ]
-    preferred_prefixes = ["/opt/homebrew/bin", "/usr/local/bin"]
-    fallback_suffixes = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    preferred_prefixes = [] if os.name == "nt" else ["/opt/homebrew/bin", "/usr/local/bin"]
+    fallback_suffixes = [] if os.name == "nt" else ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    venv_bin = [str(Path(sys.executable).resolve().parent)] if (os.name == "nt" and not getattr(sys, "frozen", False)) else []
     merged_path: list[str] = []
-    for segment in [*preferred_prefixes, *filtered_parts, *fallback_suffixes]:
+    for segment in [*venv_bin, *preferred_prefixes, *filtered_parts, *fallback_suffixes]:
         if segment and segment not in merged_path:
             merged_path.append(segment)
     clean_env["PATH"] = os.pathsep.join(merged_path)
@@ -1069,12 +1070,8 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
             ),
         }
     proc = await asyncio.create_subprocess_exec(
-        *argv,
-        cwd=str(library_root),
-        env=exec_env,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
+        *argv, cwd=str(library_root), env=exec_env, stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True,
     )
 
     def _stop_process_group() -> None:

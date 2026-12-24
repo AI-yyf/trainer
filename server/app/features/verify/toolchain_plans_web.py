@@ -77,7 +77,10 @@ class CodeToolchainWebPlansMixin:
         explicit_python = request.verification_python or project_venv_python
         is_frozen = bool(getattr(sys, "frozen", False))
         search_path: str | None = None
-        pyright_env: dict[str, str] = {"PYRIGHT_PYTHON_IGNORE_WARNINGS": "1"}
+        pyright_env: dict[str, str] = {
+            "PYRIGHT_PYTHON_IGNORE_WARNINGS": "1",
+            "PYRIGHT_PYTHON_CACHE_DIR": str(sandbox_root / ".pyright-cache"),
+        }
         if os.name != "nt":
             current_path = os.environ.get("PATH", "")
             path_parts = [p for p in current_path.split(os.pathsep) if p]

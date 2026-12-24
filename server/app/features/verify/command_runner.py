@@ -71,7 +71,7 @@ class SubprocessCommandRunner:
                     bounded.sandbox_backend != "none"
                     and os.path.isabs(executable)
                     and not os.path.exists(executable)
-                    and (bounded.exit_code == 71 or "execvp" in bounded.stderr.lower())
+                    and (bounded.exit_code == 71 or "execvp" in bounded.stderr.lower() or "createprocessw" in bounded.stderr.lower())
                 ):
                     raise FileNotFoundError(2, os.strerror(2), executable)
                 kernel_sandbox_enforced = bounded.kernel_sandbox_enforced

@@ -514,26 +514,12 @@ _PROJ_ROOT = Path(_RAW_PROJ).resolve() if _RAW_PROJ else None
 _SYS_READ_ROOTS = tuple(
     Path(p).resolve()
     for p in (
-        "/usr",
-        "/bin",
-        "/sbin",
-        "/lib",
-        "/lib64",
-        "/lib32",
-        "/opt",
-        "/Library",
-        "/System",
-        "/private/etc",
-        "/etc",
-        "/dev",
-        "/var/select",
-        "/private/var/select",
-        sys.prefix,
-        sys.base_prefix,
-        sys.exec_prefix,
-        str(Path(__file__).resolve().parent),
+        "/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/opt", "/Library",
+        "/System", "/private/etc", "/etc", "/dev", "/var/select", "/private/var/select",
+        os.environ.get("SystemRoot", ""), os.environ.get("WINDIR", ""),
+        sys.prefix, sys.base_prefix, sys.exec_prefix, str(Path(__file__).resolve().parent),
     )
-    if os.path.exists(p)
+    if p and os.path.exists(p)
 )
 _WRITE_FLAGS = (
     os.O_WRONLY
@@ -561,7 +547,12 @@ def _resolve_arg(raw, dir_fd=None) -> Path | None:
                 try:
                     base = Path(os.readlink(f"/proc/self/fd/{dir_fd}"))
                 except OSError:
-                    return None
+                    try:
+                        import fcntl
+                        raw_fd = fcntl.fcntl(dir_fd, getattr(fcntl, "F_GETPATH", 50), bytes(1024))
+                        base = Path(os.fsdecode(raw_fd.split(b"\\x00", 1)[0]))
+                    except Exception:
+                        return None
             p = base / p
         return p.resolve()
     except Exception:

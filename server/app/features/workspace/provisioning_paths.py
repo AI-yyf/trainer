@@ -1,6 +1,8 @@
 """Study-URI / path canonicalization and provisioning error types."""
 from __future__ import annotations
 
+import contextlib
+import os
 import re
 from os.path import normcase, normpath
 from pathlib import Path, PureWindowsPath
@@ -64,6 +66,9 @@ def canonical_workspace_path_key(value: str) -> str:
     if raw.startswith("vscode-remote://"):
         return canonical_remote_project_uri(raw)
     if _WINDOWS_DRIVE_PATH_PATTERN.match(raw):
+        if os.name == "nt":
+            with contextlib.suppress(OSError, RuntimeError):
+                return str(PureWindowsPath(str(Path(raw).resolve(strict=False)))).casefold()
         return str(PureWindowsPath(raw.replace("/", "\\"))).casefold()
     if raw.startswith("/") or raw.startswith("~"):
         try:

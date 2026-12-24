@@ -840,8 +840,8 @@ async def test_library_exec_blocks_all_obfuscated_p0_4_bypasses_and_honors_cance
     with pytest.raises(asyncio.CancelledError):
         await reg.invoke(ctx, "library_exec", command)
     cancel_ev.clear()
-    from app.llm.tool_primitives import _linux_bwrap_bin, _macos_sandbox_exec_usable
-    if not (_macos_sandbox_exec_usable() or _linux_bwrap_bin()):
+    from app.llm.tool_primitives import library_exec_capability
+    if not library_exec_capability().kernel_sandbox:
         refused = await reg.invoke(ctx, "library_exec", command)
         assert refused["error"] == "sandbox_unavailable"
         return

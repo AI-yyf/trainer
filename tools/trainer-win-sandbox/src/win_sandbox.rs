@@ -44,8 +44,9 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcessId, GetExitCodeProcess,
     InitializeProcThreadAttributeList, ResumeThread, UpdateProcThreadAttribute, WaitForSingleObject,
-    CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
-    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTUPINFOEXW,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT,
+    LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTUPINFOEXW,
 };
 
 #[link(name = "userenv")]
@@ -344,17 +345,19 @@ pub fn run(args: CliArgs) -> Result<u8, String> {
             null(),
             null(),
             1,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW,
             null(),
             cwd_ptr,
             &si.StartupInfo,
             &mut pi,
         )
     };
+    let spawn_err = if created == 0 { Some(std::io::Error::last_os_error()) } else { None };
     unsafe { DeleteProcThreadAttributeList(attr_list) };
     if created == 0 {
         unsafe { CloseHandle(job) };
-        return Err(format!("CreateProcessW in AppContainer failed for mode={}", args.mode));
+        let detail = spawn_err.map_or_else(|| "unknown error".to_string(), |e| e.to_string());
+        return Err(format!("CreateProcessW in AppContainer failed for mode={}: {detail}", args.mode));
     }
     if unsafe { AssignProcessToJobObject(job, pi.hProcess) } == 0 {
         unsafe {

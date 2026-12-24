@@ -58,8 +58,7 @@ from app.features.verify.models import (
 from app.llm.provider_service import ProviderService
 from app.llm.tool_primitives import (
     ORTHOGONAL_PRIMITIVE_NAMES,
-    _linux_bwrap_bin,
-    _macos_sandbox_exec_usable,
+    library_exec_capability,
 )
 from app.llm.tools import (
     PROJECT_WRITE_TOOL_NAMES,
@@ -834,7 +833,7 @@ def _setup_project_ctx(
     trainer_root.mkdir()
     project_root = tmp_path / project_name
     project_root.mkdir()
-    (project_root / "app.py").write_text(_ORIGINAL_APP, encoding="utf-8")
+    (project_root / "app.py").write_text(_ORIGINAL_APP, encoding="utf-8", newline="\n")
     app = create_app(Settings(data_dir=trainer_root / ".trainer" / "runtime"))
     runtime = app.state.runtime
     provisioning = runtime.provision_project_adoption(
@@ -1213,7 +1212,7 @@ async def test_library_writes_imports_and_exec_outputs_stay_out_of_the_project(
             )
         },
     )
-    has_kernel_sandbox = bool(_macos_sandbox_exec_usable()) or bool(_linux_bwrap_bin())
+    has_kernel_sandbox = library_exec_capability().kernel_sandbox
     if has_kernel_sandbox:
         assert executed["ok"] is True, executed
         assert "exec_output.md" in executed["auto_indexed_paths"]
@@ -1429,7 +1428,7 @@ def test_turn_denies_every_project_write_attempt_a_model_can_make(
     no write-shaped tool is ever advertised, and the project stays byte-identical."""
     project = tmp_path / "learner_project"
     project.mkdir()
-    (project / "app.py").write_text(_ORIGINAL_APP, encoding="utf-8")
+    (project / "app.py").write_text(_ORIGINAL_APP, encoding="utf-8", newline="\n")
     before = _tree_digest(project)
     scripted = _ScriptedPrimitiveProvider([])
 

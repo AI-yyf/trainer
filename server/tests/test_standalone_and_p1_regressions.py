@@ -29,6 +29,7 @@ from app.standalone_provider import extract_standalone_provider_extras
 
 def test_standalone_preserves_provider_metadata_and_merges_headers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     browser_dir = tmp_path / ".trainer" / "browser"
     browser_dir.mkdir(parents=True)
     provider_file = browser_dir / "provider.json"

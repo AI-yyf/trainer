@@ -144,8 +144,9 @@ def test_macos_seatbelt_seals_var_folders_and_standalone_configs(
     monkeypatch.setattr(tool_primitives, "_ensure_python_audit_guard_dir", lambda _root: guard_dir)
     profile = tool_primitives._build_macos_seatbelt_profile(Path("/opt/trainer-library-test"), None)
     assert '(deny file-read* (subpath "/private/var/folders"))' in profile
-    assert ".trainer/browser/provider.json" in profile
-    assert ".trainer/browser-home.json" in profile
+    norm_profile = profile.replace("\\\\", "/")
+    assert ".trainer/browser/provider.json" in norm_profile
+    assert ".trainer/browser-home.json" in norm_profile
 
 
 def test_converged_v1_session_rename_delete_and_review_action(tmp_path: Path) -> None:

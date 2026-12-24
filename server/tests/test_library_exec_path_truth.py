@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import Settings
-from app.llm.tool_primitives import _linux_bwrap_bin, _macos_sandbox_exec_usable
+from app.llm.tool_primitives import library_exec_capability
 from app.llm.tools import ToolContext, build_default_tool_registry
 from app.main import create_app
 
@@ -50,7 +50,7 @@ async def test_exec_preserves_original_script_path_and_indexes_fts5(tmp_path: Pa
 
     executed = await registry.invoke(ctx, "library_exec", {"command": CREATE_RUN_PY})
 
-    if not (_macos_sandbox_exec_usable() or _linux_bwrap_bin()):
+    if not library_exec_capability().kernel_sandbox:
         assert executed["ok"] is False, executed
         assert executed["error"] == "sandbox_unavailable"
         assert not (library_root / "demo" / "run.py").exists()

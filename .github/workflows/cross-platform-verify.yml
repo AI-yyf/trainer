@@ -49,9 +49,16 @@ jobs:
             ! MSYS2_ARG_CONV_EXCL="*" tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode project-verify --scope ci-smoke --ro "$TMP_SBX_WIN\\ro" --deny "$TMP_SBX_WIN\\rw\\.trash" -- cmd.exe /d /c "echo bad > \"$TMP_SBX_WIN\\ro\\nope.txt\""
             ! MSYS2_ARG_CONV_EXCL="*" icacls "$TMP_SBX_WIN\\rw" | grep -i "Trainer\."
             VENV_WIN="$(cygpath -w "$PWD/server/.venv")"
+            if [ ! -f "$PWD/server/.venv/Scripts/python3.exe" ] && [ -f "$PWD/server/.venv/Scripts/python.exe" ]; then
+              cp "$PWD/server/.venv/Scripts/python.exe" "$PWD/server/.venv/Scripts/python3.exe"
+            fi
             PY_BASE_WIN="$(server/.venv/Scripts/python.exe -c 'import sys; print(sys.base_prefix)')"
             MSYS2_ARG_CONV_EXCL="*" icacls "$VENV_WIN" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q
             MSYS2_ARG_CONV_EXCL="*" icacls "$PY_BASE_WIN" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q
+            if command -v node >/dev/null 2>&1; then
+              NODE_DIR_WIN="$(cygpath -w "$(dirname "$(command -v node)")")"
+              MSYS2_ARG_CONV_EXCL="*" icacls "$NODE_DIR_WIN" /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q
+            fi
             MSYS2_ARG_CONV_EXCL="*" tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode library-exec --scope ci-py --rw "$TMP_SBX_WIN\\rw" --cwd "$TMP_SBX_WIN\\rw" -- "$VENV_WIN\\Scripts\\python.exe" -c "from pathlib import Path; Path('py_ok.txt').write_text('ok')"
             test -f "$TMP_SBX/rw/py_ok.txt"
             rm -rf "$TMP_SBX"
