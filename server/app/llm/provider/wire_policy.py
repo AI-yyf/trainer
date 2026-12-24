@@ -54,7 +54,8 @@ def _is_thinking_active(payload: dict[str, Any], proto: str, spec: ModelSpec) ->
             return True
         level = str(tc.get("thinkingLevel") or "").strip().lower()
         return bool(level and level not in {"off", "none", "minimal"})
-    extra_body = payload.get("extra_body") if isinstance(payload.get("extra_body"), dict) else {}
+    raw_extra = payload.get("extra_body")
+    extra_body: dict[str, Any] = raw_extra if isinstance(raw_extra, dict) else {}
     if spec.thinking.wire == "qwen_enable_thinking":
         return extra_body.get("enable_thinking") is True or payload.get("enable_thinking") is True
     if spec.thinking.wire in {"glm_thinking_type", "doubao_thinking_type"}:
@@ -158,7 +159,7 @@ def _enforce_anthropic_thinking(out: dict[str, Any], spec: ModelSpec) -> None:
         out.pop("temperature", None)
     out.pop("top_k", None)
     top_p = out.get("top_p")
-    if _is_number(top_p) and float(top_p) < 0.95:
+    if isinstance(top_p, (int, float)) and not isinstance(top_p, bool) and float(top_p) < 0.95:
         out.pop("top_p", None)
 
 

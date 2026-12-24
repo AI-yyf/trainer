@@ -24,6 +24,7 @@ interface ProviderStatusLike {
     vision?: boolean;
     tools?: boolean;
   };
+  modelCapabilities?: Record<string, { vision?: boolean }>;
   lastTestResult?: {
     ok: boolean;
     status: string;
@@ -551,22 +552,24 @@ export function providerTransportIsConfigured(
   return Boolean(String(provider?.baseUrl ?? "").trim() && String(provider?.model ?? "").trim());
 }
 
-function providerCapabilityIsVerified(
+function providerObservedCapabilityState(
   provider: Pick<ProviderStatusLike, 'capabilities' | 'lastTestResult'> | undefined,
   name: string,
-): boolean {
-  const evidence = provider?.lastTestResult?.capabilityEvidence?.find(
+): string | undefined {
+  const ev = provider?.lastTestResult?.capabilityEvidence?.find(
     (entry) => entry.name.trim().toLowerCase() === name,
   );
-  return evidence?.state === 'verified' && evidence.observed === true;
+  if (ev?.state === 'unsupported' || ev?.state === 'disabled') return ev.state;
+  return ev?.state === 'verified' && ev.observed === true ? 'verified' : undefined;
 }
 
 export function providerHasVisionCapability(
-  provider: (Pick<ProviderStatusLike, 'capabilities' | 'lastTestResult'> & { model?: string }) | undefined,
+  provider: (Pick<ProviderStatusLike, 'capabilities' | 'lastTestResult' | 'modelCapabilities'> & { model?: string }) | undefined,
 ): boolean {
   const override = (provider?.capabilities as { visionOverride?: boolean } | undefined)?.visionOverride;
-  const observed = providerCapabilityIsVerified(provider, 'vision') ? 'verified' : undefined;
-  return resolveCapability({ model: provider?.model, capability: 'vision', override, observedState: observed }).enabled;
+  const observed = providerObservedCapabilityState(provider, 'vision');
+  const catalogCapability = provider?.model ? provider.modelCapabilities?.[provider.model]?.vision : undefined;
+  return resolveCapability({ model: provider?.model, capability: 'vision', override, observedState: observed, catalogCapability }).enabled;
 }
 
 function providerSupportsImageProtocol(

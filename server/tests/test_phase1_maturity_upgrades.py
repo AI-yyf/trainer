@@ -285,7 +285,7 @@ def test_fts5_stopwords_job_object_and_standalone_keychain_loading(
     cfg_path.chmod(0o600)
     monkeypatch.setattr(Path, "home", lambda: fake_home)
     monkeypatch.delenv("TRAINER_PROVIDER_API_KEY", raising=False)
-    with patch("app.standalone.load_standalone_api_key", return_value="sk-from-keychain") as loader:
+    with patch("app.standalone_provider_file.load_standalone_api_key", return_value="sk-from-keychain") as loader:
         opts = parse_args([])
     assert opts.api_key == "sk-from-keychain"
     loader.assert_called_once()

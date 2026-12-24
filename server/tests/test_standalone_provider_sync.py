@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.core.models import ProviderConfig
 from app.standalone import StandaloneOptions
 from app.standalone_provider_file import (
     apply_personal_provider_reload,
@@ -79,7 +80,7 @@ async def test_apply_personal_provider_reload_swaps_and_preserves_on_invalid_jso
     )
     holder = [opts]
 
-    async def fake_check(_client: object, provider: object, _key: str, _ws: str) -> dict[str, object]:
+    async def fake_check(_client: object, provider: ProviderConfig, _key: str, _ws: str) -> dict[str, object]:
         return {"ok": True, "detail": f"connected {provider.model}"}
 
     ok = await apply_personal_provider_reload(

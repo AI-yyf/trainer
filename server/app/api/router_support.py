@@ -723,6 +723,7 @@ def _provider_can_attempt_autonomous_tools(coaching_service: ProviderService) ->
         return False
 
     truth_map = getattr(coaching_service, "_capability_truth", None)
+    tools_truth = ""
     if isinstance(truth_map, dict):
         tools_truth = str(truth_map.get("tools") or "").strip().lower()
         if tools_truth in {"unsupported", "disabled"}:

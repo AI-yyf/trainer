@@ -269,7 +269,13 @@ export async function ensureAutoPair(options?: {
         };
       }
       await recordConnection("offline");
-      return { ok: false, needsPairing: true, pairingBaseUrl: pairingNeededUrl, message: dict().pairCodeHint };
+      return {
+        ok: false,
+        needsPairing: true,
+        preferVsCodeUpgrade: selection.attemptingVsCodeUpgrade || currentIsStandalone,
+        pairingBaseUrl: pairingNeededUrl,
+        message: dict().pairCodeHint,
+      };
     }
     if (existing.credential && existing.baseUrl) return { ok: true, auth: existing };
     const seeded = await redeemBootstrapSeed(
