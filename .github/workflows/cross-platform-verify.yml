@@ -61,6 +61,8 @@ jobs:
             fi
             MSYS2_ARG_CONV_EXCL="*" tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode library-exec --scope ci-py --rw "$TMP_SBX_WIN\\rw" --cwd "$TMP_SBX_WIN\\rw" -- "$VENV_WIN\\Scripts\\python.exe" -c "from pathlib import Path; Path('py_ok.txt').write_text('ok')"
             test -f "$TMP_SBX/rw/py_ok.txt"
+            MSYS2_ARG_CONV_EXCL="*" tools/trainer-win-sandbox/target/release/trainer-win-sandbox.exe --mode library-exec --scope ci-out --rw "$TMP_SBX_WIN\\rw" --cwd "$TMP_SBX_WIN\\rw" -- "$VENV_WIN\\Scripts\\python.exe" -c "print('STDIO_PIPE_OK')" | grep -q "STDIO_PIPE_OK"
+            PYTHONPATH="$(cygpath -w "$PWD/server")" "$VENV_WIN\\Scripts\\python.exe" -c "import asyncio, pathlib; from types import SimpleNamespace; from app.llm import tool_primitives as tp; from app.llm.tool_handlers.registry_core import ToolContext; lib = pathlib.Path(r'$TMP_SBX_WIN\\rw'); ctx = ToolContext(runtime=SimpleNamespace(sandbox_service=SimpleNamespace(ensure_operation_root=lambda _w: str(lib))), workspace_id='ci', extra={'library_sandbox_work': True}); r = asyncio.run(tp._handle_library_exec(ctx, {'command': 'echo win_lib_exec_ok', 'auto_index': False})); assert r.get('ok') is True and 'win_lib_exec_ok' in r.get('stdout', ''), r"
             rm -rf "$TMP_SBX"
           fi
       - name: Install Linux sandbox and transport

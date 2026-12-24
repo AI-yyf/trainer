@@ -882,7 +882,8 @@ def test_library_exec_blocks_quoted_tilde_env_and_inline_delete_escapes(
         assert stripped not in clean_env
     path_parts = clean_env["PATH"].split(os.pathsep)
     assert all("_MEI" not in part for part in path_parts)
-    assert path_parts[:2] == ["/opt/homebrew/bin", "/usr/local/bin"]
+    if os.name != "nt":
+        assert path_parts[:2] == ["/opt/homebrew/bin", "/usr/local/bin"]
     assert clean_env["HOME"] == str(library_root)
 
 

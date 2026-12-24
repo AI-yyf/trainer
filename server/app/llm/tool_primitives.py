@@ -202,20 +202,14 @@ _STRIPPED_SUBPROCESS_ENV_KEYS: frozenset[str] = frozenset(
     }
 )
 
-_ALLOWED_SUBPROCESS_ENV_KEYS: frozenset[str] = frozenset(
-    {
-        "PATH",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "TERM",
-        "TZ",
-        "SYSTEMROOT", "SYSTEMDRIVE",
-        "WINDIR",
-        "COMSPEC",
-        "PATHEXT",
-    }
-)
+_ALLOWED_SUBPROCESS_ENV_KEYS: frozenset[str] = frozenset({
+    "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
+    "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "OS",
+    "USERPROFILE", "LOCALAPPDATA", "APPDATA", "HOMEDRIVE", "HOMEPATH", "PUBLIC",
+    "ALLUSERSPROFILE", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
+    "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432",
+    "COMPUTERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "USERNAME", "USERDOMAIN",
+})
 
 _MAX_EXEC_TIMEOUT_SECONDS = 30.0
 _DEFAULT_EXEC_TIMEOUT_SECONDS = 15.0
@@ -957,7 +951,7 @@ def _build_library_exec_env(
             or upper_key.startswith(("_MEI", "PYINSTALLER_"))
         ):
             continue
-        clean_env[key] = value
+        clean_env[upper_key if os.name == "nt" else key] = value
 
     raw_path_parts = [part.strip() for part in clean_env.get("PATH", "").split(os.pathsep) if part.strip()]
     filtered_parts = [

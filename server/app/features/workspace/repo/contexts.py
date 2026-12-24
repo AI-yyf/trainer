@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import re
 import sqlite3
 from pathlib import Path, PureWindowsPath
@@ -67,6 +69,9 @@ class WorkspaceContextRepository:
         normalized = alias.strip()
         if not WINDOWS_WORKSPACE_ALIAS_PATTERN.match(normalized):
             return None
+        if os.name == "nt":
+            with contextlib.suppress(OSError, RuntimeError):
+                return str(PureWindowsPath(str(Path(normalized).resolve(strict=False)))).casefold()
         return str(PureWindowsPath(normalized.replace("/", "\\"))).casefold()
 
     @staticmethod
