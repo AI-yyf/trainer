@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
+import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -308,6 +310,25 @@ def prepare_sandbox_temp_env(
         for flag in ("--preserve-symlinks", "--preserve-symlinks-main"):
             if flag not in cur_opts.split():
                 cur_opts = f"{cur_opts} {flag}".strip()
+        if "ac_node_preload.cjs" not in cur_opts:
+            preload_file = sandbox_tmp / "ac_node_preload.cjs"
+            py_paths = [p for p in sys.path if p and "_MEI" not in p and os.path.isdir(p)]
+            sp_json = json.dumps(json.dumps({"path": py_paths, "prefix": sys.prefix}))
+            vi_json = json.dumps(json.dumps(list(sys.version_info)))
+            preload_src = (
+                "const cp = require('child_process');\n"
+                "const orig = cp.execFileSync;\n"
+                "cp.execFileSync = function(file, args, options) {\n"
+                "  if (Array.isArray(args) && args[0] === '-c' && typeof args[1] === 'string') {\n"
+                f"    if (args[1].includes('orig_sys_path')) return {sp_json};\n"
+                f"    if (args[1].includes('sys.version_info')) return {vi_json};\n"
+                "  }\n"
+                "  return orig.apply(this, arguments);\n"
+                "};\n"
+            )
+            with contextlib.suppress(OSError):
+                preload_file.write_text(preload_src, encoding="utf-8")
+                cur_opts = f'{cur_opts} --require "{preload_file.as_posix()}"'.strip()
         child_env["NODE_OPTIONS"] = cur_opts
     return child_env
 

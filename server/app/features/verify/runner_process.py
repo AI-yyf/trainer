@@ -198,8 +198,17 @@ def _wrap_readonly_project_sandbox_with_backend(
                         effective_argv = [sys.executable, "-m", exe_stem, *effective_argv[1:]]
                         exe_stem = Path(effective_argv[0]).stem.lower()
             is_pytest = exe_stem == "pytest" or effective_argv[1:3] == ["-m", "pytest"]
-            if is_pytest and not any(a == "-s" or a.startswith("--capture") for a in effective_argv[1:]):
-                effective_argv.append("--capture=sys")
+            if is_pytest:
+                if not any(a == "-s" or a.startswith("--capture") for a in effective_argv[1:]):
+                    effective_argv.append("--capture=sys")
+                if not any(a.startswith("--log-file") for a in effective_argv[1:]) and "no:logging" not in effective_argv[1:]:
+                    if resolved_cwd is not None:
+                        pytest_tmp = resolved_cwd / ".trainer-tmp"
+                        with contextlib.suppress(OSError):
+                            pytest_tmp.mkdir(parents=True, exist_ok=True)
+                        effective_argv.append(f"--log-file={pytest_tmp / 'pytest.log'}")
+                    else:
+                        effective_argv.extend(["-p", "no:logging"])
             if exe_stem == "node":
                 if resolved_cwd is not None:
                     for idx in range(1, len(effective_argv)):
